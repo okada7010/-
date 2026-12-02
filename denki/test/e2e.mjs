@@ -1,0 +1,291 @@
+// 画面を実際に操作して確かめる。実行： npm run build && NODE_PATH=$(npm root -g) node test/e2e.mjs [画像の出力先]
+import { createRequire } from 'node:module';
+import { fileURLToPath } from 'node:url';
+import { dirname, join } from 'node:path';
+import { readFileSync } from 'node:fs';
+import assert from 'node:assert/strict';
+const { chromium } = createRequire(import.meta.url)('playwright');
+const here = dirname(fileURLToPath(import.meta.url));
+const out = process.argv[2] || null;
+const url = 'file://' + join(here, '..', 'index.html');
+
+const browser = await chromium.launch();
+const ctx = await browser.newContext({ viewport: { width: 1500, height: 900 }, deviceScaleFactor: 1, acceptDownloads: true });
+const page = await ctx.newPage();
+const errors = [];
+page.on('console', m => { if (m.type() === 'error') errors.push(m.text()); });
+page.on('pageerror', e => errors.push('pageerror: ' + e.message));
+page.on('dialog', d => d.accept());
+let n = 0;
+const shot = async name => { if (out) await page.screenshot({ path: join(out, `${String(++n).padStart(2, '0')}_${name}.png`) }); };
+const st = (fn, arg) => page.evaluate(fn, arg);
+const ok = msg => console.log('  ok  ' + msg);
+const scr = p => page.evaluate(p => window.__denki.view.mmToClient(p[0], p[1]), p);
+const clickMm = async (p, opt) => { const s = await scr(p); await page.mouse.move(s.x, s.y); await page.mouse.click(s.x, s.y, opt); };
+const cur = () => st(() => { const z = window.__denki; return z.S.project.sheets.find(s => s.id === z.S.sheetId); });
+const Y = i => 25 + i * 15; // ラダー枠の行の y（core/frame.js と同じ）
+
+await page.goto(url);
+await page.waitForFunction(() => window.__denki);
+
+// ---------- 作図の基本 ----------
+await page.click('[data-act=new]');
+await page.selectOption('#newFrame', 'ladder');
+await page.click('#pages [data-act=addSheet]');
+assert.equal((await cur()).frame, 'ladder');
+await page.fill('#props [data-f=bus0]', 'R1');
+await page.press('#props [data-f=bus0]', 'Tab');
+await page.fill('#props [data-f=bus1]', 'S1');
+await page.press('#props [data-f=bus1]', 'Tab');
+await page.waitForFunction(() => window.__denki.S.project.sheets.at(-1).buses[1] === 'S1');
+ok('新規 → ラダー枠のページを足し、母線 R1／S1 を付ける');
+
+const place = async (sym, p, tag, keys = []) => {
+  await page.click(`#palette .sym[data-sym="${sym}"]`);
+  for (const k of keys) await page.keyboard.press(k);
+  await clickMm(p);
+  await page.keyboard.press('Escape');
+  const it = await st(([x, y]) => window.__denki.S.project.sheets.find(s => s.id === window.__denki.S.sheetId).items.find(i => i.t === 'sym' && i.x === x && i.y === y), p);
+  assert.ok(it, `${sym} を置けた`);
+  await clickMm(p);
+  await page.fill('#props [data-f=tag]', tag);
+  await page.press('#props [data-f=tag]', 'Tab');
+  await page.waitForFunction(([id, tag]) => window.__denki.S.project.sheets.some(s => s.items.some(i => i.id === id && i.tag === tag)), [it.id, tag]);
+  await page.keyboard.press('Escape');
+  return it;
+};
+const coil = await place('coil', [150, Y(3)], 'CR3');
+const contact = await place('relay_a', [80, Y(3)], 'CR3');
+ok('コイル CR3 と接点 CR3 を置き、記号を付ける');
+
+const wire = async pts => {
+  await page.keyboard.press('w');
+  for (const p of pts) await clickMm(p);
+  await page.keyboard.press('Enter');
+  await page.keyboard.press('Escape');
+};
+await wire([[32.5, Y(3)], [75, Y(3)]]);
+await wire([[85, Y(3)], [145, Y(3)]]);
+await wire([[155, Y(3)], [172.5, Y(3)]]);
+let s = await cur();
+assert.equal(s.items.filter(i => i.t === 'wire').length, 3);
+const texts = await page.$$eval('#paper text', els => els.map(e => e.textContent));
+assert.ok(texts.includes('2-03'), '接点の上に相手先 2-03');
+assert.ok(texts.includes('03'), 'コイルの相手先の枠に 03');
+ok('母線から接点・コイルへ配線すると、相手先の番号が付く');
+await shot('ladder');
+
+// 回転して置いた接点に配線、線番
+await place('relay_a', [250, Y(5)], 'CR3', ['r']);
+await wire([[250, Y(5) + 5], [250, Y(5) + 20]]);
+await wire([[250, Y(5) + 20], [280, Y(5) + 20]]);
+const nets = await st(() => {
+  const z = window.__denki;
+  const r = z.core.buildNets(z.S.project);
+  const sh = z.S.project.sheets.at(-1);
+  const sym = sh.items.find(i => i.t === 'sym' && i.x === 250);
+  const ws = sh.items.filter(i => i.t === 'wire' && i.pts.some(p => p[0] === 250 || p[0] === 280));
+  return { rot: sym.rot, same: ws.every(w => r.nets.find(n => n.id === r.netOf.get(w.id)).items.has(sym.id)), ids: ws.map(w => w.id) };
+});
+assert.equal(nets.rot, 90);
+assert.ok(nets.same, '回転した接点の端子に線がつながる');
+await clickMm([250, Y(5) + 12]);
+await page.fill('#props [data-f=no]', 'X1');
+await page.press('#props [data-f=no]', 'Tab');
+await page.check('#props [data-f=showNo]');
+const nos = await st(ids => window.__denki.S.project.sheets.at(-1).items.filter(i => ids.includes(i.id)).map(i => i.no), nets.ids);
+assert.deepEqual(nos, ['X1', 'X1']);
+ok('回転して置いた接点に配線がつながり、線番がネット全体に付く');
+await page.keyboard.press('Escape');
+
+// ドラッグで動かすと線が付いてくる
+const a = await scr([80, Y(3)]);
+await page.mouse.move(a.x, a.y);
+await page.mouse.down();
+const b = await scr([90, Y(3)]);
+await page.mouse.move(b.x, b.y, { steps: 6 });
+await page.mouse.up();
+s = await cur();
+const moved = s.items.find(i => i.id === contact.id);
+assert.equal(moved.x, 90);
+const w1 = s.items.find(i => i.t === 'wire' && i.pts[0][0] === 32.5);
+assert.deepEqual(w1.pts.at(-1), [85, Y(3)]);
+ok('部品をドラッグで動かすと、つながる線の端も付いてくる');
+
+await page.keyboard.press('Control+z');
+s = await cur();
+assert.equal(s.items.find(i => i.id === contact.id).x, 80);
+ok('Ctrl+Z で元に戻る');
+
+// 保存 → 開き直し
+const dl = page.waitForEvent('download');
+await page.click('[data-act=save]');
+const saved = JSON.parse(readFileSync(await (await dl).path(), 'utf8'));
+assert.equal(saved.app, 'denkicad');
+const count = await st(() => window.__denki.S.project.sheets.map(s => s.items.length));
+assert.deepEqual(saved.sheets.map(s => s.items.length), count);
+await page.waitForTimeout(900);
+await page.reload();
+await page.waitForFunction(() => window.__denki);
+assert.deepEqual(await st(() => window.__denki.S.project.sheets.map(s => s.items.length)), count);
+ok('保存し、開き直すと自動保存から続きが開く');
+assert.ok(coil.id);
+
+// ---------- 以降の段（Task 10・11）はこの下に追記 ----------
+// ---------- 図記号の編集画面・機器ボックス・ライブラリ（Task 10） ----------
+await page.click('#pages li:last-child');
+await page.waitForFunction(() => window.__denki.S.sheetId === window.__denki.S.project.sheets.at(-1).id);
+const se = p => page.evaluate(p => window.__denki.symedit.mmToClient(p[0], p[1]), p);
+const seClick = async p => { const c = await se(p); await page.mouse.click(c.x, c.y); };
+const seTool = t => page.click(`#symEditor [data-st="${t}"]`);
+await page.click('[data-act=symedit]');
+assert.equal(await page.isVisible('#symEditor'), true);
+await seTool('line'); await seClick([-5, 0]); await seClick([-1, 0]);
+await seTool('line'); await seClick([1, 0]); await seClick([5, 0]);
+await seTool('circle'); await seClick([0, -2]); await seClick([1, -2]);
+await seTool('pin'); await seClick([-5, 0]); await seClick([5, 0]);
+await page.fill('#seId', 'my_relay');
+await page.fill('#seName', '独自リレー接点');
+await page.selectOption('#seRole', 'acc');
+await page.fill('#sePrefix', 'CR');
+await page.click('#symEditor [data-se=save]');
+assert.equal(await page.isVisible('#symEditor'), false);
+assert.ok(await page.isVisible('#palette .sym[data-sym="my_relay"]'));
+const def = await st(() => window.__denki.S.lib.symbols.my_relay);
+assert.equal(def.shapes.length, 3);
+assert.deepEqual(def.pins.map(q => [q.name, q.x, q.y]), [['1', -5, 0], ['2', 5, 0]]);
+ok('図記号の編集画面で線・円・端子を描いて登録すると、一覧に出る');
+const mine = await place('my_relay', [300, Y(8)], 'CR3');
+await wire([[295, Y(8)], [270, Y(8)]]);
+assert.ok(await st(id => { const z = window.__denki; const r = z.core.buildNets(z.S.project); return r.nets.some(n => n.items.has(id) && [...n.items].some(i => i !== id)); }, mine.id), '独自図記号の端子に配線がつながる');
+ok('独自図記号を置いて配線できる');
+
+// 登録した独自図記号を開き直して直す（版が上がる）
+await page.click('[data-act=symedit]');
+await page.selectOption('#seCopy', 'edit:my_relay');
+assert.equal(await page.inputValue('#seId'), 'my_relay');
+await seTool('line'); await seClick([0, -3]); await seClick([0, -1]);
+await page.click('#symEditor [data-se=save]');
+await page.waitForFunction(() => window.__denki.S.lib.symbols.my_relay.version === 2);
+assert.equal(await st(() => window.__denki.S.project.symbols.my_relay.version), 2, '図面の写しも新しい版');
+ok('登録した独自図記号を開き直して直すと、版が上がる');
+
+await page.click('[data-act=symedit]');
+await seTool('line'); await seClick([-5, 0]); await seClick([5, 0]);
+await seTool('pin'); await seClick([-5, 0]); await seClick([5, 0]);
+await page.fill('#symEditor [data-pin="1"]', '1');
+await page.fill('#seId', 'dup_pin');
+await page.click('#symEditor [data-se=save]');
+assert.match(await page.textContent('#seErr'), /端子名/);
+assert.equal(await page.isVisible('#symEditor'), true);
+await page.click('#symEditor [data-se=close]');
+ok('端子名が重なると保存できず、エラー文が出る');
+
+await page.click('[data-act=boxedit]');
+await page.fill('#dlgBody [data-k=id]', 'inv_test');
+await page.fill('#dlgBody [data-k=name]', 'インバータ');
+await page.fill('#dlgBody [data-k=left]', 'R\nS\nT');
+await page.fill('#dlgBody [data-k=right]', 'U\nV\nW');
+await page.click('#dlgFoot button.primary');
+await page.waitForSelector('#palette .sym[data-sym="inv_test"]');
+const box = await place('inv_test', [300, Y(12)], 'INV1');
+const rPin = await st(id => { const z = window.__denki; const sh = z.S.project.sheets.at(-1); const it = sh.items.find(i => i.id === id); const d = z.S.project.symbols[it.sym]; const p = d.pins.find(q => q.name === 'R'); return [it.x + p.x, it.y + p.y]; }, box.id);
+await wire([rPin, [rPin[0] - 20, rPin[1]]]);
+assert.ok(await st(id => { const z = window.__denki; return z.core.buildNets(z.S.project).nets.some(n => n.pins.some(q => q.itemId === id && q.pin === 'R')); }, box.id));
+ok('機器ボックス（左 R S T、右 U V W）を作って置き、端子に配線できる');
+
+// 部品を共通部品として登録
+await clickMm([300, Y(12)]);
+await page.click('#props [data-pa=regPart]');
+await page.fill('#dlgBody [data-k=id]', 'inv_a1000');
+await page.fill('#dlgBody [data-k=name]', 'インバータ A1000');
+await page.click('#dlgFoot button.primary');
+await page.waitForSelector('#palette .sym[data-part="inv_a1000"]');
+await page.keyboard.press('Escape');
+ok('置いた部品を共通部品として登録できる');
+
+// ライブラリを書き出し、ライブラリのない状態で図面一式を開いても同じ形
+const dlLib = page.waitForEvent('download');
+await page.click('[data-act=libSave]');
+const libJson = JSON.parse(readFileSync(await (await dlLib).path(), 'utf8'));
+assert.ok(libJson.symbols.my_relay && libJson.symbols.inv_test && libJson.parts.inv_a1000);
+const dlP = page.waitForEvent('download');
+await page.click('[data-act=save]');
+const projPath = await (await dlP).path();
+const shapesBefore = await page.$$eval(`#paper [data-id="${mine.id}"]`, els => els.length);
+await st(() => localStorage.clear());
+await page.reload();
+await page.waitForFunction(() => window.__denki);
+assert.equal(await st(() => Object.keys(window.__denki.S.lib.symbols).length), 0, 'ライブラリは空');
+const libPath = await (await dlLib).path();
+await page.setInputFiles('#file', projPath);
+await page.waitForFunction(() => window.__denki.S.project.sheets.length >= 2);
+await page.click('#pages li:last-child');
+const shapesAfter = await page.$$eval(`#paper [data-id="${mine.id}"]`, els => els.length);
+assert.equal(shapesAfter, shapesBefore);
+assert.ok(!(await page.$$eval('#paper text', els => els.some(e => e.textContent.startsWith('？')))), '図記号が見つからない表示がない');
+ok('ライブラリのない状態で図面一式を開いても、独自図記号が同じ形で出る');
+
+// ライブラリを読み込んでも、手元だけの図記号は消えない
+await page.click('[data-act=boxedit]');
+await page.fill('#dlgBody [data-k=id]', 'local_box');
+await page.fill('#dlgBody [data-k=left]', 'A');
+await page.click('#dlgFoot button.primary');
+await page.waitForFunction(() => window.__denki.S.lib.symbols.local_box);
+await page.setInputFiles('#libFile', libPath);
+await page.waitForFunction(() => window.__denki.S.lib.symbols.my_relay);
+assert.ok(await st(() => !!window.__denki.S.lib.symbols.local_box), '手元の図記号が残る');
+ok('ライブラリを読み込んでも、手元だけの図記号は消えない');
+await shot('custom');
+
+// ---------- サンプル・出力（Task 11） ----------
+await page.click('[data-act=sample]');
+await page.waitForFunction(() => window.__denki.S.project.sheets.length === 4);
+await page.click('#pages li:first-child');
+const cover = await page.$$eval('#paper text', els => els.map(e => e.textContent));
+for (const v of ['目次', '電源回路', '昇降モータ回路', '制御回路']) assert.ok(cover.includes(v), v);
+assert.equal(await page.isHidden('#btnWarn'), true, 'サンプルに要確認がない');
+ok('サンプルが開き、表紙の目次に3ページが並ぶ');
+await shot('cover');
+for (const i of [2, 3, 4]) { await page.click(`#pages li:nth-child(${i})`); await page.waitForTimeout(100); await shot('sample' + i); }
+
+const dlD = page.waitForEvent('download');
+await page.click('[data-act=dxf]');
+await page.click('#dlgFoot button.primary');
+const dxfA = readFileSync(await (await dlD).path());
+assert.ok(dxfA.toString('latin1').includes('ENTITIES'));
+assert.ok(dxfA.every(b => b < 0x80), 'AutoCAD 向けは ASCII だけ');
+const dlJ = page.waitForEvent('download');
+await page.click('[data-act=dxf]');
+await page.check('#dlgBody [name=dxfTarget][value=jwcad]');
+await page.click('#dlgFoot button.primary');
+const dxfJ = readFileSync(await (await dlJ).path());
+assert.ok(new TextDecoder('shift_jis').decode(dxfJ).includes('昇降モータ 15kW'), 'Jw_cad 向けは Shift_JIS で日本語が戻る');
+ok('DXF（AutoCAD 向け・Jw_cad 向け）を書き出せる');
+
+await page.click('[data-act=bom]');
+assert.match(await page.textContent('#dlgBody'), /MY2N/);
+const dlB = page.waitForEvent('download');
+await page.click('#dlgFoot button:has-text("CSV")');
+const csvB = readFileSync(await (await dlB).path(), 'utf8');
+assert.equal(csvB.charCodeAt(0), 0xFEFF);
+assert.match(csvB, /記号,品名,型式,メーカー,数量,ページ/);
+await page.click('#dlgFoot button.primary');
+ok('部品表を表で見て、CSV（BOM 付き）で保存できる');
+
+await st(() => { window.__printed = 0; window.print = () => { window.__printed += 1; }; });
+await page.click('[data-act=print]');
+await page.uncheck('#dlgBody [data-sheet]:first-of-type');
+await page.click('#dlgFoot button.primary');
+await page.waitForFunction(() => window.__printed === 1);
+assert.equal(await page.$$eval('#printArea .pg svg', els => els.length), 3);
+ok('印刷用に、選んだページ数の A3 の SVG ができる');
+
+await page.click('[data-act=help]');
+await shot('help');
+await page.click('#dlgFoot button.primary');
+
+assert.deepEqual(errors, [], 'コンソールにエラーが出ていない');
+ok('コンソールのエラーなし');
+await browser.close();
+console.log('e2e: すべて確認できました');

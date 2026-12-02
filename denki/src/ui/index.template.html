@@ -1,0 +1,92 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>電気図面CAD</title>
+<style>
+/*__CSS__*/
+</style>
+</head>
+<body>
+<div id="top">
+  <div class="row">
+    <div class="brand">電気図面CAD <small>Ver__VER__</small></div>
+    <div class="grp"><span class="cap">図面一式</span><input type="text" id="projName" maxlength="60" aria-label="図面一式の名称"></div>
+    <div class="grp"><span class="cap">ファイル</span>
+      <button data-act="new">新規</button>
+      <button data-act="open">開く</button>
+      <button data-act="save" title="Ctrl+S">保存</button>
+      <button data-act="sample">サンプル</button>
+    </div>
+    <div class="grp"><span class="cap">出力</span>
+      <button data-act="print" class="primary">PDF・印刷</button>
+      <button data-act="dxf">DXF</button>
+      <button data-act="bom">部品表</button>
+    </div>
+    <div class="grp"><span class="cap">ライブラリ</span>
+      <button data-act="symedit">図記号を作る</button>
+      <button data-act="boxedit">機器ボックスを作る</button>
+      <button data-act="libLoad">読み込む</button>
+      <button data-act="libSave">書き出す</button>
+    </div>
+    <div class="spacer"></div>
+    <button data-act="warnings" id="btnWarn" class="warn" hidden></button>
+    <button data-act="help">使い方</button>
+  </div>
+  <div class="row">
+    <div class="grp"><span class="cap">ツール</span>
+      <button data-tool="select" title="Esc">選択</button>
+      <button data-tool="wire" title="W">配線</button>
+      <button data-tool="conn" title="ページ間接続">行き先</button>
+      <button data-tool="text" title="T">文字</button>
+      <button data-tool="line">線</button>
+      <button data-tool="rect">四角</button>
+      <button data-tool="circle">円</button>
+      <button data-tool="rev">改訂▲</button>
+    </div>
+    <div class="grp"><span class="cap">編集</span>
+      <button data-act="undo" title="Ctrl+Z">元に戻す</button>
+      <button data-act="redo" title="Ctrl+Y">やり直し</button>
+      <button data-act="rotate" data-need="sel" title="R">回転</button>
+      <button data-act="mirror" data-need="sel" title="M">反転</button>
+      <button data-act="dup" data-need="sel" title="Ctrl+D">複製</button>
+      <button data-act="del" data-need="sel" class="danger" title="Delete">削除</button>
+    </div>
+    <div class="grp"><span class="cap">色</span>
+      <button data-color="k" data-need="sel" class="sw k" title="黒">黒</button>
+      <button data-color="r" data-need="sel" class="sw r" title="赤（改造箇所）">赤</button>
+      <button data-color="b" data-need="sel" class="sw b" title="青（注記）">青</button>
+    </div>
+    <div class="grp"><span class="cap">表示</span>
+      <button data-act="fit" title="F">全体</button>
+      <button data-act="zoomIn">拡大</button>
+      <button data-act="zoomOut">縮小</button>
+      <select id="gridSel" aria-label="刻み"><option value="1.25">1.25mm</option><option value="2.5" selected>2.5mm</option><option value="5">5mm</option></select>
+    </div>
+  </div>
+  <div class="row" id="ctx"></div>
+</div>
+<main>
+  <aside id="left">
+    <section id="pages"><h3>ページ</h3><ol class="list"></ol>
+      <div class="btns"><select id="newFrame" aria-label="枠"><option value="zone">ゾーン枠</option><option value="ladder">ラダー枠</option><option value="cover">表紙・目次</option></select>
+      <button data-act="addSheet">＋ページ</button><button data-act="dupSheet">複製</button><button data-act="upSheet">↑</button><button data-act="downSheet">↓</button><button data-act="delSheet" class="danger">削除</button></div>
+    </section>
+    <section id="palette"><h3>図記号</h3><input type="search" id="symSearch" placeholder="名前・記号で探す"><div class="cats"></div></section>
+  </aside>
+  <div id="stage"><div id="paperHost"></div><div id="hint"></div></div>
+  <aside id="props" aria-label="プロパティ"></aside>
+</main>
+<div id="status"><span id="stPos"></span><span id="stSel"></span><span id="stPage"></span><span id="stMsg"></span></div>
+<dialog id="dlg"><form method="dialog"><header id="dlgTitle"></header><div class="body" id="dlgBody"></div><footer id="dlgFoot"></footer></form></dialog>
+<div id="symEditor" hidden></div>
+<div id="printArea"></div>
+<div id="toast" role="status"></div>
+<input type="file" id="file" accept=".json,application/json" hidden>
+<input type="file" id="libFile" accept=".json,application/json" hidden>
+<script>
+/*__JS__*/
+</script>
+</body>
+</html>

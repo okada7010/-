@@ -1,0 +1,14 @@
+{
+  "name": "denki-cad",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "電気図面CAD（制御盤・機械まわりの電気図面を描く、単一HTMLのブラウザCAD）",
+  "scripts": {
+    "build": "node build.mjs",
+    "test": "node --test test/*.test.js"
+  },
+  "devDependencies": {
+    "esbuild": "^0.28.2"
+  }
+}

@@ -1,0 +1,84 @@
+// 印刷（PDF）・DXF・部品表・サンプル
+import { renderSheet } from '../core/render.js';
+import { toDxf } from '../core/dxf.js';
+import { bomRows, bomCsv } from '../core/bom.js';
+import { buildSample } from '../core/sample.js';
+import { sheetNo } from '../core/model.js';
+import { sheetSvg } from './view.js';
+import { esc } from './panels.js';
+
+const $ = s => document.querySelector(s);
+const pad2 = n => String(n).padStart(2, '0');
+const stamp = () => { const d = new Date(); return `${d.getFullYear()}${pad2(d.getMonth() + 1)}${pad2(d.getDate())}`; };
+const safeName = s => (s || '無題').replace(/[\\/:*?"<>|\s]+/g, '_').slice(0, 40);
+
+export function initOutput(app) {
+  const { S, A } = app;
+  const ctx = () => ({ frame: { company: S.lib.company, labels: S.lib.frameLabels } });
+
+  const pickSheets = () => `<div class="note" style="margin-bottom:6px">出すページを選んでください。</div>
+    <div style="display:grid;grid-template-columns:repeat(2,1fr);gap:2px 16px;max-height:40vh;overflow:auto">${S.project.sheets.map(s => `<label><input type="checkbox" data-sheet="${esc(s.id)}" checked> ${sheetNo(S.project, s)}　${esc(s.title || '（題名なし）')}</label>`).join('')}</div>
+    <div class="btns"><button type="button" data-allpg="1">全部選ぶ</button><button type="button" data-allpg="0">全部はずす</button></div>`;
+  const chosen = () => [...document.querySelectorAll('#dlgBody [data-sheet]:checked')].map(c => S.project.sheets.find(s => s.id === c.dataset.sheet)).filter(Boolean);
+  const bindAll = body => body.addEventListener('click', e => {
+    const b = e.target.closest('[data-allpg]');
+    if (b) body.querySelectorAll('[data-sheet]').forEach(c => { c.checked = b.dataset.allpg === '1'; });
+  });
+
+  A.print = () => app.openDialog({
+    title: 'PDF・印刷（A3 横）',
+    body: `${pickSheets()}<p class="note">「印刷する」を押すと、ブラウザの印刷画面が開きます。プリンターで「PDFに保存」を選ぶと PDF になります（用紙 A3 横、余白なし、倍率 100%）。</p>`,
+    buttons: [{ label: 'やめる', value: null }, {
+      label: '印刷する', cls: 'primary', run() {
+        const list = chosen();
+        if (!list.length) { app.toast('ページを選んでください'); return false; }
+        $('#printArea').innerHTML = list.map(s => `<div class="pg">${sheetSvg(renderSheet(S.project, s, ctx()), { print: true })}</div>`).join('');
+        setTimeout(() => window.print(), 50);
+        return true;
+      }
+    }],
+    onOpen: bindAll
+  });
+
+  A.dxf = () => app.openDialog({
+    title: 'DXF に書き出す',
+    body: `${pickSheets()}
+      <h4>相手のCAD</h4>
+      <label><input type="radio" name="dxfTarget" value="autocad" checked> AutoCAD 向け（日本語は Unicode の形。文字の形は MS ゴシック）</label><br>
+      <label><input type="radio" name="dxfTarget" value="jwcad"> Jw_cad 向け（日本語は Shift_JIS）</label>
+      <p class="note">DXF R12、単位 mm、用紙と同じ 1:1。複数ページは横に 440mm ずつ並べて1つのファイルにします。画層：FRAME（図枠）・SYMBOL（図記号）・WIRE（配線）・TEXT（文字）・AUX（補助線）・REV（改訂）。</p>`,
+    buttons: [{ label: 'やめる', value: null }, {
+      label: '書き出す', cls: 'primary', run() {
+        const list = chosen();
+        if (!list.length) { app.toast('ページを選んでください'); return false; }
+        const target = document.querySelector('#dlgBody [name=dxfTarget]:checked').value;
+        const pages = list.map(s => ({ name: s.title, prims: renderSheet(S.project, s, ctx()) }));
+        app.download(`電気図面CAD_${safeName(S.project.info.name)}_${target === 'jwcad' ? 'Jw_cad' : 'AutoCAD'}_${stamp()}.dxf`, toDxf(pages, { target }), 'application/dxf');
+        return true;
+      }
+    }],
+    onOpen: bindAll
+  });
+
+  A.bom = () => {
+    const rows = bomRows(S.project);
+    app.openDialog({
+      title: `部品表　${S.project.info.name}`, wide: true,
+      body: rows.length ? `<table class="tbl"><thead><tr><th>記号</th><th>品名</th><th>型式</th><th>メーカー</th><th>数量</th><th>ページ</th></tr></thead><tbody>${rows.map(r => `<tr><td>${esc(r.tag)}</td><td>${esc(r.name)}</td><td>${esc(r.model)}</td><td>${esc(r.maker)}</td><td>${r.qty}</td><td>${esc(r.pages)}</td></tr>`).join('')}</tbody></table>
+        <p class="note">記号の付いた部品（本体・単独）を、品名・型式・メーカーでまとめています。接点は本体に含めて数えません。型式・メーカーは部品のプロパティの「属性」で入れます。</p>` : '<p class="empty">記号の付いた部品がありません。</p>',
+      buttons: [{
+        label: 'CSVで保存（Excel用）', run() {
+          const t = `${new Date().getFullYear()}年${pad2(new Date().getMonth() + 1)}月${pad2(new Date().getDate())}日`;
+          app.download(`電気図面CAD_部品表_${safeName(S.project.info.name)}_${stamp()}.csv`, bomCsv(rows, ['電気図面CAD 部品表', S.project.info.name, t]), 'text/csv');
+          return false;
+        }
+      }, { label: '閉じる', cls: 'primary', value: null }]
+    });
+  };
+
+  A.sample = () => {
+    if (!confirm('いまの図面一式をサンプルに置き換えます。よろしいですか？（「元に戻す」で戻せます）')) return;
+    app.commit(() => { S.project = buildSample(); S.sheetId = S.project.sheets[0].id; S.sel.clear(); });
+    app.view.fit();
+  };
+}

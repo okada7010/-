@@ -1,0 +1,209 @@
+// ページ → 描画リスト（Prim の配列）。画面（SVG）・印刷・DXF はこれを描くだけにする。
+// Prim = { k:'line'|'poly'|'rect'|'circle'|'arc'|'text', ...座標, layer, color, dash?, fill?, itemId?, screenOnly? }
+import { resolveSymbol, symbolWorld, labelPos } from './symbols.js';
+import { frameShapes, LADDER, SHEET } from './frame.js';
+import { junctions, buildNets } from './net.js';
+import { buildXref, fmtRef } from './xref.js';
+import { tocRows } from './toc.js';
+import { rnd } from './geom.js';
+
+const BOX_W = 6, BOX_H = 3.5;
+
+export function renderSheet(project, sheet, ctx = {}) {
+  const nets = ctx.nets || buildNets(project);
+  const xref = ctx.xref || buildXref(project);
+  const P = [...frameShapes(project, sheet, ctx.frame || {})];
+  const push = (prim, it, layer, color) => P.push({ ...prim, layer: prim.layer || layer, color: prim.color || color || 'k', ...(it ? { itemId: it.id } : {}) });
+  const text = (x, y, s, h, anchor, it, layer = 'text', color = 'k', extra = {}) => {
+    if (s === '' || s == null) return;
+    push({ k: 'text', x: rnd(x), y: rnd(y), s: String(s), h, rot: extra.rot || 0, anchor: anchor || 'middle', ...extra }, it, layer, color);
+  };
+  // 2段の枠（上段 ページ番号、下段 位置）を横に並べる
+  const refBoxes = (x0, yTop, refs, it, color) => {
+    refs.forEach((r, i) => {
+      const x = x0 + i * BOX_W;
+      push({ k: 'rect', x: rnd(x), y: rnd(yTop), w: BOX_W, h: BOX_H, xref: true }, it, 'text', color);
+      push({ k: 'rect', x: rnd(x), y: rnd(yTop + BOX_H), w: BOX_W, h: BOX_H, xref: true }, it, 'text', color);
+      text(x + BOX_W / 2, yTop + BOX_H / 2, r.page, 2, 'middle', it, 'text', color);
+      text(x + BOX_W / 2, yTop + BOX_H * 1.5, r.pos, 2, 'middle', it, 'text', color);
+    });
+  };
+
+  if (sheet.frame === 'cover') drawCover(project, text, P, project.sheets.filter(s => s.frame === 'cover').indexOf(sheet));
+
+  const warnIds = new Set();
+  for (const w of xref.warnings) for (const id of w.items) warnIds.add(id);
+  const badNets = new Set();
+  for (const w of nets.warnings) for (const id of (w.nets || [w.net])) badNets.add(id);
+
+  for (const it of sheet.items) {
+    const color = it.color || 'k';
+    switch (it.t) {
+      case 'sym': {
+        const d = resolveSymbol(project, it.sym);
+        if (!d) {
+          push({ k: 'rect', x: it.x - 5, y: it.y - 5, w: 10, h: 10, dash: true }, it, 'symbol', 'r');
+          text(it.x, it.y, `？${it.sym}`, 2, 'middle', it, 'text', 'r');
+          warnIds.add(it.id);
+          break;
+        }
+        const w = symbolWorld(d, it);
+        for (const s of w.shapes) push({ ...s, layer: s.k === 'text' ? 'text' : 'symbol' }, it, 'symbol', color);
+        // 図記号の中に {tag} があれば、上の記号の文字は出さない（二重にしない）
+        const tagInside = d.shapes.some(s => s.k === 'text' && String(s.s).includes('{tag}'));
+        if (it.tag && !tagInside) { const lp = labelPos(d, it, 'tag'); text(lp.x, lp.y, it.tag, 2.5, lp.anchor, it, 'text', color); }
+        const xr = xref.byItem.get(it.id);
+        if (d.role === 'body' && xr) {
+          let x0, y0, modelPos;
+          if (sheet.frame === 'ladder') {
+            const busR = it.x < LADDER.split ? LADDER.busX[1] : LADDER.busX[3];
+            x0 = Math.max(busR, it.x + 7) + 3; y0 = it.y - BOX_H;
+            modelPos = [x0 + xr.refs.length * BOX_W + 1, it.y, 'start'];
+          } else {
+            x0 = it.x - (xr.refs.length * BOX_W) / 2; y0 = it.y + 4;
+            modelPos = [it.x, y0 + BOX_H * 2 + 2.5, 'middle'];
+          }
+          refBoxes(x0, y0, xr.refs, it, color);
+          if (it.attrs && it.attrs['型式']) text(modelPos[0], modelPos[1], it.attrs['型式'], 2, modelPos[2], it, 'text', color);
+        } else if (d.role === 'solo' && it.attrs && it.attrs['型式']) {
+          // ブレーカの AF/AT など、単独の部品の型式は記号の上に
+          const lp = labelPos(d, it, 'tag');
+          text(lp.x, lp.y - 3, it.attrs['型式'], 2, lp.anchor, it, 'text', color);
+        } else if (d.role === 'acc' && xr && xr.refs.length) {
+          const lp = labelPos(d, it, 'ref');
+          text(lp.x, lp.y, fmtRef(xr.refs[0]), 2, lp.anchor, it, 'text', color);
+        }
+        break;
+      }
+      case 'conn': {
+        // 行き先：相手の位置を1段の枠（例 2-4A）で。5mm 間隔の線に並べても重ならない高さ
+        const xr = xref.byItem.get(it.id);
+        const ref = xr && xr.refs.length ? fmtRef(xr.refs[0]) + (xr.refs.length > 1 ? '…' : '') : '';
+        const CW = 11, CH = 3.6;
+        const dir = it.rot === 180 ? -1 : 1;
+        const vertical = it.rot === 90 || it.rot === 270;
+        const vdir = it.rot === 270 ? -1 : 1;
+        if (vertical) {
+          push({ k: 'line', x1: it.x, y1: it.y, x2: it.x, y2: it.y + vdir * 2 }, it, 'wire', color);
+          const yTop = vdir > 0 ? it.y + 2 : it.y - 2 - CH;
+          push({ k: 'rect', x: rnd(it.x - CW / 2), y: rnd(yTop), w: CW, h: CH, xref: true }, it, 'text', color);
+          text(it.x, yTop + CH / 2, ref, 2, 'middle', it, 'text', color);
+          text(it.x + CW / 2 + 1, yTop + CH / 2, it.signal, 2.5, 'start', it, 'text', color);
+        } else {
+          push({ k: 'line', x1: it.x, y1: it.y, x2: it.x + dir * 2, y2: it.y }, it, 'wire', color);
+          const x0 = dir > 0 ? it.x + 2 : it.x - 2 - CW;
+          push({ k: 'rect', x: rnd(x0), y: rnd(it.y - CH / 2), w: CW, h: CH, xref: true }, it, 'text', color);
+          text(x0 + CW / 2, it.y, ref, 2, 'middle', it, 'text', color);
+          text(dir > 0 ? x0 + CW + 1 : x0 - 1, it.y, it.signal, 2.5, dir > 0 ? 'start' : 'end', it, 'text', color);
+        }
+        break;
+      }
+      case 'wire': {
+        push({ k: 'poly', pts: it.pts.map(q => [q[0], q[1]]), closed: false, dash: it.style === 'dash' }, it, 'wire', color);
+        const [a, b] = longestSeg(it.pts);
+        const mx = (a[0] + b[0]) / 2, my = (a[1] + b[1]) / 2;
+        const horiz = Math.abs(a[1] - b[1]) < Math.abs(a[0] - b[0]);
+        if (it.style === 'shield') push({ k: 'poly', pts: ellipse(mx, my, horiz ? 2 : 3.2, horiz ? 3.2 : 2), closed: true, dash: true }, it, 'wire', color);
+        if (it.style === 'twist') push({ k: 'poly', pts: twist(mx, my, horiz), closed: false }, it, 'wire', color);
+        const [f0, f1] = [it.pts[0], it.pts[1]];
+        const fh = Math.abs(f0[1] - f1[1]) < Math.abs(f0[0] - f1[0]);
+        const fx = (f0[0] + f1[0]) / 2, fy = (f0[1] + f1[1]) / 2;
+        if (it.showNo && it.no) {
+          if (fh) text(fx, fy - 1.5, it.no, 2.5, 'middle', it, 'text', color);
+          else text(fx + 1.5, fy, it.no, 2.5, 'start', it, 'text', color);
+        }
+        if (it.size) {
+          if (horiz) text(mx + 4, my - 1.5, it.size, 2, 'start', it, 'text', color);
+          else text(mx - 1.5, my + 4, it.size, 2, 'end', it, 'text', color);
+        }
+        if (badNets.has(nets.netOf.get(it.id))) warnIds.add(it.id);
+        break;
+      }
+      case 'text': {
+        // 改行ごとに1行の文字にする（DXF の値に改行を入れない）
+        const lines = it.text.split(/\r?\n/);
+        const a = ((it.rot || 0) * Math.PI) / 180, step = it.h * 1.4;
+        lines.forEach((ln, i) => text(it.x - Math.sin(a) * step * i, it.y + Math.cos(a) * step * i, ln, it.h, 'start', it, 'text', color, { rot: it.rot || 0 }));
+        if (it.box) {
+          const w = Math.max(...lines.map(l => l.length)) * it.h * 0.95 + 2;
+          push({ k: 'rect', x: rnd(it.x - 1), y: rnd(it.y - it.h * 0.75), w: rnd(w), h: rnd(it.h * 1.5 + step * (lines.length - 1)) }, it, 'text', color);
+        }
+        break;
+      }
+      case 'line': push({ k: 'line', x1: it.x1, y1: it.y1, x2: it.x2, y2: it.y2, dash: it.dash }, it, 'aux', color); break;
+      case 'rect': push({ k: 'rect', x: it.x, y: it.y, w: it.w, h: it.h, dash: it.dash }, it, 'aux', color); break;
+      case 'circle': push({ k: 'circle', cx: it.cx, cy: it.cy, r: it.r, dash: it.dash }, it, 'aux', color); break;
+      case 'rev': {
+        const s = 5, h = s * Math.sqrt(3) / 2;
+        push({ k: 'poly', pts: [[it.x, rnd(it.y - h * 2 / 3)], [rnd(it.x - s / 2), rnd(it.y + h / 3)], [rnd(it.x + s / 2), rnd(it.y + h / 3)]], closed: true }, it, 'rev', 'r');
+        text(it.x, it.y + 0.3, it.no, 2.2, 'middle', it, 'rev', 'r');
+        break;
+      }
+      default: break;
+    }
+  }
+
+  for (const [x, y] of junctions(project, sheet)) P.push({ k: 'circle', cx: x, cy: y, r: 0.8, fill: true, layer: 'wire', color: 'k' });
+
+  for (const it of sheet.items) {
+    if (!warnIds.has(it.id)) continue;
+    const c = it.t === 'wire' ? it.pts[0] : [it.x, it.y];
+    P.push({ k: 'circle', cx: c[0], cy: c[1], r: 6, dash: true, layer: 'aux', color: 'r', screenOnly: true, itemId: it.id });
+  }
+  return P;
+}
+
+function longestSeg(pts) {
+  let best = [pts[0], pts[1]], L = -1;
+  for (let i = 1; i < pts.length; i++) {
+    const l = Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]);
+    if (l > L) { L = l; best = [pts[i - 1], pts[i]]; }
+  }
+  return best;
+}
+
+function ellipse(cx, cy, rx, ry) {
+  const out = [];
+  for (let i = 0; i < 24; i++) { const a = (i / 24) * Math.PI * 2; out.push([rnd(cx + rx * Math.cos(a)), rnd(cy + ry * Math.sin(a))]); }
+  return out;
+}
+
+function twist(cx, cy, horiz) {
+  const out = [];
+  for (let i = 0; i <= 32; i++) {
+    const t = (i / 32) * 8 - 4, s = 1.2 * Math.sin((i / 32) * Math.PI * 4);
+    out.push(horiz ? [rnd(cx + t), rnd(cy + s)] : [rnd(cx + s), rnd(cy + t)]);
+  }
+  return out;
+}
+
+// 目次は表紙1枚に30行。31行目からは次の表紙に続ける
+function drawCover(project, text, P, coverIndex = 0) {
+  const info = project.info;
+  const line = (x1, y1, x2, y2) => P.push({ k: 'line', x1, y1, x2, y2, lw: 0.25, layer: 'frame', color: 'k' });
+  if (info.customer) text(SHEET.w / 2, 45, `${info.customer} 殿`, 6);
+  text(SHEET.w / 2, 65, info.name, 7);
+  line(110, 70, 310, 70);
+  if (info.jobNo) text(SHEET.w / 2, 80, `工番 ${info.jobNo}`, 4);
+  text(30, 98, '目次', 5, 'start');
+  const rows = tocRows(project);
+  const cols = [['項目', 12], ['題名', 80], ['図面番号', 45], ['番地', 18], ['△', 15]];
+  const RH = 8, top = 104;
+  [30, 220].forEach((x0, half) => {
+    let x = x0;
+    const xs = cols.map(([, w]) => { const r = x; x += w; return r; });
+    xs.push(x);
+    const y1 = top + RH * 16;
+    for (let r = 0; r <= 16; r++) line(x0, top + r * RH, x, top + r * RH);
+    for (const xx of xs) line(xx, top, xx, y1);
+    cols.forEach(([h], j) => text((xs[j] + xs[j + 1]) / 2, top + RH / 2, h, 2.5));
+    rows.slice(coverIndex * 30 + half * 15, coverIndex * 30 + half * 15 + 15).forEach((row, i) => {
+      const y = top + RH * (i + 1) + RH / 2;
+      text((xs[0] + xs[1]) / 2, y, row.item, 2.5);
+      text(xs[1] + 1.5, y, row.title, 2.5, 'start');
+      text((xs[2] + xs[3]) / 2, y, row.dwgNo, 2.5);
+      text((xs[3] + xs[4]) / 2, y, row.page, 2.5);
+      text((xs[4] + xs[5]) / 2, y, row.rev, 2.5);
+    });
+  });
+}
