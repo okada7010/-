@@ -1,5 +1,7 @@
 // 図枠（A3横）：ゾーン枠・ラダー枠・表紙。位置の求め方と、表題欄の図形。
 import { sheetNo } from './model.js';
+import { isApt } from './pages.js';
+import { aptLocate, aptFrameShapes } from './aptframe.js';
 
 export const SHEET = { w: 420, h: 297 };
 export const BORDER = { x: 10, y: 10, w: 400, h: 277 };
@@ -27,6 +29,7 @@ const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const pad2 = n => String(n).padStart(2, '0');
 
 export function locate(sheet, x, y) {
+  if (isApt(sheet)) return aptLocate(x, y);
   if (sheet.frame === 'zone') {
     const c = clamp(Math.floor((x - ZONE.x0) / ZONE.colW), 0, ZONE.cols - 1) + 1;
     const r = clamp(Math.floor((y - ZONE.y0) / ZONE.rowH), 0, ZONE.rows - 1);
@@ -69,6 +72,7 @@ export function dwgNoOf(project, sheet) {
 }
 
 export function frameShapes(project, sheet, opts = {}) {
+  if (isApt(sheet)) return aptFrameShapes(project, sheet, opts);
   const lab = { ...DEFAULT_LABELS, ...(opts.labels || {}) };
   const company = opts.company ?? '株式会社APT';
   const P = [];

@@ -103,3 +103,103 @@ test('defaultTitle：頁名が空の定型ページの名前', () => {
   assert.equal(defaultTitle({ frame: 'aptBom', title: '' }), '部品表');
   assert.equal(defaultTitle({ frame: 'apt', title: '電源' }), '電源');
 });
+
+// ---------- Task 2：APT様式の図枠・表題欄・表紙、会社情報 ----------
+import { aptLocate, aptFrameShapes, fmtDots } from '../src/core/aptframe.js';
+import { locate, frameShapes } from '../src/core/frame.js';
+import { newLibrary, parseLibrary, serializeLibrary, mergeLibrary, cleanLogo } from '../src/core/library.js';
+
+const PNG1 = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==';
+const texts = prims => prims.filter(q => q.k === 'text').map(q => q.s);
+function aptDemo() {
+  const p = newAptProject();
+  Object.assign(p.info, { name: 'クレーン地上盤図面', customer: 'サンプル工業株式会社', dwgNo: 'AE-26SM03-SCC0001', qty: '4', author: 'YAMADA', date: '2026-03-01', checker: 'SATO', checkDate: '2026-03-02', approver: 'SUZUKI', approveDate: '2026-03-05' });
+  return p;
+}
+
+test('aptLocate：段（A〜F）＋列（1〜8）', () => {
+  assert.equal(aptLocate(310, 170), 'D7');
+  assert.equal(aptLocate(10, 10), 'A1');
+  assert.equal(aptLocate(409, 286), 'F8');
+  assert.equal(aptLocate(-5, 999), 'F1');
+  assert.equal(locate({ frame: 'apt' }, 60, 60), 'B2');
+  assert.equal(locate({ frame: 'zone' }, 20, 20), '1A');
+  assert.equal(fmtDots('2026-03-01'), '2026・03・01');
+  assert.equal(fmtDots('3月'), '3月');
+});
+
+test('表題欄：顧客名・殿・図面名称・頁名・図番・ページコード・サインが出る', () => {
+  const p = aptDemo();
+  const s = p.sheets[3];
+  const t = texts(frameShapes(p, s, {}));
+  for (const w of ['サンプル工業株式会社', '殿', 'クレーン地上盤図面', '電源系統図', 'AE-26SM03-SCC0001', '10', 'YAMADA', 'SATO', 'SUZUKI', '2026・03・01', '2026・03・05']) assert.ok(t.includes(w), w);
+  for (const w of ['A', 'F', '1', '8']) assert.ok(t.includes(w), w);
+  const toc = texts(aptFrameShapes(p, p.sheets[1], {}));
+  assert.ok(!toc.includes('A') && !toc.includes('8'));
+  assert.ok(toc.includes('目次') && toc.includes('02'));
+});
+
+test('表題欄：改訂は新しい4件、尺度は 1 以外のときだけ', () => {
+  const p = aptDemo();
+  const s = p.sheets[3];
+  for (let i = 1; i <= 5; i++) s.revisions.push({ no: String(i), text: '変更' + i, date: '2026-04-0' + i, drawn: '', checked: '', approved: '' });
+  let t = texts(frameShapes(p, s, {}));
+  assert.ok(!t.includes('変更1') && t.includes('変更2') && t.includes('変更5'));
+  assert.ok(!t.some(x => /^1\/\d+$/.test(x)));
+  s.scale = 0.1;
+  t = texts(frameShapes(p, s, {}));
+  assert.ok(t.includes('1/10'));
+});
+
+test('表紙：電気制御図面・御納入先・製作台数・会社情報・REV.MARK', () => {
+  const p = aptDemo();
+  const opts = { company: '株式会社サンプル', companyInfo: { zip: '〒000-0000', addr1: '東京都サンプル区1-2-3', addr2: 'サンプルビル', tel: 'TEL 00-0000-0000', fax: 'FAX 00-0000-0001' } };
+  let t = texts(frameShapes(p, p.sheets[0], opts));
+  for (const w of ['電気制御図面', '御納入先', 'サンプル工業株式会社', '殿', '図面名称', 'クレーン地上盤図面', '製作台数', '4', '台', 'AE-26SM03-SCC0001', '東京都サンプル区1-2-3', 'TEL 00-0000-0000', '株式会社サンプル', '00']) assert.ok(t.includes(w), w);
+  p.sheets[3].revisions.push({ no: '2', text: '', date: '', drawn: '', checked: '', approved: '' });
+  p.sheets[4].revisions.push({ no: '11', text: '', date: '', drawn: '', checked: '', approved: '' }, { no: 'A', text: '', date: '', drawn: '', checked: '', approved: '' });
+  t = texts(frameShapes(p, p.sheets[0], opts));
+  assert.ok(t.includes('11') && !t.includes('00'));
+});
+
+test('ロゴ：あれば画像と DXF 用の会社名、なければ会社名の文字だけ', () => {
+  const p = aptDemo();
+  const withLogo = frameShapes(p, p.sheets[3], { company: '株式会社サンプル', logo: PNG1 });
+  assert.equal(withLogo.filter(q => q.k === 'image').length, 1);
+  assert.ok(withLogo.some(q => q.k === 'text' && q.s === '株式会社サンプル' && q.dxfOnly === true));
+  const noLogo = frameShapes(p, p.sheets[3], { company: '株式会社サンプル' });
+  assert.equal(noLogo.filter(q => q.k === 'image').length, 0);
+  assert.ok(noLogo.some(q => q.k === 'text' && q.s === '株式会社サンプル' && !q.dxfOnly));
+  // 形の合わないロゴは使わない
+  assert.equal(frameShapes(p, p.sheets[3], { logo: 'javascript:alert(1)' }).filter(q => q.k === 'image').length, 0);
+});
+
+test('cleanLogo：PNG・JPEG の data URL だけ、大きすぎるものは断る', () => {
+  assert.equal(cleanLogo(PNG1), PNG1);
+  assert.equal(cleanLogo('data:image/svg+xml;base64,AAAA'), '');
+  assert.equal(cleanLogo('javascript:alert(1)'), '');
+  assert.equal(cleanLogo('data:image/png;base64,AAAA" onload="x'), '');
+  assert.equal(cleanLogo('data:image/jpeg;base64,' + 'A'.repeat(550001)), '');
+  assert.equal(cleanLogo(5), '');
+});
+
+test('ライブラリ：会社情報・ロゴ・盤種コードの読み書きと合流', () => {
+  const lib = newLibrary();
+  assert.equal(lib.logo, '');
+  assert.deepEqual(Object.keys(lib.companyInfo), ['zip', 'addr1', 'addr2', 'tel', 'fax']);
+  assert.ok(lib.panelCodes.some(c => c.code === 'SCC'));
+  const raw = JSON.parse(serializeLibrary(lib));
+  raw.companyInfo = { zip: '〒000-0000', addr1: 5, tel: 'TEL 00' };
+  raw.logo = 'data:image/svg+xml;base64,AAAA';
+  raw.panelCodes = [{ code: 'XX', name: '試験盤' }, { code: 'bad code', name: 'x' }, 'x'];
+  const r = parseLibrary(JSON.stringify(raw)).lib;
+  assert.deepEqual(r.companyInfo, { zip: '〒000-0000', addr1: '', addr2: '', tel: 'TEL 00', fax: '' });
+  assert.equal(r.logo, '');
+  assert.deepEqual(r.panelCodes, [{ code: 'XX', name: '試験盤' }]);
+  const inc = newLibrary(); inc.logo = PNG1; inc.companyInfo.tel = 'TEL 99'; inc.panelCodes = [{ code: 'ZZ', name: 'z' }];
+  const m = mergeLibrary(r, inc);
+  assert.equal(m.logo, PNG1);
+  assert.equal(m.companyInfo.tel, 'TEL 99');
+  assert.equal(m.companyInfo.zip, '〒000-0000');
+  assert.deepEqual(m.panelCodes, [{ code: 'ZZ', name: 'z' }]);
+});
