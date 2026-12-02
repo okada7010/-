@@ -442,3 +442,126 @@ test('描画：配線仕様書・部品表のページ', () => {
   const bom = texts(renderSheet(p, p.sheets[4]));
   for (const w of ['No.', '器具番号', '部品名', '型式', 'メーカー', '数量', '定格', 'ELB2', 'NV32-CVF', '【盤外部品】', '端子台', '56']) assert.ok(bom.includes(w), w);
 });
+
+// ---------- Task 6：出図前チェック ----------
+import { runChecks } from '../src/core/check.js';
+import { buildSample } from '../src/core/sample.js';
+
+const kinds = (p, k) => runChecks(p).filter(r => r.kind === k);
+function cleanDemo() {
+  const p = aptDemo();
+  return p;
+}
+
+test('チェック：表題欄の空欄、日付の順、図面番号の形', () => {
+  const empty = newAptProject();
+  assert.ok(kinds(empty, 'title').length >= 5);
+  const p = cleanDemo();
+  assert.deepEqual(runChecks(p), []);
+  p.info.approveDate = '2026-02-20';
+  assert.equal(kinds(p, 'date').length, 1);
+  p.info.approveDate = '2026-12-19';
+  assert.equal(kinds(p, 'date').length, 1, '設計から承認まで 90 日を超える');
+  p.info.approveDate = '2026-03-05';
+  p.info.dwgNo = 'AE-26SM03-SCC-0001';
+  assert.equal(kinds(p, 'dwgNo').length, 1);
+  p.info.dwgNo = 'AE-22SMP12-ID0001L';
+  assert.equal(kinds(p, 'dwgNo').length, 0);
+});
+
+test('チェック：ページコードの重複・空、表紙・目次が無い、目次・部品表が足りない', () => {
+  const p = cleanDemo();
+  addSheet(p, { frame: 'apt', title: 'だぶり', code: '10' });
+  addSheet(p, { frame: 'apt', title: 'コードなし' });
+  const pc = kinds(p, 'pageCode');
+  assert.equal(pc.length, 2);
+  assert.ok(pc.some(r => /10/.test(r.text)) && pc.every(r => r.sheetId));
+  const q = cleanDemo();
+  q.sheets.splice(0, 2);
+  assert.equal(kinds(q, 'pages').length, 2);
+  const big = cleanDemo();
+  for (let i = 0; i < 55; i++) addSheet(big, { frame: 'apt', title: '回路', code: String(11 + i).padStart(2, '0') }, 4 + i);
+  assert.ok(kinds(big, 'pages').some(r => /目次/.test(r.text)));
+  const manyParts = cleanDemo();
+  for (let i = 0; i < 57; i++) manyParts.bom.push({ tag: 'T' + i, name: '端子', model: 'x', maker: '', qty: '1', rating: '' });
+  assert.ok(kinds(manyParts, 'pages').some(r => /部品表/.test(r.text)));
+});
+
+test('チェック：行き先（相手なし・信号名なし）は APT様式のページだけ', () => {
+  const p = cleanDemo();
+  const s = p.sheets[3];
+  connAt(p, s, 50, 50, 'P24', 90);
+  connAt(p, s, 80, 50, '', 90);
+  const c = kinds(p, 'conn');
+  assert.equal(c.length, 2);
+  assert.ok(c.every(r => r.sheetId === s.id && r.itemId));
+  const old = newProject();
+  const z = addSheet(old, { frame: 'zone' });
+  connAt(old, z, 50, 50, 'R1', 0);
+  assert.deepEqual(runChecks(old), []);
+});
+
+test('チェック：I/O（X と Y の取り違え・同じアドレス・連番でない行・はみ出し）', () => {
+  const mk = rowsText => {
+    const p = cleanDemo();
+    const s = addSheet(p, { frame: 'apt', title: '入力回路1', code: '21' }, 4);
+    const card = addItem(p, s, { t: 'iocard', x: 60, y: 45, dir: 'in', model: 'RX40C7', volt: 'DC24V', slot: '2', rows: parseRowsTsv(rowsText) });
+    return { p, s, card };
+  };
+  assert.equal(kinds(mk('X40\nX41\nX42\nCOM').p, 'io').length, 0);
+  let r = kinds(mk('X40\nY41\nX42').p, 'io');
+  assert.ok(r.some(x => /Y41/.test(x.text)), '入力カードに Y');
+  r = kinds(mk('X40\nX41\nX43').p, 'io');
+  assert.equal(r.length, 1);
+  assert.ok(/X43/.test(r[0].text));
+  r = kinds(mk('X40\nX41\nX040').p, 'io');
+  assert.ok(r.some(x => /同じアドレス/.test(x.text)));
+  const big = mk(Array.from({ length: 24 }, (_, i) => 'X' + (0x40 + i).toString(16).toUpperCase()).join('\n'));
+  big.card.y = 40;
+  assert.ok(kinds(big.p, 'io').some(x => /はみ出/.test(x.text)));
+});
+
+test('チェック：頁名のアドレス範囲とカードの中身', () => {
+  const mk = title => {
+    const p = cleanDemo();
+    const s = addSheet(p, { frame: 'apt', title, code: '21' }, 4);
+    addItem(p, s, { t: 'iocard', x: 60, y: 30, dir: 'in', model: '', volt: '', slot: '', rows: seqRows({ start: 'X40', count: 16, extra: ['COM'] }) });
+    return p;
+  };
+  assert.equal(kinds(mk('入力回路1（X040～X04F）'), 'ioTitle').length, 0);
+  assert.equal(kinds(mk('入力回路1(X40-X4F)'), 'ioTitle').length, 0);
+  assert.equal(kinds(mk('入力回路1'), 'ioTitle').length, 0);
+  assert.equal(kinds(mk('入力回路1（X040～X05F）'), 'ioTitle').length, 1);
+  const r = kinds(mk('出力回路1（Y160～X17F）'), 'ioTitle');
+  assert.ok(r.length >= 1 && r.some(x => /英字/.test(x.text)));
+});
+
+test('チェック：部品表（型式なし・手入力と重なる）、文字の @', () => {
+  const p = cleanDemo();
+  const s = p.sheets[3];
+  symAt(p, s, 'coil', 150, 100, 'CR1');
+  p.bom.push({ tag: 'CR1', name: 'リレー', model: 'MY2N', maker: '', qty: '1', rating: '' });
+  addItem(p, s, { t: 'text', x: 100, y: 200, text: '@NXDISP', h: 2.5, rot: 0, color: 'k', box: false });
+  const b = kinds(p, 'bom');
+  assert.equal(b.length, 2);
+  assert.ok(b.some(r => /型式/.test(r.text)) && b.some(r => /重な/.test(r.text)));
+  const t = kinds(p, 'text');
+  assert.equal(t.length, 1);
+  assert.ok(t[0].itemId && t[0].sheetId === s.id);
+});
+
+test('チェック：接点・線番は今までどおり。旧様式だけのファイルは Ver1.0 と同じ項目だけ', () => {
+  const old = buildSample();
+  const r = runChecks(old);
+  assert.ok(r.every(x => ['contact', 'wireNo'].includes(x.kind)), r.map(x => x.kind).join(','));
+  const x = buildXref(old), n = buildNets(old);
+  assert.equal(r.length, x.warnings.length + n.warnings.length);
+  const p = cleanDemo();
+  symAt(p, p.sheets[3], 'relay_a', 100, 100, 'CR9');
+  const c = kinds(p, 'contact');
+  assert.equal(c.length, 1);
+  assert.ok(/CR9/.test(c[0].text) && c[0].itemId);
+  // コードが空のページ・BOM001 が混ざっても落ちない
+  addSheet(p, { frame: 'zone', title: '旧' });
+  assert.ok(Array.isArray(runChecks(p)));
+});
