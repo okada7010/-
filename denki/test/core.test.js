@@ -420,3 +420,72 @@ test('buildXref：ページ間接続 R5 は相手のページ・位置を指す'
   assert.deepEqual(x.byItem.get(c1.id).refs, [{ page: 2, pos: '1A' }]);
   assert.deepEqual(x.byItem.get(c2.id).refs, [{ page: 1, pos: '8D' }]);
 });
+
+// ---------- Task 6：描画リストと目次 ----------
+import { renderSheet } from '../src/core/render.js';
+import { tocRows } from '../src/core/toc.js';
+
+test('renderSheet：コイルの右に相手先の2段の枠と、ページ番号・位置の文字', () => {
+  const { p, s1, s2, put } = ladderProject();
+  s1.buses = ['R1', 'S1', '', ''];
+  const coil = put(s1, 'coil', 150, ladderLineY(5), 'CR3');
+  put(s2, 'relay_a', 80, ladderLineY(2), 'CR3');
+  put(s2, 'relay_a', 80, ladderLineY(4), 'CR3');
+  const prims = renderSheet(p, s1);
+  const mine = prims.filter(q => q.itemId === coil.id);
+  const boxes = mine.filter(q => q.k === 'rect' && q.xref);
+  assert.equal(boxes.length, 4, '2件×2段');
+  const t = mine.filter(q => q.k === 'text').map(q => q.s);
+  for (const v of ['CR3', '2', '02', '04']) assert.ok(t.includes(v), `${v} (${t.join(',')})`);
+  assert.ok(boxes.every(b => b.x > 172), 'ラダー枠では母線の右の説明欄に出る');
+});
+
+test('renderSheet：接点の上に 13-07 形式の文字', () => {
+  const { p, s1, s2, put } = ladderProject();
+  put(s1, 'coil', 150, ladderLineY(7), 'CR3');
+  const a = put(s2, 'relay_a', 80, ladderLineY(2), 'CR3');
+  const ref = renderSheet(p, s2).filter(q => q.itemId === a.id && q.k === 'text' && q.s === '1-07');
+  assert.equal(ref.length, 1);
+  assert.ok(ref[0].y < a.y, '接点より上');
+});
+
+test('renderSheet：T字の分岐に黒丸が1つ、交差には出ない', () => {
+  const { p, s, wire } = oneSheet();
+  wire([[50, 50], [150, 50]]);
+  wire([[100, 50], [100, 80]]);
+  wire([[120, 20], [120, 90]]);
+  const dots = renderSheet(p, s).filter(q => q.k === 'circle' && q.fill && q.layer === 'wire');
+  assert.equal(dots.length, 1);
+  assert.deepEqual([dots[0].cx, dots[0].cy], [100, 50]);
+});
+
+test('renderSheet：赤の線は color r の prim になる', () => {
+  const { p, s, wire } = oneSheet();
+  const w = wire([[50, 50], [150, 50]], { color: 'r', no: 'R1A', showNo: true, size: '2□' });
+  const mine = renderSheet(p, s).filter(q => q.itemId === w.id);
+  assert.ok(mine.some(q => q.k === 'poly' && q.color === 'r' && q.layer === 'wire'));
+  const t = mine.filter(q => q.k === 'text').map(q => q.s);
+  assert.ok(t.includes('R1A') && t.includes('2□'));
+});
+
+test('renderSheet：要確認の丸は screenOnly', () => {
+  const { p, s1, put } = ladderProject();
+  const a = put(s1, 'relay_a', 80, ladderLineY(1), 'CR9');
+  const warn = renderSheet(p, s1).filter(q => q.screenOnly);
+  assert.ok(warn.length >= 1);
+  assert.ok(warn.every(q => q.color === 'r' && q.layer === 'aux'));
+  assert.ok(warn.some(q => q.itemId === a.id));
+});
+
+test('tocRows：表紙を除いた並び順、最新の改訂番号', () => {
+  const p = newProject();
+  addSheet(p, { frame: 'cover', title: '表紙' });
+  const a = addSheet(p, { frame: 'zone', title: '電源回路' });
+  const b = addSheet(p, { frame: 'ladder', title: '制御回路' });
+  b.dwgNo = 'D-0003';
+  b.revisions.push({ no: '1', text: '', date: '', drawn: '', checked: '', approved: '' }, { no: '2', text: '', date: '', drawn: '', checked: '', approved: '' });
+  assert.deepEqual(tocRows(p).map(r => [r.item, r.title, r.dwgNo, r.page, r.rev]), [[1, '電源回路', '', 2, ''], [2, '制御回路', 'D-0003', 3, '2']]);
+  const cover = renderSheet(p, p.sheets[0]).filter(q => q.k === 'text').map(q => q.s);
+  assert.ok(cover.includes('目次') && cover.includes('電源回路') && cover.includes('制御回路'));
+  assert.ok(a);
+});
