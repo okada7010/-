@@ -241,3 +241,117 @@ test('busSegments：ラダー枠の母線は名前のあるものだけ、縦の
   assert.deepEqual(busSegments({ frame: 'zone', buses: ['R1'] }), []);
   assert.equal(SHEET.w, 420);
 });
+
+// ---------- Task 4：つながりと線番 ----------
+import { sheetPins, junctions, buildNets, setWireNo, followPins, moveItems } from '../src/core/net.js';
+
+function oneSheet(frame = 'zone') {
+  const p = newProject();
+  const s = addSheet(p, { frame });
+  const sym = (sym, x, y, tag = '', extra = {}) => addItem(p, s, { t: 'sym', sym, x, y, rot: 0, mir: false, tag, part: null, attrs: {}, color: 'k', ...extra });
+  const wire = (pts, extra = {}) => addItem(p, s, { t: 'wire', pts, no: '', size: '', style: 'solid', color: 'k', showNo: false, ...extra });
+  return { p, s, sym, wire };
+}
+const netWith = (r, id) => r.nets.find(n => n.items.has(id));
+
+test('buildNets：端子と線の端がつながる', () => {
+  const { p, s, sym, wire } = oneSheet();
+  const a = sym('relay_a', 100, 100, 'CR1');           // 端子 95,100 / 105,100
+  const c = sym('coil', 130, 100, 'CR2');              // 端子 125,100 / 135,100
+  const w = wire([[105, 100], [125, 100]]);
+  const r = buildNets(p);
+  const n = netWith(r, w.id);
+  assert.ok(n.items.has(a.id) && n.items.has(c.id));
+  assert.deepEqual(sheetPins(p, s).filter(q => q.itemId === a.id).map(q => [q.x, q.y]), [[95, 100], [105, 100]]);
+});
+
+test('buildNets：線の端が別の線の途中に乗るとつながり、junctions に出る', () => {
+  const { p, s, wire } = oneSheet();
+  const w1 = wire([[50, 50], [150, 50]]);
+  const w2 = wire([[100, 50], [100, 80]]);
+  const r = buildNets(p);
+  assert.equal(r.netOf.get(w1.id), r.netOf.get(w2.id));
+  assert.deepEqual(junctions(p, s), [[100, 50]]);
+});
+
+test('buildNets：交差しただけの線はつながらず、黒丸もない', () => {
+  const { p, s, wire } = oneSheet();
+  const w1 = wire([[50, 50], [150, 50]]);
+  const w2 = wire([[100, 20], [100, 80]]);
+  const r = buildNets(p);
+  assert.notEqual(r.netOf.get(w1.id), r.netOf.get(w2.id));
+  assert.deepEqual(junctions(p, s), []);
+});
+
+test('buildNets：rot 90 の relay_a の端子に引いた線がつながる', () => {
+  const { p, sym, wire } = oneSheet();
+  const a = sym('relay_a', 100, 100, 'CR1', { rot: 90 });   // 端子 100,95 / 100,105
+  const w = wire([[100, 105], [100, 130]]);
+  const w2 = wire([[100, 95], [60, 95]]);
+  const r = buildNets(p);
+  assert.ok(netWith(r, w.id).items.has(a.id));
+  assert.ok(netWith(r, w2.id).items.has(a.id));
+  assert.notEqual(r.netOf.get(w.id), r.netOf.get(w2.id), '接点の両側は別のネット');
+});
+
+test('buildNets：別ページの同じ信号名のページ間接続は同じネット', () => {
+  const p = newProject();
+  const s1 = addSheet(p, { frame: 'zone' }), s2 = addSheet(p, { frame: 'zone' });
+  addItem(p, s1, { t: 'conn', x: 200, y: 50, rot: 0, signal: 'R5', color: 'k' });
+  const w1 = addItem(p, s1, { t: 'wire', pts: [[100, 50], [200, 50]], no: '', size: '', style: 'solid', color: 'k', showNo: false });
+  addItem(p, s2, { t: 'conn', x: 30, y: 80, rot: 0, signal: 'R5', color: 'k' });
+  const w2 = addItem(p, s2, { t: 'wire', pts: [[30, 80], [90, 80]], no: '', size: '', style: 'solid', color: 'k', showNo: false });
+  const r = buildNets(p);
+  assert.equal(r.netOf.get(w1.id), r.netOf.get(w2.id));
+  assert.equal(netWith(r, w1.id).sheets.size, 2);
+  assert.equal(netWith(r, w1.id).no, 'R5');
+});
+
+test('buildNets：ラダー枠の母線に触れる線は母線名の線番、同じ名前の母線は別ページでも同じネット', () => {
+  const p = newProject();
+  const s1 = addSheet(p, { frame: 'ladder' }), s2 = addSheet(p, { frame: 'ladder' });
+  s1.buses = ['R1', 'S1', '', '']; s2.buses = ['R1', 'S1', '', ''];
+  const w1 = addItem(p, s1, { t: 'wire', pts: [[32, 52], [80, 52]], no: '', size: '', style: 'solid', color: 'k', showNo: false });
+  const w2 = addItem(p, s2, { t: 'wire', pts: [[32, 66], [80, 66]], no: '', size: '', style: 'solid', color: 'k', showNo: false });
+  const r = buildNets(p);
+  assert.equal(netWith(r, w1.id).no, 'R1');
+  assert.equal(r.netOf.get(w1.id), r.netOf.get(w2.id));
+  assert.deepEqual(r.warnings.filter(w => w.kind === 'dupNo'), []);
+});
+
+test('setWireNo：同じネットの全部の線が同じ線番になる', () => {
+  const { p, wire } = oneSheet();
+  const w1 = wire([[50, 50], [150, 50]]);
+  const w2 = wire([[100, 50], [100, 80]]);
+  const w3 = wire([[100, 80], [140, 80]]);
+  setWireNo(p, w3.id, 'R1A');
+  assert.deepEqual([w1.no, w2.no, w3.no], ['R1A', 'R1A', 'R1A']);
+  assert.equal(netWith(buildNets(p), w1.id).no, 'R1A');
+});
+
+test('buildNets：別ネットに同じ線番があると dupNo', () => {
+  const { p, wire } = oneSheet();
+  wire([[50, 50], [150, 50]], { no: 'X1' });
+  wire([[50, 90], [150, 90]], { no: 'X1' });
+  const d = buildNets(p).warnings.filter(w => w.kind === 'dupNo');
+  assert.equal(d.length, 1);
+  assert.equal(d[0].no, 'X1');
+});
+
+test('followPins：部品を右に 10 動かすと、端子につながる線の端も 10 動き、線は縦横のまま', () => {
+  const { p, s, sym, wire } = oneSheet();
+  const a = sym('relay_a', 100, 100, 'CR1');
+  const w = wire([[60, 120], [60, 100], [95, 100]]);       // 縦→横で左の端子へ
+  const w2 = wire([[105, 100], [140, 100]]);               // 右の端子から横
+  moveItems(p, s, new Set([a.id]), 10, 0);
+  assert.equal(a.x, 110);
+  assert.deepEqual(w.pts, [[60, 120], [60, 100], [105, 100]]);
+  assert.deepEqual(w2.pts, [[115, 100], [140, 100]]);
+  moveItems(p, s, new Set([a.id]), 0, 10);                 // 縦に動かすと横の線は折れて縦横を保つ
+  const ortho = pts => pts.slice(1).every((q, i) => q[0] === pts[i][0] || q[1] === pts[i][1]);
+  assert.ok(ortho(w.pts), JSON.stringify(w.pts));
+  assert.ok(ortho(w2.pts), JSON.stringify(w2.pts));
+  assert.deepEqual(w2.pts[0], [115, 110]);
+  assert.deepEqual(w.pts[w.pts.length - 1], [105, 110]);
+  assert.equal(typeof followPins, 'function');
+});
