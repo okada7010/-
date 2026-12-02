@@ -355,3 +355,68 @@ test('followPins：部品を右に 10 動かすと、端子につながる線の
   assert.deepEqual(w.pts[w.pts.length - 1], [105, 110]);
   assert.equal(typeof followPins, 'function');
 });
+
+// ---------- Task 5：相手先番号 ----------
+import { buildXref, fmtRef } from '../src/core/xref.js';
+
+function ladderProject() {
+  const p = newProject();
+  const s1 = addSheet(p, { frame: 'ladder' }), s2 = addSheet(p, { frame: 'ladder' });
+  const put = (s, sym, x, y, tag) => addItem(p, s, { t: 'sym', sym, x, y, rot: 0, mir: false, tag, part: null, attrs: {}, color: 'k' });
+  return { p, s1, s2, put };
+}
+
+test('buildXref：コイル CR3 と2ページにある接点 CR3 が互いを指す', () => {
+  const { p, s1, s2, put } = ladderProject();
+  const coil = put(s1, 'coil', 150, ladderLineY(7), 'CR3');
+  const a1 = put(s1, 'relay_a', 80, ladderLineY(2), 'CR3');
+  const a2 = put(s2, 'relay_b', 300, ladderLineY(1), 'CR3');
+  const x = buildXref(p);
+  assert.deepEqual(x.byItem.get(coil.id).self, { page: 1, pos: '07' });
+  assert.deepEqual(x.byItem.get(coil.id).refs, [{ page: 1, pos: '02' }, { page: 2, pos: '17' }]);
+  assert.deepEqual(x.byItem.get(a1.id).refs, [{ page: 1, pos: '07' }]);
+  assert.deepEqual(x.byItem.get(a2.id).refs, [{ page: 1, pos: '07' }]);
+  assert.equal(fmtRef(x.byItem.get(a2.id).refs[0]), '1-07');
+  assert.deepEqual(x.warnings, []);
+});
+
+test('buildXref：接点を別のページにコピーすると、コイル側の一覧に増える', () => {
+  const { p, s1, s2, put } = ladderProject();
+  const coil = put(s1, 'coil', 150, ladderLineY(3), 'CR1');
+  put(s1, 'relay_a', 80, ladderLineY(1), 'CR1');
+  assert.equal(buildXref(p).byItem.get(coil.id).refs.length, 1);
+  const src = s1.items.find(i => i.sym === 'relay_a');
+  addItem(p, s2, { ...src, id: undefined, x: 80, y: ladderLineY(9) });
+  assert.deepEqual(buildXref(p).byItem.get(coil.id).refs, [{ page: 1, pos: '01' }, { page: 2, pos: '09' }]);
+});
+
+test('buildXref：ページを並べ替えると番号が付け直される', () => {
+  const { p, s1, put } = ladderProject();
+  const coil = put(s1, 'coil', 150, ladderLineY(3), 'CR1');
+  const a = put(s1, 'relay_a', 80, ladderLineY(1), 'CR1');
+  assert.equal(fmtRef(buildXref(p).byItem.get(a.id).refs[0]), '1-03');
+  p.sheets.reverse();
+  assert.equal(fmtRef(buildXref(p).byItem.get(a.id).refs[0]), '2-03');
+  assert.deepEqual(buildXref(p).byItem.get(coil.id).self, { page: 2, pos: '03' });
+});
+
+test('buildXref：コイルのない接点は noBody、同じ記号のコイル2つは dupBody、押しボタンには何も出さない', () => {
+  const { p, s1, put } = ladderProject();
+  put(s1, 'relay_a', 80, ladderLineY(1), 'CR9');
+  put(s1, 'coil', 150, ladderLineY(4), 'CR5');
+  put(s1, 'coil', 150, ladderLineY(5), 'CR5');
+  const pb = put(s1, 'pb_a', 60, ladderLineY(6), 'PB1');
+  const x = buildXref(p);
+  assert.deepEqual(x.warnings.map(w => [w.kind, w.tag]).sort(), [['dupBody', 'CR5'], ['noBody', 'CR9']]);
+  assert.equal(x.byItem.has(pb.id), false);
+});
+
+test('buildXref：ページ間接続 R5 は相手のページ・位置を指す', () => {
+  const p = newProject();
+  const s1 = addSheet(p, { frame: 'zone' }), s2 = addSheet(p, { frame: 'zone' });
+  const c1 = addItem(p, s1, { t: 'conn', x: 380, y: 200, rot: 0, signal: 'R5', color: 'k' });
+  const c2 = addItem(p, s2, { t: 'conn', x: 30, y: 40, rot: 0, signal: 'R5', color: 'k' });
+  const x = buildXref(p);
+  assert.deepEqual(x.byItem.get(c1.id).refs, [{ page: 2, pos: '1A' }]);
+  assert.deepEqual(x.byItem.get(c2.id).refs, [{ page: 1, pos: '8D' }]);
+});
