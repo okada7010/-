@@ -7,6 +7,7 @@ import { buildXref, fmtRef } from './xref.js';
 import { tocRows } from './toc.js';
 import { rnd } from './geom.js';
 import { cardShapes, tableShapes } from './iocard.js';
+import { isApt } from './pages.js';
 
 const BOX_W = 6, BOX_H = 3.5;
 
@@ -30,6 +31,7 @@ export function renderSheet(project, sheet, ctx = {}) {
     });
   };
 
+  const apt = isApt(sheet);
   if (sheet.frame === 'cover') drawCover(project, text, P, project.sheets.filter(s => s.frame === 'cover').indexOf(sheet));
 
   const warnIds = new Set();
@@ -56,7 +58,19 @@ export function renderSheet(project, sheet, ctx = {}) {
         const xr = xref.byItem.get(it.id);
         if (d.role === 'body' && xr) {
           let x0, y0, modelPos;
-          if (sheet.frame === 'ladder') {
+          if (apt) {
+            // APT様式：コイルの下に「接点の種類｜使っている場所」を縦に並べる
+            const KW = 4, RW = 13, RH = 3.6, left = it.x - (KW + RW) / 2, top = it.y + 5;
+            xr.refs.forEach((r, i) => {
+              const y = top + RH * i;
+              push({ k: 'rect', x: rnd(left), y: rnd(y), w: KW, h: RH, xref: true }, it, 'text', color);
+              push({ k: 'rect', x: rnd(left + KW), y: rnd(y), w: RW, h: RH, xref: true }, it, 'text', color);
+              text(left + KW / 2, y + RH / 2, r.kind || 'a', 2, 'middle', it, 'text', color);
+              text(left + KW + RW / 2, y + RH / 2, fmtRef(r), 2, 'middle', it, 'text', color);
+            });
+            x0 = null;
+            modelPos = [it.x, top + RH * xr.refs.length + 2.5, 'middle'];
+          } else if (sheet.frame === 'ladder') {
             const busR = it.x < LADDER.split ? LADDER.busX[1] : LADDER.busX[3];
             x0 = Math.max(busR, it.x + 7) + 3; y0 = it.y - BOX_H;
             modelPos = [x0 + xr.refs.length * BOX_W + 1, it.y, 'start'];
@@ -64,7 +78,7 @@ export function renderSheet(project, sheet, ctx = {}) {
             x0 = it.x - (xr.refs.length * BOX_W) / 2; y0 = it.y + 4;
             modelPos = [it.x, y0 + BOX_H * 2 + 2.5, 'middle'];
           }
-          refBoxes(x0, y0, xr.refs, it, color);
+          if (x0 !== null) refBoxes(x0, y0, xr.refs, it, color);
           if (it.attrs && it.attrs['型式']) text(modelPos[0], modelPos[1], it.attrs['型式'], 2, modelPos[2], it, 'text', color);
         } else if (d.role === 'solo' && it.attrs && it.attrs['型式']) {
           // ブレーカの AF/AT など、単独の部品の型式は記号の上に
@@ -84,6 +98,35 @@ export function renderSheet(project, sheet, ctx = {}) {
         const dir = it.rot === 180 ? -1 : 1;
         const vertical = it.rot === 90 || it.rot === 270;
         const vdir = it.rot === 270 ? -1 : 1;
+        if (apt) {
+          // APT様式：矢印（信号の流れる向き＝右か下）と相手の位置。枠は出さない
+          const refText = xr && xr.refs.length ? fmtRef(xr.refs[0]) : '?';
+          const rc = xr && xr.refs.length ? color : 'r';
+          const tri = pts => push({ k: 'poly', pts: pts.map(q => [rnd(q[0]), rnd(q[1])]), closed: true, fill: true }, it, 'wire', color);
+          const { x, y } = it;
+          if (it.rot === 0) {
+            push({ k: 'line', x1: x, y1: y, x2: x + 3, y2: y }, it, 'wire', color);
+            tri([[x + 3, y - 1.2], [x + 5.5, y], [x + 3, y + 1.2]]);
+            text(x + 6.5, y, refText, 2, 'start', it, 'text', rc);
+            text(x + 1.5, y - 2, it.signal, 1.8, 'middle', it, 'text', color);
+          } else if (it.rot === 180) {
+            text(x - 6.5, y, refText, 2, 'end', it, 'text', rc);
+            tri([[x - 5.5, y - 1.2], [x - 3, y], [x - 5.5, y + 1.2]]);
+            push({ k: 'line', x1: x - 3, y1: y, x2: x, y2: y }, it, 'wire', color);
+            text(x - 1.5, y - 2, it.signal, 1.8, 'middle', it, 'text', color);
+          } else if (it.rot === 90) {
+            push({ k: 'line', x1: x, y1: y, x2: x, y2: y + 3 }, it, 'wire', color);
+            tri([[x - 1.2, y + 3], [x, y + 5.5], [x + 1.2, y + 3]]);
+            text(x, y + 8, refText, 2, 'middle', it, 'text', rc);
+            text(x + 1.5, y + 1.5, it.signal, 1.8, 'start', it, 'text', color);
+          } else {
+            text(x, y - 8, refText, 2, 'middle', it, 'text', rc);
+            tri([[x - 1.2, y - 5.5], [x, y - 3], [x + 1.2, y - 5.5]]);
+            push({ k: 'line', x1: x, y1: y - 3, x2: x, y2: y }, it, 'wire', color);
+            text(x + 1.5, y - 1.5, it.signal, 1.8, 'start', it, 'text', color);
+          }
+          break;
+        }
         if (vertical) {
           push({ k: 'line', x1: it.x, y1: it.y, x2: it.x, y2: it.y + vdir * 2 }, it, 'wire', color);
           const yTop = vdir > 0 ? it.y + 2 : it.y - 2 - CH;

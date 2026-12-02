@@ -305,3 +305,61 @@ test('描画：表（列の幅・行の高さ・中身）', () => {
   assert.deepEqual(mine.filter(q => q.k === 'text').map(q => q.s), ['局番', '5', '通信速度', '100Mbps']);
   assert.ok(mine.some(q => q.k === 'rect' && q.x === 100 && q.y === 50 && q.w === 50 && q.h === 12));
 });
+
+// ---------- Task 4：行き先・接点の参照（APT様式） ----------
+import { buildXref, fmtRef, contactKind } from '../src/core/xref.js';
+
+const symAt = (p, s, sym, x, y, tag, extra = {}) => addItem(p, s, { t: 'sym', sym, x, y, rot: 0, mir: false, tag, part: null, attrs: {}, color: 'k', ...extra });
+const connAt = (p, s, x, y, signal, rot) => addItem(p, s, { t: 'conn', x, y, rot, signal, color: 'k' });
+
+test('行き先：入ってくる側は手前のページ、出ていく側は次のページを指す', () => {
+  const p = newProject();
+  const s10 = addSheet(p, { frame: 'apt', code: '10' }), s20 = addSheet(p, { frame: 'apt', code: '20' }), s21 = addSheet(p, { frame: 'apt', code: '21' });
+  connAt(p, s10, 230, 240, 'P24', 90);
+  const top = connAt(p, s20, 30, 20, 'P24', 270), bottom = connAt(p, s20, 30, 262, 'P24', 90);
+  const last = connAt(p, s21, 30, 20, 'P24', 270);
+  const x = buildXref(p);
+  assert.equal(fmtRef(x.byItem.get(top.id).refs[0]), '10-E5');
+  assert.equal(fmtRef(x.byItem.get(bottom.id).refs[0]), '21-A1');
+  assert.equal(fmtRef(x.byItem.get(last.id).refs[0]), '20-F1'); // 手前のページのいちばん近いもの（20 の下端）
+  assert.equal(x.byItem.get(top.id).refs.length, 3);
+});
+
+test('接点の参照：APT様式は「ページ-段列」、旧様式は今までどおり。混在は相手のページの書き方', () => {
+  const p = newProject();
+  const a = addSheet(p, { frame: 'apt', code: '10' }), z = addSheet(p, { frame: 'zone' });
+  const coil = symAt(p, a, 'coil', 110, 130, 'CR1');
+  const acc = symAt(p, z, 'relay_b', 180, 20, 'CR1');
+  const x = buildXref(p);
+  assert.equal(fmtRef(x.byItem.get(coil.id).refs[0]), '2-4A');
+  assert.equal(x.byItem.get(coil.id).refs[0].kind, 'b');
+  assert.equal(fmtRef(x.byItem.get(acc.id).refs[0]), '10-C3');
+});
+
+test('contactKind：a・b・A（主接点）', () => {
+  assert.equal(contactKind({ id: 'relay_a' }), 'a');
+  assert.equal(contactKind({ id: 'relay_b' }), 'b');
+  assert.equal(contactKind({ id: 'mc_main3' }), 'A');
+  assert.equal(contactKind({ id: 'x', contact: 'b' }), 'b');
+  assert.equal(contactKind({ id: 'x', contact: 'zz' }), 'a');
+});
+
+test('描画：APT様式のコイルの下に接点の表、行き先は矢印と相手の位置、相手なしは赤の ?', () => {
+  const p = newProject();
+  const a = addSheet(p, { frame: 'apt', code: '22' }), b = addSheet(p, { frame: 'apt', code: '23' });
+  const coil = symAt(p, a, 'coil', 110, 130, 'CR1');
+  symAt(p, a, 'relay_a', 310, 180, 'CR1');
+  symAt(p, b, 'relay_b', 60, 60, 'CR1');
+  const c1 = connAt(p, a, 200, 100, 'L+', 0), c2 = connAt(p, b, 50, 100, 'L+', 180), lone = connAt(p, b, 50, 200, 'M', 180);
+  const prims = renderSheet(p, a);
+  const coilT = prims.filter(q => q.itemId === coil.id && q.k === 'text').map(q => q.s);
+  assert.ok(coilT.includes('a') && coilT.includes('22-D7') && coilT.includes('b') && coilT.includes('23-B2'), coilT.join(','));
+  const c1p = prims.filter(q => q.itemId === c1.id);
+  assert.ok(c1p.some(q => q.k === 'text' && q.s === '23-B1'));
+  assert.ok(c1p.some(q => q.k === 'poly' && q.closed && q.fill));
+  assert.ok(c1p.some(q => q.k === 'text' && q.s === 'L+'));
+  assert.ok(!c1p.some(q => q.k === 'rect'), '枠は出さない');
+  const pb = renderSheet(p, b);
+  assert.ok(pb.filter(q => q.itemId === c2.id).some(q => q.k === 'text' && q.s === '22-B4' && q.anchor === 'end'));
+  assert.ok(pb.filter(q => q.itemId === lone.id).some(q => q.k === 'text' && q.s === '?' && q.color === 'r'));
+});
