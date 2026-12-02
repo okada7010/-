@@ -4,6 +4,8 @@ import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 import { readFileSync } from 'node:fs';
 import assert from 'node:assert/strict';
+import { buildSample } from '../src/core/sample.js';
+import { serializeProject } from '../src/core/model.js';
 const { chromium } = createRequire(import.meta.url)('playwright');
 const here = dirname(fileURLToPath(import.meta.url));
 const out = process.argv[2] || null;
@@ -29,7 +31,13 @@ await page.goto(url);
 await page.waitForFunction(() => window.__denki);
 
 // ---------- 作図の基本 ----------
-await page.click('[data-act=new]');
+// Ver2.0：「新規」は APT様式の図面一式になったので、Ver1.0 の「新規」と同じ状態（ゾーン枠1ページ）は
+// Ver1.0 形式のファイルを「開く」から読ませて作る（以降の確認は Ver1.0 のときのまま）
+await page.setInputFiles('#file', { name: '空_Ver1_0.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify({
+  app: 'denkicad', version: 1, info: { name: '無題' }, parts: {}, symbols: {}, seq: 2,
+  sheets: [{ id: 's1', seqNo: null, dwgNo: '', title: '', frame: 'zone', scale: 1, buses: [], revisions: [], items: [] }]
+})) });
+await page.waitForFunction(() => window.__denki.S.project.sheets.length === 1 && window.__denki.S.project.sheets[0].frame === 'zone');
 await page.selectOption('#newFrame', 'ladder');
 await page.click('#pages [data-act=addSheet]');
 assert.equal((await cur()).frame, 'ladder');
@@ -239,8 +247,14 @@ ok('ライブラリを読み込んでも、手元だけの図記号は消えな�
 await shot('custom');
 
 // ---------- サンプル・出力（Task 11） ----------
-await page.click('[data-act=sample]');
-await page.waitForFunction(() => window.__denki.S.project.sheets.length === 4);
+// Ver2.0：「サンプル」ボタンは APT様式になったので、旧サンプルは Ver1.0 形式のファイルを「開く」から読ませる（互換の確認を兼ねる）
+const v1 = JSON.parse(serializeProject(buildSample()));
+v1.version = 1; delete v1.spec; delete v1.specNote; delete v1.bom; delete v1.info.dwgNo; delete v1.info.qty;
+for (const s of v1.sheets) delete s.code;
+await page.setInputFiles('#file', { name: '旧サンプル_Ver1_0.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(v1)) });
+await page.waitForFunction(() => window.__denki.S.project.sheets.length === 4 && window.__denki.S.project.info.name === 'サンプル_昇降インバータ更新');
+assert.match(await page.textContent('#toast'), /開きました$/, '読めなかったものがない');
+assert.deepEqual(await page.$$eval('#pages .list li .no', els => els.map(e => e.textContent)), ['1', '2', '3', '4']);
 await page.click('#pages li:first-child');
 const cover = await page.$$eval('#paper text', els => els.map(e => e.textContent));
 for (const v of ['目次', '電源回路', '昇降モータ回路', '制御回路']) assert.ok(cover.includes(v), v);
@@ -280,6 +294,63 @@ await page.click('#dlgFoot button.primary');
 await page.waitForFunction(() => window.__printed === 1);
 assert.equal(await page.$$eval('#printArea .pg svg', els => els.length), 3);
 ok('印刷用に、選んだページ数の A3 の SVG ができる');
+
+// ---------- Ver2.0：APT様式（Task 8） ----------
+const labels = () => page.$$eval('#pages .list li .no', els => els.map(e => e.textContent));
+const svgTexts = () => page.$$eval('#paper text', els => els.map(e => e.textContent));
+const tab = async sel => { await page.press(sel, 'Tab'); };
+await page.click('[data-act=new]');
+await page.waitForFunction(() => window.__denki.S.project.sheets.length === 5);
+assert.deepEqual(await labels(), ['01', '02', '03', '10', 'BOM001']);
+assert.ok((await svgTexts()).includes('電気制御図面'));
+ok('新規：APT様式の図面一式（表紙・目次・配線仕様書・電源系統図・部品表）で始まる');
+
+await page.click('#pages .list li:nth-child(4)');
+await page.fill('#props [data-i=customer]', 'サンプル工業株式会社'); await tab('#props [data-i=customer]');
+await page.waitForFunction(() => window.__denki.S.project.info.customer === 'サンプル工業株式会社');
+await page.fill('#props [data-i=name]', 'クレーン地上盤図面'); await tab('#props [data-i=name]');
+await page.waitForFunction(() => window.__denki.S.project.info.name === 'クレーン地上盤図面');
+let tt = await svgTexts();
+for (const w of ['サンプル工業株式会社', '殿', 'クレーン地上盤図面', '電源系統図', '10', 'A', 'F', '8']) assert.ok(tt.includes(w), w);
+await page.click('#pages .list li:nth-child(1)');
+tt = await svgTexts();
+assert.ok(tt.includes('サンプル工業株式会社') && tt.includes('クレーン地上盤図面'), '表紙にも同じ顧客名・図面名称');
+ok('図面の情報（御納入先・図面名称）を1か所に入れると、表題欄と表紙に出る');
+
+await page.click('#props [data-pa=dwgNo]');
+await page.fill('#dnYear', '26'); await page.fill('#dnCust', 'sm'); await page.fill('#dnMonth', '3'); await page.fill('#dnKind', 'SCC'); await page.fill('#dnSeq', '1');
+assert.equal(await page.inputValue('#dnOut'), 'AE-26SM03-SCC0001');
+await page.click('#dlgFoot button.primary');
+await page.waitForFunction(() => window.__denki.S.project.info.dwgNo === 'AE-26SM03-SCC0001');
+ok('図面番号を、年・顧客略号・月・盤種・連番から組み立てられる');
+
+await page.click('#pages .list li:nth-child(4)');
+await page.selectOption('#newFrame', 'input');
+await page.click('#pages [data-act=addSheet]');
+await page.waitForFunction(() => window.__denki.S.project.sheets.length === 6);
+assert.equal((await cur()).code, '21');
+assert.deepEqual(await labels(), ['01', '02', '03', '10', '21', 'BOM001']);
+tt = await svgTexts();
+for (const w of ['カード種別', 'PIN', 'アドレス', 'コメント', 'X00', 'X0F', 'COM']) assert.ok(tt.includes(w), w);
+await page.selectOption('#newFrame', 'output');
+await page.click('#pages [data-act=addSheet]');
+assert.equal((await cur()).code, '22');
+assert.ok((await svgTexts()).includes('Y0F'));
+ok('入力回路・出力回路のページを足すと、ページコードの候補（21・22）と I/O カードが入る');
+
+await page.fill('#props [data-f=code]', '23'); await tab('#props [data-f=code]');
+await page.waitForFunction(() => window.__denki.S.project.sheets.some(s => s.code === '23'));
+await page.fill('#props [data-f=code]', '2-3'); await tab('#props [data-f=code]');
+await page.waitForFunction(() => /英数字/.test(document.querySelector('#toast').textContent));
+assert.equal((await cur()).code, '23', '形の合わないコードは入らない');
+await page.fill('#props [data-f=title]', '出力回路1（Y000～Y00F）'); await tab('#props [data-f=title]');
+await page.waitForFunction(() => window.__denki.S.project.sheets.some(s => s.title === '出力回路1（Y000～Y00F）'));
+assert.ok((await labels()).includes('23'));
+assert.equal(await page.textContent('#stPage'), 'ページ 23（6/7）');
+await page.click('#pages .list li:nth-child(2)');
+assert.ok((await svgTexts()).includes('出力回路1（Y000～Y00F）'), '目次に頁名が出る');
+ok('ページコード・頁名を変えると、ページの一覧・目次に出る');
+await shot('apt_toc');
 
 await page.click('[data-act=help]');
 await shot('help');

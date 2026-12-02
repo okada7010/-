@@ -3,16 +3,18 @@ import { BUILTIN, CATEGORIES, symbolWorld, resolveSymbol } from '../core/symbols
 import { sheetNo } from '../core/model.js';
 import { primToSvg } from './view.js';
 import { bboxOf } from '../core/geom.js';
+import { isApt, pageLabel, defaultTitle } from '../core/pages.js';
 
 const $ = s => document.querySelector(s);
 export const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const FRAME_NAMES = { zone: 'ゾーン枠', ladder: 'ラダー枠', cover: '表紙・目次' };
+const FRAME_NAMES = { apt: '回路', aptCover: '表紙', aptToc: '目次', aptSpec: '配線仕様書', aptBom: '部品表', aptPlain: '図枠のみ', zone: 'ゾーン枠', ladder: 'ラダー枠', cover: '表紙・目次' };
+const FRAME_OPTS = [['apt', '回路（APT様式）'], ['aptCover', '表紙'], ['aptToc', '目次'], ['aptSpec', '配線仕様書'], ['aptBom', '部品表'], ['aptPlain', '図枠のみ'], ['zone', '旧様式：ゾーン枠'], ['ladder', '旧様式：ラダー枠'], ['cover', '旧様式：表紙・目次']];
 
 // ---------- ページ一覧 ----------
 export function renderPages(app) {
   const { S } = app;
   $('#pages .list').innerHTML = S.project.sheets.map(s => `<li data-sheet="${esc(s.id)}" class="${s.id === S.sheetId ? 'on' : ''}">
-    <span class="no">${sheetNo(S.project, s)}</span><span>${esc(s.title || '（題名なし）')}</span><span class="note">${FRAME_NAMES[s.frame]}</span></li>`).join('');
+    <span class="no">${esc(pageLabel(S.project, s))}</span><span>${esc(defaultTitle(s) || '（題名なし）')}</span><span class="note">${FRAME_NAMES[s.frame]}</span></li>`).join('');
 }
 
 // ---------- 図記号一覧 ----------
@@ -77,11 +79,30 @@ function propsHtml(app) {
   const busRow = sheet.frame === 'ladder'
     ? `<h4>母線（ラダー枠）</h4><div class="f"><label>左列の左</label>${inp('bus0', sheet.buses[0] || '')}<label>左列の右</label>${inp('bus1', sheet.buses[1] || '')}<label>右列の左</label>${inp('bus2', sheet.buses[2] || '')}<label>右列の右</label>${inp('bus3', sheet.buses[3] || '')}</div>` : '';
   const revs = sheet.revisions.map((r, k) => `<div class="rev"><label>△</label>${revInp(k, 'no', r.no)}<label>内容</label>${revInp(k, 'text', r.text)}<label>日付</label>${revInp(k, 'date', r.date, 'yyyy-MM-dd')}<label>作成</label>${revInp(k, 'drawn', r.drawn)}<label>検図</label>${revInp(k, 'checked', r.checked)}<label>承認</label>${revInp(k, 'approved', r.approved)}<span></span><button data-pa="delRev" data-r="${k}" class="danger">この行を消す</button></div>`).join('');
+  if (isApt(sheet)) {
+    return `<h4>このページ</h4><div class="f">
+      <label>ページコード</label>${inp('code', sheet.code, ' maxlength="8" placeholder="例 10、21、BOM001"')}
+      <label>頁名</label>${inp('title', sheet.title, ` placeholder="${esc(defaultTitle(sheet) || '例 入力回路1（X040～X04F）')}"`)}
+      <label>種類</label>${sel('frame', sheet.frame, FRAME_OPTS)}
+      <label>尺度 1/</label>${inp('scaleN', sheet.scale && sheet.scale !== 1 ? Math.round(1 / sheet.scale) : '', ' placeholder="空欄＝書かない"')}
+    </div>
+    <h4>改訂</h4><div class="revs">${revs || '<p class="note">改訂はありません。</p>'}</div><div class="btns"><button data-pa="addRev">改訂の行を足す</button></div>
+    <h4>図面の情報（この盤の全ページに出る）</h4><div class="f">
+      <label>御納入先</label>${infoInp('customer', i.customer, '例 ○○株式会社')}
+      <label>図面名称</label>${infoInp('name', i.name === '無題' ? '' : i.name, '例 クレーン地上盤図面')}
+      <label>図面番号</label>${infoInp('dwgNo', i.dwgNo, '例 AE-26SM03-SCC0001')}
+      <span></span><button data-pa="dwgNo">図面番号を組み立てる…</button>
+      <label>製作台数</label>${infoInp('qty', i.qty)}
+      <label>設計</label>${infoInp('author', i.author, 'ローマ字の姓')}<label>設計日</label>${infoInp('date', i.date, 'yyyy-MM-dd')}
+      <label>検図</label>${infoInp('checker', i.checker)}<label>検図日</label>${infoInp('checkDate', i.checkDate, 'yyyy-MM-dd')}
+      <label>承認</label>${infoInp('approver', i.approver)}<label>承認日</label>${infoInp('approveDate', i.approveDate, 'yyyy-MM-dd')}
+    </div><p class="note">御納入先・図面名称・図面番号・サインは、ここだけに入れます。表題欄・表紙・目次に自動で出ます。</p>`;
+  }
   return `<h4>このページ</h4><div class="f">
       <label>題名</label>${inp('title', sheet.title)}
       <label>番地</label>${inp('seqNo', sheet.seqNo ?? '', ` placeholder="自動（${sheetNo(p, sheet)}）"`)}
       <label>図面番号</label>${inp('dwgNo', sheet.dwgNo, ` placeholder="${esc(p.info.dwgPrefix ? `${p.info.dwgPrefix}-${String(sheetNo(p, sheet)).padStart(4, '0')}` : '自動')}"`)}
-      <label>枠</label>${sel('frame', sheet.frame, Object.entries(FRAME_NAMES))}
+      <label>枠</label>${sel('frame', sheet.frame, FRAME_OPTS)}
     </div>${busRow}
     <h4>改訂</h4><div class="revs">${revs || '<p class="note">改訂はありません。</p>'}</div><div class="btns"><button data-pa="addRev">改訂の行を足す</button></div>
     <h4>図面一式（図枠・表紙に出る）</h4><div class="f">

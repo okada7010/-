@@ -1,5 +1,6 @@
 // 用紙（SVG）の表示：拡大・縮小・平行移動、描画リストの描画、画面座標⇔mm。
 import { SHEET } from '../core/frame.js';
+import { LOGO_RE } from '../core/library.js';
 
 const NS = 'http://www.w3.org/2000/svg';
 const COLOR = { k: '#111', r: '#d6201b', b: '#1b5fd6' };
@@ -9,6 +10,7 @@ const f = v => (Math.round(v * 1000) / 1000).toString();
 
 export function primToSvg(p, opts = {}) {
   if (p.screenOnly && opts.print) return '';
+  if (p.dxfOnly) return ''; // DXF だけに出す文字（ロゴの代わりの会社名）
   const col = opts.color || COLOR[p.color] || COLOR.k;
   const sw = opts.width || p.lw || WIDTH[p.layer] || 0.25;
   const dash = p.dash ? ` stroke-dasharray="${f(sw * 6)} ${f(sw * 4)}"` : '';
@@ -34,6 +36,9 @@ export function primToSvg(p, opts = {}) {
       const anchor = ['start', 'middle', 'end'].includes(p.anchor) ? p.anchor : 'start';
       return `<text x="${f(p.x)}" y="${f(p.y)}" font-size="${f(p.h)}" text-anchor="${anchor}" dominant-baseline="central" fill="${col}"${tr}${id}>${esc(p.s)}</text>`;
     }
+    case 'image':
+      // 会社ロゴ：PNG・JPEG の data URL だけ
+      return LOGO_RE.test(String(p.href)) ? `<image x="${f(p.x)}" y="${f(p.y)}" width="${f(p.w)}" height="${f(p.h)}" href="${esc(p.href)}" preserveAspectRatio="xMidYMid meet"/>` : '';
     default: return '';
   }
 }

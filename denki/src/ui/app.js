@@ -1,5 +1,9 @@
 // 電気図面CAD 本体（画面の操作）
-import { newProject, addSheet, addItem, newId, serializeProject, parseProject, History, cleanItem, sheetNo } from '../core/model.js';
+import { newProject, addSheet, addItem, newId, serializeProject, parseProject, History, cleanItem, sheetNo, CODE_RE } from '../core/model.js';
+import { PAGE_KINDS, suggestCode, pageLabel, newAptProject, isApt } from '../core/pages.js';
+import { seqRows } from '../core/iocard.js';
+import { runChecks, checkLabel } from '../core/check.js';
+import { initDialogs } from './dialogs.js';
 import { resolveSymbol, symbolWorld, BUILTIN } from '../core/symbols.js';
 import { buildNets, setWireNo, moveItems } from '../core/net.js';
 import { buildXref } from '../core/xref.js';
@@ -11,7 +15,7 @@ import { hitTest, itemsInRect, snapPoint, orthoFrom, snapGrid, nextTag, nextRevN
 import { renderPages, renderPalette, renderProps, esc } from './panels.js';
 import { initSymEditor } from './symedit.js';
 import { initOutput } from './output.js';
-import { buildSample } from '../core/sample.js';
+import { buildSampleApt } from '../core/sample.js';
 
 const VERSION = '__VER__';
 const SAVE_KEY = 'denkicad.autosave.v1';
@@ -50,7 +54,7 @@ function commit(fn) {
 }
 
 function computeCtx() {
-  S.ctx = { nets: buildNets(S.project), xref: buildXref(S.project), frame: { company: S.lib.company, labels: S.lib.frameLabels } };
+  S.ctx = { nets: buildNets(S.project), xref: buildXref(S.project), frame: { company: S.lib.company, labels: S.lib.frameLabels, companyInfo: S.lib.companyInfo, logo: S.lib.logo } };
   return S.ctx;
 }
 
@@ -71,7 +75,7 @@ function refresh(save = true) {
   bw.hidden = !nWarn;
   bw.textContent = `要確認 ${nWarn}`;
   $('#stSel').textContent = S.sel.size ? `選択 ${S.sel.size}` : '';
-  $('#stPage').textContent = `ページ ${S.project.sheets.indexOf(sheet) + 1}/${S.project.sheets.length}`;
+  $('#stPage').textContent = `ページ ${pageLabel(S.project, sheet)}（${S.project.sheets.indexOf(sheet) + 1}/${S.project.sheets.length}）`;
   if (save) autosave();
 }
 
@@ -330,7 +334,7 @@ function sheetClone(src) {
 const A = {
   new() {
     if (!confirm('いまの図面一式を閉じて、新しく始めます。よろしいですか？（「元に戻す」で戻せます）')) return;
-    commit(() => { S.project = newProject(); S.sheetId = addSheet(S.project, { frame: 'zone', title: '' }).id; S.sel.clear(); });
+    commit(() => { S.project = newAptProject(); S.sheetId = S.project.sheets[0].id; S.sel.clear(); });
     view.fit();
   },
   open() { $('#file').click(); },
@@ -363,8 +367,15 @@ const A = {
   zoomIn() { const r = $('#paperHost').getBoundingClientRect(); view.zoomAt(r.left + r.width / 2, r.top + r.height / 2, 0.8); },
   zoomOut() { const r = $('#paperHost').getBoundingClientRect(); view.zoomAt(r.left + r.width / 2, r.top + r.height / 2, 1.25); },
   addSheet() {
-    const frame = $('#newFrame').value;
-    commit(() => { const s = addSheet(S.project, { frame, title: '' }, S.project.sheets.indexOf(app.sheet()) + 1); S.sheetId = s.id; S.sel.clear(); });
+    const kind = PAGE_KINDS.find(k => k.id === $('#newFrame').value) || PAGE_KINDS[0];
+    const fixed = { cover: '表紙', toc: '目次', spec: '配線仕様書', bom: '部品表' }[kind.id] || '';
+    commit(() => {
+      const s = addSheet(S.project, { frame: kind.frame, title: fixed, code: suggestCode(S.project, kind.id) }, S.project.sheets.indexOf(app.sheet()) + 1);
+      // 入力回路・出力回路は、I/O カード（16 点＋COM）を1つ置いて始める
+      if (kind.io === 'in') addItem(S.project, s, { t: 'iocard', x: 150, y: 45, dir: 'in', model: '', volt: 'DC24V', slot: '', rows: seqRows({ start: 'X00', count: 16, extra: ['COM'] }), color: 'k' });
+      if (kind.io === 'out') addItem(S.project, s, { t: 'iocard', x: 160, y: 45, dir: 'out', model: '', volt: 'DC24V', slot: '', rows: seqRows({ start: 'Y00', count: 16, extra: ['COM'] }), color: 'k' });
+      S.sheetId = s.id; S.sel.clear();
+    });
   },
   dupSheet() { commit(() => { S.sheetId = sheetClone(app.sheet()).id; S.sel.clear(); }); },
   upSheet() { moveSheet(-1); },
@@ -372,7 +383,7 @@ const A = {
   delSheet() {
     if (S.project.sheets.length <= 1) { toast('ページは1枚以上残します'); return; }
     const s = app.sheet();
-    if (!confirm(`ページ ${sheetNo(S.project, s)}「${s.title || '題名なし'}」を削除します。よろしいですか？`)) return;
+    if (!confirm(`ページ ${pageLabel(S.project, s)}「${s.title || '題名なし'}」を削除します。よろしいですか？`)) return;
     commit(() => { const i = S.project.sheets.indexOf(s); S.project.sheets.splice(i, 1); S.sheetId = S.project.sheets[Math.max(0, i - 1)].id; });
   },
   warnings() { showWarnings(); },
@@ -506,7 +517,7 @@ function onPropChange(e) {
   const sheet = app.sheet();
   const items = selectedItems();
   const val = t.type === 'checkbox' ? t.checked : t.value;
-  if (t.dataset.i) { commit(() => { S.project.info[t.dataset.i] = val.trim(); }); return; }
+  if (t.dataset.i) { commit(() => { S.project.info[t.dataset.i] = val.trim() || (t.dataset.i === 'name' ? '無題' : ''); }); return; }
   if (t.dataset.r !== undefined && t.dataset.k) { commit(() => { sheet.revisions[Number(t.dataset.r)][t.dataset.k] = val.trim(); }); return; }
   if (t.dataset.a && items.length === 1) {
     commit(() => { const it = items[0]; if (val.trim()) it.attrs[t.dataset.a] = val.trim(); else delete it.attrs[t.dataset.a]; });
@@ -528,6 +539,8 @@ function onPropChange(e) {
   commit(() => {
     if (/^bus\d$/.test(f)) { const i = Number(f[3]); while (sheet.buses.length < 4) sheet.buses.push(''); sheet.buses[i] = val.trim(); }
     else if (f === 'seqNo') { const n = Number(val); sheet.seqNo = val.trim() && Number.isFinite(n) ? n : null; }
+    else if (f === 'code') { const c = val.trim(); if (!c || CODE_RE.test(c)) sheet.code = c; else toast('ページコードは半角の英数字 1〜8 文字で入れてください（例 10、21、BOM001）'); }
+    else if (f === 'scaleN') { const n = Number(val); sheet.scale = val.trim() && n > 0 ? 1 / n : 1; }
     else sheet[f] = val.trim();
   });
 }
@@ -539,6 +552,7 @@ function onPropClick(e) {
   if (b.dataset.pa === 'addRev') commit(() => sheet.revisions.push({ no: nextRevNo(sheet), text: '', date: todayIso(), drawn: S.project.info.author, checked: '', approved: '' }));
   else if (b.dataset.pa === 'delRev') commit(() => sheet.revisions.splice(Number(b.dataset.r), 1));
   else if (b.dataset.pa === 'regPart') app.registerPart && app.registerPart(selectedItems()[0]);
+  else if (app.dialogs[b.dataset.pa]) app.dialogs[b.dataset.pa](selectedItems()[0]);
 }
 
 // ---------- キー ----------
@@ -594,8 +608,7 @@ function init() {
     if (t) { S.project = parseProject(t).project; restored = S.project.sheets.length > 0; }
   } catch (e) { /* 壊れた自動保存は使わない */ }
   if (!restored) {
-    S.project = buildSample();
-    if (!S.project.sheets.length) addSheet(S.project, { frame: 'zone' });
+    S.project = buildSampleApt();
   }
   S.sheetId = S.project.sheets[0].id;
 
@@ -648,13 +661,15 @@ function init() {
   window.addEventListener('dragover', e => e.preventDefault());
   window.addEventListener('drop', e => { e.preventDefault(); const f = e.dataTransfer.files[0]; if (f) openFile(f); });
 
+  $('#newFrame').innerHTML = PAGE_KINDS.map(k => `<option value="${k.id}">${esc(k.name)}</option>`).join('');
+  initDialogs(app);
   initSymEditor(app);
   initOutput(app);
   setTool('select');
   renderPalette(app);
   refresh(false);
   if (restored) toast('前回の続きを開きました');
-  window.__denki = { S, view, A, app, history, refresh, symedit: window.__denkiSymedit, core: { buildNets, buildXref, renderSheet, BUILTIN } };
+  window.__denki = { S, view, A, app, history, refresh, symedit: window.__denkiSymedit, core: { buildNets, buildXref, renderSheet, BUILTIN, runChecks, pageLabel } };
 }
 
 init();
