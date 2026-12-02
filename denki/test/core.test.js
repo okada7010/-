@@ -573,3 +573,87 @@ test('parseLibrary：別アプリ・壊れた JSON はエラー、形の崩れ�
   assert.ok(back.symbols.my_relay && back.parts.ok);
   assert.ok(!back.symbols.bad && !back.parts.badpart);
 });
+
+// ---------- Task 8：出力（DXF・部品表） ----------
+import { toDxf } from '../src/core/dxf.js';
+import { encodeSjis } from '../src/core/sjis.js';
+import { bomRows, bomCsv } from '../src/core/bom.js';
+
+const ascii = u8 => String.fromCharCode(...u8);
+const dxfText = u8 => new TextDecoder('latin1').decode(u8);
+const countEnt = (s, name) => (s.match(new RegExp(`\\r\\n  0\\r\\n${name}\\r\\n`, 'g')) || []).length;
+const samplePrims = () => [
+  { k: 'line', x1: 0, y1: 10, x2: 50, y2: 10, layer: 'wire', color: 'k' },
+  { k: 'line', x1: 0, y1: 20, x2: 50, y2: 20, layer: 'wire', color: 'r', dash: true },
+  { k: 'line', x1: 0, y1: 30, x2: 50, y2: 30, layer: 'frame', color: 'b' },
+  { k: 'poly', pts: [[0, 0], [10, 0], [10, 10]], closed: false, layer: 'wire', color: 'k' },
+  { k: 'text', x: 20, y: 40, s: '昇降', h: 2.5, rot: 0, anchor: 'middle', layer: 'text', color: 'k' },
+  { k: 'circle', cx: 5, cy: 5, r: 2, layer: 'symbol', color: 'k' },
+  { k: 'circle', cx: 9, cy: 9, r: 6, layer: 'aux', color: 'r', dash: true, screenOnly: true }
+];
+
+test('toDxf：SECTION/ENTITIES/EOF があり、線の数が prim の数と合う', () => {
+  const s = dxfText(toDxf([{ name: 'p1', prims: samplePrims() }], { target: 'autocad' }));
+  assert.match(s, /SECTION\r\n  2\r\nHEADER/);
+  assert.match(s, /AC1009/);
+  assert.match(s, /SECTION\r\n  2\r\nENTITIES/);
+  assert.match(s, /EOF\r\n$/);
+  assert.equal(countEnt(s, 'LINE'), 3);
+  assert.equal(countEnt(s, 'POLYLINE'), 1);
+  assert.equal(countEnt(s, 'VERTEX'), 3);
+  assert.equal(countEnt(s, 'TEXT'), 1);
+  assert.match(s, /DASHED/);
+  for (const L of ['FRAME', 'SYMBOL', 'WIRE', 'TEXT', 'AUX', 'REV']) assert.match(s, new RegExp(`LAYER\\r\\n  2\\r\\n${L}\\r\\n`));
+});
+
+test('toDxf：y が反転する（y=10 の線が 287 になる）', () => {
+  const s = dxfText(toDxf([{ name: 'p1', prims: [{ k: 'line', x1: 0, y1: 10, x2: 50, y2: 10, layer: 'wire', color: 'k' }] }], { target: 'autocad' }));
+  assert.match(s, /\r\n 20\r\n287(\.0+)?\r\n/);
+  const two = dxfText(toDxf([{ name: 'a', prims: [] }, { name: 'b', prims: [{ k: 'line', x1: 0, y1: 10, x2: 1, y2: 10, layer: 'wire', color: 'k' }] }], { target: 'autocad' }));
+  assert.match(two, /\r\n 10\r\n440(\.0+)?\r\n/, '2ページ目は x に 440 ずらす');
+});
+
+test('toDxf autocad：日本語「昇降」が \\U+6607\\U+964D になり、ファイルが ASCII だけ', () => {
+  const u8 = toDxf([{ name: 'p1', prims: samplePrims() }], { target: 'autocad' });
+  assert.ok(u8.every(b => b < 0x80));
+  assert.ok(ascii(u8).includes('\\U+6607\\U+964D'));
+});
+
+test('toDxf jwcad：「昇降」「ｱｲ」「㎜」が Shift_JIS のバイトになり、TextDecoder で戻すと同じ文字', () => {
+  const prims = [{ k: 'text', x: 20, y: 40, s: '昇降ｱｲ㎜（全角）', h: 2.5, rot: 0, anchor: 'start', layer: 'text', color: 'k' }];
+  const u8 = toDxf([{ name: 'p1', prims }], { target: 'jwcad' });
+  const back = new TextDecoder('shift_jis').decode(u8);
+  assert.ok(back.includes('昇降ｱｲ㎜（全角）'), back.slice(-200));
+  assert.match(back, /ANSI_932/);
+  assert.deepEqual([...encodeSjis('昇')], [0x8f, 0xb8]);
+  assert.deepEqual([...encodeSjis('A')], [0x41]);
+});
+
+test('toDxf：screenOnly は出ない', () => {
+  const s = dxfText(toDxf([{ name: 'p1', prims: samplePrims() }], { target: 'autocad' }));
+  assert.equal(countEnt(s, 'CIRCLE'), 1);
+});
+
+test('bomRows：同じ記号は1行、接点は数えない、使っているページの一覧', () => {
+  const p = newProject();
+  const s1 = addSheet(p, { frame: 'ladder' }), s2 = addSheet(p, { frame: 'ladder' });
+  const put = (s, sym, tag, attrs = {}) => addItem(p, s, { t: 'sym', sym, x: 100, y: 52, rot: 0, mir: false, tag, part: null, attrs, color: 'k' });
+  put(s1, 'coil', 'CR1', { 型式: 'MY2N', メーカー: 'オムロン' });
+  put(s1, 'relay_a', 'CR1');
+  put(s2, 'relay_b', 'CR1');
+  put(s1, 'coil', 'CR2', { 型式: 'MY2N', メーカー: 'オムロン' });
+  put(s2, 'pb_a', 'PB1', { 型式: 'AR22' });
+  put(s1, 'terminal', '');
+  const rows = bomRows(p);
+  assert.deepEqual(rows.map(r => [r.tag, r.model, r.qty, r.pages]), [['CR1, CR2', 'MY2N', 2, '1'], ['PB1', 'AR22', 1, '2']]);
+  assert.equal(rows[0].name, 'リレー コイル');
+  assert.equal(rows[0].maker, 'オムロン');
+});
+
+test('bomCsv：BOM 付き・CRLF・=で始まる値に \' を付ける', () => {
+  const csv = bomCsv([{ tag: 'CR1', name: '=CMD()', model: 'MY2N', maker: '', qty: 1, pages: '1' }]);
+  assert.equal(csv.charCodeAt(0), 0xFEFF);
+  assert.ok(csv.includes('\r\n'));
+  assert.ok(csv.includes("'=CMD()"));
+  assert.match(csv, /記号,品名,型式,メーカー,数量,ページ/);
+});
