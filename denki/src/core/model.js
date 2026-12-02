@@ -1,0 +1,162 @@
+// 図面一式のデータ、番号、保存・読込（検証つき）、元に戻す。
+
+export const APP_ID = 'denkicad';
+export const FRAMES = ['zone', 'ladder', 'cover'];
+export const COLORS = ['k', 'r', 'b'];
+export const WIRE_STYLES = ['solid', 'dash', 'shield', 'twist'];
+
+export function newProject() {
+  return {
+    app: APP_ID, version: 1,
+    info: { name: '無題', customer: '', jobNo: '', model: '', dwgPrefix: '', author: '', date: '' },
+    sheets: [], parts: {}, symbols: {}, seq: 1
+  };
+}
+
+const nextId = (p, head) => { const id = head + p.seq; p.seq += 1; return id; };
+
+export function addSheet(p, { frame = 'zone', title = '' } = {}, at = p.sheets.length) {
+  const s = {
+    id: nextId(p, 's'), seqNo: null, dwgNo: '', title, frame: FRAMES.includes(frame) ? frame : 'zone',
+    scale: 1, buses: [], revisions: [], items: []
+  };
+  p.sheets.splice(at, 0, s);
+  return s;
+}
+
+export function addItem(p, sheet, props) {
+  const it = cleanItem({ ...props, id: nextId(p, 'i') });
+  if (!it) throw new Error('置くものの形が正しくありません');
+  sheet.items.push(it);
+  return it;
+}
+
+export function newId(p, head = 'i') { return nextId(p, head); }
+
+export function sheetNo(p, sheet) {
+  if (Number.isFinite(sheet.seqNo)) return sheet.seqNo;
+  return p.sheets.indexOf(sheet) + 1;
+}
+
+// ---------- 検証 ----------
+const isNum = v => typeof v === 'number' && Number.isFinite(v);
+const str = (v, d = '') => (typeof v === 'string' ? v : d);
+const color = v => (COLORS.includes(v) ? v : 'k');
+const rot = v => ([0, 90, 180, 270].includes(v) ? v : 0);
+const pt = a => Array.isArray(a) && a.length === 2 && isNum(a[0]) && isNum(a[1]);
+
+export function cleanItem(it) {
+  if (!it || typeof it !== 'object' || typeof it.id !== 'string' || !it.id) return null;
+  const base = { id: it.id, t: it.t };
+  switch (it.t) {
+    case 'sym':
+      if (!isNum(it.x) || !isNum(it.y) || typeof it.sym !== 'string' || !it.sym) return null;
+      return {
+        ...base, sym: it.sym, x: it.x, y: it.y, rot: rot(it.rot), mir: it.mir === true, tag: str(it.tag),
+        part: typeof it.part === 'string' && it.part ? it.part : null,
+        attrs: it.attrs && typeof it.attrs === 'object' && !Array.isArray(it.attrs)
+          ? Object.fromEntries(Object.entries(it.attrs).filter(([, v]) => typeof v === 'string')) : {},
+        color: color(it.color)
+      };
+    case 'wire':
+      if (!Array.isArray(it.pts) || it.pts.length < 2 || !it.pts.every(pt)) return null;
+      return {
+        ...base, pts: it.pts.map(q => [q[0], q[1]]), no: str(it.no), size: str(it.size),
+        style: WIRE_STYLES.includes(it.style) ? it.style : 'solid', color: color(it.color), showNo: it.showNo === true
+      };
+    case 'conn':
+      if (!isNum(it.x) || !isNum(it.y)) return null;
+      return { ...base, x: it.x, y: it.y, rot: rot(it.rot), signal: str(it.signal), color: color(it.color) };
+    case 'text':
+      if (!isNum(it.x) || !isNum(it.y) || typeof it.text !== 'string') return null;
+      return {
+        ...base, x: it.x, y: it.y, text: it.text, h: isNum(it.h) && it.h > 0 ? it.h : 3.5, rot: rot(it.rot),
+        color: color(it.color), box: it.box === true
+      };
+    case 'line':
+      if (![it.x1, it.y1, it.x2, it.y2].every(isNum)) return null;
+      return { ...base, x1: it.x1, y1: it.y1, x2: it.x2, y2: it.y2, dash: it.dash === true, color: color(it.color) };
+    case 'rect':
+      if (![it.x, it.y, it.w, it.h].every(isNum)) return null;
+      return { ...base, x: it.x, y: it.y, w: it.w, h: it.h, dash: it.dash === true, color: color(it.color) };
+    case 'circle':
+      if (![it.cx, it.cy, it.r].every(isNum) || it.r <= 0) return null;
+      return { ...base, cx: it.cx, cy: it.cy, r: it.r, dash: it.dash === true, color: color(it.color) };
+    case 'rev':
+      if (!isNum(it.x) || !isNum(it.y)) return null;
+      return { ...base, x: it.x, y: it.y, no: str(String(it.no ?? '')) };
+    default:
+      return null;
+  }
+}
+
+function cleanRevision(r) {
+  if (!r || typeof r !== 'object') return null;
+  const o = {};
+  for (const k of ['no', 'text', 'date', 'drawn', 'checked', 'approved']) o[k] = str(r[k] == null ? '' : String(r[k]));
+  return o;
+}
+
+function cleanSheet(s, counter) {
+  if (!s || typeof s !== 'object' || typeof s.id !== 'string') return null;
+  const items = [];
+  for (const it of Array.isArray(s.items) ? s.items : []) {
+    const c = cleanItem(it);
+    if (c) items.push(c); else counter.dropped += 1;
+  }
+  return {
+    id: s.id, seqNo: Number.isFinite(s.seqNo) ? s.seqNo : null, dwgNo: str(s.dwgNo), title: str(s.title),
+    frame: FRAMES.includes(s.frame) ? s.frame : 'zone', scale: isNum(s.scale) && s.scale > 0 ? s.scale : 1,
+    buses: Array.isArray(s.buses) ? s.buses.filter(b => typeof b === 'string') : [],
+    revisions: (Array.isArray(s.revisions) ? s.revisions : []).map(cleanRevision).filter(Boolean),
+    items
+  };
+}
+
+export function serializeProject(p) { return JSON.stringify(p); }
+
+export function parseProject(text) {
+  let raw;
+  try { raw = JSON.parse(text); } catch (e) { throw new Error('電気図面CADのファイルではありません（読めません）'); }
+  if (!raw || raw.app !== APP_ID || !Array.isArray(raw.sheets)) throw new Error('電気図面CADのファイルではありません');
+  const p = newProject();
+  const info = raw.info && typeof raw.info === 'object' ? raw.info : {};
+  for (const k of Object.keys(p.info)) p.info[k] = str(info[k], p.info[k]);
+  const counter = { dropped: 0 };
+  const seen = new Set();
+  let maxNo = 0;
+  const note = id => { const m = /(\d+)$/.exec(id || ''); if (m) maxNo = Math.max(maxNo, Number(m[1])); };
+  for (const s of raw.sheets) {
+    const c = cleanSheet(s, counter);
+    if (!c || seen.has(c.id)) { counter.dropped += 1; continue; }
+    seen.add(c.id); note(c.id);
+    c.items = c.items.filter(it => { if (seen.has(it.id)) { counter.dropped += 1; return false; } seen.add(it.id); note(it.id); return true; });
+    p.sheets.push(c);
+  }
+  p.parts = raw.parts && typeof raw.parts === 'object' && !Array.isArray(raw.parts) ? raw.parts : {};
+  p.symbols = raw.symbols && typeof raw.symbols === 'object' && !Array.isArray(raw.symbols) ? raw.symbols : {};
+  p.seq = Math.max(Number.isInteger(raw.seq) ? raw.seq : 1, maxNo + 1);
+  return { project: p, dropped: counter.dropped };
+}
+
+// 元に戻す・やり直し（状態を文字列で積む）
+export class History {
+  constructor(limit = 200) { this.limit = limit; this.past = []; this.future = []; }
+  push(state) {
+    this.past.push(state);
+    if (this.past.length > this.limit) this.past.shift();
+    this.future.length = 0;
+  }
+  undo(current) {
+    if (!this.past.length) return null;
+    this.future.push(current);
+    return this.past.pop();
+  }
+  redo(current) {
+    if (!this.future.length) return null;
+    this.past.push(current);
+    return this.future.pop();
+  }
+  get canUndo() { return this.past.length > 0; }
+  get canRedo() { return this.future.length > 0; }
+}
