@@ -97,3 +97,77 @@ test('onSegment：線分の途中・端・外', () => {
   near(distPointSeg([5, 3], [0, 0], [10, 0]), 3);
   assert.deepEqual(bboxOf([[1, 5], [3, 2]]), { x0: 1, y0: 2, x1: 3, y1: 5 });
 });
+
+// ---------- Task 2：内蔵の図記号 ----------
+import { BUILTIN, makeBoxSymbol, symbolWorld, resolveSymbol } from '../src/core/symbols.js';
+
+const onGrid = v => Math.abs(v / 2.5 - Math.round(v / 2.5)) < 1e-9;
+
+test('BUILTIN：全部の図記号の端子が 2.5mm の刻みに乗る', () => {
+  const ids = Object.keys(BUILTIN);
+  assert.ok(ids.length >= 32, `図記号 ${ids.length}個`);
+  for (const id of ids) {
+    const d = BUILTIN[id];
+    assert.ok(d.shapes.length > 0, id + ' に形がある');
+    assert.ok(d.pins.length > 0, id + ' に端子がある');
+    for (const p of d.pins) assert.ok(onGrid(p.x) && onGrid(p.y), `${id} の端子 ${p.name} (${p.x},${p.y})`);
+    assert.equal(new Set(d.pins.map(p => p.name)).size, d.pins.length, id + ' の端子名が重ならない');
+  }
+});
+
+test('BUILTIN：role と prefix が上の表どおり', () => {
+  const expect = {
+    relay_a: ['acc', 'CR'], relay_b: ['acc', 'CR'], mc_main1: ['acc', 'MC'], mc_main3: ['acc', 'MC'],
+    pb_a: ['solo', 'PB'], pb_b: ['solo', 'PB'], sel_sw: ['solo', 'SS'], ls_a: ['solo', 'LS'], ls_b: ['solo', 'LS'],
+    timer_a: ['acc', 'TR'], thr_b: ['acc', 'THR'], coil: ['body', 'CR'], mc_coil: ['body', 'MC'], timer_coil: ['body', 'TR'],
+    thr_heater: ['body', 'THR'], brake: ['solo', 'BR'], lamp: ['solo', 'PL'], buzzer: ['solo', 'BZ'], fan: ['solo', 'FAN'],
+    nfb2: ['solo', 'NFB'], nfb3: ['solo', 'NFB'], cp: ['solo', 'CP'], fuse: ['solo', 'F'], trans: ['solo', 'TR'],
+    ground: ['solo', ''], motor3: ['solo', 'M'], resistor: ['solo', 'R'], diode: ['solo', 'D'], capacitor: ['solo', 'C'],
+    surge: ['solo', 'SK'], terminal: ['solo', ''], node: ['solo', '']
+  };
+  for (const [id, [role, prefix]] of Object.entries(expect)) {
+    assert.ok(BUILTIN[id], id + ' がある');
+    assert.equal(BUILTIN[id].role, role, id + ' の role');
+    assert.equal(BUILTIN[id].prefix, prefix, id + ' の prefix');
+  }
+  assert.equal(BUILTIN.mc_main3.pins.length, 6);
+  assert.equal(BUILTIN.thr_heater.pins.length, 6);
+  assert.deepEqual(BUILTIN.motor3.pins.map(p => p.name), ['U', 'V', 'W', 'E']);
+  assert.equal(BUILTIN.terminal.pins.length, 1);
+});
+
+test('symbolWorld：relay_a を rot 90 で置くと端子が縦に並ぶ', () => {
+  const w = symbolWorld(BUILTIN.relay_a, { x: 100, y: 100, rot: 90, mir: false, tag: 'CR1' });
+  assert.equal(w.pins.length, 2);
+  near(w.pins[0].x, w.pins[1].x);
+  near(Math.abs(w.pins[0].y - w.pins[1].y), 10);
+});
+
+test('symbolWorld：{tag} が記号に置き換わる', () => {
+  const w = symbolWorld(BUILTIN.coil, { x: 0, y: 0, rot: 0, mir: false, tag: 'CR3' });
+  const texts = w.shapes.filter(s => s.k === 'text').map(s => s.s);
+  assert.ok(texts.includes('CR3'), texts.join(','));
+  assert.ok(!texts.some(t => t.includes('{tag}')));
+});
+
+test('makeBoxSymbol：左3・右3の端子名と位置、箱が端子名を全部囲む', () => {
+  const d = makeBoxSymbol({ id: 'inv', name: 'インバータ', left: ['R', 'S', 'T'], right: ['U', 'V', 'W'] });
+  assert.deepEqual(d.pins.map(p => p.name), ['R', 'S', 'T', 'U', 'V', 'W']);
+  for (const p of d.pins) assert.ok(onGrid(p.x) && onGrid(p.y), `${p.name} (${p.x},${p.y})`);
+  const L = d.pins.slice(0, 3), R = d.pins.slice(3);
+  assert.ok(L.every(p => p.x < 0) && R.every(p => p.x > 0));
+  near(L[1].y - L[0].y, 5);
+  const box = d.shapes.find(s => s.k === 'rect');
+  for (const t of d.shapes.filter(s => s.k === 'text' && ['R', 'S', 'T', 'U', 'V', 'W'].includes(s.s))) {
+    assert.ok(t.x > box.x && t.x < box.x + box.w && t.y > box.y && t.y < box.y + box.h, `端子名 ${t.s} が箱の中`);
+  }
+  assert.equal(d.role, 'solo');
+});
+
+test('resolveSymbol：図面の独自図記号 → 内蔵 の順', () => {
+  const p = newProject();
+  assert.equal(resolveSymbol(p, 'coil'), BUILTIN.coil);
+  p.symbols.my = { ...BUILTIN.coil, id: 'my', custom: true };
+  assert.equal(resolveSymbol(p, 'my').id, 'my');
+  assert.equal(resolveSymbol(p, 'nothing'), null);
+});
