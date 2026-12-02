@@ -132,6 +132,90 @@ ok('保存し、開き直すと自動保存から続きが開く');
 assert.ok(coil.id);
 
 // ---------- 以降の段（Task 10・11）はこの下に追記 ----------
+// ---------- 図記号の編集画面・機器ボックス・ライブラリ（Task 10） ----------
+await page.click('#pages li:last-child');
+await page.waitForFunction(() => window.__denki.S.sheetId === window.__denki.S.project.sheets.at(-1).id);
+const se = p => page.evaluate(p => window.__denki.symedit.mmToClient(p[0], p[1]), p);
+const seClick = async p => { const c = await se(p); await page.mouse.click(c.x, c.y); };
+const seTool = t => page.click(`#symEditor [data-st="${t}"]`);
+await page.click('[data-act=symedit]');
+assert.equal(await page.isVisible('#symEditor'), true);
+await seTool('line'); await seClick([-5, 0]); await seClick([-1, 0]);
+await seTool('line'); await seClick([1, 0]); await seClick([5, 0]);
+await seTool('circle'); await seClick([0, -2]); await seClick([1, -2]);
+await seTool('pin'); await seClick([-5, 0]); await seClick([5, 0]);
+await page.fill('#seId', 'my_relay');
+await page.fill('#seName', '独自リレー接点');
+await page.selectOption('#seRole', 'acc');
+await page.fill('#sePrefix', 'CR');
+await page.click('#symEditor [data-se=save]');
+assert.equal(await page.isVisible('#symEditor'), false);
+assert.ok(await page.isVisible('#palette .sym[data-sym="my_relay"]'));
+const def = await st(() => window.__denki.S.lib.symbols.my_relay);
+assert.equal(def.shapes.length, 3);
+assert.deepEqual(def.pins.map(q => [q.name, q.x, q.y]), [['1', -5, 0], ['2', 5, 0]]);
+ok('図記号の編集画面で線・円・端子を描いて登録すると、一覧に出る');
+const mine = await place('my_relay', [300, Y(8)], 'CR3');
+await wire([[295, Y(8)], [270, Y(8)]]);
+assert.ok(await st(id => { const z = window.__denki; const r = z.core.buildNets(z.S.project); return r.nets.some(n => n.items.has(id) && [...n.items].some(i => i !== id)); }, mine.id), '独自図記号の端子に配線がつながる');
+ok('独自図記号を置いて配線できる');
+
+await page.click('[data-act=symedit]');
+await seTool('line'); await seClick([-5, 0]); await seClick([5, 0]);
+await seTool('pin'); await seClick([-5, 0]); await seClick([5, 0]);
+await page.fill('#symEditor [data-pin="1"]', '1');
+await page.fill('#seId', 'dup_pin');
+await page.click('#symEditor [data-se=save]');
+assert.match(await page.textContent('#seErr'), /端子名/);
+assert.equal(await page.isVisible('#symEditor'), true);
+await page.click('#symEditor [data-se=close]');
+ok('端子名が重なると保存できず、エラー文が出る');
+
+await page.click('[data-act=boxedit]');
+await page.fill('#dlgBody [data-k=id]', 'inv_test');
+await page.fill('#dlgBody [data-k=name]', 'インバータ');
+await page.fill('#dlgBody [data-k=left]', 'R\nS\nT');
+await page.fill('#dlgBody [data-k=right]', 'U\nV\nW');
+await page.click('#dlgFoot button.primary');
+await page.waitForSelector('#palette .sym[data-sym="inv_test"]');
+const box = await place('inv_test', [300, Y(12)], 'INV1');
+const rPin = await st(id => { const z = window.__denki; const sh = z.S.project.sheets.at(-1); const it = sh.items.find(i => i.id === id); const d = z.S.project.symbols[it.sym]; const p = d.pins.find(q => q.name === 'R'); return [it.x + p.x, it.y + p.y]; }, box.id);
+await wire([rPin, [rPin[0] - 20, rPin[1]]]);
+assert.ok(await st(id => { const z = window.__denki; return z.core.buildNets(z.S.project).nets.some(n => n.pins.some(q => q.itemId === id && q.pin === 'R')); }, box.id));
+ok('機器ボックス（左 R S T、右 U V W）を作って置き、端子に配線できる');
+
+// 部品を共通部品として登録
+await clickMm([300, Y(12)]);
+await page.click('#props [data-pa=regPart]');
+await page.fill('#dlgBody [data-k=id]', 'inv_a1000');
+await page.fill('#dlgBody [data-k=name]', 'インバータ A1000');
+await page.click('#dlgFoot button.primary');
+await page.waitForSelector('#palette .sym[data-part="inv_a1000"]');
+await page.keyboard.press('Escape');
+ok('置いた部品を共通部品として登録できる');
+
+// ライブラリを書き出し、ライブラリのない状態で図面一式を開いても同じ形
+const dlLib = page.waitForEvent('download');
+await page.click('[data-act=libSave]');
+const libJson = JSON.parse(readFileSync(await (await dlLib).path(), 'utf8'));
+assert.ok(libJson.symbols.my_relay && libJson.symbols.inv_test && libJson.parts.inv_a1000);
+const dlP = page.waitForEvent('download');
+await page.click('[data-act=save]');
+const projPath = await (await dlP).path();
+const shapesBefore = await page.$$eval(`#paper [data-id="${mine.id}"]`, els => els.length);
+await st(() => localStorage.clear());
+await page.reload();
+await page.waitForFunction(() => window.__denki);
+assert.equal(await st(() => Object.keys(window.__denki.S.lib.symbols).length), 0, 'ライブラリは空');
+await page.setInputFiles('#file', projPath);
+await page.waitForFunction(() => window.__denki.S.project.sheets.length >= 2);
+await page.click('#pages li:last-child');
+const shapesAfter = await page.$$eval(`#paper [data-id="${mine.id}"]`, els => els.length);
+assert.equal(shapesAfter, shapesBefore);
+assert.ok(!(await page.$$eval('#paper text', els => els.some(e => e.textContent.startsWith('？')))), '図記号が見つからない表示がない');
+ok('ライブラリのない状態で図面一式を開いても、独自図記号が同じ形で出る');
+await shot('custom');
+
 //__MORE__
 
 assert.deepEqual(errors, [], 'コンソールにエラーが出ていない');

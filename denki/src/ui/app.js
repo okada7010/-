@@ -652,7 +652,7 @@ function init() {
   renderPalette(app);
   refresh(false);
   if (restored) toast('前回の続きを開きました');
-  window.__denki = { S, view, A, app, history, refresh, core: { buildNets, buildXref, renderSheet, BUILTIN } };
+  window.__denki = { S, view, A, app, history, refresh, symedit: window.__denkiSymedit, core: { buildNets, buildXref, renderSheet, BUILTIN } };
 }
 
 init();
