@@ -49,7 +49,9 @@ export function renderSheet(project, sheet, ctx = {}) {
         }
         const w = symbolWorld(d, it);
         for (const s of w.shapes) push({ ...s, layer: s.k === 'text' ? 'text' : 'symbol' }, it, 'symbol', color);
-        if (it.tag) { const lp = labelPos(d, it, 'tag'); text(lp.x, lp.y, it.tag, 2.5, lp.anchor, it, 'text', color); }
+        // 図記号の中に {tag} があれば、上の記号の文字は出さない（二重にしない）
+        const tagInside = d.shapes.some(s => s.k === 'text' && String(s.s).includes('{tag}'));
+        if (it.tag && !tagInside) { const lp = labelPos(d, it, 'tag'); text(lp.x, lp.y, it.tag, 2.5, lp.anchor, it, 'text', color); }
         const xr = xref.byItem.get(it.id);
         if (d.role === 'body' && xr) {
           let x0, y0, modelPos;
@@ -70,20 +72,25 @@ export function renderSheet(project, sheet, ctx = {}) {
         break;
       }
       case 'conn': {
+        // 行き先：相手の位置を1段の枠（例 2-4A）で。5mm 間隔の線に並べても重ならない高さ
         const xr = xref.byItem.get(it.id);
+        const ref = xr && xr.refs.length ? fmtRef(xr.refs[0]) + (xr.refs.length > 1 ? '…' : '') : '';
+        const CW = 11, CH = 3.6;
         const dir = it.rot === 180 ? -1 : 1;
         const vertical = it.rot === 90 || it.rot === 270;
         const vdir = it.rot === 270 ? -1 : 1;
         if (vertical) {
           push({ k: 'line', x1: it.x, y1: it.y, x2: it.x, y2: it.y + vdir * 2 }, it, 'wire', color);
-          const yTop = vdir > 0 ? it.y + 2 : it.y - 2 - BOX_H * 2;
-          refBoxes(it.x - BOX_W / 2, yTop, xr && xr.refs.length ? [xr.refs[0]] : [{ page: '', pos: '' }], it, color);
-          text(it.x + BOX_W / 2 + 1, yTop + BOX_H, it.signal, 2.5, 'start', it, 'text', color);
+          const yTop = vdir > 0 ? it.y + 2 : it.y - 2 - CH;
+          push({ k: 'rect', x: rnd(it.x - CW / 2), y: rnd(yTop), w: CW, h: CH, xref: true }, it, 'text', color);
+          text(it.x, yTop + CH / 2, ref, 2, 'middle', it, 'text', color);
+          text(it.x + CW / 2 + 1, yTop + CH / 2, it.signal, 2.5, 'start', it, 'text', color);
         } else {
           push({ k: 'line', x1: it.x, y1: it.y, x2: it.x + dir * 2, y2: it.y }, it, 'wire', color);
-          const x0 = dir > 0 ? it.x + 2 : it.x - 2 - BOX_W;
-          refBoxes(x0, it.y - BOX_H, xr && xr.refs.length ? [xr.refs[0]] : [{ page: '', pos: '' }], it, color);
-          text(dir > 0 ? x0 + BOX_W + 1 : x0 - 1, it.y - BOX_H - 1.5, it.signal, 2.5, dir > 0 ? 'start' : 'end', it, 'text', color);
+          const x0 = dir > 0 ? it.x + 2 : it.x - 2 - CW;
+          push({ k: 'rect', x: rnd(x0), y: rnd(it.y - CH / 2), w: CW, h: CH, xref: true }, it, 'text', color);
+          text(x0 + CW / 2, it.y, ref, 2, 'middle', it, 'text', color);
+          text(dir > 0 ? x0 + CW + 1 : x0 - 1, it.y, it.signal, 2.5, dir > 0 ? 'start' : 'end', it, 'text', color);
         }
         break;
       }

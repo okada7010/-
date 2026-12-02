@@ -11,6 +11,7 @@ import { hitTest, itemsInRect, snapPoint, orthoFrom, snapGrid, nextTag, nextRevN
 import { renderPages, renderPalette, renderProps, esc } from './panels.js';
 import { initSymEditor } from './symedit.js';
 import { initOutput } from './output.js';
+import { buildSample } from '../core/sample.js';
 
 const VERSION = '__VER__';
 const SAVE_KEY = 'denkicad.autosave.v1';
@@ -592,7 +593,7 @@ function init() {
     if (t) { S.project = parseProject(t).project; restored = S.project.sheets.length > 0; }
   } catch (e) { /* 壊れた自動保存は使わない */ }
   if (!restored) {
-    S.project = app.buildSample ? app.buildSample() : newProject();
+    S.project = buildSample();
     if (!S.project.sheets.length) addSheet(S.project, { frame: 'zone' });
   }
   S.sheetId = S.project.sheets[0].id;

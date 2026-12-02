@@ -216,7 +216,52 @@ assert.ok(!(await page.$$eval('#paper text', els => els.some(e => e.textContent.
 ok('ライブラリのない状態で図面一式を開いても、独自図記号が同じ形で出る');
 await shot('custom');
 
-//__MORE__
+// ---------- サンプル・出力（Task 11） ----------
+await page.click('[data-act=sample]');
+await page.waitForFunction(() => window.__denki.S.project.sheets.length === 4);
+await page.click('#pages li:first-child');
+const cover = await page.$$eval('#paper text', els => els.map(e => e.textContent));
+for (const v of ['目次', '電源回路', '昇降モータ回路', '制御回路']) assert.ok(cover.includes(v), v);
+assert.equal(await page.isHidden('#btnWarn'), true, 'サンプルに要確認がない');
+ok('サンプルが開き、表紙の目次に3ページが並ぶ');
+await shot('cover');
+for (const i of [2, 3, 4]) { await page.click(`#pages li:nth-child(${i})`); await page.waitForTimeout(100); await shot('sample' + i); }
+
+const dlD = page.waitForEvent('download');
+await page.click('[data-act=dxf]');
+await page.click('#dlgFoot button.primary');
+const dxfA = readFileSync(await (await dlD).path());
+assert.ok(dxfA.toString('latin1').includes('ENTITIES'));
+assert.ok(dxfA.every(b => b < 0x80), 'AutoCAD 向けは ASCII だけ');
+const dlJ = page.waitForEvent('download');
+await page.click('[data-act=dxf]');
+await page.check('#dlgBody [name=dxfTarget][value=jwcad]');
+await page.click('#dlgFoot button.primary');
+const dxfJ = readFileSync(await (await dlJ).path());
+assert.ok(new TextDecoder('shift_jis').decode(dxfJ).includes('昇降モータ 15kW'), 'Jw_cad 向けは Shift_JIS で日本語が戻る');
+ok('DXF（AutoCAD 向け・Jw_cad 向け）を書き出せる');
+
+await page.click('[data-act=bom]');
+assert.match(await page.textContent('#dlgBody'), /MY2N/);
+const dlB = page.waitForEvent('download');
+await page.click('#dlgFoot button:has-text("CSV")');
+const csvB = readFileSync(await (await dlB).path(), 'utf8');
+assert.equal(csvB.charCodeAt(0), 0xFEFF);
+assert.match(csvB, /記号,品名,型式,メーカー,数量,ページ/);
+await page.click('#dlgFoot button.primary');
+ok('部品表を表で見て、CSV（BOM 付き）で保存できる');
+
+await st(() => { window.__printed = 0; window.print = () => { window.__printed += 1; }; });
+await page.click('[data-act=print]');
+await page.uncheck('#dlgBody [data-sheet]:first-of-type');
+await page.click('#dlgFoot button.primary');
+await page.waitForFunction(() => window.__printed === 1);
+assert.equal(await page.$$eval('#printArea .pg svg', els => els.length), 3);
+ok('印刷用に、選んだページ数の A3 の SVG ができる');
+
+await page.click('[data-act=help]');
+await shot('help');
+await page.click('#dlgFoot button.primary');
 
 assert.deepEqual(errors, [], 'コンソールにエラーが出ていない');
 ok('コンソールのエラーなし');

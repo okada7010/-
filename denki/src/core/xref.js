@@ -1,6 +1,6 @@
 // 相手先番号：同じ記号の「本体（コイル）」と「付属（接点）」、同じ信号名のページ間接続を結ぶ。
 import { resolveSymbol } from './symbols.js';
-import { locate } from './frame.js';
+import { locate, busSegments, LADDER_Y0 } from './frame.js';
 import { sheetNo } from './model.js';
 
 export const fmtRef = r => `${r.page}-${r.pos}`;
@@ -25,6 +25,12 @@ export function buildXref(project) {
       }
     }
   }
+  // ラダー枠の母線も、同じ名前の行き先の相手にする
+  const buses = new Map();
+  for (const sheet of project.sheets) {
+    const page = sheetNo(project, sheet);
+    for (const b of busSegments(sheet)) add(buses, b.name, { page, pos: locate(sheet, b.a[0], LADDER_Y0) });
+  }
 
   const warnings = [];
   for (const [tag, list] of bodies) {
@@ -38,7 +44,13 @@ export function buildXref(project) {
     if (!b) warnings.push({ kind: 'noBody', tag, items: list.map(e => e.item.id) });
   }
   for (const list of conns.values()) {
-    for (const e of list) byItem.set(e.item.id, { self: e.self, refs: list.filter(o => o !== e).map(o => o.self).sort(byPos) });
+    const signal = list[0].item.signal;
+    const fromBus = buses.get(signal) || [];
+    for (const e of list) {
+      const refs = [...list.filter(o => o !== e).map(o => o.self), ...fromBus.filter(b => !(b.page === e.self.page))];
+      const uniq = refs.filter((r, i) => refs.findIndex(q => q.page === r.page && q.pos === r.pos) === i);
+      byItem.set(e.item.id, { self: e.self, refs: uniq.sort(byPos) });
+    }
   }
   return { byItem, warnings };
 }

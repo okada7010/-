@@ -3,7 +3,6 @@ import { BUILTIN, CATEGORIES, symbolWorld, resolveSymbol } from '../core/symbols
 import { sheetNo } from '../core/model.js';
 import { primToSvg } from './view.js';
 import { bboxOf } from '../core/geom.js';
-import { dwgNoOf } from '../core/frame.js';
 
 const $ = s => document.querySelector(s);
 export const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -81,7 +80,7 @@ function propsHtml(app) {
   return `<h4>このページ</h4><div class="f">
       <label>題名</label>${inp('title', sheet.title)}
       <label>番地</label>${inp('seqNo', sheet.seqNo ?? '', ` placeholder="自動（${sheetNo(p, sheet)}）"`)}
-      <label>図面番号</label>${inp('dwgNo', sheet.dwgNo, ` placeholder="${esc(dwgNoOf(p, { ...sheet, dwgNo: '' }) || '自動')}"`)}
+      <label>図面番号</label>${inp('dwgNo', sheet.dwgNo, ` placeholder="${esc(p.info.dwgPrefix ? `${p.info.dwgPrefix}-${String(sheetNo(p, sheet)).padStart(4, '0')}` : '自動')}"`)}
       <label>枠</label>${sel('frame', sheet.frame, Object.entries(FRAME_NAMES))}
     </div>${busRow}
     <h4>改訂</h4><div class="revs">${revs || '<p class="note">改訂はありません。</p>'}</div><div class="btns"><button data-pa="addRev">改訂の行を足す</button></div>

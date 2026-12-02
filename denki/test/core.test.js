@@ -668,3 +668,76 @@ test('図枠の線の太さは lw で持ち、四角の幅 w と混ざらない'
   const s = addSheet(p, { frame: 'zone' });
   for (const q of frameShapes(p, s)) if (q.k !== 'text') assert.ok(q.lw > 0 && q.lw <= 1, `${q.k} lw=${q.lw}`);
 });
+
+// ---------- Task 11：サンプル・行き先と母線 ----------
+import { buildSample } from '../src/core/sample.js';
+
+test('buildXref：行き先は、同じ名前のラダー枠の母線も相手として指す', () => {
+  const p = newProject();
+  const s1 = addSheet(p, { frame: 'zone' }), s2 = addSheet(p, { frame: 'ladder' });
+  s2.buses = ['R2', 'S2', '', ''];
+  const c = addItem(p, s1, { t: 'conn', x: 200, y: 90, rot: 0, signal: 'S2', color: 'k' });
+  assert.deepEqual(buildXref(p).byItem.get(c.id).refs, [{ page: 2, pos: '00' }]);
+});
+
+test('buildSample：要確認が出ない', () => {
+  const p = buildSample();
+  assert.equal(p.sheets.length, 4);
+  assert.deepEqual(p.sheets.map(s => s.frame), ['cover', 'zone', 'zone', 'ladder']);
+  assert.deepEqual(buildXref(p).warnings, []);
+  assert.deepEqual(buildNets(p).warnings, []);
+  const xr = buildXref(p);
+  const coil = p.sheets[3].items.find(i => i.t === 'sym' && i.sym === 'coil' && i.tag === 'CR1');
+  assert.ok(xr.byItem.get(coil.id).refs.length >= 3, 'CR1 の接点が3つ以上');
+  const mc = p.sheets[2].items.find(i => i.t === 'sym' && i.sym === 'mc_main3');
+  assert.equal(fmtRef(xr.byItem.get(mc.id).refs[0]).startsWith('4-'), true, '主接点はコイルのある4ページを指す');
+  assert.ok(!JSON.stringify(p).includes('丸運'), '見本の客先名を使わない');
+});
+
+test('buildSample：保存→読込で同じ', () => {
+  const p = buildSample();
+  const { project, dropped } = parseProject(serializeProject(p));
+  assert.equal(dropped, 0);
+  assert.deepEqual(project.sheets, p.sheets);
+  assert.deepEqual(project.symbols, p.symbols);
+});
+
+test('buildSample：全部のページの描画リストが作れて、DXF（両方）が作れる', () => {
+  const p = buildSample();
+  const pages = p.sheets.map(s => ({ name: s.title, prims: renderSheet(p, s) }));
+  assert.ok(pages.every(x => x.prims.length > 50));
+  assert.ok(!pages.some(x => x.prims.some(q => q.k === 'text' && String(q.s).startsWith('？'))), '見つからない図記号がない');
+  for (const target of ['autocad', 'jwcad']) {
+    const u8 = toDxf(pages, { target });
+    assert.ok(u8.length > 10000);
+  }
+  const t0 = pages[0].prims.filter(q => q.k === 'text').map(q => q.s);
+  for (const v of ['目次', '電源回路', '昇降モータ回路', '制御回路']) assert.ok(t0.includes(v), v);
+});
+
+test('renderSheet：図記号の中に記号を書く図記号（コイル）は、上に記号を二重に出さない', () => {
+  const { p, s1, put } = ladderProject();
+  const c = put(s1, 'coil', 150, ladderLineY(2), 'CR7');
+  const n = renderSheet(p, s1).filter(q => q.itemId === c.id && q.k === 'text' && q.s === 'CR7').length;
+  assert.equal(n, 1);
+  const a = put(s1, 'relay_a', 60, ladderLineY(2), 'CR7');
+  assert.equal(renderSheet(p, s1).filter(q => q.itemId === a.id && q.k === 'text' && q.s === 'CR7').length, 1, '接点は上に記号');
+});
+
+test('renderSheet：5mm 間隔に並べた行き先の枠が重ならない', () => {
+  const p = newProject();
+  const s1 = addSheet(p, { frame: 'zone' }), s2 = addSheet(p, { frame: 'zone' });
+  const cs = [60, 65, 70].map((y, i) => addItem(p, s1, { t: 'conn', x: 40, y, rot: 180, signal: 'X' + i, color: 'k' }));
+  [60, 65, 70].forEach((y, i) => addItem(p, s2, { t: 'conn', x: 300, y, rot: 0, signal: 'X' + i, color: 'k' }));
+  const boxes = renderSheet(p, s1).filter(q => q.k === 'rect' && q.xref && cs.some(c => c.id === q.itemId));
+  assert.equal(boxes.length, 3);
+  for (let i = 1; i < 3; i++) assert.ok(boxes[i].y >= boxes[i - 1].y + boxes[i - 1].h - 1e-9, '重ならない');
+  assert.ok(renderSheet(p, s1).some(q => q.k === 'text' && q.s === '2-6A'));
+});
+
+test('makeBoxSymbol：名前は箱の下に出し、端子名と重ならない', () => {
+  const d = makeBoxSymbol({ id: 'x', name: '入力リアクトル', left: ['U', 'V', 'W'], right: ['X', 'Y', 'Z'] });
+  const box = d.shapes.find(s => s.k === 'rect');
+  const nm = d.shapes.find(s => s.k === 'text' && s.s === '入力リアクトル');
+  assert.ok(nm.y > box.y + box.h);
+});

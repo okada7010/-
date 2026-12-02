@@ -84,7 +84,7 @@ const list = [
   def('capacitor', 'コンデンサ', '機器', 'solo', 'C', [L(-5, 0, -0.6, 0), L(-0.6, -2, -0.6, 2), L(0.6, -2, 0.6, 2), L(0.6, 0, 5, 0)], two, { tagPos: TAG(0, -3.5) }),
   def('surge', 'サージ吸収器', '機器', 'solo', 'SK', [L(-5, 0, -1.5, 0), R(-1.5, -0.8, 3, 1.6), L(1.5, 0, 5, 0)], two, { tagPos: TAG(0, -2.5) }),
   // 端子・接続
-  def('terminal', '端子台の端子', '端子・接続', 'solo', '', [C(0, 0, 1), C(0, 0, 0.6)], [{ name: '1', x: 0, y: 0 }], { tagPos: TAG(0, -2.5) }),
+  def('terminal', '端子台の端子', '端子・接続', 'solo', '', [C(0, 0, 1), C(0, 0, 0.6)], [{ name: '1', x: 0, y: 0 }], { tagPos: TAG(-1.8, 0, 'end') }),
   def('node', '接続点', '端子・接続', 'solo', '', [C(0, 0, 0.8)], [{ name: '1', x: 0, y: 0 }], { tagPos: TAG(0, -2.5) })
 ];
 
@@ -119,7 +119,8 @@ export function makeBoxSymbol({ id, name, left = [], right = [], top = [], botto
   });
   side(top, y0, -1);
   side(bottom, y1, 1);
-  shapes.push(T(0, (y0 + y1) / 2, name || '', 2.2));
+  // 名前は箱の下（端子名と重ならないように）
+  shapes.push(T(0, y1 + (bottom.length ? 6.5 : 2.2), name || '', 2.2));
   return {
     id, name: name || id, cat, role: 'solo', prefix, shapes, pins,
     tagPos: { x: 0, y: y0 - (top.length ? 5.5 : 2), anchor: 'middle' }, refPos: { x: 0, y: y0 - 8, anchor: 'middle' },
