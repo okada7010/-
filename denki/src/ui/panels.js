@@ -151,6 +151,18 @@ function itemHtml(app, it) {
       return `<h4>文字</h4><div class="f"><label>文字</label><textarea data-f="text" rows="2">${esc(it.text)}</textarea>
         <label>大きさ</label>${sel('h', it.h, [[2, '2mm'], [2.5, '2.5mm'], [3.5, '3.5mm'], [5, '5mm'], [7, '7mm']])}
         <label>枠で囲む</label>${chk('box', it.box)}<label>色</label><span>${colorName}</span></div>`;
+    case 'iocard':
+      return `<h4>I/O カード</h4><div class="f">
+        <label>向き</label>${sel('dir', it.dir, [['in', '入力（端子が左）'], ['out', '出力（端子が右）']])}
+        <label>型式</label>${inp('model', it.model, ' placeholder="例 RX40C7"')}
+        <label>電圧</label>${inp('volt', it.volt, ' placeholder="例 DC24V"')}
+        <label>スロットNo.</label>${inp('slot', it.slot)}
+        <label>行</label><span>${it.rows.length} 行</span>
+      </div><div class="btns"><button data-pa="editIo">I/O表を編集…</button></div>
+      <p class="note">アドレス（X40 など）は、端子につないだ線の線番になります。行の間隔は 10mm です。</p>`;
+    case 'table':
+      return `<h4>表</h4><div class="f"><label>大きさ</label><span>${it.cols.length} 列 × ${it.cells.length} 行</span><label>色</label><span>${colorName}</span></div>
+      <div class="btns"><button data-pa="editTable">表を編集…</button></div>`;
     case 'rev':
       return `<h4>改訂▲</h4><div class="f"><label>番号</label>${inp('no', it.no)}</div><p class="note">ページの改訂の行（何もない所をクリックして右に出る欄）と番号を合わせます。</p>`;
     default:

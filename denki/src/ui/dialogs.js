@@ -1,11 +1,16 @@
 // Ver2.0（APT様式）の画面：図面番号の組み立て、I/O 表、表、配線仕様、部品表、会社情報、新しい盤。
 import { esc } from './panels.js';
+import { parseRowsTsv, rowsToTsv, seqRows } from '../core/iocard.js';
+import { SPEC_ITEMS } from '../core/spec.js';
+import { aptBomRows, aptBomCsv } from '../core/bom.js';
+import { hasApt } from '../core/pages.js';
+import { BOM_KEYS, IO_MAX_ROWS } from '../core/model.js';
 
 const $ = s => document.querySelector(s);
 const pad2 = n => String(n).padStart(2, '0');
 
 export function initDialogs(app) {
-  const { S } = app;
+  const { S, A } = app;
   const D = app.dialogs = {};
 
   // 図面番号：AE-(年2桁)(顧客略号)(月2桁)-(盤種コード)(連番4桁)
@@ -42,6 +47,160 @@ export function initDialogs(app) {
         const upd = () => { $('#dnOut').value = build(); };
         body.addEventListener('input', upd);
         upd();
+      }
+    });
+  };
+
+  // テキスト欄で Tab を押すと、タブ文字が入る（Excel と同じ区切り）
+  const tabKey = e => {
+    if (e.key !== 'Tab' || e.shiftKey) return;
+    e.preventDefault();
+    const t = e.target, a = t.selectionStart, b = t.selectionEnd;
+    t.value = t.value.slice(0, a) + '\t' + t.value.slice(b);
+    t.selectionStart = t.selectionEnd = a + 1;
+  };
+
+  // I/O 表
+  D.editIo = it => {
+    if (!it || it.t !== 'iocard') return;
+    const first = it.rows.find(r => /^[XYxy]/.test(r.addr));
+    app.openDialog({
+      title: 'I/O 表を編集', wide: true,
+      body: `<p class="note">1行＝1点。左から「PIN・アドレス・コメント」をタブで区切ります（Excel の3列をそのまま貼り付けられます。2列なら「アドレス・コメント」）。${IO_MAX_ROWS} 行まで。空の行は、端子なしの空欄になります。</p>
+        <textarea id="ioRows" rows="14" spellcheck="false" style="width:100%;font-family:monospace;tab-size:10">${esc(rowsToTsv(it.rows))}</textarea>
+        <h4>連番を振る</h4><div class="f">
+          <label>先頭アドレス</label><input type="text" id="ioStart" value="${esc(first ? first.addr : (it.dir === 'out' ? 'Y00' : 'X00'))}" maxlength="5">
+          <label>点数</label><input type="text" id="ioCount" value="16" maxlength="2">
+          <label>PIN の頭文字</label><input type="text" id="ioPin" value="TB" maxlength="6">
+          <label>後ろに足す行</label><input type="text" id="ioExtra" value="${it.dir === 'out' ? 'DC24V,COM' : 'COM'}" placeholder="カンマ区切り。例 COM,NC">
+        </div><div class="btns"><button type="button" id="ioSeq">連番を振る（コメントは同じ行に残す）</button></div>`,
+      buttons: [{ label: 'やめる', value: null }, {
+        label: '反映する', cls: 'primary', run() {
+          const rows = parseRowsTsv($('#ioRows').value);
+          app.commit(() => { it.rows = rows; });
+          return true;
+        }
+      }],
+      onOpen(body) {
+        $('#ioRows').addEventListener('keydown', tabKey);
+        $('#ioSeq').addEventListener('click', () => {
+          const rows = seqRows({ start: $('#ioStart').value, count: Number($('#ioCount').value), pinPrefix: $('#ioPin').value.trim(), extra: $('#ioExtra').value.split(/[,、]/).map(v => v.trim()).filter(Boolean) });
+          if (!rows.length) { app.toast('先頭アドレスは X40 や Y050 の形（X か Y ＋ 16進 2〜4桁）で入れてください'); return; }
+          const old = parseRowsTsv($('#ioRows').value);
+          rows.forEach((r, i) => { if (old[i] && old[i].comment) r.comment = old[i].comment; });
+          $('#ioRows').value = rowsToTsv(rows);
+        });
+      }
+    });
+  };
+
+  // 表
+  D.editTable = it => {
+    if (!it || it.t !== 'table') return;
+    app.openDialog({
+      title: '表を編集', wide: true,
+      body: `<div class="f">
+          <label>列の幅（mm、カンマ区切り）</label><input type="text" id="tbCols" value="${esc(it.cols.join(','))}">
+          <label>行の高さ（mm）</label><input type="text" id="tbRowH" value="${esc(it.rowH)}">
+          <label>文字の高さ（mm）</label><input type="text" id="tbH" value="${esc(it.h)}">
+        </div>
+        <p class="note">中身は、1行ずつ、列をタブで区切ります（Excel からそのまま貼り付けられます）。列は 12、行は 60 まで。</p>
+        <textarea id="tbCells" rows="10" spellcheck="false" style="width:100%;font-family:monospace;tab-size:12">${esc(it.cells.map(r => r.join('\t')).join('\n'))}</textarea>`,
+      buttons: [{ label: 'やめる', value: null }, {
+        label: '反映する', cls: 'primary', run() {
+          const cols = $('#tbCols').value.split(/[,、\s]+/).map(Number).filter(v => Number.isFinite(v) && v > 0).slice(0, 12);
+          if (!cols.length) { app.toast('列の幅を、20,30 のように数字で入れてください'); return false; }
+          const rowH = Number($('#tbRowH').value), h = Number($('#tbH').value);
+          const lines = $('#tbCells').value.split(/\r?\n/);
+          while (lines.length > 1 && !lines[lines.length - 1].trim()) lines.pop();
+          const cells = lines.slice(0, 60).map(ln => { const c = ln.split('\t'); return cols.map((_, i) => (c[i] || '').trim()); });
+          app.commit(() => { it.cols = cols; it.rowH = rowH > 0 ? rowH : 6; it.h = h > 0 ? h : 2.5; it.cells = cells; });
+          return true;
+        }
+      }],
+      onOpen() { $('#tbCells').addEventListener('keydown', tabKey); }
+    });
+  };
+
+  // 配線仕様
+  A.spec = () => {
+    const spec = JSON.parse(JSON.stringify(S.project.spec || {}));
+    const note = { ...(S.project.specNote || {}) };
+    const row = item => `<tr><th style="text-align:left;white-space:nowrap">${esc(item.label)}${item.multi ? '<br><small>（複数選べます）</small>' : ''}</th><td>${item.options.map((o, i) => `<button type="button" class="opt${(spec[item.id] || []).includes(i + 1) ? ' on' : ''}" data-spec="${item.id}" data-n="${i + 1}">${i + 1} ${esc(o)}</button>`).join(' ')}</td><td><input type="text" data-note="${item.id}" value="${esc(note[item.id] || '')}" placeholder="補足"></td></tr>`;
+    app.openDialog({
+      title: '配線仕様', wide: true,
+      body: `<p class="note">選択肢を押して選びます（もう一度押すと外れます）。選んだ番号が、配線仕様書のページで丸で囲まれます。顧客の指定があれば、それを優先してください。</p>
+        <table class="tbl spec">${SPEC_ITEMS.map(row).join('')}</table>`,
+      buttons: [{ label: 'やめる', value: null }, {
+        label: '反映する', cls: 'primary', run() {
+          for (const el of document.querySelectorAll('#dlgBody [data-note]')) { const v = el.value.trim(); if (v) note[el.dataset.note] = v; else delete note[el.dataset.note]; }
+          for (const k of Object.keys(spec)) if (!spec[k].length) delete spec[k];
+          app.commit(() => { S.project.spec = spec; S.project.specNote = note; });
+          return true;
+        }
+      }],
+      onOpen(body) {
+        body.addEventListener('click', e => {
+          const b = e.target.closest('[data-spec]');
+          if (!b) return;
+          const item = SPEC_ITEMS.find(i => i.id === b.dataset.spec), n = Number(b.dataset.n);
+          const cur = spec[item.id] || [];
+          spec[item.id] = cur.includes(n) ? cur.filter(v => v !== n) : item.multi ? [...cur, n].sort((x, y) => x - y) : [n];
+          body.querySelectorAll(`[data-spec="${item.id}"]`).forEach(o => o.classList.toggle('on', spec[item.id].includes(Number(o.dataset.n))));
+        });
+      }
+    });
+  };
+
+  // 部品表（APT様式のページがあるファイル。旧様式だけのファイルは Ver1.0 と同じ画面）
+  const oldBom = A.bom;
+  A.bom = () => {
+    if (!hasApt(S.project)) { oldBom(); return; }
+    let manual = (S.project.bom || []).map(r => ({ ...r }));
+    const auto = aptBomRows(S.project).filter(r => r.auto);
+    const heads = ['器具番号', '部品名', '型式', 'メーカー', '数量', '定格'];
+    const read = () => { document.querySelectorAll('#dlgBody [data-b]').forEach(el => { manual[Number(el.dataset.b)][el.dataset.k] = el.value.trim(); }); };
+    const manualHtml = () => (manual.length ? `<table class="tbl"><thead><tr>${heads.map(h => `<th>${h}</th>`).join('')}<th></th></tr></thead><tbody>${manual.map((r, i) => `<tr>${BOM_KEYS.map(k => `<td><input type="text" data-b="${i}" data-k="${k}" value="${esc(r[k])}" style="width:100%"></td>`).join('')}<td style="white-space:nowrap"><button type="button" data-bup="${i}">↑</button><button type="button" data-bdown="${i}">↓</button><button type="button" data-bdel="${i}" class="danger">消す</button></td></tr>`).join('')}</tbody></table>` : '<p class="empty">手入力の行はありません。</p>');
+    const rowsNow = () => { const p = { ...S.project, bom: manual }; return aptBomRows(p); };
+    app.openDialog({
+      title: `部品表　${S.project.info.name}`, wide: true,
+      body: `<h4>回路の部品（自動。器具番号ごとに1行）</h4>
+        ${auto.length ? `<table class="tbl"><thead><tr><th>No.</th>${heads.map(h => `<th>${h}</th>`).join('')}</tr></thead><tbody>${auto.map(r => `<tr><td>${r.no}</td><td>${esc(r.tag)}</td><td>${esc(r.name)}</td><td>${esc(r.model)}</td><td>${esc(r.maker)}</td><td>${esc(r.qty)}</td><td>${esc(r.rating)}</td></tr>`).join('')}</tbody></table>` : '<p class="empty">器具番号の付いた部品がありません。</p>'}
+        <p class="note">型式・メーカー・定格は、部品を選んで右の欄の「属性」に入れます。接点は本体に含めて数えません。</p>
+        <h4>手入力の行（キャビネット・端子台・銘板など。自動の行のあとに並ぶ）</h4>
+        <div id="bomManual">${manualHtml()}</div>
+        <div class="btns"><button type="button" id="bomAdd">行を足す</button></div>
+        <p class="note">見出しは、部品名に【盤外部品】のように書きます。全部を空にした行は、空行になります。</p>`,
+      buttons: [{ label: 'やめる', value: null }, {
+        label: 'CSVで保存（Excel用）', run() {
+          read();
+          const d = new Date();
+          app.download(`電気図面CAD_部品表_${(S.project.info.name || '無題').replace(/[\\/:*?"<>|\s]+/g, '_').slice(0, 40)}_${d.getFullYear()}${pad2(d.getMonth() + 1)}${pad2(d.getDate())}.csv`, aptBomCsv(rowsNow(), ['部品表', S.project.info.customer, S.project.info.name, S.project.info.dwgNo]), 'text/csv');
+          return false;
+        }
+      }, {
+        label: '反映する', cls: 'primary', run() {
+          read();
+          app.commit(() => { S.project.bom = manual.slice(0, 300); });
+          return true;
+        }
+      }],
+      onOpen(body) {
+        const redraw = () => { $('#bomManual').innerHTML = manualHtml(); };
+        body.addEventListener('click', e => {
+          const t = e.target.closest('button');
+          if (!t) return;
+          if (t.id === 'bomAdd') { read(); manual.push(Object.fromEntries(BOM_KEYS.map(k => [k, '']))); redraw(); return; }
+          const up = t.dataset.bup, down = t.dataset.bdown, del = t.dataset.bdel;
+          if (up === undefined && down === undefined && del === undefined) return;
+          read();
+          if (del !== undefined) manual.splice(Number(del), 1);
+          else {
+            const i = Number(up ?? down), j = up !== undefined ? i - 1 : i + 1;
+            if (j >= 0 && j < manual.length) [manual[i], manual[j]] = [manual[j], manual[i]];
+          }
+          redraw();
+        });
       }
     });
   };

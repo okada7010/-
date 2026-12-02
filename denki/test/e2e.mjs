@@ -352,6 +352,86 @@ assert.ok((await svgTexts()).includes('出力回路1（Y000～Y00F）'), '目次
 ok('ページコード・頁名を変えると、ページの一覧・目次に出る');
 await shot('apt_toc');
 
+// ---------- Ver2.0：I/O カード・表・配線仕様・部品表（Task 9） ----------
+await page.click('#pages .list li:nth-child(5)'); // 21 入力回路
+assert.equal((await cur()).code, '21');
+const card = () => st(() => { const z = window.__denki; return z.S.project.sheets.find(s => s.id === z.S.sheetId).items.find(i => i.t === 'iocard'); });
+await clickMm([200, 45]);
+await page.waitForSelector('#props [data-pa=editIo]');
+await page.click('#props [data-pa=editIo]');
+await page.fill('#ioRows', 'TB1\tx40\t【負】非常停止\nTB2\tX41\tリモート\nTB3\tX42\tオンライン');
+await page.click('#dlgFoot button.primary');
+await page.waitForFunction(() => { const z = window.__denki; const c = z.S.project.sheets.find(s => s.id === z.S.sheetId).items.find(i => i.t === 'iocard'); return c.rows.length === 3 && c.rows[0].addr === 'X40'; });
+assert.ok((await svgTexts()).includes('【負】非常停止'));
+ok('I/O 表を貼り付けると、カード表に出る（アドレスは半角大文字にそろう）');
+
+await page.click('#props [data-pa=editIo]');
+await page.fill('#ioStart', 'X40'); await page.fill('#ioCount', '16'); await page.fill('#ioExtra', 'COM');
+await page.click('#ioSeq');
+const seqLines = (await page.inputValue('#ioRows')).split('\n');
+assert.equal(seqLines.length, 17);
+assert.match(seqLines[15], /X4F/);
+assert.match(seqLines[0], /【負】非常停止/, '連番を振っても、同じ行のコメントは残る');
+await page.click('#dlgFoot button.primary');
+await page.waitForFunction(() => { const z = window.__denki; return z.S.project.sheets.find(s => s.id === z.S.sheetId).items.find(i => i.t === 'iocard').rows.length === 17; });
+await page.fill('#props [data-f=model]', 'RX40C7'); await tab('#props [data-f=model]');
+await page.waitForFunction(() => { const z = window.__denki; return z.S.project.sheets.find(s => s.id === z.S.sheetId).items.find(i => i.t === 'iocard').model === 'RX40C7'; });
+ok('「連番を振る」で 16 点＋COM の行を作れる');
+
+await page.keyboard.press('Escape');
+await wire([[120, 45], [150, 45]]);
+const ioNet = await st(() => { const z = window.__denki; const sh = z.S.project.sheets.find(s => s.id === z.S.sheetId); const w = sh.items.find(i => i.t === 'wire'); const r = z.core.buildNets(z.S.project); return { no: r.nets.find(n => n.id === r.netOf.get(w.id)).no, end: w.pts.at(-1) }; });
+assert.equal(ioNet.no, 'X40');
+assert.deepEqual(ioNet.end, [150, 45]);
+const ca = await scr([200, 45]);
+await page.mouse.move(ca.x, ca.y); await page.mouse.down();
+const cb = await scr([210, 45]);
+await page.mouse.move(cb.x, cb.y, { steps: 6 }); await page.mouse.up();
+assert.equal((await card()).x, 160);
+assert.deepEqual(await st(() => { const z = window.__denki; return z.S.project.sheets.find(s => s.id === z.S.sheetId).items.find(i => i.t === 'wire').pts.at(-1); }), [160, 45]);
+ok('カードの端子から引いた線はアドレスが線番になり、カードを動かすと線の端も付いてくる');
+await page.keyboard.press('Escape');
+
+await page.click('[data-tool=table]');
+await clickMm([40, 240]);
+await page.waitForSelector('#props [data-pa=editTable]');
+await page.click('#props [data-pa=editTable]');
+await page.fill('#tbCols', '20,30'); await page.fill('#tbCells', '局番\t5\n通信速度\t100Mbps');
+await page.click('#dlgFoot button.primary');
+await page.waitForFunction(() => [...document.querySelectorAll('#paper text')].some(e => e.textContent === '通信速度'));
+ok('表を置いて、列の幅と中身（タブ区切り）を入れられる');
+await page.keyboard.press('Escape');
+
+await page.click('[data-act=spec]');
+await page.click('#dlgBody [data-spec=mainVolt][data-n="3"]');
+await page.click('#dlgBody [data-spec=ctrlVolt][data-n="5"]');
+await page.click('#dlgBody [data-spec=ctrlVolt][data-n="10"]');
+await page.click('#dlgBody [data-spec=mainVolt][data-n="1"]');
+await page.click('#dlgFoot button.primary');
+assert.deepEqual(await st(() => window.__denki.S.project.spec), { mainVolt: [1], ctrlVolt: [5, 10] });
+await page.click('#pages .list li:nth-child(3)');
+assert.equal(await page.$$eval('#paper circle', els => els.filter(e => e.getAttribute('r') === '2').length), 3);
+ok('配線仕様：選択肢を押して選ぶと、配線仕様書のページに丸が付く（複数選べるのは決まった項目だけ）');
+await shot('apt_spec');
+
+await page.click('[data-act=bom]');
+await page.click('#bomAdd');
+await page.fill('#dlgBody [data-b="0"][data-k=name]', '端子台'); await page.fill('#dlgBody [data-b="0"][data-k=model]', 'T-20'); await page.fill('#dlgBody [data-b="0"][data-k=qty]', '25');
+await page.click('#bomAdd');
+await page.fill('#dlgBody [data-b="1"][data-k=name]', '【盤外部品】');
+await page.click('#dlgBody [data-bup="1"]');
+await page.click('#dlgFoot button.primary');
+assert.deepEqual(await st(() => window.__denki.S.project.bom.map(r => r.name)), ['【盤外部品】', '端子台']);
+await page.click('#pages .list li:last-child');
+tt = await svgTexts();
+for (const w of ['器具番号', '【盤外部品】', '端子台', 'T-20']) assert.ok(tt.includes(w), w);
+await page.click('[data-act=bom]');
+const dlC = page.waitForEvent('download');
+await page.click('#dlgFoot button:has-text("CSV")');
+assert.match(readFileSync(await (await dlC).path(), 'utf8'), /No\.,器具番号,部品名,型式,メーカー,数量,定格/);
+await page.click('#dlgFoot button:has-text("やめる")');
+ok('部品表：手入力の行を足して並べ替えると、部品表のページと CSV に出る');
+
 await page.click('[data-act=help]');
 await shot('help');
 await page.click('#dlgFoot button.primary');

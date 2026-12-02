@@ -114,12 +114,14 @@ const HINTS = {
   text: 'クリックした所に文字を置き、右の欄で直す',
   line: '始点と終点をクリック', rect: '2つの角をクリック', circle: '中心と、円の上の1点をクリック',
   rev: 'クリックした所に改訂▲を置く（ページの改訂の行も足せる）',
-  conn: 'クリックした所に行き先（ページ間接続）を置き、右の欄で信号名を入れる'
+  conn: 'クリックした所に行き先（ページ間接続）を置き、右の欄で信号名を入れる',
+  iocard: 'クリックした所に I/O カード（1行目の端子の位置）を置く。右の欄の「I/O表を編集」で、アドレス・コメントを入れる',
+  table: 'クリックした所に表（左上の位置）を置く。右の欄の「表を編集」で、列の幅と中身を入れる'
 };
 
 function renderCtx() {
   const key = S.placing ? 'place' : S.tool;
-  const label = S.placing ? `置く：${S.placing.label}` : ({ select: '選択', wire: '配線', text: '文字', line: '線', rect: '四角', circle: '円', rev: '改訂▲', conn: '行き先' }[S.tool]);
+  const label = S.placing ? `置く：${S.placing.label}` : ({ select: '選択', wire: '配線', text: '文字', line: '線', rect: '四角', circle: '円', rev: '改訂▲', conn: '行き先', iocard: 'I/Oカード', table: '表' }[S.tool]);
   $('#ctx').innerHTML = `<b>${esc(label)}</b><span class="tip">${esc(HINTS[key])}</span>`;
 }
 
@@ -240,6 +242,18 @@ function onDown(e) {
         if (addRow) sheet.revisions.push({ no, text: '', date: todayIso(), drawn: S.project.info.author, checked: '', approved: '' });
         S.sel = new Set([it.id]);
       });
+      setTool('select');
+      return;
+    }
+    case 'iocard': {
+      const [gx, gy] = snapped(x, y);
+      commit(() => { const it = addItem(S.project, sheet, { t: 'iocard', x: gx, y: gy, dir: 'in', model: '', volt: 'DC24V', slot: '', rows: seqRows({ start: 'X00', count: 16, extra: ['COM'] }), color: 'k' }); S.sel = new Set([it.id]); });
+      setTool('select');
+      return;
+    }
+    case 'table': {
+      const [gx, gy] = snapped(x, y);
+      commit(() => { const it = addItem(S.project, sheet, { t: 'table', x: gx, y: gy, cols: [25, 25, 25], rowH: 6, h: 2.5, cells: [['', '', ''], ['', '', ''], ['', '', '']], color: 'k' }); S.sel = new Set([it.id]); });
       setTool('select');
       return;
     }
@@ -416,7 +430,10 @@ function openDialog({ title, body, buttons, onOpen, wide }) {
   return new Promise(resolve => {
     const dlg = $('#dlg');
     $('#dlgTitle').textContent = title;
-    $('#dlgBody').innerHTML = body;
+    // 前のダイアログで付けた操作（クリック・入力）を引き継がないよう、中身の入れ物を作り直す
+    const oldBody = $('#dlgBody'), fresh = oldBody.cloneNode(false);
+    oldBody.replaceWith(fresh);
+    fresh.innerHTML = body;
     dlg.style.width = wide ? 'min(980px, 94vw)' : '';
     const foot = $('#dlgFoot');
     foot.innerHTML = '';
@@ -662,9 +679,9 @@ function init() {
   window.addEventListener('drop', e => { e.preventDefault(); const f = e.dataTransfer.files[0]; if (f) openFile(f); });
 
   $('#newFrame').innerHTML = PAGE_KINDS.map(k => `<option value="${k.id}">${esc(k.name)}</option>`).join('');
-  initDialogs(app);
   initSymEditor(app);
   initOutput(app);
+  initDialogs(app);
   setTool('select');
   renderPalette(app);
   refresh(false);
