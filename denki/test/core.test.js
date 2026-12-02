@@ -691,7 +691,7 @@ test('buildSample：要確認が出ない', () => {
   assert.ok(xr.byItem.get(coil.id).refs.length >= 3, 'CR1 の接点が3つ以上');
   const mc = p.sheets[2].items.find(i => i.t === 'sym' && i.sym === 'mc_main3');
   assert.equal(fmtRef(xr.byItem.get(mc.id).refs[0]).startsWith('4-'), true, '主接点はコイルのある4ページを指す');
-  assert.ok(!JSON.stringify(p).includes('丸運'), '見本の客先名を使わない');
+  assert.equal(p.info.customer, 'サンプル工業', 'サンプルは一般名');
 });
 
 test('buildSample：保存→読込で同じ', () => {
