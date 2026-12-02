@@ -160,6 +160,16 @@ await wire([[295, Y(8)], [270, Y(8)]]);
 assert.ok(await st(id => { const z = window.__denki; const r = z.core.buildNets(z.S.project); return r.nets.some(n => n.items.has(id) && [...n.items].some(i => i !== id)); }, mine.id), '独自図記号の端子に配線がつながる');
 ok('独自図記号を置いて配線できる');
 
+// 登録した独自図記号を開き直して直す（版が上がる）
+await page.click('[data-act=symedit]');
+await page.selectOption('#seCopy', 'edit:my_relay');
+assert.equal(await page.inputValue('#seId'), 'my_relay');
+await seTool('line'); await seClick([0, -3]); await seClick([0, -1]);
+await page.click('#symEditor [data-se=save]');
+await page.waitForFunction(() => window.__denki.S.lib.symbols.my_relay.version === 2);
+assert.equal(await st(() => window.__denki.S.project.symbols.my_relay.version), 2, '図面の写しも新しい版');
+ok('登録した独自図記号を開き直して直すと、版が上がる');
+
 await page.click('[data-act=symedit]');
 await seTool('line'); await seClick([-5, 0]); await seClick([5, 0]);
 await seTool('pin'); await seClick([-5, 0]); await seClick([5, 0]);
@@ -207,6 +217,7 @@ await st(() => localStorage.clear());
 await page.reload();
 await page.waitForFunction(() => window.__denki);
 assert.equal(await st(() => Object.keys(window.__denki.S.lib.symbols).length), 0, 'ライブラリは空');
+const libPath = await (await dlLib).path();
 await page.setInputFiles('#file', projPath);
 await page.waitForFunction(() => window.__denki.S.project.sheets.length >= 2);
 await page.click('#pages li:last-child');
@@ -214,6 +225,17 @@ const shapesAfter = await page.$$eval(`#paper [data-id="${mine.id}"]`, els => el
 assert.equal(shapesAfter, shapesBefore);
 assert.ok(!(await page.$$eval('#paper text', els => els.some(e => e.textContent.startsWith('？')))), '図記号が見つからない表示がない');
 ok('ライブラリのない状態で図面一式を開いても、独自図記号が同じ形で出る');
+
+// ライブラリを読み込んでも、手元だけの図記号は消えない
+await page.click('[data-act=boxedit]');
+await page.fill('#dlgBody [data-k=id]', 'local_box');
+await page.fill('#dlgBody [data-k=left]', 'A');
+await page.click('#dlgFoot button.primary');
+await page.waitForFunction(() => window.__denki.S.lib.symbols.local_box);
+await page.setInputFiles('#libFile', libPath);
+await page.waitForFunction(() => window.__denki.S.lib.symbols.my_relay);
+assert.ok(await st(() => !!window.__denki.S.lib.symbols.local_box), '手元の図記号が残る');
+ok('ライブラリを読み込んでも、手元だけの図記号は消えない');
 await shot('custom');
 
 // ---------- サンプル・出力（Task 11） ----------

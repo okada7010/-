@@ -5,7 +5,7 @@ import { buildNets, setWireNo, moveItems } from '../core/net.js';
 import { buildXref } from '../core/xref.js';
 import { renderSheet } from '../core/render.js';
 import { locate } from '../core/frame.js';
-import { newLibrary, parseLibrary, embedUsed, ensureSymbol, ensurePart, outdated, updateToLatest } from '../core/library.js';
+import { newLibrary, parseLibrary, embedUsed, ensureSymbol, ensurePart, outdated, updateToLatest, mergeLibrary } from '../core/library.js';
 import { View } from './view.js';
 import { hitTest, itemsInRect, snapPoint, orthoFrom, snapGrid, nextTag, nextRevNo } from './tools.js';
 import { renderPages, renderPalette, renderProps, esc } from './panels.js';
@@ -86,11 +86,12 @@ function saveLib() { try { localStorage.setItem(LIB_KEY, JSON.stringify(S.lib));
 
 function loadLibText(text) {
   const { lib, dropped } = parseLibrary(text);
-  S.lib = lib;
+  // 手元のライブラリと合わせる（同じ ID は版の新しい方。手元だけのものは残す）
+  S.lib = mergeLibrary(S.lib, lib);
   saveLib();
   renderPalette(app);
   refresh(false);
-  toast(`ライブラリを読み込みました（図記号 ${Object.keys(lib.symbols).length}・共通部品 ${Object.keys(lib.parts).length}${dropped ? `、読めなかったもの ${dropped}` : ''}）`);
+  toast(`ライブラリを読み込みました（読み込んだ図記号 ${Object.keys(lib.symbols).length}・共通部品 ${Object.keys(lib.parts).length}。手元のものと合わせました${dropped ? `。読めなかったもの ${dropped}` : ''}）`);
   checkOutdated();
 }
 

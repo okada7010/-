@@ -11,7 +11,7 @@ const FRAME_NAMES = { zone: 'ゾーン枠', ladder: 'ラダー枠', cover: '表�
 // ---------- ページ一覧 ----------
 export function renderPages(app) {
   const { S } = app;
-  $('#pages .list').innerHTML = S.project.sheets.map(s => `<li data-sheet="${s.id}" class="${s.id === S.sheetId ? 'on' : ''}">
+  $('#pages .list').innerHTML = S.project.sheets.map(s => `<li data-sheet="${esc(s.id)}" class="${s.id === S.sheetId ? 'on' : ''}">
     <span class="no">${sheetNo(S.project, s)}</span><span>${esc(s.title || '（題名なし）')}</span><span class="note">${FRAME_NAMES[s.frame]}</span></li>`).join('');
 }
 
@@ -62,7 +62,7 @@ export function renderProps(app) {
   const { S } = app;
   const el = $('#props');
   const act = document.activeElement;
-  const keep = el.contains(act) && act.dataset ? Object.entries(act.dataset).map(([k, v]) => `[data-${k.replace(/[A-Z]/g, m => '-' + m.toLowerCase())}="${v}"]`).join('') : null;
+  const keep = el.contains(act) && act.dataset ? Object.entries(act.dataset).map(([k, v]) => `[data-${k.replace(/[A-Z]/g, m => '-' + m.toLowerCase())}="${CSS.escape(v)}"]`).join('') : null;
   el.innerHTML = propsHtml(app);
   if (keep) { const again = el.querySelector(keep); if (again) again.focus(); }
 }

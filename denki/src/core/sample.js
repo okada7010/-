@@ -18,7 +18,8 @@ export function buildSample() {
   const boxes = [
     makeBoxSymbol({ id: 'smp_reactor', name: '入力リアクトル', prefix: 'PFL', left: ['U', 'V', 'W'], right: ['X', 'Y', 'Z'] }),
     makeBoxSymbol({ id: 'smp_inv', name: 'インバータ', prefix: 'INV', left: ['R', 'S', 'T'], right: ['U', 'V', 'W'], bottom: ['PA', 'PB'] }),
-    makeBoxSymbol({ id: 'smp_bu', name: '回生ユニット', prefix: 'BU', top: ['PA', 'PB'] })
+    makeBoxSymbol({ id: 'smp_bu', name: '回生ユニット', prefix: 'BU', top: ['PA', 'PB'] }),
+    makeBoxSymbol({ id: 'smp_psu', name: '電源ユニット DC24V', prefix: 'PW', left: ['L', 'N'], right: ['+V', '-V'] })
   ];
   for (const b of boxes) p.symbols[b.id] = b;
 
@@ -40,6 +41,23 @@ export function buildSample() {
   wire(s2, [[100, 55], [100, 95], [115, 95]]);
   [['R2', 90], ['S2', 95]].forEach(([sig, y]) => { wire(s2, [[125, y], [200, y]]); conn(s2, 200, y, sig); });
   text(s2, 140, 83, '制御電源', 3);
+  // 制御電源（DC24V）：NFB3 → トランス → 電源ユニット
+  sym(s2, 'nfb2', 120, 130, 'NFB3', { attrs: { 型式: '30AF/5AT' } });
+  wire(s2, [[110, 90], [110, 130], [115, 130]]);
+  wire(s2, [[105, 95], [105, 135], [115, 135]]);
+  sym(s2, 'trans', 160, 130, 'TR1', { attrs: { 型式: '200V/100V 300VA' } });
+  wire(s2, [[125, 130], [155, 130]]);
+  wire(s2, [[125, 135], [155, 135]]);
+  sym(s2, 'smp_psu', 195, 130, 'PW1');
+  wire(s2, [[165, 130], [185, 130]]);
+  wire(s2, [[165, 135], [185, 135]]);
+  sym(s2, 'terminal', 230, 130, '');
+  sym(s2, 'terminal', 230, 135, '');
+  wire(s2, [[205, 130], [230, 130]]);
+  wire(s2, [[205, 135], [230, 135]]);
+  text(s2, 233, 130, 'DC24', 2.5);
+  text(s2, 233, 135, 'DC0', 2.5);
+  text(s2, 140, 123, '制御電源（DC24V）', 3);
 
   // 3. 昇降モータ回路（ゾーン枠）
   const s3 = addSheet(p, { frame: 'zone', title: '昇降モータ回路' });
@@ -101,5 +119,24 @@ export function buildSample() {
   wire(s4, [[65, y(7)], [145, y(7)]]);
   wire(s4, [[155, y(7)], [R, y(7)]]);
   text(s4, 176, y(7) - 6, '停止中ブザー', 2.5);
+  // 09〜11：上昇端の検出 → CR2 → CR3 → ブレーキ開放
+  sym(s4, 'ls_a', 60, y(10), 'LS1');
+  sym(s4, 'coil', 150, y(10), 'CR2', { attrs: { 型式: 'MY2N' } });
+  wire(s4, [[L, y(10)], [55, y(10)]]);
+  wire(s4, [[65, y(10)], [145, y(10)]]);
+  wire(s4, [[155, y(10)], [R, y(10)]]);
+  text(s4, 176, y(10) - 6, '上昇端', 2.5);
+  sym(s4, 'relay_a', 60, y(11), 'CR2');
+  sym(s4, 'coil', 150, y(11), 'CR3', { attrs: { 型式: 'MY2N' } });
+  wire(s4, [[L, y(11)], [55, y(11)]]);
+  wire(s4, [[65, y(11)], [145, y(11)]]);
+  wire(s4, [[155, y(11)], [R, y(11)]]);
+  text(s4, 176, y(11) - 6, '昇降動作可', 2.5);
+  sym(s4, 'relay_a', 60, y(9), 'CR3');
+  sym(s4, 'brake', 150, y(9), 'BR1');
+  wire(s4, [[L, y(9)], [55, y(9)]]);
+  wire(s4, [[65, y(9)], [145, y(9)]]);
+  wire(s4, [[155, y(9)], [R, y(9)]]);
+  text(s4, 176, y(9) - 6, '昇降ブレーキ開放', 2.5);
   return p;
 }

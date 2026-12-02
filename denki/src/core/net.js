@@ -146,9 +146,13 @@ export function followPins(project, sheet, movedIds, dx, dy) {
   if (!pins.length) return;
   for (const w of wiresOf(sheet)) {
     if (movedIds.has(w.id)) continue;
-    for (const end of [0, w.pts.length - 1]) {
+    // 先に両端を調べる（片方を直すと点の数が変わるため）
+    const onA = pins.some(q => samePt(q, w.pts[0]));
+    const onB = pins.some(q => samePt(q, w.pts[w.pts.length - 1]));
+    if (onA && onB) { w.pts = w.pts.map(([x, y]) => [rnd(x + dx), rnd(y + dy)]); continue; }
+    if (!onA && !onB) continue;
+    for (const end of onA ? [0] : [w.pts.length - 1]) {
       const e = w.pts[end];
-      if (!pins.some(q => samePt(q, e))) continue;
       const nb = end === 0 ? 1 : w.pts.length - 2;
       const wasVertical = Math.abs(w.pts[nb][0] - e[0]) < 1e-9;
       const moved = [rnd(e[0] + dx), rnd(e[1] + dy)];

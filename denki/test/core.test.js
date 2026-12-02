@@ -491,7 +491,7 @@ test('tocRows：表紙を除いた並び順、最新の改訂番号', () => {
 });
 
 // ---------- Task 7：共通ライブラリと独自図記号 ----------
-import { newLibrary, parseLibrary, serializeLibrary, validateSymbol, registerSymbol, registerPartFromItem, embedUsed, outdated, updateToLatest, ensureSymbol } from '../src/core/library.js';
+import { newLibrary, parseLibrary, serializeLibrary, validateSymbol, registerSymbol, registerPartFromItem, embedUsed, outdated, updateToLatest, ensureSymbol, ensurePart } from '../src/core/library.js';
 
 const mySym = (extra = {}) => ({
   id: 'my_relay', name: '独自リレー接点', cat: '独自', role: 'acc', prefix: 'CR',
@@ -740,4 +740,136 @@ test('makeBoxSymbol：名前は箱の下に出し、端子名と重ならない'
   const box = d.shapes.find(s => s.k === 'rect');
   const nm = d.shapes.find(s => s.k === 'text' && s.s === '入力リアクトル');
   assert.ok(nm.y > box.y + box.h);
+});
+
+// ---------- 最終レビューの指摘（修正） ----------
+import { primToSvg } from '../src/ui/view.js';
+import { mergeLibrary } from '../src/core/library.js';
+
+test('指摘1 followPins：両端とも動かす部品につながる線は、両端とも付いてくる', () => {
+  const { p, s, sym, wire } = oneSheet();
+  const a = sym('relay_a', 100, 100, 'CR1'), b = sym('relay_a', 120, 100, 'CR2');
+  const w = wire([[105, 100], [115, 100]]);
+  moveItems(p, s, new Set([a.id, b.id]), 0, 5);
+  assert.deepEqual([w.pts[0], w.pts.at(-1)], [[105, 105], [115, 105]]);
+  assert.ok(buildNets(p).nets.find(n => n.items.has(w.id)).items.has(b.id));
+});
+
+test('指摘2 parseProject：同梱の図記号・部品が壊れていても落ちず、捨てて数える', () => {
+  const p = newProject();
+  const s = addSheet(p, { frame: 'zone' });
+  addItem(p, s, { t: 'sym', sym: 'bad', x: 50, y: 50, rot: 0, mir: false, tag: 'X1', part: null, attrs: {}, color: 'k' });
+  const raw = JSON.parse(serializeProject(p));
+  raw.symbols = { bad: { id: 'bad', role: 'solo', shapes: 'x', pins: [] }, coil: { ...BUILTIN.coil }, good: { ...mySym(), id: 'good' } };
+  raw.parts = { pp: { id: 'pp' } };
+  const { project, dropped } = parseProject(JSON.stringify(raw));
+  assert.equal(dropped, 3);
+  assert.deepEqual(Object.keys(project.symbols), ['good']);
+  assert.deepEqual(project.parts, {});
+  assert.doesNotThrow(() => { buildNets(project); renderSheet(project, project.sheets[0]); });
+});
+
+test('指摘2 parseLibrary：tagPos のない古い図記号は既定の位置を補い、置いても落ちない', () => {
+  const lib = newLibrary();
+  const d = mySym({ id: 'old_one' });
+  delete d.tagPos; delete d.refPos;
+  lib.symbols.old_one = { ...d, version: 1, custom: true };
+  const { lib: back } = parseLibrary(JSON.stringify(lib));
+  assert.ok(back.symbols.old_one.tagPos && back.symbols.old_one.refPos);
+  const p = newProject();
+  const s = addSheet(p, { frame: 'ladder' });
+  addItem(p, s, { t: 'sym', sym: 'old_one', x: 100, y: 55, rot: 0, mir: false, tag: 'CR1', part: null, attrs: {}, color: 'k' });
+  ensureSymbol(p, back, 'old_one');
+  assert.doesNotThrow(() => renderSheet(p, s));
+  assert.ok(validateSymbol(mySym({ tagPos: { x: 0, y: 0, anchor: 'x" onload="y' } })).length > 0, '寄せ方は3種類だけ');
+});
+
+test('指摘3 cleanItem・primToSvg：id と寄せ方に記号を混ぜた JSON を受け付けない', () => {
+  const p = newProject();
+  const s = addSheet(p, { frame: 'zone' });
+  addItem(p, s, { t: 'text', x: 1, y: 1, text: 'OK', h: 3.5 });
+  const raw = JSON.parse(serializeProject(p));
+  raw.sheets[0].items.push({ id: 'i9"><image href=x onerror=alert(1)>', t: 'text', x: 1, y: 1, text: 'NG', h: 3 });
+  raw.sheets[0].id = 's1"><img>';
+  const r = parseProject(JSON.stringify(raw));
+  assert.equal(r.project.sheets.length, 0, '壊れたページ id は捨てる');
+  const svg = primToSvg({ k: 'text', x: 1, y: 1, s: '<b>', h: 2, anchor: 'x" onload="alert(1)', itemId: 'a"b', layer: 'text', color: 'k' });
+  assert.ok(!svg.includes('onload') && !svg.includes('a"b') && svg.includes('&lt;b&gt;'), svg);
+});
+
+test('指摘4 文字の改行：行ごとの文字になり、DXF の値に改行が入らない', () => {
+  const p = newProject();
+  const s = addSheet(p, { frame: 'zone' });
+  const t = addItem(p, s, { t: 'text', x: 50, y: 50, text: '1行目\n2行目', h: 3.5 });
+  const prims = renderSheet(p, s).filter(q => q.itemId === t.id && q.k === 'text');
+  assert.deepEqual(prims.map(q => q.s), ['1行目', '2行目']);
+  assert.ok(prims[1].y > prims[0].y);
+  const dx = dxfText(toDxf([{ name: 'a', prims }], { target: 'autocad' }));
+  assert.ok(dx.split('\r\n').every(line => !line.includes('\n')));
+  assert.equal(countEnt(dx, 'TEXT'), 2);
+});
+
+test('指摘5 updateToLatest：共通部品の新しい版の属性が、置いた部品に入る（手で直した属性は残す）', () => {
+  const lib = newLibrary();
+  const p = newProject();
+  const s = addSheet(p, { frame: 'ladder' });
+  const src = addItem(p, s, { t: 'sym', sym: 'mc_coil', x: 150, y: 55, rot: 0, mir: false, tag: 'MC1', part: null, attrs: { 型式: 'SC-0', メーカー: 'A社' }, color: 'k' });
+  registerPartFromItem(lib, p, src, { id: 'mc_sc', name: '電磁接触器' });
+  ensurePart(p, lib, 'mc_sc');
+  const a = addItem(p, s, { t: 'sym', sym: 'mc_coil', x: 150, y: 70, rot: 0, mir: false, tag: 'MC2', part: 'mc_sc', attrs: { 型式: 'SC-0', メーカー: 'A社' }, color: 'k' });
+  const b = addItem(p, s, { t: 'sym', sym: 'mc_coil', x: 150, y: 85, rot: 0, mir: false, tag: 'MC3', part: 'mc_sc', attrs: { 型式: 'SC-0（手直し）', メーカー: 'A社' }, color: 'k' });
+  registerPartFromItem(lib, p, { ...src, attrs: { 型式: 'SC-03', メーカー: 'A社' } }, { id: 'mc_sc', name: '電磁接触器' });
+  updateToLatest(p, lib, ['mc_sc']);
+  assert.equal(a.attrs['型式'], 'SC-03');
+  assert.equal(b.attrs['型式'], 'SC-0（手直し）');
+  assert.equal(p.parts.mc_sc.version, 2);
+});
+
+test('指摘6 mergeLibrary：読み込むライブラリと手元のものを、版の新しい方で合わせる', () => {
+  const mine = newLibrary(), theirs = newLibrary();
+  registerSymbol(mine, mySym({ id: 'only_mine' }));
+  registerSymbol(mine, mySym({ id: 'both', name: '手元v1' }));
+  registerSymbol(theirs, mySym({ id: 'both', name: '共有v1' }));
+  registerSymbol(theirs, mySym({ id: 'both', name: '共有v2' }));
+  theirs.company = '共有の会社名';
+  const r = mergeLibrary(mine, theirs);
+  assert.ok(r.symbols.only_mine, '手元だけのものは消えない');
+  assert.equal(r.symbols.both.name, '共有v2');
+  assert.equal(r.company, '共有の会社名');
+});
+
+test('指摘7 buildSample：トランス・電源ユニット・ブレーキ・ブレーカ3つ・コイル CR1〜CR3 がある', () => {
+  const p = buildSample();
+  const syms = p.sheets.flatMap(s => s.items.filter(i => i.t === 'sym'));
+  assert.ok(syms.some(i => i.sym === 'trans'));
+  assert.ok(syms.some(i => i.sym === 'smp_psu'));
+  assert.ok(syms.some(i => i.sym === 'brake'));
+  assert.ok(syms.filter(i => i.sym === 'nfb3' || i.sym === 'nfb2').length >= 4, 'ELB＋NFB×3');
+  for (const t of ['CR1', 'CR2', 'CR3']) assert.ok(syms.some(i => i.sym === 'coil' && i.tag === t), t);
+  assert.deepEqual(buildXref(p).warnings, []);
+  assert.deepEqual(buildNets(p).warnings, []);
+});
+
+test('ブレーカなど単独の部品も、型式（AF/AT）を図に出す', () => {
+  const p = newProject();
+  const s = addSheet(p, { frame: 'zone' });
+  const n = addItem(p, s, { t: 'sym', sym: 'nfb3', x: 100, y: 100, rot: 0, mir: false, tag: 'NFB1', part: null, attrs: { 型式: '100AF/75AT' }, color: 'k' });
+  assert.ok(renderSheet(p, s).some(q => q.itemId === n.id && q.k === 'text' && q.s === '100AF/75AT'));
+});
+
+test('Shift_JIS：〜 − ‖ ¥ ‾ — も ? にならない（Windows と同じ置き換え）', () => {
+  const back = new TextDecoder('shift_jis').decode(encodeSjis('1750〜88 −5 ‖ ¥ ‾ —'));
+  assert.ok(!back.includes('?'), back);
+  assert.equal(back, '1750～88 －5 ∥ ￥ ￣ ―');
+});
+
+test('目次：30行を超えたら、2枚目の表紙に続きを出す', () => {
+  const p = newProject();
+  addSheet(p, { frame: 'cover', title: '表紙1' });
+  addSheet(p, { frame: 'cover', title: '表紙2' });
+  for (let i = 1; i <= 35; i++) addSheet(p, { frame: 'zone', title: `ページ${i}` });
+  const t1 = renderSheet(p, p.sheets[0]).filter(q => q.k === 'text').map(q => q.s);
+  const t2 = renderSheet(p, p.sheets[1]).filter(q => q.k === 'text').map(q => q.s);
+  assert.ok(t1.includes('ページ30') && !t1.includes('ページ31'));
+  assert.ok(t2.includes('ページ31') && t2.includes('ページ35'));
 });

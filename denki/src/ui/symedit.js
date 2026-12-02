@@ -22,7 +22,7 @@ export function initSymEditor(app) {
         <button data-st="circle">円</button><button data-st="arc">弧</button><button data-st="text">文字</button><button data-st="pin">端子</button>
       </div>
       <div class="grp"><span class="cap">刻み</span><select id="seGrid"><option value="0.25">0.25mm</option><option value="0.5" selected>0.5mm</option><option value="1">1mm</option><option value="2.5">2.5mm</option></select></div>
-      <div class="grp"><span class="cap">写して始める</span><select id="seCopy"><option value="">（内蔵の図記号）</option>${Object.values(BUILTIN).map(d => `<option value="${d.id}">${esc(d.name)}</option>`).join('')}</select></div>
+      <div class="grp"><span class="cap">開く・写す</span><select id="seCopy"></select></div>
       <div class="spacer"></div>
       <button data-se="new">白紙から</button><button data-se="save" class="primary">登録する</button><button data-se="close">閉じる</button>
     </div>
@@ -190,9 +190,18 @@ export function initSymEditor(app) {
     draw();
   });
   $('#seGrid').addEventListener('change', e => { E.grid = Number(e.target.value); });
+  // 内蔵の図記号は写して始める（別 ID）。登録した独自図記号は、そのまま開いて直す（同じ ID で版が上がる）
+  const customs = () => ({ ...S.project.symbols, ...S.lib.symbols });
+  function fillCopy() {
+    const own = Object.values(customs());
+    $('#seCopy').innerHTML = `<option value="">（選ぶ）</option>`
+      + (own.length ? `<optgroup label="登録した図記号を直す">${own.map(d => `<option value="edit:${esc(d.id)}">${esc(d.name)}（版 ${d.version || 1}）</option>`).join('')}</optgroup>` : '')
+      + `<optgroup label="内蔵の図記号を写す">${Object.values(BUILTIN).map(d => `<option value="copy:${d.id}">${esc(d.name)}</option>`).join('')}</optgroup>`;
+  }
   $('#seCopy').addEventListener('change', e => {
-    const d = BUILTIN[e.target.value];
-    if (d) load({ ...JSON.parse(JSON.stringify(d)), id: d.id + '_my', name: d.name + '（写し）', cat: '独自' });
+    const [kind, id] = e.target.value.split(':');
+    if (kind === 'edit' && customs()[id]) load(customs()[id]);
+    else if (kind === 'copy' && BUILTIN[id]) { const d = BUILTIN[id]; load({ ...JSON.parse(JSON.stringify(d)), id: d.id + '_my', name: d.name + '（写し）', cat: '独自' }); }
     e.target.value = '';
   });
   window.addEventListener('keydown', e => {
@@ -205,6 +214,7 @@ export function initSymEditor(app) {
 
   function open(def) {
     root.hidden = false;
+    fillCopy();
     E.vb = { x: -25, y: -16, w: 50, h: 32 };
     apply();
     load(def || blank());

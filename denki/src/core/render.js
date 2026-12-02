@@ -29,7 +29,7 @@ export function renderSheet(project, sheet, ctx = {}) {
     });
   };
 
-  if (sheet.frame === 'cover') drawCover(project, text, P);
+  if (sheet.frame === 'cover') drawCover(project, text, P, project.sheets.filter(s => s.frame === 'cover').indexOf(sheet));
 
   const warnIds = new Set();
   for (const w of xref.warnings) for (const id of w.items) warnIds.add(id);
@@ -65,6 +65,10 @@ export function renderSheet(project, sheet, ctx = {}) {
           }
           refBoxes(x0, y0, xr.refs, it, color);
           if (it.attrs && it.attrs['型式']) text(modelPos[0], modelPos[1], it.attrs['型式'], 2, modelPos[2], it, 'text', color);
+        } else if (d.role === 'solo' && it.attrs && it.attrs['型式']) {
+          // ブレーカの AF/AT など、単独の部品の型式は記号の上に
+          const lp = labelPos(d, it, 'tag');
+          text(lp.x, lp.y - 3, it.attrs['型式'], 2, lp.anchor, it, 'text', color);
         } else if (d.role === 'acc' && xr && xr.refs.length) {
           const lp = labelPos(d, it, 'ref');
           text(lp.x, lp.y, fmtRef(xr.refs[0]), 2, lp.anchor, it, 'text', color);
@@ -116,10 +120,13 @@ export function renderSheet(project, sheet, ctx = {}) {
         break;
       }
       case 'text': {
-        text(it.x, it.y, it.text, it.h, 'start', it, 'text', color, { rot: it.rot || 0 });
+        // 改行ごとに1行の文字にする（DXF の値に改行を入れない）
+        const lines = it.text.split(/\r?\n/);
+        const a = ((it.rot || 0) * Math.PI) / 180, step = it.h * 1.4;
+        lines.forEach((ln, i) => text(it.x - Math.sin(a) * step * i, it.y + Math.cos(a) * step * i, ln, it.h, 'start', it, 'text', color, { rot: it.rot || 0 }));
         if (it.box) {
-          const w = it.text.length * it.h * 0.95 + 2;
-          push({ k: 'rect', x: rnd(it.x - 1), y: rnd(it.y - it.h * 0.75), w: rnd(w), h: rnd(it.h * 1.5) }, it, 'text', color);
+          const w = Math.max(...lines.map(l => l.length)) * it.h * 0.95 + 2;
+          push({ k: 'rect', x: rnd(it.x - 1), y: rnd(it.y - it.h * 0.75), w: rnd(w), h: rnd(it.h * 1.5 + step * (lines.length - 1)) }, it, 'text', color);
         }
         break;
       }
@@ -170,7 +177,8 @@ function twist(cx, cy, horiz) {
   return out;
 }
 
-function drawCover(project, text, P) {
+// 目次は表紙1枚に30行。31行目からは次の表紙に続ける
+function drawCover(project, text, P, coverIndex = 0) {
   const info = project.info;
   const line = (x1, y1, x2, y2) => P.push({ k: 'line', x1, y1, x2, y2, lw: 0.25, layer: 'frame', color: 'k' });
   if (info.customer) text(SHEET.w / 2, 45, `${info.customer} 殿`, 6);
@@ -189,7 +197,7 @@ function drawCover(project, text, P) {
     for (let r = 0; r <= 16; r++) line(x0, top + r * RH, x, top + r * RH);
     for (const xx of xs) line(xx, top, xx, y1);
     cols.forEach(([h], j) => text((xs[j] + xs[j + 1]) / 2, top + RH / 2, h, 2.5));
-    rows.slice(half * 15, half * 15 + 15).forEach((row, i) => {
+    rows.slice(coverIndex * 30 + half * 15, coverIndex * 30 + half * 15 + 15).forEach((row, i) => {
       const y = top + RH * (i + 1) + RH / 2;
       text((xs[0] + xs[1]) / 2, y, row.item, 2.5);
       text(xs[1] + 1.5, y, row.title, 2.5, 'start');

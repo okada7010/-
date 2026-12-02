@@ -17,7 +17,7 @@ export function initOutput(app) {
   const ctx = () => ({ frame: { company: S.lib.company, labels: S.lib.frameLabels } });
 
   const pickSheets = () => `<div class="note" style="margin-bottom:6px">出すページを選んでください。</div>
-    <div style="display:grid;grid-template-columns:repeat(2,1fr);gap:2px 16px;max-height:40vh;overflow:auto">${S.project.sheets.map(s => `<label><input type="checkbox" data-sheet="${s.id}" checked> ${sheetNo(S.project, s)}　${esc(s.title || '（題名なし）')}</label>`).join('')}</div>
+    <div style="display:grid;grid-template-columns:repeat(2,1fr);gap:2px 16px;max-height:40vh;overflow:auto">${S.project.sheets.map(s => `<label><input type="checkbox" data-sheet="${esc(s.id)}" checked> ${sheetNo(S.project, s)}　${esc(s.title || '（題名なし）')}</label>`).join('')}</div>
     <div class="btns"><button type="button" data-allpg="1">全部選ぶ</button><button type="button" data-allpg="0">全部はずす</button></div>`;
   const chosen = () => [...document.querySelectorAll('#dlgBody [data-sheet]:checked')].map(c => S.project.sheets.find(s => s.id === c.dataset.sheet)).filter(Boolean);
   const bindAll = body => body.addEventListener('click', e => {

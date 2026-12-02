@@ -13,6 +13,21 @@ export function newLibrary() {
   return { app: LIB_APP, version: 1, company: '株式会社APT', people: [], frameLabels: {}, parts: {}, symbols: {} };
 }
 
+const ANCHORS = ['start', 'middle', 'end'];
+const posOk = p => p && isNum(p.x) && isNum(p.y) && ANCHORS.includes(p.anchor);
+
+// 古い・手書きの図記号に、記号・相手先の文字の位置を補う
+export function normalizeSymbol(d) {
+  if (!d || typeof d !== 'object') return null;
+  const n = { ...d, version: isNum(d.version) ? d.version : 1, custom: true };
+  if (!d.tagPos) n.tagPos = { x: 0, y: -4, anchor: 'middle' };
+  if (!d.refPos) n.refPos = d.role === 'body' ? { x: 7.5, y: 0, anchor: 'start' } : { x: 0, y: -7, anchor: 'middle' };
+  if (typeof n.name !== 'string') n.name = String(n.id || '');
+  if (typeof n.cat !== 'string') n.cat = '独自';
+  if (typeof n.prefix !== 'string') n.prefix = '';
+  return n;
+}
+
 const SHAPE_KEYS = {
   line: ['x1', 'y1', 'x2', 'y2'], rect: ['x', 'y', 'w', 'h'], circle: ['cx', 'cy', 'r'], arc: ['cx', 'cy', 'r', 'a0', 'a1'], text: ['x', 'y', 'h']
 };
@@ -35,6 +50,8 @@ export function validateSymbol(d) {
       if (s.k === 'text' && typeof s.s !== 'string') e.push(`形 ${i + 1}（文字）の文字がありません`);
     });
   }
+  if (!posOk(d.tagPos) || !posOk(d.refPos)) e.push('記号・相手先の文字の位置が正しくありません');
+  if (Array.isArray(d.shapes) && d.shapes.some(s => s && s.k === 'text' && s.anchor !== undefined && !ANCHORS.includes(s.anchor))) e.push('文字の寄せ方が正しくありません');
   if (!Array.isArray(d.pins)) e.push('端子の形が正しくありません');
   else {
     if (!d.pins.every(p => p && typeof p.name === 'string' && p.name && isNum(p.x) && isNum(p.y))) e.push('端子には名前と位置が要ります');
@@ -44,7 +61,7 @@ export function validateSymbol(d) {
   return e;
 }
 
-function cleanPart(p) {
+export function cleanPart(p) {
   if (!p || typeof p !== 'object' || typeof p.id !== 'string' || !p.id || !isNum(p.version) || typeof p.sym !== 'string' || !p.sym) return null;
   return {
     id: p.id, version: p.version, name: typeof p.name === 'string' ? p.name : p.id, sym: p.sym,
@@ -65,8 +82,9 @@ export function parseLibrary(text) {
     lib.frameLabels = Object.fromEntries(Object.entries(raw.frameLabels).filter(([, v]) => typeof v === 'string'));
   }
   for (const [id, d] of Object.entries(raw.symbols || {})) {
-    if (validateSymbol(d).length || d.id !== id) { dropped += 1; continue; }
-    lib.symbols[id] = { ...d, version: isNum(d.version) ? d.version : 1, custom: true };
+    const n = normalizeSymbol(d);
+    if (!n || validateSymbol(n).length || n.id !== id) { dropped += 1; continue; }
+    lib.symbols[id] = n;
   }
   for (const [id, p] of Object.entries(raw.parts || {})) {
     const c = cleanPart(p);
@@ -139,8 +157,37 @@ export function updateToLatest(project, lib, ids) {
   for (const id of ids) {
     if (lib.symbols[id] && project.symbols[id]) project.symbols[id] = clone(lib.symbols[id]);
     if (lib.parts[id] && project.parts[id]) {
-      project.parts[id] = clone(lib.parts[id]);
-      ensureSymbol(project, lib, lib.parts[id].sym);
+      const old = project.parts[id], neu = clone(lib.parts[id]);
+      project.parts[id] = neu;
+      ensureSymbol(project, lib, neu.sym);
+      // 置いた部品：旧版のままの属性だけ新しい版に変える（手で直した属性は残す）
+      const keys = new Set([...Object.keys(old.attrs || {}), ...Object.keys(neu.attrs || {})]);
+      for (const s of project.sheets) {
+        for (const it of s.items) {
+          if (it.t !== 'sym' || it.part !== id) continue;
+          it.sym = neu.sym;
+          for (const k of keys) {
+            const cur = it.attrs[k];
+            if (cur !== undefined && cur !== (old.attrs || {})[k]) continue;
+            if (neu.attrs[k] !== undefined) it.attrs[k] = neu.attrs[k]; else delete it.attrs[k];
+          }
+        }
+      }
     }
   }
+}
+
+// 読み込むライブラリを手元のものに合わせる。同じ ID は版の新しい方（同じ版なら手元）を残す
+export function mergeLibrary(base, incoming) {
+  const out = clone(base);
+  out.company = incoming.company || out.company;
+  if (incoming.people && incoming.people.length) out.people = [...incoming.people];
+  out.frameLabels = { ...out.frameLabels, ...(incoming.frameLabels || {}) };
+  for (const kind of ['symbols', 'parts']) {
+    for (const [id, d] of Object.entries(incoming[kind] || {})) {
+      const mine = out[kind][id];
+      if (!mine || (d.version || 0) > (mine.version || 0)) out[kind][id] = clone(d);
+    }
+  }
+  return out;
 }

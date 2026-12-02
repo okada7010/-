@@ -12,7 +12,7 @@ export function primToSvg(p, opts = {}) {
   const col = opts.color || COLOR[p.color] || COLOR.k;
   const sw = opts.width || p.lw || WIDTH[p.layer] || 0.25;
   const dash = p.dash ? ` stroke-dasharray="${f(sw * 6)} ${f(sw * 4)}"` : '';
-  const id = p.itemId && !opts.noId ? ` data-id="${p.itemId}"` : '';
+  const id = p.itemId && !opts.noId ? ` data-id="${esc(p.itemId)}"` : '';
   const stroke = `stroke="${col}" stroke-width="${f(sw)}"${dash}`;
   switch (p.k) {
     case 'line': return `<line x1="${f(p.x1)}" y1="${f(p.y1)}" x2="${f(p.x2)}" y2="${f(p.y2)}" ${stroke}${id}/>`;
@@ -31,7 +31,8 @@ export function primToSvg(p, opts = {}) {
     }
     case 'text': {
       const tr = p.rot ? ` transform="rotate(${f(p.rot)} ${f(p.x)} ${f(p.y)})"` : '';
-      return `<text x="${f(p.x)}" y="${f(p.y)}" font-size="${f(p.h)}" text-anchor="${p.anchor || 'start'}" dominant-baseline="central" fill="${col}"${tr}${id}>${esc(p.s)}</text>`;
+      const anchor = ['start', 'middle', 'end'].includes(p.anchor) ? p.anchor : 'start';
+      return `<text x="${f(p.x)}" y="${f(p.y)}" font-size="${f(p.h)}" text-anchor="${anchor}" dominant-baseline="central" fill="${col}"${tr}${id}>${esc(p.s)}</text>`;
     }
     default: return '';
   }

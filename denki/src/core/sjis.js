@@ -18,13 +18,16 @@ function build() {
   }
 }
 
+// Shift_JIS に無い文字を、Windows と同じく近い全角の文字に置き換える
+const FALLBACK = { '〜': '～', '−': '－', '‖': '∥', '¥': '￥', '‾': '￣', '—': '―', '¢': '￠', '£': '￡', '¬': '￢' };
+
 export function encodeSjis(str) {
   if (!table) build();
   const out = [];
   for (const ch of str) {
     const c = ch.codePointAt(0);
     if (c < 0x80) { out.push(c); continue; }
-    const b = table.get(ch);
+    const b = table.get(ch) || table.get(FALLBACK[ch]);
     if (b) out.push(...b); else out.push(0x3f);
   }
   return Uint8Array.from(out);

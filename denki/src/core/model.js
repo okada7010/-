@@ -1,5 +1,7 @@
 // 図面一式のデータ、番号、保存・読込（検証つき）、元に戻す。
 
+import { validateSymbol, normalizeSymbol, cleanPart } from './library.js';
+
 export const APP_ID = 'denkicad';
 export const FRAMES = ['zone', 'ladder', 'cover'];
 export const COLORS = ['k', 'r', 'b'];
@@ -45,8 +47,11 @@ const color = v => (COLORS.includes(v) ? v : 'k');
 const rot = v => ([0, 90, 180, 270].includes(v) ? v : 0);
 const pt = a => Array.isArray(a) && a.length === 2 && isNum(a[0]) && isNum(a[1]);
 
+// id は画面の属性にも入るため、英数字と _ : - だけにする
+export const ID_RE = /^[A-Za-z0-9_:\-]+$/;
+
 export function cleanItem(it) {
-  if (!it || typeof it !== 'object' || typeof it.id !== 'string' || !it.id) return null;
+  if (!it || typeof it !== 'object' || typeof it.id !== 'string' || !ID_RE.test(it.id)) return null;
   const base = { id: it.id, t: it.t };
   switch (it.t) {
     case 'sym':
@@ -98,7 +103,7 @@ function cleanRevision(r) {
 }
 
 function cleanSheet(s, counter) {
-  if (!s || typeof s !== 'object' || typeof s.id !== 'string') return null;
+  if (!s || typeof s !== 'object' || typeof s.id !== 'string' || !ID_RE.test(s.id)) return null;
   const items = [];
   for (const it of Array.isArray(s.items) ? s.items : []) {
     const c = cleanItem(it);
@@ -133,8 +138,18 @@ export function parseProject(text) {
     c.items = c.items.filter(it => { if (seen.has(it.id)) { counter.dropped += 1; return false; } seen.add(it.id); note(it.id); return true; });
     p.sheets.push(c);
   }
-  p.parts = raw.parts && typeof raw.parts === 'object' && !Array.isArray(raw.parts) ? raw.parts : {};
-  p.symbols = raw.symbols && typeof raw.symbols === 'object' && !Array.isArray(raw.symbols) ? raw.symbols : {};
+  // 同梱の図記号・共通部品も確かめ、壊れたものは捨てて数える
+  const obj = v => (v && typeof v === 'object' && !Array.isArray(v) ? v : {});
+  for (const [id, d] of Object.entries(obj(raw.symbols))) {
+    const n = normalizeSymbol(d);
+    if (!n || n.id !== id || validateSymbol(n).length) { counter.dropped += 1; continue; }
+    p.symbols[id] = n;
+  }
+  for (const [id, part] of Object.entries(obj(raw.parts))) {
+    const c = cleanPart(part);
+    if (!c || c.id !== id) { counter.dropped += 1; continue; }
+    p.parts[id] = c;
+  }
   p.seq = Math.max(Number.isInteger(raw.seq) ? raw.seq : 1, maxNo + 1);
   return { project: p, dropped: counter.dropped };
 }
