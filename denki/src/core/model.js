@@ -8,7 +8,7 @@ export const WIRE_STYLES = ['solid', 'dash', 'shield', 'twist'];
 export function newProject() {
   return {
     app: APP_ID, version: 1,
-    info: { name: '無題', customer: '', jobNo: '', model: '', dwgPrefix: '', author: '', date: '' },
+    info: { name: '無題', customer: '', jobNo: '', model: '', dwgPrefix: '', author: '', date: '', checker: '', checkDate: '', approver: '', approveDate: '' },
     sheets: [], parts: {}, symbols: {}, seq: 1
   };
 }

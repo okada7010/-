@@ -171,3 +171,73 @@ test('resolveSymbol：図面の独自図記号 → 内蔵 の順', () => {
   assert.equal(resolveSymbol(p, 'my').id, 'my');
   assert.equal(resolveSymbol(p, 'nothing'), null);
 });
+
+// ---------- Task 3：図枠と位置 ----------
+import { SHEET, BORDER, TITLE_H, LADDER_PITCH, LADDER_Y0, locate, frameShapes, fmtDate, ladderLineY, busSegments } from '../src/core/frame.js';
+
+const texts = prims => prims.filter(p => p.k === 'text').map(p => p.s);
+
+test('locate：ゾーン枠の左上の区画は 1A、右下は 8E', () => {
+  const s = { frame: 'zone' };
+  assert.equal(locate(s, BORDER.x + 8, BORDER.y + 8), '1A');
+  assert.equal(locate(s, BORDER.x + BORDER.w - 2, BORDER.y + BORDER.h - TITLE_H - 2), '8E');
+  assert.equal(locate(s, 120, 120), locate(s, 121, 121));
+});
+
+test('locate：ラダー枠の左列の最初の行は 00、右列の最初は 16、行の間は近い方', () => {
+  const s = { frame: 'ladder' };
+  assert.equal(locate(s, 100, ladderLineY(0)), '00');
+  assert.equal(locate(s, 300, ladderLineY(0)), '16');
+  assert.equal(locate(s, 100, ladderLineY(7) + LADDER_PITCH * 0.4), '07');
+  assert.equal(locate(s, 100, ladderLineY(7) + LADDER_PITCH * 0.6), '08');
+  assert.equal(locate(s, 300, ladderLineY(15)), '31');
+  assert.equal(LADDER_Y0, ladderLineY(0));
+  assert.equal(locate({ frame: 'cover' }, 100, 100), '');
+});
+
+test('frameShapes：表題欄に客先・図面名称・工番・図面番号・番地の文字が出る', () => {
+  const p = newProject();
+  Object.assign(p.info, { customer: 'サンプル工業', jobNo: 'J-001', dwgPrefix: 'D100' });
+  addSheet(p, { frame: 'zone' });
+  const s = addSheet(p, { frame: 'zone', title: '昇降モータ回路' });
+  s.dwgNo = 'D100-0013';
+  const t = texts(frameShapes(p, s));
+  for (const v of ['サンプル工業 殿', '昇降モータ回路', 'J-001', 'D100-0013', '2', '株式会社APT', 'CUSTOMER', 'SEQ. NO.']) {
+    assert.ok(t.includes(v), `「${v}」がある（${t.join('|')}）`);
+  }
+  for (const v of ['1', '8', 'A', 'E']) assert.ok(t.includes(v), `区画の ${v}`);
+  assert.ok(frameShapes(p, s).every(q => q.layer === 'frame'));
+  const t2 = texts(frameShapes(p, s, { company: '○○制御', labels: { customer: '客先' } }));
+  assert.ok(t2.includes('○○制御') && t2.includes('客先'));
+});
+
+test('frameShapes：改訂が5件あると、新しい順に3件だけ出る（表紙は6件まで）', () => {
+  const p = newProject();
+  const s = addSheet(p, { frame: 'ladder' });
+  for (let i = 1; i <= 5; i++) s.revisions.push({ no: String(i), text: `改訂${i}`, date: '2026-12-0' + i, drawn: '岡田', checked: '', approved: '' });
+  const t = texts(frameShapes(p, s));
+  for (const v of ['改訂5', '改訂4', '改訂3']) assert.ok(t.includes(v), v);
+  for (const v of ['改訂2', '改訂1']) assert.ok(!t.includes(v), v + ' は出ない');
+  assert.ok(t.includes('2026年12月05日'));
+  const c = addSheet(p, { frame: 'cover' });
+  for (let i = 1; i <= 8; i++) c.revisions.push({ no: String(i), text: `表紙改訂${i}`, date: '', drawn: '', checked: '', approved: '' });
+  const tc = texts(frameShapes(p, c));
+  assert.equal(tc.filter(v => v.startsWith('表紙改訂')).length, 6);
+  assert.ok(!tc.includes('表紙改訂2'));
+});
+
+test('fmtDate：yyyy年MM月dd日', () => {
+  assert.equal(fmtDate('2026-12-02'), '2026年12月02日');
+  assert.equal(fmtDate(''), '');
+  assert.equal(fmtDate('2026年12月02日'), '2026年12月02日');
+});
+
+test('busSegments：ラダー枠の母線は名前のあるものだけ、縦の線分', () => {
+  const s = { frame: 'ladder', buses: ['R1', 'S1', '', ''] };
+  const b = busSegments(s);
+  assert.deepEqual(b.map(x => x.name), ['R1', 'S1']);
+  assert.equal(b[0].a[0], b[0].b[0]);
+  assert.ok(b[0].a[1] < ladderLineY(0) && b[0].b[1] > ladderLineY(15));
+  assert.deepEqual(busSegments({ frame: 'zone', buses: ['R1'] }), []);
+  assert.equal(SHEET.w, 420);
+});
