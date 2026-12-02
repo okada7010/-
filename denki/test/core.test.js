@@ -489,3 +489,87 @@ test('tocRows：表紙を除いた並び順、最新の改訂番号', () => {
   assert.ok(cover.includes('目次') && cover.includes('電源回路') && cover.includes('制御回路'));
   assert.ok(a);
 });
+
+// ---------- Task 7：共通ライブラリと独自図記号 ----------
+import { newLibrary, parseLibrary, serializeLibrary, validateSymbol, registerSymbol, registerPartFromItem, embedUsed, outdated, updateToLatest, ensureSymbol } from '../src/core/library.js';
+
+const mySym = (extra = {}) => ({
+  id: 'my_relay', name: '独自リレー接点', cat: '独自', role: 'acc', prefix: 'CR',
+  shapes: [{ k: 'line', x1: -5, y1: 0, x2: -1, y2: 0 }, { k: 'line', x1: 1, y1: 0, x2: 5, y2: 0 }, { k: 'circle', cx: 0, cy: -2, r: 1 }],
+  pins: [{ name: '1', x: -5, y: 0 }, { name: '2', x: 5, y: 0 }],
+  tagPos: { x: 0, y: -4, anchor: 'middle' }, refPos: { x: 0, y: -7, anchor: 'middle' }, ...extra
+});
+
+test('registerSymbol：同じ id で登録し直すと version が上がる', () => {
+  const lib = newLibrary();
+  assert.equal(registerSymbol(lib, mySym()).version, 1);
+  assert.equal(registerSymbol(lib, mySym({ name: '直した' })).version, 2);
+  assert.equal(lib.symbols.my_relay.name, '直した');
+  assert.equal(lib.symbols.my_relay.custom, true);
+  assert.equal(lib.company, '株式会社APT');
+});
+
+test('validateSymbol：shapes なし・端子名の重複はエラー', () => {
+  assert.deepEqual(validateSymbol(mySym()), []);
+  assert.ok(validateSymbol(mySym({ shapes: [] })).length > 0);
+  assert.ok(validateSymbol(mySym({ pins: [{ name: '1', x: -5, y: 0 }, { name: '1', x: 5, y: 0 }] })).some(e => e.includes('端子名')));
+  assert.ok(validateSymbol(mySym({ id: '' })).length > 0);
+  assert.ok(validateSymbol(mySym({ shapes: [{ k: 'line', x1: 'a', y1: 0, x2: 1, y2: 0 }] })).length > 0);
+  assert.ok(validateSymbol(mySym({ role: 'xxx' })).length > 0);
+});
+
+test('embedUsed→serialize→parse：ライブラリのない状態でも独自図記号の形と端子が同じ', () => {
+  const lib = newLibrary();
+  registerSymbol(lib, mySym());
+  const p = newProject();
+  const s = addSheet(p, { frame: 'ladder' });
+  const it = addItem(p, s, { t: 'sym', sym: 'my_relay', x: 100, y: ladderLineY(2), rot: 0, mir: false, tag: 'CR1', part: null, attrs: {}, color: 'k' });
+  embedUsed(p, lib);
+  const { project } = parseProject(serializeProject(p));
+  const before = renderSheet(p, s).filter(q => q.itemId === it.id && q.k !== 'text');
+  const after = renderSheet(project, project.sheets[0]).filter(q => q.itemId === it.id && q.k !== 'text');
+  assert.ok(before.length >= 3);
+  assert.deepEqual(after, before);
+  assert.deepEqual(sheetPins(project, project.sheets[0]).map(q => [q.x, q.y]), [[95, ladderLineY(2)], [105, ladderLineY(2)]]);
+});
+
+test('outdated と updateToLatest：新しい版を選んだときだけ置き換わる。置いた部品の attrs の手直しは残る', () => {
+  const lib = newLibrary();
+  registerSymbol(lib, mySym());
+  const p = newProject();
+  const s = addSheet(p, { frame: 'zone' });
+  const it = addItem(p, s, { t: 'sym', sym: 'my_relay', x: 100, y: 100, rot: 0, mir: false, tag: 'CR1', part: null, attrs: { 型式: 'MY2' }, color: 'k' });
+  const part = registerPartFromItem(lib, p, it, { id: 'relay_my2', name: 'リレー MY2' });
+  assert.equal(part.prefix, 'CR');
+  assert.equal(part.attrs['型式'], 'MY2');
+  it.part = part.id;
+  ensureSymbol(p, lib, 'my_relay');
+  embedUsed(p, lib);
+  assert.deepEqual(outdated(p, lib), []);
+  registerSymbol(lib, mySym({ name: '新しい形', shapes: [...mySym().shapes, { k: 'line', x1: 0, y1: -3, x2: 0, y2: -1 }] }));
+  registerPartFromItem(lib, p, { ...it, attrs: { 型式: 'MY4' } }, { id: 'relay_my2', name: 'リレー MY4' });
+  embedUsed(p, lib);
+  assert.equal(p.symbols.my_relay.version, 1, '勝手には変わらない');
+  const od = outdated(p, lib);
+  assert.deepEqual(od.map(o => [o.kind, o.id, o.have, o.latest]).sort(), [['part', 'relay_my2', 1, 2], ['symbol', 'my_relay', 1, 2]]);
+  it.attrs['型式'] = 'MY2-手直し';
+  updateToLatest(p, lib, ['my_relay']);
+  assert.equal(p.symbols.my_relay.version, 2);
+  assert.equal(p.parts.relay_my2.version, 1, '選ばなかった部品はそのまま');
+  assert.equal(it.attrs['型式'], 'MY2-手直し');
+});
+
+test('parseLibrary：別アプリ・壊れた JSON はエラー、形の崩れた部品は捨てて数える', () => {
+  assert.throws(() => parseLibrary('{"app":"denkicad","sheets":[]}'), /ライブラリ/);
+  assert.throws(() => parseLibrary('壊れた'), /ライブラリ/);
+  const lib = newLibrary();
+  registerSymbol(lib, mySym());
+  const raw = JSON.parse(serializeLibrary(lib));
+  raw.symbols.bad = { id: 'bad', shapes: [] };
+  raw.parts.badpart = { id: 'badpart' };
+  raw.parts.ok = { id: 'ok', version: 1, name: 'OK', sym: 'coil', prefix: 'CR', attrs: {} };
+  const { lib: back, dropped } = parseLibrary(JSON.stringify(raw));
+  assert.equal(dropped, 2);
+  assert.ok(back.symbols.my_relay && back.parts.ok);
+  assert.ok(!back.symbols.bad && !back.parts.badpart);
+});
