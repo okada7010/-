@@ -3,23 +3,27 @@
 import { validateSymbol, normalizeSymbol, cleanPart } from './library.js';
 
 export const APP_ID = 'denkicad';
-export const FRAMES = ['zone', 'ladder', 'cover'];
+export const FRAMES = ['zone', 'ladder', 'cover', 'apt', 'aptCover', 'aptToc', 'aptSpec', 'aptBom', 'aptPlain'];
+export const FILE_VERSION = 2;
+// ページコード（01・21・BOM001）
+export const CODE_RE = /^[A-Za-z0-9]{1,8}$/;
+export const IO_MAX_ROWS = 24;
 export const COLORS = ['k', 'r', 'b'];
 export const WIRE_STYLES = ['solid', 'dash', 'shield', 'twist'];
 
 export function newProject() {
   return {
-    app: APP_ID, version: 1,
-    info: { name: '無題', customer: '', jobNo: '', model: '', dwgPrefix: '', author: '', date: '', checker: '', checkDate: '', approver: '', approveDate: '' },
-    sheets: [], parts: {}, symbols: {}, seq: 1
+    app: APP_ID, version: FILE_VERSION,
+    info: { name: '無題', customer: '', jobNo: '', model: '', dwgPrefix: '', dwgNo: '', qty: '', author: '', date: '', checker: '', checkDate: '', approver: '', approveDate: '' },
+    sheets: [], parts: {}, symbols: {}, spec: {}, specNote: {}, bom: [], seq: 1
   };
 }
 
 const nextId = (p, head) => { const id = head + p.seq; p.seq += 1; return id; };
 
-export function addSheet(p, { frame = 'zone', title = '' } = {}, at = p.sheets.length) {
+export function addSheet(p, { frame = 'zone', title = '', code = '' } = {}, at = p.sheets.length) {
   const s = {
-    id: nextId(p, 's'), seqNo: null, dwgNo: '', title, frame: FRAMES.includes(frame) ? frame : 'zone',
+    id: nextId(p, 's'), seqNo: null, dwgNo: '', code: typeof code === 'string' && CODE_RE.test(code) ? code : '', title, frame: FRAMES.includes(frame) ? frame : 'zone',
     scale: 1, buses: [], revisions: [], items: []
   };
   p.sheets.splice(at, 0, s);
@@ -87,6 +91,26 @@ export function cleanItem(it) {
     case 'circle':
       if (![it.cx, it.cy, it.r].every(isNum) || it.r <= 0) return null;
       return { ...base, cx: it.cx, cy: it.cy, r: it.r, dash: it.dash === true, color: color(it.color) };
+    case 'iocard':
+      if (!isNum(it.x) || !isNum(it.y)) return null;
+      return {
+        ...base, x: it.x, y: it.y, dir: it.dir === 'out' ? 'out' : 'in', model: str(it.model), volt: str(it.volt), slot: str(it.slot),
+        rows: (Array.isArray(it.rows) ? it.rows : []).slice(0, IO_MAX_ROWS).map(r => {
+          const o = r && typeof r === 'object' ? r : {};
+          return { pin: str(o.pin), addr: str(o.addr), comment: str(o.comment) };
+        }),
+        color: color(it.color)
+      };
+    case 'table': {
+      if (!isNum(it.x) || !isNum(it.y)) return null;
+      if (!Array.isArray(it.cols) || it.cols.length < 1 || it.cols.length > 12 || !it.cols.every(w => isNum(w) && w > 0)) return null;
+      const n = it.cols.length;
+      return {
+        ...base, x: it.x, y: it.y, cols: [...it.cols], rowH: isNum(it.rowH) && it.rowH > 0 ? it.rowH : 6, h: isNum(it.h) && it.h > 0 ? it.h : 2.5,
+        cells: (Array.isArray(it.cells) ? it.cells : []).slice(0, 60).map(row => Array.from({ length: n }, (_, i) => str(Array.isArray(row) ? row[i] : ''))),
+        color: color(it.color)
+      };
+    }
     case 'rev':
       if (!isNum(it.x) || !isNum(it.y)) return null;
       return { ...base, x: it.x, y: it.y, no: str(String(it.no ?? '')) };
@@ -110,7 +134,8 @@ function cleanSheet(s, counter) {
     if (c) items.push(c); else counter.dropped += 1;
   }
   return {
-    id: s.id, seqNo: Number.isFinite(s.seqNo) ? s.seqNo : null, dwgNo: str(s.dwgNo), title: str(s.title),
+    id: s.id, seqNo: Number.isFinite(s.seqNo) ? s.seqNo : null, dwgNo: str(s.dwgNo),
+    code: typeof s.code === 'string' && CODE_RE.test(s.code) ? s.code : '', title: str(s.title),
     frame: FRAMES.includes(s.frame) ? s.frame : 'zone', scale: isNum(s.scale) && s.scale > 0 ? s.scale : 1,
     buses: Array.isArray(s.buses) ? s.buses.filter(b => typeof b === 'string') : [],
     revisions: (Array.isArray(s.revisions) ? s.revisions : []).map(cleanRevision).filter(Boolean),
@@ -118,12 +143,19 @@ function cleanSheet(s, counter) {
   };
 }
 
-export function serializeProject(p) { return JSON.stringify(p); }
+export const BOM_KEYS = ['tag', 'name', 'model', 'maker', 'qty', 'rating'];
+export function cleanBomRow(r) {
+  if (!r || typeof r !== 'object' || Array.isArray(r)) return null;
+  return Object.fromEntries(BOM_KEYS.map(k => [k, str(r[k])]));
+}
+
+export function serializeProject(p) { return JSON.stringify({ ...p, version: FILE_VERSION }); }
 
 export function parseProject(text) {
   let raw;
   try { raw = JSON.parse(text); } catch (e) { throw new Error('電気図面CADのファイルではありません（読めません）'); }
   if (!raw || raw.app !== APP_ID || !Array.isArray(raw.sheets)) throw new Error('電気図面CADのファイルではありません');
+  if (typeof raw.version === 'number' && raw.version > FILE_VERSION) throw new Error('このファイルは新しい版の電気図面CADで作られています。最新の電気図面CADで開いてください');
   const p = newProject();
   const info = raw.info && typeof raw.info === 'object' ? raw.info : {};
   for (const k of Object.keys(p.info)) p.info[k] = str(info[k], p.info[k]);
@@ -149,6 +181,19 @@ export function parseProject(text) {
     const c = cleanPart(part);
     if (!c || c.id !== id) { counter.dropped += 1; continue; }
     p.parts[id] = c;
+  }
+  // 配線仕様（項目 → 選んだ番号）、補足、部品表の手入力の行
+  for (const [k, v] of Object.entries(obj(raw.spec))) {
+    if (!ID_RE.test(k) || !Array.isArray(v)) { counter.dropped += 1; continue; }
+    p.spec[k] = v.filter(n => Number.isInteger(n) && n >= 1 && n <= 20);
+  }
+  for (const [k, v] of Object.entries(obj(raw.specNote))) {
+    if (!ID_RE.test(k) || typeof v !== 'string') { counter.dropped += 1; continue; }
+    p.specNote[k] = v;
+  }
+  for (const r of (Array.isArray(raw.bom) ? raw.bom : []).slice(0, 300)) {
+    const c = cleanBomRow(r);
+    if (c) p.bom.push(c); else counter.dropped += 1;
   }
   p.seq = Math.max(Number.isInteger(raw.seq) ? raw.seq : 1, maxNo + 1);
   return { project: p, dropped: counter.dropped };
