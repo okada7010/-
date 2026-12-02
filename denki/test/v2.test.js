@@ -565,3 +565,58 @@ test('チェック：接点・線番は今までどおり。旧様式だけの�
   addSheet(p, { frame: 'zone', title: '旧' });
   assert.ok(Array.isArray(runChecks(p)));
 });
+
+// ---------- Task 7：zip・DXF・サンプル ----------
+import { zipStore, crc32 } from '../src/core/zip.js';
+import { toDxf } from '../src/core/dxf.js';
+import { buildSampleApt } from '../src/core/sample.js';
+import { execFileSync } from 'node:child_process';
+import { writeFileSync, mkdtempSync, readFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
+test('crc32 と zipStore（圧縮なし・日本語の名前）', () => {
+  const enc = new TextEncoder();
+  assert.equal(crc32(enc.encode('123456789')), 0xCBF43926);
+  const z = zipStore([{ name: '01.dxf', data: enc.encode('AAA') }, { name: 'BOM001.dxf', data: enc.encode('部品表') }, { name: '目次.txt', data: new Uint8Array(0) }]);
+  assert.deepEqual([...z.slice(0, 4)], [0x50, 0x4b, 0x03, 0x04]);
+  const dv = new DataView(z.buffer, z.byteLength - 22);
+  assert.equal(dv.getUint32(0, true), 0x06054b50);
+  assert.equal(dv.getUint16(10, true), 3);
+  let listing = null;
+  try {
+    const f = join(mkdtempSync(join(tmpdir(), 'dk-')), 't.zip');
+    writeFileSync(f, z);
+    // 別の道具（Python の zipfile）で開けること・CRC が合うこと・名前が読めることを確かめる
+    listing = execFileSync('python3', ['-c', 'import sys,zipfile; z=zipfile.ZipFile(sys.argv[1]); assert z.testzip() is None; sys.stdout.buffer.write(chr(10).join(z.namelist()).encode("utf-8"))', f], { encoding: 'utf8' });
+  } catch (e) { if (e.code !== 'ENOENT') throw e; }
+  if (listing !== null) assert.deepEqual(listing.trim().split('\n'), ['01.dxf', 'BOM001.dxf', '目次.txt']);
+});
+
+test('DXF：画像は出さない。DXF 用の文字（会社名）は出す', () => {
+  const p = aptDemo();
+  const prims = renderSheet(p, p.sheets[3], { frame: { company: 'SAMPLE-CO', logo: PNG1 } });
+  const s = new TextDecoder('latin1').decode(toDxf([{ name: 'p', prims }], { target: 'autocad' }));
+  assert.ok(!/IMAGE/.test(s) && !s.includes('base64'));
+  assert.ok(s.includes('SAMPLE-CO'));
+});
+
+test('サンプル（APT様式）：出図前チェック 0 件、保存して読み直せる、全ページが描ける', () => {
+  const p = buildSampleApt();
+  assert.deepEqual(p.sheets.map(s => s.code), ['01', '02', '03', '10', '20', '21', '22', 'BOM001']);
+  assert.deepEqual(runChecks(p).map(r => r.text), []);
+  const { project, dropped } = parseProject(serializeProject(p));
+  assert.equal(dropped, 0);
+  assert.deepEqual(project.sheets, p.sheets);
+  for (const s of p.sheets) assert.ok(renderSheet(p, s).length > 10, s.code);
+  const nets = buildNets(p);
+  assert.ok(nets.nets.some(n => n.no === 'X40') && nets.nets.some(n => n.no === 'Y50'));
+  const t21 = texts(renderSheet(p, p.sheets[5]));
+  assert.ok(t21.includes('10-B6') && t21.includes('22-A6'), '母線の上は前のページ、下は次のページ');
+  const t22 = texts(renderSheet(p, p.sheets[6]));
+  assert.ok(t22.includes('a') && t22.includes('22-B7'), 'コイルの下に接点の場所');
+  assert.ok(aptBomRows(p).length >= 10);
+  // 客先名は架空のものだけ
+  const src = readFileSync(new URL('../src/core/sample.js', import.meta.url), 'utf8');
+  assert.ok(src.includes('サンプル工業株式会社'));
+});

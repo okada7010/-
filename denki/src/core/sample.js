@@ -2,6 +2,8 @@
 import { newProject, addSheet, addItem } from './model.js';
 import { makeBoxSymbol } from './symbols.js';
 import { ladderLineY } from './frame.js';
+import { newAptProject } from './pages.js';
+import { seqRows } from './iocard.js';
 
 export function buildSample() {
   const p = newProject();
@@ -138,5 +140,98 @@ export function buildSample() {
   wire(s4, [[65, y(9)], [145, y(9)]]);
   wire(s4, [[155, y(9)], [R, y(9)]]);
   text(s4, 176, y(9) - 6, '昇降ブレーキ開放', 2.5);
+  return p;
+}
+
+// サンプル（APT様式）。客先・氏名は架空。
+export function buildSampleApt() {
+  const p = newAptProject();
+  Object.assign(p.info, {
+    name: 'クレーン地上盤図面', customer: 'サンプル工業株式会社', dwgNo: 'AE-26SM03-SCC0001', qty: '2',
+    author: 'YAMADA', date: '2026-03-01', checker: 'SATO', checkDate: '2026-03-02', approver: 'SUZUKI', approveDate: '2026-03-05'
+  });
+  const maker = 'サンプル電機';
+  const sym = (s, id, x, y, tag, attrs = {}) => addItem(p, s, { t: 'sym', sym: id, x, y, rot: 0, mir: false, tag, part: null, attrs, color: 'k' });
+  const wire = (s, pts, extra = {}) => addItem(p, s, { t: 'wire', pts, no: '', size: '', style: 'solid', color: 'k', showNo: false, ...extra });
+  const conn = (s, x, y, signal, rot) => addItem(p, s, { t: 'conn', x, y, rot, signal, color: 'k' });
+  const text = (s, x, y, t, h = 2.5) => addItem(p, s, { t: 'text', x, y, text: t, h, rot: 0, color: 'k', box: false });
+  const psu = makeBoxSymbol({ id: 'smp_psu', name: '電源ユニット DC24V', prefix: 'PS', left: ['L', 'N'], right: ['+V', '-V'] });
+  p.symbols[psu.id] = psu;
+
+  p.spec = { mainVolt: [3], ctrlVolt: [5, 10], colorMain: [4], colorCtrlAc: [1], colorCtrlDc: [4], makerSpec: [2], endCap: [2], markTube: [1], wireMain: [2], wireCtrl: [2, 4], shield: [3], twist: [3], twistShield: [2], lugMain: [1], lugCtrl: [2], marker: [1], plate: [1], duct: [1], doorRelay: [2], tbMaker: [3], tbCap: [2], tbCover: [1], sizeCommon: [3], sizeGeneral: [2], sizeMain: [2], sizeEarth: [2] };
+  p.specNote = { tbCap: '主回路は容量あわせ' };
+  p.bom = [
+    { tag: '', name: '【盤外部品】', model: '', maker: '', qty: '', rating: '' },
+    { tag: '', name: '端子台', model: 'T-20', maker: 'サンプル技研', qty: '25', rating: '' }
+  ];
+
+  // 10 電源系統図
+  const s10 = p.sheets[3];
+  text(s10, 22, 40, '3φ AC200V 50Hz', 3);
+  [['R0', 50], ['S0', 55], ['T0', 60]].forEach(([no, y]) => { sym(s10, 'terminal', 30, y, ''); wire(s10, [[30, y], [55, y]], { no, showNo: true }); });
+  sym(s10, 'nfb3', 60, 50, 'ELB1', { 型式: 'NV63-CVF', メーカー: maker, 定格: '3P 60AF/60AT 100mA' });
+  for (const y of [50, 55, 60]) { wire(s10, [[65, y], [140, y]]); sym(s10, 'terminal', 140, y, ''); }
+  text(s10, 145, 55, 'トロリー電源', 2.5);
+  wire(s10, [[90, 50], [90, 90], [115, 90]]);
+  wire(s10, [[100, 55], [100, 95], [115, 95]]);
+  sym(s10, 'nfb2', 120, 90, 'ELB2', { 型式: 'NV32-CVF', メーカー: maker, 定格: '2P 30AF/10AT 30mA' });
+  wire(s10, [[125, 90], [185, 90]], { no: 'R1', showNo: true });
+  wire(s10, [[125, 95], [185, 95]], { no: 'S1', showNo: true });
+  sym(s10, 'smp_psu', 195, 90, 'PS1', { 型式: 'S8VS-12024', メーカー: maker, 定格: 'DC24V 120W 5A' });
+  wire(s10, [[205, 90], [260, 90]], { no: 'P24', showNo: true });
+  wire(s10, [[205, 95], [260, 95]], { no: 'N24', showNo: true });
+  conn(s10, 260, 90, 'P24', 0);
+  conn(s10, 260, 95, 'N24', 0);
+  text(s10, 215, 82, '制御電源 DC24V', 2.5);
+
+  // 20 PLC配置
+  const s20 = addSheet(p, { frame: 'apt', title: 'PLC配置', code: '20' }, 4);
+  text(s20, 60, 42, 'PLC1　ユニットの並び', 3);
+  addItem(p, s20, {
+    t: 'table', x: 60, y: 50, cols: [24, 30, 34, 30, 30], rowH: 8, h: 2.8, color: 'k',
+    cells: [['スロット', '―', '0', '1', '2'], ['アドレス', '―', '00～1F', '40～4F', '50～5F'], ['ユニット', 'PU', 'CPU', 'I/O1', 'I/O2'], ['型式', 'R61P', 'R04ENCPU', 'RX40C7', 'RY40NT5P'], ['点数', '', '', '16点', '16点']]
+  });
+
+  // 21 入力回路1
+  const s21 = addSheet(p, { frame: 'apt', title: '入力回路1（X040～X04F）', code: '21' }, 5);
+  const inRows = seqRows({ start: 'X40', count: 16, extra: ['COM'] });
+  ['【負】非常停止', '起動PB', '停止PB'].forEach((c, i) => { inRows[i].comment = c; });
+  for (let i = 3; i < 16; i++) inRows[i].comment = 'アキ';
+  addItem(p, s21, { t: 'iocard', x: 150, y: 45, dir: 'in', model: 'RX40C7', volt: 'DC24V', slot: '1', rows: inRows, color: 'k' });
+  conn(s21, 30, 25, 'P24', 270); wire(s21, [[30, 25], [30, 250]]); conn(s21, 30, 250, 'P24', 90);
+  conn(s21, 40, 25, 'N24', 270); wire(s21, [[40, 25], [40, 250]]); conn(s21, 40, 250, 'N24', 90);
+  [['pb_b', 'ESX40', 'HW1B-V402R', '22Φ 2b'], ['pb_a', 'PBX41', 'ALFW22211DG', '22Φ 緑'], ['pb_a', 'PBX42', 'ALFW22211DR', '22Φ 赤']].forEach(([id, tag, model, rating], i) => {
+    const y = 45 + 10 * i;
+    sym(s21, id, 90, y, tag, { 型式: model, メーカー: maker, 定格: rating });
+    wire(s21, [[30, y], [85, y]]);
+    wire(s21, [[95, y], [150, y]]);
+  });
+  wire(s21, [[40, 205], [150, 205]]);
+
+  // 22 出力回路1
+  const s22 = addSheet(p, { frame: 'apt', title: '出力回路1（Y050～Y05F）', code: '22' }, 6);
+  const outRows = seqRows({ start: 'Y50', count: 16, extra: ['DC24V', 'COM'] });
+  ['運転表示灯', '異常表示灯', 'ブザー'].forEach((c, i) => { outRows[i].comment = c; });
+  for (let i = 3; i < 15; i++) outRows[i].comment = 'アキ';
+  outRows[15].comment = 'レーザー距離計電源ON';
+  addItem(p, s22, { t: 'iocard', x: 160, y: 45, dir: 'out', model: 'RY40NT5P', volt: 'DC24V', slot: '2', rows: outRows, color: 'k' });
+  conn(s22, 290, 25, 'P24', 270); wire(s22, [[290, 25], [290, 250]]);
+  conn(s22, 300, 25, 'N24', 270); wire(s22, [[300, 25], [300, 250]]);
+  [['lamp', 'PL50', 'APW226DG', 'DC24V 緑'], ['lamp', 'PL51', 'APW226DR', 'DC24V 赤'], ['buzzer', 'BZ52', 'BZ-24', 'DC24V']].forEach(([id, tag, model, rating], i) => {
+    const y = 45 + 10 * i;
+    sym(s22, id, 200, y, tag, { 型式: model, メーカー: maker, 定格: rating });
+    wire(s22, [[160, y], [195, y]]);
+    wire(s22, [[205, y], [300, y]]);
+  });
+  sym(s22, 'coil', 200, 195, 'RY5F', { 型式: 'G2R-2-SND', メーカー: maker, 定格: 'コイル DC24V' });
+  wire(s22, [[160, 195], [195, 195]]);
+  wire(s22, [[205, 195], [300, 195]]);
+  wire(s22, [[160, 205], [290, 205]]);
+  wire(s22, [[160, 215], [300, 215]]);
+  sym(s22, 'relay_a', 340, 100, 'RY5F');
+  wire(s22, [[290, 100], [335, 100]]);
+  wire(s22, [[345, 100], [380, 100]], { no: 'L+', showNo: true });
+  sym(s22, 'terminal', 380, 100, '');
+  text(s22, 345, 108, 'レーザー距離計電源', 2.5);
   return p;
 }
