@@ -203,3 +203,105 @@ test('ライブラリ：会社情報・ロゴ・盤種コードの読み書き�
   assert.equal(m.companyInfo.zip, '〒000-0000');
   assert.deepEqual(m.panelCodes, [{ code: 'ZZ', name: 'z' }]);
 });
+
+// ---------- Task 3：I/O カードと表 ----------
+import { toHalf, parseAddr, normAddr, seqRows, parseRowsTsv, rowsToTsv, cardPins, cardShapes, cardBox } from '../src/core/iocard.js';
+import { buildNets, sheetPins } from '../src/core/net.js';
+import { renderSheet } from '../src/core/render.js';
+
+test('アドレス：全角・小文字をそろえ、0 を取って比べる', () => {
+  assert.equal(toHalf(' ｘ４０ '), 'X40');
+  assert.equal(normAddr('Ｘ０４０'), 'X40');
+  assert.equal(normAddr('x4f'), 'X4F');
+  assert.equal(normAddr('Y000'), 'Y0');
+  assert.equal(parseAddr('Y0551').n, 0x551);
+  assert.equal(parseAddr('COM'), null);
+  assert.equal(parseAddr('X4'), null);
+  assert.equal(normAddr('P24'), null);
+});
+
+test('seqRows：先頭アドレスから 16進で連番、後ろに COM などを足す', () => {
+  const r = seqRows({ start: 'X40', count: 16, extra: ['COM', 'NC'] });
+  assert.equal(r.length, 18);
+  assert.deepEqual(r[0], { pin: 'TB1', addr: 'X40', comment: '' });
+  assert.equal(r[15].addr, 'X4F');
+  assert.deepEqual(r[16], { pin: 'TB17', addr: 'COM', comment: '' });
+  assert.deepEqual(seqRows({ start: 'Y9E', count: 4 }).map(x => x.addr), ['Y9E', 'Y9F', 'YA0', 'YA1']);
+  assert.deepEqual(seqRows({ start: 'X040', count: 2, pinPrefix: 'CN' }).map(x => [x.pin, x.addr]), [['CN1', 'X040'], ['CN2', 'X041']]);
+  assert.deepEqual(seqRows({ start: 'ABC', count: 4 }), []);
+  assert.equal(seqRows({ start: 'X00', count: 99 }).length, 24);
+});
+
+test('parseRowsTsv：Excel からの貼り付け（3列・2列・1列）、24 行まで', () => {
+  const r = parseRowsTsv('TB1\tｘ40\t【負】非常停止\r\nx41\tリモート\n\nX43\n\n');
+  assert.deepEqual(r, [
+    { pin: 'TB1', addr: 'X40', comment: '【負】非常停止' },
+    { pin: '', addr: 'X41', comment: 'リモート' },
+    { pin: '', addr: '', comment: '' },
+    { pin: '', addr: 'X43', comment: '' }
+  ]);
+  assert.equal(parseRowsTsv(Array.from({ length: 30 }, (_, i) => `X${i}0`).join('\n')).length, 24);
+  assert.deepEqual(parseRowsTsv('TB17\tCOM\t'), [{ pin: 'TB17', addr: 'COM', comment: '' }]);
+  assert.deepEqual(parseRowsTsv(rowsToTsv(r)), r);
+});
+
+function ioDemo(dir = 'in') {
+  const p = newAptProject();
+  const s = addSheet(p, { frame: 'apt', title: '入力回路1（X040～X04F）', code: '21' }, 4);
+  const rows = seqRows({ start: dir === 'in' ? 'X40' : 'Y50', count: 16, extra: ['COM'] });
+  rows[0].comment = '【負】非常停止';
+  rows[3] = { pin: '', addr: '', comment: '' };
+  const card = addItem(p, s, { t: 'iocard', x: dir === 'in' ? 60 : 360, y: 30, dir, model: 'RX40C7', volt: 'DC24V', slot: '2', rows });
+  return { p, s, card };
+}
+
+test('cardPins：空の行を飛ばし、10mm 刻み。アドレスが線番になる', () => {
+  const { card } = ioDemo();
+  const pins = cardPins(card);
+  assert.equal(pins.length, 16);
+  assert.deepEqual(pins[0], { name: '0', x: 60, y: 30, no: 'X40' });
+  assert.deepEqual(pins[3], { name: '4', x: 60, y: 70, no: 'X44' });
+  assert.equal(pins[15].no, null); // COM
+  const b = cardBox(card);
+  assert.ok(b.x === 60 && b.w === 105 && b.y < 30 && b.y + b.h > 190);
+  const o = cardBox(ioDemo('out').card);
+  assert.ok(o.x === 255 && o.w === 105);
+});
+
+test('ネット：カードの端子につないだ線は、アドレスが線番になる', () => {
+  const { p, s, card } = ioDemo();
+  assert.ok(sheetPins(p, s).some(q => q.itemId === card.id && q.pin === '0' && q.x === 60 && q.y === 30));
+  const w = addItem(p, s, { t: 'wire', pts: [[30, 30], [60, 30]], no: '', size: '', style: 'solid', color: 'k', showNo: false });
+  let r = buildNets(p);
+  assert.equal(r.nets.find(n => n.id === r.netOf.get(w.id)).no, 'X40');
+  assert.equal(r.warnings.filter(x => x.kind === 'conflict').length, 0);
+  w.no = 'X040';
+  r = buildNets(p);
+  assert.equal(r.warnings.filter(x => x.kind === 'conflict').length, 0);
+  w.no = 'X41';
+  r = buildNets(p);
+  assert.equal(r.warnings.filter(x => x.kind === 'conflict').length, 1);
+});
+
+test('描画：カード表（カード種別・PIN・アドレス・コメント）と線番', () => {
+  const { p, s, card } = ioDemo();
+  const prims = renderSheet(p, s);
+  const mine = prims.filter(q => q.itemId === card.id);
+  const t = mine.filter(q => q.k === 'text').map(q => q.s);
+  for (const w of ['カード種別', 'RX40C7', 'DC24V', '2', 'PIN', 'アドレス', 'コメント', '【負】非常停止', 'TB1', 'X40', 'COM']) assert.ok(t.includes(w), w);
+  assert.equal(t.filter(x => x === 'X40').length, 2); // 表の中と、引き出し線の上
+  assert.equal(t.filter(x => x === 'COM').length, 1);
+  // 引き出し線：端子から表まで
+  assert.ok(cardShapes(card).some(q => q.k === 'line' && q.x1 === 60 && q.y1 === 30 && q.x2 === 75 && q.y2 === 30));
+  const out = ioDemo('out');
+  assert.ok(cardShapes(out.card).some(q => q.k === 'line' && q.x1 === 345 && q.x2 === 360 && q.y1 === 30));
+});
+
+test('描画：表（列の幅・行の高さ・中身）', () => {
+  const p = newAptProject();
+  const s = p.sheets[3];
+  const tb = addItem(p, s, { t: 'table', x: 100, y: 50, cols: [20, 30], rowH: 6, h: 2.5, cells: [['局番', '5'], ['通信速度', '100Mbps']] });
+  const mine = renderSheet(p, s).filter(q => q.itemId === tb.id);
+  assert.deepEqual(mine.filter(q => q.k === 'text').map(q => q.s), ['局番', '5', '通信速度', '100Mbps']);
+  assert.ok(mine.some(q => q.k === 'rect' && q.x === 100 && q.y === 50 && q.w === 50 && q.h === 12));
+});

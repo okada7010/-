@@ -6,6 +6,7 @@ import { junctions, buildNets } from './net.js';
 import { buildXref, fmtRef } from './xref.js';
 import { tocRows } from './toc.js';
 import { rnd } from './geom.js';
+import { cardShapes, tableShapes } from './iocard.js';
 
 const BOX_W = 6, BOX_H = 3.5;
 
@@ -133,6 +134,12 @@ export function renderSheet(project, sheet, ctx = {}) {
       case 'line': push({ k: 'line', x1: it.x1, y1: it.y1, x2: it.x2, y2: it.y2, dash: it.dash }, it, 'aux', color); break;
       case 'rect': push({ k: 'rect', x: it.x, y: it.y, w: it.w, h: it.h, dash: it.dash }, it, 'aux', color); break;
       case 'circle': push({ k: 'circle', cx: it.cx, cy: it.cy, r: it.r, dash: it.dash }, it, 'aux', color); break;
+      case 'iocard':
+        for (const s of cardShapes(it)) push({ ...s, ...(s.k === 'text' ? { rot: 0 } : {}) }, it, s.k === 'text' ? 'text' : 'symbol', color);
+        break;
+      case 'table':
+        for (const s of tableShapes(it)) push({ ...s, ...(s.k === 'text' ? { rot: 0 } : {}) }, it, s.k === 'text' ? 'text' : 'aux', color);
+        break;
       case 'rev': {
         const s = 5, h = s * Math.sqrt(3) / 2;
         push({ k: 'poly', pts: [[it.x, rnd(it.y - h * 2 / 3)], [rnd(it.x - s / 2), rnd(it.y + h / 3)], [rnd(it.x + s / 2), rnd(it.y + h / 3)]], closed: true }, it, 'rev', 'r');
