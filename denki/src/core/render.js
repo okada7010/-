@@ -165,7 +165,7 @@ function twist(cx, cy, horiz) {
 
 function drawCover(project, text, P) {
   const info = project.info;
-  const line = (x1, y1, x2, y2) => P.push({ k: 'line', x1, y1, x2, y2, w: 0.25, layer: 'frame', color: 'k' });
+  const line = (x1, y1, x2, y2) => P.push({ k: 'line', x1, y1, x2, y2, lw: 0.25, layer: 'frame', color: 'k' });
   if (info.customer) text(SHEET.w / 2, 45, `${info.customer} 殿`, 6);
   text(SHEET.w / 2, 65, info.name, 7);
   line(110, 70, 310, 70);

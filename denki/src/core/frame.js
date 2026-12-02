@@ -15,10 +15,11 @@ ZONE.rowH = (TITLE_Y - ZONE.y0) / ZONE.rows;
 const ROW_NAMES = 'ABCDE';
 
 // ラダー枠：左列 00〜15、右列 16〜31
-export const LADDER_PITCH = 14;
-export const LADDER_Y0 = 24;
+// 行と母線は 2.5mm の刻みに乗せる（部品・配線が行にぴったり置けるように）
+export const LADDER_PITCH = 15;
+export const LADDER_Y0 = 25;
 export const LADDER_LINES = 16;
-export const LADDER = { numX: [18, 218], busX: [32, 172, 232, 372], split: 210 };
+export const LADDER = { numX: [18, 218], busX: [32.5, 172.5, 232.5, 372.5], split: 210 };
 
 export const ladderLineY = i => LADDER_Y0 + i * LADDER_PITCH;
 
@@ -71,7 +72,7 @@ export function frameShapes(project, sheet, opts = {}) {
   const lab = { ...DEFAULT_LABELS, ...(opts.labels || {}) };
   const company = opts.company ?? '株式会社APT';
   const P = [];
-  const line = (x1, y1, x2, y2, w = 0.25) => P.push({ k: 'line', x1, y1, x2, y2, w, layer: 'frame', color: 'k' });
+  const line = (x1, y1, x2, y2, lw = 0.25) => P.push({ k: 'line', x1, y1, x2, y2, lw, layer: 'frame', color: 'k' });
   const rect = (x, y, w, h, lw = 0.25) => P.push({ k: 'rect', x, y, w, h, lw, layer: 'frame', color: 'k' });
   const text = (x, y, s, h = 2.5, anchor = 'middle') => { if (s !== '' && s != null) P.push({ k: 'text', x, y, s: String(s), h, rot: 0, anchor, layer: 'frame', color: 'k' }); };
 

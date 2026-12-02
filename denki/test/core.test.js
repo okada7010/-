@@ -311,8 +311,8 @@ test('buildNets：ラダー枠の母線に触れる線は母線名の線番、�
   const p = newProject();
   const s1 = addSheet(p, { frame: 'ladder' }), s2 = addSheet(p, { frame: 'ladder' });
   s1.buses = ['R1', 'S1', '', '']; s2.buses = ['R1', 'S1', '', ''];
-  const w1 = addItem(p, s1, { t: 'wire', pts: [[32, 52], [80, 52]], no: '', size: '', style: 'solid', color: 'k', showNo: false });
-  const w2 = addItem(p, s2, { t: 'wire', pts: [[32, 66], [80, 66]], no: '', size: '', style: 'solid', color: 'k', showNo: false });
+  const w1 = addItem(p, s1, { t: 'wire', pts: [[32.5, 55], [80, 55]], no: '', size: '', style: 'solid', color: 'k', showNo: false });
+  const w2 = addItem(p, s2, { t: 'wire', pts: [[32.5, 70], [80, 70]], no: '', size: '', style: 'solid', color: 'k', showNo: false });
   const r = buildNets(p);
   assert.equal(netWith(r, w1.id).no, 'R1');
   assert.equal(r.netOf.get(w1.id), r.netOf.get(w2.id));
@@ -656,4 +656,15 @@ test('bomCsv：BOM 付き・CRLF・=で始まる値に \' を付ける', () => {
   assert.ok(csv.includes('\r\n'));
   assert.ok(csv.includes("'=CMD()"));
   assert.match(csv, /記号,品名,型式,メーカー,数量,ページ/);
+});
+
+test('ラダー枠の行と母線は 2.5mm の刻みに乗る（部品・配線を行に置ける）', () => {
+  for (let i = 0; i < 16; i++) assert.ok(onGrid(ladderLineY(i)), `行 ${i} の y ${ladderLineY(i)}`);
+  for (const b of busSegments({ frame: 'ladder', buses: ['a', 'b', 'c', 'd'] })) assert.ok(onGrid(b.a[0]), `母線 x ${b.a[0]}`);
+});
+
+test('図枠の線の太さは lw で持ち、四角の幅 w と混ざらない', () => {
+  const p = newProject();
+  const s = addSheet(p, { frame: 'zone' });
+  for (const q of frameShapes(p, s)) if (q.k !== 'text') assert.ok(q.lw > 0 && q.lw <= 1, `${q.k} lw=${q.lw}`);
 });
