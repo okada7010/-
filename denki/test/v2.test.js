@@ -620,3 +620,13 @@ test('サンプル（APT様式）：出図前チェック 0 件、保存して�
   const src = readFileSync(new URL('../src/core/sample.js', import.meta.url), 'utf8');
   assert.ok(src.includes('サンプル工業株式会社'));
 });
+
+// ---------- Task 11：仕上げ ----------
+test('入出力回路のページ（I/O カードがあるページ）では、型式を部品の横に出さない（行の間隔が 10mm で重なるため）', () => {
+  const p = buildSampleApt();
+  const t21 = texts(renderSheet(p, p.sheets[5])), t22 = texts(renderSheet(p, p.sheets[6])), t10 = texts(renderSheet(p, p.sheets[3]));
+  assert.ok(!t21.includes('HW1B-V402R') && t21.includes('ESX40'));
+  assert.ok(!t22.includes('G2R-2-SND') && t22.includes('RY5F'));
+  assert.ok(t10.includes('NV63-CVF'), '電源系統図では型式を出す');
+  assert.ok(aptBomRows(p).some(r => r.tag === 'ESX40' && r.model === 'HW1B-V402R'), '部品表には出る');
+});

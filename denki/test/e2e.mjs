@@ -258,6 +258,7 @@ assert.deepEqual(await page.$$eval('#pages .list li .no', els => els.map(e => e.
 await page.click('#pages li:first-child');
 const cover = await page.$$eval('#paper text', els => els.map(e => e.textContent));
 for (const v of ['目次', '電源回路', '昇降モータ回路', '制御回路']) assert.ok(cover.includes(v), v);
+assert.ok(cover.includes('REVISION') && !cover.includes('電気制御図面'), 'Ver1.0 のファイルは旧様式の図枠のまま');
 assert.equal(await page.isHidden('#btnWarn'), true, 'サンプルに要確認がない');
 ok('サンプルが開き、表紙の目次に3ページが並ぶ');
 await shot('cover');

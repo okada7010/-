@@ -35,6 +35,8 @@ export function renderSheet(project, sheet, ctx = {}) {
   };
 
   const apt = isApt(sheet);
+  // 入出力回路のページ（I/O カードがある）は行の間隔が 10mm なので、型式を部品の横に出さない（部品表には出る）
+  const showModel = !sheet.items.some(i => i.t === 'iocard');
   const nth = frame => project.sheets.filter(s => s.frame === frame).indexOf(sheet);
   if (sheet.frame === 'aptToc') drawAptToc(project, P, nth('aptToc'));
   else if (sheet.frame === 'aptSpec') P.push(...specShapes(project));
@@ -86,8 +88,8 @@ export function renderSheet(project, sheet, ctx = {}) {
             modelPos = [it.x, y0 + BOX_H * 2 + 2.5, 'middle'];
           }
           if (x0 !== null) refBoxes(x0, y0, xr.refs, it, color);
-          if (it.attrs && it.attrs['型式']) text(modelPos[0], modelPos[1], it.attrs['型式'], 2, modelPos[2], it, 'text', color);
-        } else if (d.role === 'solo' && it.attrs && it.attrs['型式']) {
+          if (showModel && it.attrs && it.attrs['型式']) text(modelPos[0], modelPos[1], it.attrs['型式'], 2, modelPos[2], it, 'text', color);
+        } else if (showModel && d.role === 'solo' && it.attrs && it.attrs['型式']) {
           // ブレーカの AF/AT など、単独の部品の型式は記号の上に
           const lp = labelPos(d, it, 'tag');
           text(lp.x, lp.y - 3, it.attrs['型式'], 2, lp.anchor, it, 'text', color);

@@ -52,9 +52,9 @@ export function aptFrameShapes(project, sheet, opts = {}) {
     const rows = [['御納入先', info.customer, '殿', 'start'], ['図面名称', info.name, '', 'start'], ['製作台数', info.qty, '台', 'middle']];
     rows.forEach(([label, value, tail, anchor], i) => {
       const y = 100 + i * 20;
-      text(107, y, label, 4, 'start');
-      text(anchor === 'middle' ? 215 : 145, y, value, 5, anchor);
-      text(308, y, tail, 4);
+      text(107, y, label, 5, 'start');
+      text(anchor === 'middle' ? 215 : 145, y, value, fitH(value, 150, 6.5), anchor);
+      text(308, y, tail, 5);
       line(105, y + 8, 315, y + 8, 0.25);
     });
     if (logo) { P.push({ k: 'image', x: 14, y: 268, w: 70, h: 16, href: logo, layer: 'frame', color: 'k' }); text(16, 276, company, 6, 'start', { dxfOnly: true }); }
