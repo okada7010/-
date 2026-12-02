@@ -57,7 +57,7 @@ export function buildSample() {
   wire(s2, [[205, 135], [230, 135]]);
   text(s2, 233, 130, 'DC24', 2.5);
   text(s2, 233, 135, 'DC0', 2.5);
-  text(s2, 140, 123, '制御電源（DC24V）', 3);
+  text(s2, 140, 115, '制御電源（DC24V）', 3);
 
   // 3. 昇降モータ回路（ゾーン枠）
   const s3 = addSheet(p, { frame: 'zone', title: '昇降モータ回路' });
