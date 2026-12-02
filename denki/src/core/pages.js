@@ -35,6 +35,15 @@ export function suggestCode(project, kindId) {
   return '';
 }
 
+// 複製したページのコード：元のコードの次の空き番号（数字2桁・BOM のとき）
+export function nextCodeAfter(project, code) {
+  const used = new Set(project.sheets.map(s => s.code).filter(Boolean));
+  const m = /^(\d{1,3})$/.exec(code || ''), b = /^BOM(\d{3})$/.exec(code || '');
+  if (m) { for (let n = Number(m[1]) + 1; n < 10 ** Math.max(2, m[1].length); n++) { const c = String(n).padStart(Math.max(2, m[1].length), '0'); if (!used.has(c)) return c; } }
+  if (b) { for (let n = Number(b[1]) + 1; n < 1000; n++) { const c = 'BOM' + String(n).padStart(3, '0'); if (!used.has(c)) return c; } }
+  return '';
+}
+
 const DEFAULT_TITLES = { aptCover: '表紙', aptToc: '目次', aptSpec: '配線仕様書', aptBom: '部品表', cover: '表紙・目次' };
 export const defaultTitle = sheet => sheet.title || DEFAULT_TITLES[sheet.frame] || '';
 

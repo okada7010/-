@@ -18,10 +18,15 @@ export function contactKind(def) {
 function where(project, sheet, idx, x, y, kind) {
   const o = { page: sheet.code || sheetNo(project, sheet), pos: locate(sheet, x, y) };
   Object.defineProperty(o, 'idx', { value: idx, enumerable: false });
+  Object.defineProperty(o, 'no', { value: sheetNo(project, sheet), enumerable: false });   // 番地（旧様式の並べ方に使う）
+  Object.defineProperty(o, 'apt', { value: isApt(sheet), enumerable: false });
   if (kind) Object.defineProperty(o, 'kind', { value: kind, enumerable: false });
   return o;
 }
-const byPos = (a, b) => a.idx - b.idx || String(a.pos).localeCompare(String(b.pos), 'en', { numeric: true });
+const cmpPos = (a, b) => String(a.pos).localeCompare(String(b.pos), 'en', { numeric: true });
+const byPos = (a, b) => a.idx - b.idx || cmpPos(a, b);
+// 旧様式のページから見た相手先は、Ver1.0 と同じく番地（ページ番号）の順
+const byNo = (a, b) => a.no - b.no || cmpPos(a, b);
 
 export function buildXref(project) {
   const byItem = new Map();
@@ -49,8 +54,8 @@ export function buildXref(project) {
 
   const warnings = [];
   for (const [tag, list] of bodies) {
-    const refs = (accs.get(tag) || []).map(e => e.self).sort(byPos);
-    for (const e of list) byItem.set(e.item.id, { self: e.self, refs });
+    const all = (accs.get(tag) || []).map(e => e.self);
+    for (const e of list) byItem.set(e.item.id, { self: e.self, refs: [...all].sort(e.self.apt ? byPos : byNo) });
     if (list.length > 1) warnings.push({ kind: 'dupBody', tag, items: list.map(e => e.item.id) });
   }
   for (const [tag, list] of accs) {
@@ -62,16 +67,23 @@ export function buildXref(project) {
     const signal = list[0].item.signal;
     const fromBus = buses.get(signal) || [];
     for (const e of list) {
-      // 同じページの行き先どうしも相手にする（母線は自分のページのものを除く）
-      const refs = [...list.filter(o => o !== e).map(o => o.self), ...fromBus.filter(r => r.idx !== e.self.idx)];
-      const uniq = refs.filter((r, i) => refs.findIndex(q => q.idx === r.idx && q.pos === r.pos) === i).sort(byPos);
-      // APT様式：入ってくる側（上・左向き）は手前のページ、出ていく側（下・右向き）は次のページのいちばん近いものを先頭に
-      if (e.apt && uniq.length > 1) {
-        const incoming = e.item.rot === 270 || e.item.rot === 180;
-        const before = uniq.filter(r => r.idx < e.self.idx), after = uniq.filter(r => r.idx > e.self.idx);
-        const first = incoming ? before[before.length - 1] : after[0];
-        if (first) { uniq.splice(uniq.indexOf(first), 1); uniq.unshift(first); }
+      const others = list.filter(o => o !== e).map(o => o.self);
+      if (!e.apt) {
+        // 旧様式（Ver1.0 と同じ）：自分の番地の母線を除き、同じ番地・同じ位置は1つにまとめ、番地の順に並べる
+        const refs = [...others, ...fromBus.filter(b => b.page !== e.self.page)];
+        const uniq = refs.filter((r, i) => refs.findIndex(q => q.page === r.page && q.pos === r.pos) === i);
+        byItem.set(e.item.id, { self: e.self, refs: uniq.sort(byNo) });
+        continue;
       }
+      // APT様式：同じページの行き先どうしも相手にする（母線は自分のページのものを除く）
+      const refs = [...others, ...fromBus.filter(r => r.idx !== e.self.idx)];
+      const uniq = refs.filter((r, i) => refs.findIndex(q => q.idx === r.idx && q.pos === r.pos) === i).sort(byPos);
+      // 入ってくる側（上・左向き）は手前のページ、出ていく側（下・右向き）は次のページのいちばん近いものを先頭に。
+      // その側に無ければ反対側のいちばん近いページ。同じページは、ほかに相手がいないときだけ先頭になる
+      const incoming = e.item.rot === 270 || e.item.rot === 180;
+      const before = uniq.filter(r => r.idx < e.self.idx), after = uniq.filter(r => r.idx > e.self.idx);
+      const first = incoming ? (before[before.length - 1] || after[0]) : (after[0] || before[before.length - 1]);
+      if (first) { uniq.splice(uniq.indexOf(first), 1); uniq.unshift(first); }
       byItem.set(e.item.id, { self: e.self, refs: uniq });
     }
   }

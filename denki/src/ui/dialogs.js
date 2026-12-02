@@ -1,6 +1,6 @@
 // Ver2.0（APT様式）の画面：図面番号の組み立て、I/O 表、表、配線仕様、部品表、会社情報、新しい盤。
 import { esc } from './panels.js';
-import { parseRowsTsv, rowsToTsv, seqRows } from '../core/iocard.js';
+import { parseRowsTsv, rowsToTsv, seqRows, rowsOverflow } from '../core/iocard.js';
 import { SPEC_ITEMS } from '../core/spec.js';
 import { aptBomRows, aptBomCsv } from '../core/bom.js';
 import { hasApt } from '../core/pages.js';
@@ -77,6 +77,8 @@ export function initDialogs(app) {
         </div><div class="btns"><button type="button" id="ioSeq">連番を振る（コメントは同じ行に残す）</button></div>`,
       buttons: [{ label: 'やめる', value: null }, {
         label: '反映する', cls: 'primary', run() {
+          const over = rowsOverflow($('#ioRows').value);
+          if (over) { app.toast(`1枚のカードは ${IO_MAX_ROWS} 行までです（あと ${over} 行が入りません）。カードを2つに分けてください`); return false; }
           const rows = parseRowsTsv($('#ioRows').value);
           app.commit(() => { it.rows = rows; });
           return true;
@@ -85,7 +87,10 @@ export function initDialogs(app) {
       onOpen(body) {
         $('#ioRows').addEventListener('keydown', tabKey);
         $('#ioSeq').addEventListener('click', () => {
-          const rows = seqRows({ start: $('#ioStart').value, count: Number($('#ioCount').value), pinPrefix: $('#ioPin').value.trim(), extra: $('#ioExtra').value.split(/[,、]/).map(v => v.trim()).filter(Boolean) });
+          const extra = $('#ioExtra').value.split(/[,、]/).map(v => v.trim()).filter(Boolean);
+          const count = Math.floor(Number($('#ioCount').value) || 0);
+          if (count + extra.length > IO_MAX_ROWS) { app.toast(`1枚のカードは ${IO_MAX_ROWS} 行までです（点数 ${count}＋後ろの ${extra.length} 行）。32 点はカードを2つに分けてください`); return; }
+          const rows = seqRows({ start: $('#ioStart').value, count, pinPrefix: $('#ioPin').value.trim(), extra });
           if (!rows.length) { app.toast('先頭アドレスは X40 や Y050 の形（X か Y ＋ 16進 2〜4桁）で入れてください'); return; }
           const old = parseRowsTsv($('#ioRows').value);
           rows.forEach((r, i) => { if (old[i] && old[i].comment) r.comment = old[i].comment; });
@@ -109,12 +114,15 @@ export function initDialogs(app) {
         <textarea id="tbCells" rows="10" spellcheck="false" style="width:100%;font-family:monospace;tab-size:12">${esc(it.cells.map(r => r.join('\t')).join('\n'))}</textarea>`,
       buttons: [{ label: 'やめる', value: null }, {
         label: '反映する', cls: 'primary', run() {
-          const cols = $('#tbCols').value.split(/[,、\s]+/).map(Number).filter(v => Number.isFinite(v) && v > 0).slice(0, 12);
+          const cols = $('#tbCols').value.split(/[,、\s]+/).map(Number).filter(v => Number.isFinite(v) && v > 0);
           if (!cols.length) { app.toast('列の幅を、20,30 のように数字で入れてください'); return false; }
+          if (cols.length > 12) { app.toast('列は 12 までです'); return false; }
           const rowH = Number($('#tbRowH').value), h = Number($('#tbH').value);
           const lines = $('#tbCells').value.split(/\r?\n/);
           while (lines.length > 1 && !lines[lines.length - 1].trim()) lines.pop();
-          const cells = lines.slice(0, 60).map(ln => { const c = ln.split('\t'); return cols.map((_, i) => (c[i] || '').trim()); });
+          if (lines.length > 60) { app.toast(`行は 60 までです（あと ${lines.length - 60} 行が入りません）。表を2つに分けてください`); return false; }
+          if (lines.some(ln => ln.split('\t').length > cols.length) && !confirm('列の数より多い中身があります。はみ出した列は入りません。このまま反映しますか？')) return false;
+          const cells = lines.map(ln => { const c = ln.split('\t'); return cols.map((_, i) => (c[i] || '').trim()); });
           app.commit(() => { it.cols = cols; it.rowH = rowH > 0 ? rowH : 6; it.h = h > 0 ? h : 2.5; it.cells = cells; });
           return true;
         }
@@ -191,7 +199,7 @@ export function initDialogs(app) {
         body.addEventListener('click', e => {
           const t = e.target.closest('button');
           if (!t) return;
-          if (t.id === 'bomAdd') { read(); manual.push(Object.fromEntries(BOM_KEYS.map(k => [k, '']))); redraw(); return; }
+          if (t.id === 'bomAdd') { read(); if (manual.length >= 300) { app.toast('手入力の行は 300 行までです'); return; } manual.push(Object.fromEntries(BOM_KEYS.map(k => [k, '']))); redraw(); return; }
           const up = t.dataset.bup, down = t.dataset.bdown, del = t.dataset.bdel;
           if (up === undefined && down === undefined && del === undefined) return;
           read();

@@ -1,6 +1,6 @@
 // 電気図面CAD 本体（画面の操作）
 import { newProject, addSheet, addItem, newId, serializeProject, parseProject, History, cleanItem, sheetNo, CODE_RE } from '../core/model.js';
-import { PAGE_KINDS, suggestCode, pageLabel, newAptProject, isApt } from '../core/pages.js';
+import { PAGE_KINDS, suggestCode, pageLabel, newAptProject, isApt, nextCodeAfter } from '../core/pages.js';
 import { seqRows } from '../core/iocard.js';
 import { runChecks, checkLabel } from '../core/check.js';
 import { initDialogs } from './dialogs.js';
@@ -9,7 +9,7 @@ import { buildNets, setWireNo, moveItems } from '../core/net.js';
 import { buildXref } from '../core/xref.js';
 import { renderSheet } from '../core/render.js';
 import { locate } from '../core/frame.js';
-import { newLibrary, parseLibrary, embedUsed, ensureSymbol, ensurePart, outdated, updateToLatest, mergeLibrary } from '../core/library.js';
+import { newLibrary, parseLibrary, embedUsed, ensureSymbol, ensurePart, outdated, updateToLatest, mergeParsedLibrary } from '../core/library.js';
 import { View } from './view.js';
 import { hitTest, itemsInRect, snapPoint, orthoFrom, snapGrid, nextTag, nextRevNo } from './tools.js';
 import { renderPages, renderPalette, renderProps, esc } from './panels.js';
@@ -93,9 +93,10 @@ function autosave() {
 function saveLib() { try { localStorage.setItem(LIB_KEY, JSON.stringify(S.lib)); } catch (e) { /* 同上 */ } }
 
 function loadLibText(text) {
-  const { lib, dropped } = parseLibrary(text);
+  const parsed = parseLibrary(text);
+  const { lib, dropped } = parsed;
   // 手元のライブラリと合わせる（同じ ID は版の新しい方。手元だけのものは残す）
-  S.lib = mergeLibrary(S.lib, lib);
+  S.lib = mergeParsedLibrary(S.lib, parsed);
   saveLib();
   renderPalette(app);
   refresh(false);
@@ -343,8 +344,9 @@ function cloneTo(sheet, items, off) {
 }
 
 function sheetClone(src) {
-  const s = addSheet(S.project, { frame: src.frame, title: src.title + '（複製）' }, S.project.sheets.indexOf(src) + 1);
+  const s = addSheet(S.project, { frame: src.frame, title: src.title + '（複製）', code: nextCodeAfter(S.project, src.code) }, S.project.sheets.indexOf(src) + 1);
   s.buses = [...src.buses];
+  s.scale = src.scale;
   cloneTo(s, src.items, 0);
   return s;
 }

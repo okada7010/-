@@ -527,6 +527,28 @@ await page.keyboard.press('Control+z');
 await page.waitForFunction(() => window.__denki.S.project.sheets.length === 8);
 ok('「新しい盤」：顧客名・氏名・配線仕様を残し、図面番号・図面名称を入れ直す（元に戻せる）');
 
+// ---------- 最終レビューの指摘（行の上限を知らせる・複製したページのコード） ----------
+await page.click('#pages .list li:nth-child(6)'); // 21 入力回路
+await clickMm([200, 45]);
+await page.waitForSelector('#props [data-pa=editIo]');
+await page.click('#props [data-pa=editIo]');
+const before = (await card()).rows.length;
+await page.fill('#ioRows', Array.from({ length: 32 }, (_, i) => 'X' + (0x40 + i).toString(16).toUpperCase()).join('\n'));
+await page.click('#dlgFoot button.primary');
+await page.waitForFunction(() => /24 行まで/.test(document.querySelector('#toast').textContent));
+assert.ok(await st(() => document.querySelector('#dlg').open), '入りきらないときは、画面を閉じない');
+assert.equal((await card()).rows.length, before, '黙って切らない');
+await page.fill('#ioCount', '32');
+await page.click('#ioSeq');
+assert.equal((await page.inputValue('#ioRows')).split('\n').length, 32, '連番も、入りきらないときは振らない');
+await page.click('#dlgFoot button:has-text("やめる")');
+await page.keyboard.press('Escape');
+await page.click('#pages [data-act=dupSheet]');
+await page.waitForFunction(() => window.__denki.S.project.sheets.length === 9);
+assert.equal((await cur()).code, '23', '複製したページは、次の空きコード');
+await page.keyboard.press('Control+z');
+ok('I/O 表が 24 行を超えると知らせて止まる。ページの複製は次の空きコードになる');
+
 await page.click('[data-act=help]');
 await shot('help');
 await page.click('#dlgFoot button.primary');

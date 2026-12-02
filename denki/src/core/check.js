@@ -8,7 +8,14 @@ import { aptBomRows, BOM_PER_PAGE } from './bom.js';
 
 export const DWG_NO_RE = /^AE-\d{2}[A-Z0-9]{1,6}\d{2}-[A-Z]{1,5}\d{4}[A-Z]?$/;
 const RANGE_RE = /[（(]\s*([XYＸＹ][0-9A-Fa-f０-９Ａ-Ｆａ-ｆ]{2,4})\s*[～〜~\-－ー]\s*([XYＸＹ][0-9A-Fa-f０-９Ａ-Ｆａ-ｆ]{2,4})\s*[）)]/i;
-const isoDay = v => { const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(v || '')); return m ? Date.UTC(+m[1], +m[2] - 1, +m[3]) / 86400000 : null; };
+// 日付（yyyy-M-d でも読む）→ 日数。無い日付（2月30日など）は null
+const isoDay = v => {
+  const m = /^(\d{4})-(\d{1,2})-(\d{1,2})$/.exec(String(v || '').trim());
+  if (!m) return null;
+  const t = new Date(Date.UTC(+m[1], +m[2] - 1, +m[3]));
+  return t.getUTCMonth() === +m[2] - 1 && t.getUTCDate() === +m[3] ? t.getTime() / 86400000 : null;
+};
+const strictDate = v => /^\d{4}-\d{2}-\d{2}$/.test(String(v || '').trim()) && isoDay(v) !== null;
 
 export function runChecks(project, ctx = {}) {
   const nets = ctx.nets || buildNets(project);
@@ -23,6 +30,10 @@ export function runChecks(project, ctx = {}) {
     // 表題欄
     const need = [['customer', '御納入先'], ['name', '図面名称'], ['dwgNo', '図面番号'], ['author', '設計の氏名'], ['date', '設計の日付'], ['checker', '検図の氏名'], ['checkDate', '検図の日付'], ['approver', '承認の氏名'], ['approveDate', '承認の日付']];
     for (const [k, label] of need) if (!String(info[k] || '').trim() || (k === 'name' && info[k] === '無題')) add('title', `表題欄：${label}が入っていません`);
+    for (const [k, label] of [['date', '設計の日付'], ['checkDate', '検図の日付'], ['approveDate', '承認の日付']]) {
+      const v = String(info[k] || '').trim();
+      if (v && !strictDate(v)) add('date', `表題欄：${label}「${v}」を yyyy-MM-dd の形（例 2026-03-05）で入れてください`);
+    }
     const d = isoDay(info.date), c = isoDay(info.checkDate), a = isoDay(info.approveDate);
     if ((d !== null && c !== null && c < d) || (c !== null && a !== null && a < c) || (d !== null && a !== null && a < d)) add('date', '表題欄：日付が 設計 → 検図 → 承認 の順になっていません');
     else if (d !== null && a !== null && a - d > 90) add('date', '表題欄：設計から承認まで 90 日を超えています（年の入れ間違いがないか確かめてください）');

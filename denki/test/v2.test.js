@@ -630,3 +630,82 @@ test('入出力回路のページ（I/O カードがあるページ）では、�
   assert.ok(t10.includes('NV63-CVF'), '電源系統図では型式を出す');
   assert.ok(aptBomRows(p).some(r => r.tag === 'ESX40' && r.model === 'HW1B-V402R'), '部品表には出る');
 });
+
+// ---------- 最終レビューの指摘 ----------
+import { nextCodeAfter } from '../src/core/pages.js';
+import { mergeParsedLibrary } from '../src/core/library.js';
+import { rowsOverflow } from '../src/core/iocard.js';
+
+test('指摘1：旧様式のページの相手先は、Ver1.0 と同じく番地（ページ番号）の順に並ぶ（並び順ではない）', () => {
+  const p = newProject();
+  const s = [3, 1, 2].map(n => { const sh = addSheet(p, { frame: 'zone' }); sh.seqNo = n; return sh; });
+  const c = s.map(sh => connAt(p, sh, 180, 60, 'P24', 0));
+  const x = buildXref(p);
+  assert.deepEqual(x.byItem.get(c[0].id).refs.map(r => r.page), [1, 2]);
+  assert.deepEqual(x.byItem.get(c[2].id).refs.map(r => r.page), [1, 3]);
+  // 番地が重なる（別々の盤をまとめた描き直し）：同じ番地・同じ位置は1つにまとめる（Ver1.0 と同じ）
+  const q = newProject();
+  const t = [1, 2, 1, 2].map(n => { const sh = addSheet(q, { frame: 'zone' }); sh.seqNo = n; return sh; });
+  const coil = symAt(q, t[1], 'coil', 110, 130, 'CR1');
+  for (const i of [0, 2, 3]) symAt(q, t[i], 'relay_a', 180, 20, 'CR1');
+  assert.deepEqual(buildXref(q).byItem.get(coil.id).refs.map(r => `${r.page}-${r.pos}`), ['1-4A', '1-4A', '2-4A']);
+  const d = [connAt(q, t[0], 180, 60, 'R', 0), connAt(q, t[2], 180, 60, 'R', 0), connAt(q, t[3], 180, 60, 'R', 0)];
+  assert.deepEqual(buildXref(q).byItem.get(d[2].id).refs.map(r => `${r.page}-${r.pos}`), ['1-4A']);
+});
+
+test('指摘2：日付が yyyy-MM-dd の形でないと知らせる。桁をそろえていなくても順番は比べる', () => {
+  const p = cleanDemo();
+  p.info.date = '2026-3-10';
+  let d = kinds(p, 'date');
+  assert.ok(d.some(r => /順/.test(r.text)), '設計 3/10 ＞ 検図 3/2');
+  assert.ok(d.some(r => /yyyy-MM-dd/.test(r.text) && /設計/.test(r.text)));
+  p.info.date = '2026-03-01'; p.info.approveDate = '2026/03/05';
+  d = kinds(p, 'date');
+  assert.equal(d.length, 1);
+  assert.ok(/承認/.test(d[0].text) && /yyyy-MM-dd/.test(d[0].text));
+  p.info.approveDate = '2026-02-30';
+  assert.equal(kinds(p, 'date').length, 1, 'ない日付');
+});
+
+test('指摘3：行が上限を超える貼り付けは、切る前に分かる', () => {
+  assert.equal(rowsOverflow(Array.from({ length: 24 }, (_, i) => 'X' + i).join('\n') + '\n\n'), 0);
+  assert.equal(rowsOverflow(Array.from({ length: 32 }, (_, i) => 'X' + i).join('\n')), 8);
+});
+
+test('指摘4：盤種コードの入っていないライブラリを読み込んでも、手元の盤種コードは変わらない', () => {
+  const mine = newLibrary();
+  mine.panelCodes = [{ code: 'ABC', name: '試験盤' }];
+  const old = JSON.parse(serializeLibrary(newLibrary()));
+  delete old.panelCodes; delete old.companyInfo; delete old.logo;
+  let m = mergeParsedLibrary(mine, parseLibrary(JSON.stringify(old)));
+  assert.deepEqual(m.panelCodes, [{ code: 'ABC', name: '試験盤' }]);
+  old.panelCodes = [{ code: 'ZZ', name: 'z' }];
+  m = mergeParsedLibrary(mine, parseLibrary(JSON.stringify(old)));
+  assert.deepEqual(m.panelCodes, [{ code: 'ZZ', name: 'z' }]);
+  assert.ok(parseLibrary(JSON.stringify({ app: 'denkicad-lib' })).lib.panelCodes.length >= 5, '手元に何も無いときの既定は残す');
+});
+
+test('指摘6：行き先は、まず別のページのいちばん近いものを指す（同じページは、ほかに相手がいないときだけ）', () => {
+  const p = newProject();
+  const s = ['20', '21', '22'].map(c => addSheet(p, { frame: 'apt', code: c }));
+  const top = s.map(sh => connAt(p, sh, 30, 20, 'P24', 270)), bottom = s.map(sh => connAt(p, sh, 30, 262, 'P24', 90));
+  const x = buildXref(p);
+  assert.equal(fmtRef(x.byItem.get(top[0].id).refs[0]), '21-A1', '手前のページが無ければ、次のページ');
+  assert.equal(fmtRef(x.byItem.get(bottom[2].id).refs[0]), '21-F1', '次のページが無ければ、手前のページ');
+  assert.equal(fmtRef(x.byItem.get(top[1].id).refs[0]), '20-F1');
+  // 相手が同じページにしかいないときは、同じページを指す
+  const q = newProject();
+  const one = addSheet(q, { frame: 'apt', code: '22' });
+  const a = connAt(q, one, 200, 100, 'L+', 0); connAt(q, one, 300, 100, 'L+', 180);
+  assert.equal(fmtRef(buildXref(q).byItem.get(a.id).refs[0]), '22-B6');
+});
+
+test('指摘8：複製したページのコードは、元のコードの次の空き番号', () => {
+  const p = newAptProject();
+  addSheet(p, { frame: 'apt', code: '21' }); addSheet(p, { frame: 'apt', code: '22' });
+  assert.equal(nextCodeAfter(p, '21'), '23');
+  assert.equal(nextCodeAfter(p, '10'), '11');
+  assert.equal(nextCodeAfter(p, 'BOM001'), 'BOM002');
+  assert.equal(nextCodeAfter(p, ''), '');
+  assert.equal(nextCodeAfter(p, 'A1'), '');
+});

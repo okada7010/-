@@ -90,6 +90,8 @@ export function parseLibrary(text) {
   if (!raw || raw.app !== LIB_APP) throw new Error('電気図面CADのライブラリではありません');
   const lib = newLibrary();
   let dropped = 0;
+  // ファイルに入っていた項目（入っていない項目で、手元の設定を上書きしないため）
+  const present = ['companyInfo', 'logo', 'panelCodes'].filter(k => raw[k] !== undefined);
   if (typeof raw.company === 'string') lib.company = raw.company;
   if (Array.isArray(raw.people)) lib.people = raw.people.filter(v => typeof v === 'string');
   if (raw.frameLabels && typeof raw.frameLabels === 'object') {
@@ -108,7 +110,13 @@ export function parseLibrary(text) {
     if (!c || c.id !== id) { dropped += 1; continue; }
     lib.parts[id] = c;
   }
-  return { lib, dropped };
+  return { lib, dropped, present };
+}
+
+// 読み込んだライブラリを手元のものに合わせる。ファイルに入っていなかった盤種コードは、手元のものを残す
+export function mergeParsedLibrary(base, parsed) {
+  const inc = (parsed.present || []).includes('panelCodes') ? parsed.lib : { ...parsed.lib, panelCodes: [] };
+  return mergeLibrary(base, inc);
 }
 
 export const serializeLibrary = lib => JSON.stringify(lib, null, 1);

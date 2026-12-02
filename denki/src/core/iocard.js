@@ -47,6 +47,13 @@ export function parseRowsTsv(text) {
   });
 }
 
+// 貼り付けた行のうち、上限（24 行）に入らない行の数
+export function rowsOverflow(text) {
+  const lines = String(text ?? '').split(/\r?\n/);
+  while (lines.length && !lines[lines.length - 1].trim()) lines.pop();
+  return Math.max(0, lines.length - IO_MAX_ROWS);
+}
+
 export const rowsToTsv = rows => rows.map(r => [r.pin, r.addr, r.comment].join('\t')).join('\n');
 
 export function cardPins(it) {
