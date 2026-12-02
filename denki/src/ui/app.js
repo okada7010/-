@@ -33,8 +33,11 @@ const S = {
 const history = new History(200);
 let view;
 
+// 保存・出力の名前：日付_顧客_図面名称（顧客が空なら Ver1.0 と同じ）
+const baseName = () => (S.project.info.customer ? `${stamp()}_${safeName(S.project.info.customer)}_${safeName(S.project.info.name)}` : `電気図面CAD_${safeName(S.project.info.name)}_${stamp()}`);
+
 const app = {
-  S, history,
+  S, history, baseName,
   sheet: () => S.project.sheets.find(s => s.id === S.sheetId) || S.project.sheets[0],
   commit, refresh, toast, setTool, selectOnly, download, openDialog, saveLib, loadLibText, placeSymbol
 };
@@ -70,10 +73,11 @@ function refresh(save = true) {
   renderPages(app);
   renderProps(app);
   updateButtons();
-  const nWarn = ctx.xref.warnings.length + ctx.nets.warnings.length;
+  S.checks = runChecks(S.project, ctx);
+  const nWarn = S.checks.length;
   const bw = $('#btnWarn');
   bw.hidden = !nWarn;
-  bw.textContent = `要確認 ${nWarn}`;
+  bw.textContent = `出図前チェック ${nWarn}`;
   $('#stSel').textContent = S.sel.size ? `選択 ${S.sel.size}` : '';
   $('#stPage').textContent = `ページ ${pageLabel(S.project, sheet)}（${S.project.sheets.indexOf(sheet) + 1}/${S.project.sheets.length}）`;
   if (save) autosave();
@@ -354,7 +358,7 @@ const A = {
   open() { $('#file').click(); },
   save() {
     embedUsed(S.project, S.lib);
-    download(`電気図面CAD_${safeName(S.project.info.name)}_${stamp()}.json`, serializeProject(S.project), 'application/json');
+    download(`${app.baseName()}.json`, serializeProject(S.project), 'application/json');
   },
   undo() { const prev = history.undo(serializeProject(S.project)); if (prev) { S.project = parseProject(prev).project; refresh(); } },
   redo() { const next = history.redo(serializeProject(S.project)); if (next) { S.project = parseProject(next).project; refresh(); } },
@@ -453,27 +457,19 @@ function openDialog({ title, body, buttons, onOpen, wide }) {
 
 function showWarnings() {
   const ctx = S.ctx || computeCtx();
-  const rows = [];
-  const where = id => { for (const s of S.project.sheets) if (s.items.some(i => i.id === id)) return s; return null; };
-  for (const w of ctx.xref.warnings) {
-    const s = where(w.items[0]);
-    rows.push({ text: w.kind === 'noBody' ? `記号 ${w.tag}：接点はあるが、コイル（本体）がありません` : `記号 ${w.tag}：コイル（本体）が ${w.items.length} 個あります`, sheet: s, id: w.items[0] });
-  }
-  for (const w of ctx.nets.warnings) {
-    const net = ctx.nets.nets.find(n => n.id === (w.nets ? w.nets[0] : w.net));
-    const wid = net && [...net.items].find(id => { const s = where(id); return s && s.items.find(i => i.id === id).t === 'wire'; });
-    rows.push({ text: w.kind === 'dupNo' ? `線番 ${w.no}：別々の線に同じ線番があります` : `つながった線に、違う線番（${w.nos.join('・')}）が付いています`, sheet: wid ? where(wid) : null, id: wid });
-  }
+  const rows = runChecks(S.project, ctx);
   openDialog({
-    title: `要確認 ${rows.length}件`,
-    body: `<p class="note">ツールが見つけた食い違いです。電気的な正しさの判断ではありません。クリックでその場所へ移ります。</p><ol class="warnlist">${rows.map((r, i) => `<li data-i="${i}">${esc(r.text)}${r.sheet ? `（ページ ${sheetNo(S.project, r.sheet)}）` : ''}</li>`).join('')}</ol>`,
+    title: `出図前チェック ${rows.length}件`,
+    body: `<p class="note">ツールが見つけた食い違いです。電気的な正しさの判断ではありません。クリックでその場所へ移ります。</p><ol class="warnlist">${rows.map((r, i) => `<li data-i="${i}">${esc(checkLabel(S.project, r))}</li>`).join('')}</ol>`,
     buttons: [{ label: '閉じる', cls: 'primary', value: null }],
     onOpen(body) {
       body.addEventListener('click', e => {
         const li = e.target.closest('li[data-i]');
         if (!li) return;
         const r = rows[Number(li.dataset.i)];
-        if (r.sheet) { S.sheetId = r.sheet.id; S.sel = new Set(r.id ? [r.id] : []); refresh(false); }
+        // 場所のない項目（表題欄・図面番号など）は、図面の情報が右に出るページ（APT様式の回路）へ移る
+        const target = r.sheetId || (S.project.sheets.find(s => s.frame === 'apt') || S.project.sheets.find(isApt) || {}).id;
+        if (target) { S.sheetId = target; S.sel = new Set(r.itemId ? [r.itemId] : []); refresh(false); }
         $('#dlg').close();
       });
     }

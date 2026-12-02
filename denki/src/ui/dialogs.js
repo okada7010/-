@@ -4,7 +4,8 @@ import { parseRowsTsv, rowsToTsv, seqRows } from '../core/iocard.js';
 import { SPEC_ITEMS } from '../core/spec.js';
 import { aptBomRows, aptBomCsv } from '../core/bom.js';
 import { hasApt } from '../core/pages.js';
-import { BOM_KEYS, IO_MAX_ROWS } from '../core/model.js';
+import { BOM_KEYS, IO_MAX_ROWS, addSheet } from '../core/model.js';
+import { cleanLogo, cleanPanelCodes, cleanCompanyInfo } from '../core/library.js';
 
 const $ = s => document.querySelector(s);
 const pad2 = n => String(n).padStart(2, '0');
@@ -202,6 +203,93 @@ export function initDialogs(app) {
           redraw();
         });
       }
+    });
+  };
+
+  // 会社情報（ライブラリに入る。表紙の住所・TEL、表題欄のロゴ、盤種コードの候補）
+  A.company = () => {
+    const ci = cleanCompanyInfo(S.lib.companyInfo);
+    let logo = cleanLogo(S.lib.logo);
+    app.openDialog({
+      title: '会社情報（ライブラリ）', wide: true,
+      body: `<p class="note">表紙の下端と表題欄に出る内容です。ライブラリに入るので、「書き出す」で部内に配れます。図面のファイルには入りません。</p>
+        <div class="f">
+          <label>会社名</label><input type="text" id="ciName" value="${esc(S.lib.company)}">
+          <label>郵便番号</label><input type="text" id="ciZip" value="${esc(ci.zip)}" placeholder="例 〒000-0000">
+          <label>住所1</label><input type="text" id="ciAddr1" value="${esc(ci.addr1)}">
+          <label>住所2</label><input type="text" id="ciAddr2" value="${esc(ci.addr2)}">
+          <label>TEL</label><input type="text" id="ciTel" value="${esc(ci.tel)}" placeholder="例 TEL 000-000-0000">
+          <label>FAX</label><input type="text" id="ciFax" value="${esc(ci.fax)}" placeholder="例 FAX 000-000-0000">
+          <label>ロゴ（PNG・JPEG、400KB まで）</label><span><input type="file" id="ciLogo" accept="image/png,image/jpeg"> <span id="ciLogoState">${logo ? '登録済み' : 'なし'}</span> <button type="button" id="ciLogoDel">ロゴを消す</button></span>
+        </div>
+        <h4>盤種コード（図面番号の組み立てに出る候補）</h4>
+        <p class="note">1行に「コード,名前」。例：SCC,クレーン地上盤</p>
+        <textarea id="ciCodes" rows="6" spellcheck="false" style="width:100%;font-family:monospace">${esc((S.lib.panelCodes || []).map(c => `${c.code},${c.name}`).join('\n'))}</textarea>`,
+      buttons: [{ label: 'やめる', value: null }, {
+        label: '反映する', cls: 'primary', run() {
+          const g = id => $(id).value.trim();
+          S.lib.company = g('#ciName') || S.lib.company;
+          S.lib.companyInfo = { zip: g('#ciZip'), addr1: g('#ciAddr1'), addr2: g('#ciAddr2'), tel: g('#ciTel'), fax: g('#ciFax') };
+          S.lib.logo = logo;
+          S.lib.panelCodes = cleanPanelCodes($('#ciCodes').value.split(/\r?\n/).map(ln => { const [code, ...rest] = ln.split(/[,、\t]/); return { code: (code || '').trim(), name: rest.join(',').trim() }; }));
+          app.saveLib();
+          app.refresh(false);
+          return true;
+        }
+      }],
+      onOpen() {
+        $('#ciLogo').addEventListener('change', e => {
+          const f = e.target.files[0];
+          if (!f) return;
+          const fr = new FileReader();
+          fr.onload = () => {
+            const v = cleanLogo(String(fr.result));
+            if (!v) { e.target.value = ''; app.toast('PNG か JPEG、400KB までの画像にしてください'); return; }
+            logo = v;
+            $('#ciLogoState').textContent = '登録済み';
+          };
+          fr.onerror = () => app.toast('画像を読めませんでした');
+          fr.readAsDataURL(f);
+        });
+        $('#ciLogoDel').addEventListener('click', () => { logo = ''; $('#ciLogo').value = ''; $('#ciLogoState').textContent = 'なし'; });
+      }
+    });
+  };
+
+  // この盤をもとに新しい盤を作る
+  A.newPanel = () => {
+    const info = S.project.info;
+    app.openDialog({
+      title: 'この盤をもとに、新しい盤の図面を作る',
+      body: `<p class="note">御納入先・設計／検図／承認の氏名・製作台数・配線仕様は残します。サインの日付と改訂は消します。いまの図面は、先に「保存」しておいてください（「元に戻す」でも戻せます）。</p>
+        <div class="f">
+          <label>図面名称</label><input type="text" id="npName" value="" placeholder="例 クレーン機上盤図面">
+          <label>図面番号</label><input type="text" id="npDwg" value="" placeholder="例 AE-26SM03-SCP0001">
+        </div>
+        <h4>ページ</h4>
+        <label><input type="radio" name="npKeep" value="all" checked> 全部残す（回路を直して使う）</label><br>
+        <label><input type="radio" name="npKeep" value="fixed"> 定型ページだけ残す（表紙・目次・配線仕様書・部品表と、空の電源系統図）</label>
+        <p class="note">いまの図面：${esc(info.customer || '（御納入先なし）')}／${esc(info.name)}／${esc(info.dwgNo || '（図面番号なし）')}</p>`,
+      buttons: [{ label: 'やめる', value: null }, {
+        label: '新しい盤を作る', cls: 'primary', run() {
+          const name = $('#npName').value.trim(), dwg = $('#npDwg').value.trim();
+          if (!name || !dwg) { app.toast('図面名称と図面番号を入れてください'); return false; }
+          const fixed = document.querySelector('#dlgBody [name=npKeep]:checked').value === 'fixed';
+          app.commit(() => {
+            const p = S.project;
+            Object.assign(p.info, { name, dwgNo: dwg, date: '', checkDate: '', approveDate: '' });
+            if (fixed) {
+              p.sheets = p.sheets.filter(s => ['aptCover', 'aptToc', 'aptSpec', 'aptBom'].includes(s.frame));
+              const at = p.sheets.findIndex(s => s.frame === 'aptBom');
+              addSheet(p, { frame: 'apt', title: '電源系統図', code: '10' }, at < 0 ? p.sheets.length : at);
+              p.bom = [];
+            }
+            for (const s of p.sheets) { s.revisions = []; s.items = s.items.filter(it => it.t !== 'rev'); }
+            S.sheetId = p.sheets[0].id; S.sel.clear();
+          });
+          return true;
+        }
+      }]
     });
   };
 }

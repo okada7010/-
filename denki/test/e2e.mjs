@@ -432,6 +432,100 @@ assert.match(readFileSync(await (await dlC).path(), 'utf8'), /No\.,器具番号,
 await page.click('#dlgFoot button:has-text("やめる")');
 ok('部品表：手入力の行を足して並べ替えると、部品表のページと CSV に出る');
 
+// ---------- Ver2.0：出図前チェック・出力・会社情報・新しい盤（Task 10） ----------
+await page.click('[data-act=sample]');
+await page.waitForFunction(() => window.__denki.S.project.sheets.length === 8 && window.__denki.S.project.info.customer === 'サンプル工業株式会社');
+assert.deepEqual(await labels(), ['01', '02', '03', '10', '20', '21', '22', 'BOM001']);
+assert.equal(await page.isHidden('#btnWarn'), true, 'サンプルは出図前チェック 0 件');
+for (const c of ['10', '21', '22', 'BOM001']) { await page.click(`#pages .list li:nth-child(${['01', '02', '03', '10', '20', '21', '22', 'BOM001'].indexOf(c) + 1})`); await page.waitForTimeout(80); await shot('apt_' + c); }
+ok('サンプル（APT様式）が開き、出図前チェックは 0 件');
+
+await page.click('#pages .list li:nth-child(4)');
+await page.fill('#props [data-i=dwgNo]', ''); await tab('#props [data-i=dwgNo]');
+await page.waitForFunction(() => !document.querySelector('#btnWarn').hidden);
+assert.equal(await page.textContent('#btnWarn'), '出図前チェック 1');
+await page.click('#pages .list li:nth-child(6)');
+await page.click('#btnWarn');
+assert.match(await page.textContent('#dlgBody'), /図面番号が入っていません/);
+await page.click('#dlgBody li[data-i="0"]');
+await page.waitForSelector('#props [data-i=dwgNo]');
+assert.equal((await cur()).frame, 'apt', '表題欄の項目を押すと、図面の情報が出るページへ移る');
+await page.fill('#props [data-i=dwgNo]', 'AE-26SM03-SCC0001'); await tab('#props [data-i=dwgNo]');
+await page.waitForFunction(() => document.querySelector('#btnWarn').hidden);
+await page.click('#pages .list li:nth-child(7)');
+await page.fill('#props [data-f=code]', '21'); await tab('#props [data-f=code]');
+await page.waitForFunction(() => !document.querySelector('#btnWarn').hidden);
+await page.click('#pages .list li:nth-child(1)');
+await page.click('#btnWarn');
+assert.match(await page.textContent('#dlgBody'), /ページコード 21 が重なっています/);
+await page.click('#dlgBody li[data-i="0"]');
+assert.equal((await cur()).title, '出力回路1（Y050～Y05F）', '押すと、そのページへ移る');
+await page.fill('#props [data-f=code]', '22'); await tab('#props [data-f=code]');
+await page.waitForFunction(() => document.querySelector('#btnWarn').hidden);
+ok('出図前チェック：件数がボタンに出て、押すとその場所（ページ・図面の情報）へ移る');
+
+await page.click('[data-act=dxf]');
+await page.check('#dlgBody [name=dxfSplit][value=zip]');
+const dlZ = page.waitForEvent('download');
+await page.click('#dlgFoot button.primary');
+const zd = await dlZ;
+assert.match(zd.suggestedFilename(), /^\d{8}_サンプル工業株式会社_クレーン地上盤図面\.zip$/);
+const zbuf = readFileSync(await zd.path());
+assert.equal(zbuf.subarray(0, 2).toString('latin1'), 'PK');
+assert.ok(zbuf.includes(Buffer.from('BOM001.dxf')) && zbuf.includes(Buffer.from('21.dxf')));
+ok('DXF をページごとのファイル（ページコード.dxf）にして、zip で保存できる');
+
+await st(() => { window.__printed = 0; window.__title = ''; window.print = () => { window.__printed += 1; window.__title = document.title; }; });
+await page.click('[data-act=print]');
+await page.check('#dlgBody [name=paper][value=A4]');
+await page.click('#dlgFoot button.primary');
+await page.waitForFunction(() => window.__printed === 1);
+assert.equal(await page.$$eval('#printArea .pg svg', els => els.length), 8);
+assert.match(await page.textContent('#printPage'), /A4 landscape/);
+assert.match(await st(() => window.__title), /^\d{8}_サンプル工業株式会社_クレーン地上盤図面$/);
+assert.equal(await page.title(), '電気図面CAD');
+const dlS = page.waitForEvent('download');
+await page.click('[data-act=save]');
+assert.match((await dlS).suggestedFilename(), /^\d{8}_サンプル工業株式会社_クレーン地上盤図面\.json$/);
+ok('印刷は A4 横も選べ、PDF・保存の名前は「日付_顧客_図面名称」になる');
+
+const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==', 'base64');
+await page.click('[data-act=company]');
+await page.fill('#ciTel', 'TEL 00-0000-0000'); await page.fill('#ciAddr1', '東京都サンプル区1-2-3');
+await page.setInputFiles('#ciLogo', { name: 'logo.svg', mimeType: 'image/svg+xml', buffer: Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"/>') });
+await page.waitForFunction(() => /PNG か JPEG/.test(document.querySelector('#toast').textContent));
+assert.equal(await page.textContent('#ciLogoState'), 'なし');
+await page.setInputFiles('#ciLogo', { name: 'logo.png', mimeType: 'image/png', buffer: PNG });
+await page.waitForFunction(() => document.querySelector('#ciLogoState').textContent === '登録済み');
+await page.fill('#ciCodes', 'SCC,クレーン地上盤\nXYZ,試験盤');
+await page.click('#dlgFoot button.primary');
+await page.click('#pages .list li:nth-child(4)');
+assert.equal(await page.$$eval('#paper image', els => els.length), 1, '表題欄にロゴ');
+await page.click('#pages .list li:nth-child(1)');
+tt = await svgTexts();
+assert.ok(tt.includes('TEL 00-0000-0000') && tt.includes('東京都サンプル区1-2-3'), '表紙に住所・TEL');
+assert.deepEqual(await st(() => window.__denki.S.lib.panelCodes), [{ code: 'SCC', name: 'クレーン地上盤' }, { code: 'XYZ', name: '試験盤' }]);
+ok('会社情報（住所・TEL・ロゴ・盤種コード）をライブラリに入れると、表紙・表題欄に出る。PNG・JPEG 以外のロゴは入らない');
+await shot('apt_cover');
+
+await page.click('[data-act=newPanel]');
+await page.fill('#npName', 'クレーン機上盤図面'); await page.fill('#npDwg', 'AE-26SM03-SCP0001');
+await page.check('#dlgBody [name=npKeep][value=fixed]');
+await page.click('#dlgFoot button.primary');
+await page.waitForFunction(() => window.__denki.S.project.info.dwgNo === 'AE-26SM03-SCP0001');
+const np = await st(() => { const p = window.__denki.S.project; return { codes: p.sheets.map(s => s.code), items: p.sheets.reduce((a, s) => a + s.items.length, 0), info: p.info, bom: p.bom.length, spec: Object.keys(p.spec).length }; });
+assert.deepEqual(np.codes, ['01', '02', '03', '10', 'BOM001']);
+assert.equal(np.items, 0);
+assert.equal(np.info.customer, 'サンプル工業株式会社');
+assert.equal(np.info.name, 'クレーン機上盤図面');
+assert.equal(np.info.author, 'YAMADA');
+assert.deepEqual([np.info.date, np.info.checkDate, np.info.approveDate], ['', '', '']);
+assert.equal(np.bom, 0);
+assert.ok(np.spec > 5, '配線仕様は残る');
+await page.keyboard.press('Control+z');
+await page.waitForFunction(() => window.__denki.S.project.sheets.length === 8);
+ok('「新しい盤」：顧客名・氏名・配線仕様を残し、図面番号・図面名称を入れ直す（元に戻せる）');
+
 await page.click('[data-act=help]');
 await shot('help');
 await page.click('#dlgFoot button.primary');
