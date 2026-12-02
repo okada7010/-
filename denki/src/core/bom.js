@@ -47,3 +47,32 @@ export function bomCsv(rows, titleLine = null) {
   for (const r of rows) lines.push([r.tag, r.name, r.model, r.maker, r.qty, r.pages].map(cell).join(','));
   return '﻿' + lines.join('\r\n') + '\r\n';
 }
+
+// ---------- APT様式：器具番号ごとに1行（ページ順・置いた順）＋手入力の行。No. は行の番号 ----------
+export const BOM_PER_PAGE = 56;
+
+export function aptBomRows(project) {
+  const rows = [];
+  const seen = new Set();
+  for (const s of project.sheets) {
+    for (const it of s.items) {
+      if (it.t !== 'sym' || !it.tag || seen.has(it.tag)) continue;
+      const d = resolveSymbol(project, it.sym);
+      if (!d || d.role === 'acc') continue;
+      seen.add(it.tag);
+      const part = it.part ? project.parts[it.part] : null;
+      const a = it.attrs || {};
+      rows.push({ tag: it.tag, name: (part && part.name) || d.name, model: a['型式'] || '', maker: a['メーカー'] || '', qty: '1', rating: a['定格'] || '', auto: true });
+    }
+  }
+  for (const r of project.bom || []) rows.push({ tag: r.tag, name: r.name, model: r.model, maker: r.maker, qty: r.qty, rating: r.rating, auto: false });
+  return rows.map((r, i) => ({ no: i + 1, ...r }));
+}
+
+export function aptBomCsv(rows, titleLine = null) {
+  const lines = [];
+  if (titleLine) { lines.push(titleLine.map(cell).join(',')); lines.push(''); }
+  lines.push(['No.', '器具番号', '部品名', '型式', 'メーカー', '数量', '定格'].join(','));
+  for (const r of rows) lines.push([r.no, r.tag, r.name, r.model, r.maker, r.qty, r.rating].map(cell).join(','));
+  return '\uFEFF' + lines.join('\r\n') + '\r\n';
+}

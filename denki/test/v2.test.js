@@ -363,3 +363,82 @@ test('描画：APT様式のコイルの下に接点の表、行き先は矢印�
   assert.ok(pb.filter(q => q.itemId === c2.id).some(q => q.k === 'text' && q.s === '22-B4' && q.anchor === 'end'));
   assert.ok(pb.filter(q => q.itemId === lone.id).some(q => q.k === 'text' && q.s === '?' && q.color === 'r'));
 });
+
+// ---------- Task 5：目次・配線仕様書・部品表のページ ----------
+import { SPEC_ITEMS, specShapes } from '../src/core/spec.js';
+import { aptBomRows, aptBomCsv, BOM_PER_PAGE } from '../src/core/bom.js';
+
+test('配線仕様：項目の ID は重ならない。選んだ番号だけ丸で囲む', () => {
+  assert.ok(SPEC_ITEMS.length >= 20);
+  assert.equal(new Set(SPEC_ITEMS.map(i => i.id)).size, SPEC_ITEMS.length);
+  assert.ok(SPEC_ITEMS.every(i => /^[A-Za-z]+$/.test(i.id) && i.options.length >= 2 && i.options.length <= 20));
+  assert.deepEqual(SPEC_ITEMS.filter(i => i.multi).map(i => i.id).sort(), ['ctrlVolt', 'wireCtrl']);
+  const p = newAptProject();
+  assert.equal(specShapes(p).filter(q => q.k === 'circle').length, 0);
+  p.spec = { mainVolt: [3], ctrlVolt: [5, 10], unknownItem: [1] };
+  p.specNote = { tbCap: '主回路は容量あわせ' };
+  const prims = specShapes(p);
+  assert.equal(prims.filter(q => q.k === 'circle').length, 3);
+  const t = prims.filter(q => q.k === 'text').map(q => q.s);
+  for (const w of ['配線仕様', '主回路の電圧', 'AC220V50Hz', 'DC24V', '主回路は容量あわせ', '東洋技研']) assert.ok(t.includes(w), w);
+  // 図枠（x30〜390、y〜262）からはみ出さない
+  for (const q of prims) if (q.k === 'text') assert.ok(q.x >= 29 && q.x <= 391 && q.y < 262, `${q.s} ${q.x},${q.y}`);
+});
+
+function bomDemo() {
+  const p = newAptProject();
+  const s = p.sheets[3];
+  symAt(p, s, 'nfb2', 100, 100, 'ELB2', { attrs: { 型式: 'NV32-CVF', メーカー: 'サンプル電機', 定格: '2P 30AF/10AT 30mA' } });
+  symAt(p, s, 'coil', 150, 100, 'CR1', { attrs: { 型式: 'MY2N' } });
+  symAt(p, s, 'relay_a', 200, 100, 'CR1');
+  symAt(p, s, 'coil', 150, 150, '');
+  p.bom = [{ tag: '', name: '【盤外部品】', model: '', maker: '', qty: '', rating: '' }, { tag: 'TB1', name: '端子台', model: 'T-20', maker: 'サンプル技研', qty: '25', rating: '' }];
+  return p;
+}
+
+test('部品表（APT様式）：器具番号ごとに1行（接点は数えない）＋手入力の行。No. は行の番号', () => {
+  const rows = aptBomRows(bomDemo());
+  assert.deepEqual(rows.map(r => [r.no, r.tag, r.name, r.model, r.qty, r.auto]), [
+    [1, 'ELB2', 'ブレーカ 2P', 'NV32-CVF', '1', true],
+    [2, 'CR1', 'リレー コイル', 'MY2N', '1', true],
+    [3, '', '【盤外部品】', '', '', false],
+    [4, 'TB1', '端子台', 'T-20', '25', false]
+  ]);
+  assert.equal(rows[0].rating, '2P 30AF/10AT 30mA');
+  assert.equal(rows[0].maker, 'サンプル電機');
+  assert.equal(BOM_PER_PAGE, 56);
+});
+
+test('部品表 CSV：列は部品表のページと同じ。式で始まる値は無害にする', () => {
+  const p = bomDemo();
+  p.bom.push({ tag: '=1+1', name: '@x', model: '', maker: '', qty: '', rating: '' });
+  const csv = aptBomCsv(aptBomRows(p), ['部品表', 'クレーン地上盤図面']);
+  assert.ok(csv.startsWith('﻿'));
+  assert.ok(csv.includes('No.,器具番号,部品名,型式,メーカー,数量,定格'));
+  assert.ok(csv.includes("'=1+1,'@x"));
+  assert.ok(csv.includes('1,ELB2,ブレーカ 2P,NV32-CVF,サンプル電機,1,2P 30AF/10AT 30mA'));
+});
+
+test('描画：目次（ページから自動。図番はどの行も盤の図番。53 行目からは次の目次へ）', () => {
+  const p = aptDemo();
+  let t = texts(renderSheet(p, p.sheets[1]));
+  for (const w of ['ページ', '名　　称', '図　　番', '備　　考', '01', '表紙', '10', '電源系統図', 'BOM001', '部品表']) assert.ok(t.includes(w), w);
+  assert.equal(t.filter(x => x === 'AE-26SM03-SCC0001').length, 5 + 1); // 5 行＋表題欄
+  // ページを 60 枚にして、目次を 2 枚にする
+  for (let i = 0; i < 55; i++) addSheet(p, { frame: 'apt', title: '回路' + i, code: String(11 + i).padStart(2, '0') }, 4 + i);
+  const toc2 = addSheet(p, { frame: 'aptToc', title: '目次2', code: '04' }, 2);
+  t = texts(renderSheet(p, p.sheets[1]));
+  assert.ok(t.includes('回路0') && !t.includes('回路54'));
+  t = texts(renderSheet(p, toc2));
+  assert.ok(t.includes('回路54') && !t.includes('回路0'));
+});
+
+test('描画：配線仕様書・部品表のページ', () => {
+  const p = bomDemo();
+  p.spec = { mainVolt: [1] };
+  const spec = renderSheet(p, p.sheets[2]);
+  assert.ok(texts(spec).includes('配線仕様'));
+  assert.equal(spec.filter(q => q.k === 'circle' && q.r === 2).length, 1);
+  const bom = texts(renderSheet(p, p.sheets[4]));
+  for (const w of ['No.', '器具番号', '部品名', '型式', 'メーカー', '数量', '定格', 'ELB2', 'NV32-CVF', '【盤外部品】', '端子台', '56']) assert.ok(bom.includes(w), w);
+});

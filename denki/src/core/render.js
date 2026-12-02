@@ -7,7 +7,10 @@ import { buildXref, fmtRef } from './xref.js';
 import { tocRows } from './toc.js';
 import { rnd } from './geom.js';
 import { cardShapes, tableShapes } from './iocard.js';
-import { isApt } from './pages.js';
+import { isApt, aptTocRows } from './pages.js';
+import { specShapes } from './spec.js';
+import { aptBomRows, BOM_PER_PAGE } from './bom.js';
+import { fitH } from './aptframe.js';
 
 const BOX_W = 6, BOX_H = 3.5;
 
@@ -32,6 +35,10 @@ export function renderSheet(project, sheet, ctx = {}) {
   };
 
   const apt = isApt(sheet);
+  const nth = frame => project.sheets.filter(s => s.frame === frame).indexOf(sheet);
+  if (sheet.frame === 'aptToc') drawAptToc(project, P, nth('aptToc'));
+  else if (sheet.frame === 'aptSpec') P.push(...specShapes(project));
+  else if (sheet.frame === 'aptBom') drawAptBom(project, P, nth('aptBom'));
   if (sheet.frame === 'cover') drawCover(project, text, P, project.sheets.filter(s => s.frame === 'cover').indexOf(sheet));
 
   const warnIds = new Set();
@@ -255,5 +262,49 @@ function drawCover(project, text, P, coverIndex = 0) {
       text((xs[3] + xs[4]) / 2, y, row.page, 2.5);
       text((xs[4] + xs[5]) / 2, y, row.rev, 2.5);
     });
+  });
+}
+
+// 表（見出し＋行）を左右に2つ描く。cell(row, 列の番号) が文字を返す
+function twoTables(P, { xs0, cols, heads, top, rowH, n, rows, cell, headH = 2.5 }) {
+  const line = (x1, y1, x2, y2, lw = 0.25) => P.push({ k: 'line', x1, y1, x2, y2, lw, layer: 'aux', color: 'k' });
+  const text = (x, y, s, h, anchor = 'middle') => { if (s !== '' && s != null) P.push({ k: 'text', x, y, s: String(s), h, rot: 0, anchor, layer: 'text', color: 'k' }); };
+  xs0.forEach((x0, half) => {
+    let x = x0;
+    const xs = cols.map(w => { const r = x; x += w; return r; });
+    xs.push(x);
+    for (let r = 0; r <= n + 1; r++) line(x0, top + r * rowH, x, top + r * rowH, r === 0 || r === 1 || r === n + 1 ? 0.35 : 0.18);
+    for (const xx of xs) line(xx, top, xx, top + rowH * (n + 1), 0.25);
+    heads.forEach((hd, j) => text((xs[j] + xs[j + 1]) / 2, top + rowH / 2, hd, fitH(hd, cols[j] - 1, headH)));
+    rows.slice(half * n, half * n + n).forEach((row, i) => {
+      const y = top + rowH * (i + 1) + rowH / 2;
+      cols.forEach((w, j) => {
+        const c = cell(row, j);
+        if (!c || c.s === '' || c.s == null) return;
+        const h = fitH(c.s, w - 2, c.h || 2.5);
+        if (c.anchor === 'start') text(xs[j] + 1.2, y, c.s, h, 'start'); else text((xs[j] + xs[j + 1]) / 2, y, c.s, h);
+      });
+    });
+  });
+}
+
+// 目次（APT様式）：1ページ 52 行。図番の列はどの行も盤の図番
+function drawAptToc(project, P, index) {
+  const N = 26;
+  const rows = aptTocRows(project).slice(index * N * 2, index * N * 2 + N * 2);
+  twoTables(P, {
+    xs0: [33, 213], cols: [12, 75, 44, 44], heads: ['ページ', '名　　称', '図　　番', '備　　考'], top: 48, rowH: 7, n: N, rows,
+    cell: (row, j) => (row === null ? null : [{ s: row.code }, { s: row.title, anchor: 'start' }, { s: project.info.dwgNo }, { s: row.rev }][j])
+  });
+}
+
+// 部品表（APT様式）：1ページ 56 行。No. は空の行にも出す
+function drawAptBom(project, P, index) {
+  const N = 28;
+  const all = aptBomRows(project);
+  const rows = Array.from({ length: BOM_PER_PAGE }, (_, i) => all[index * BOM_PER_PAGE + i] || { no: index * BOM_PER_PAGE + i + 1, tag: '', name: '', model: '', maker: '', qty: '', rating: '' });
+  twoTables(P, {
+    xs0: [20, 215], cols: [9, 22, 40, 42, 22, 10, 40], heads: ['No.', '器具番号', '部品名', '型式', 'メーカー', '数量', '定格'], top: 18, rowH: 8, n: N, rows, headH: 3,
+    cell: (row, j) => [{ s: row.no, h: 3 }, { s: row.tag, anchor: 'start' }, { s: row.name, anchor: 'start' }, { s: row.model, anchor: 'start' }, { s: row.maker, anchor: 'start' }, { s: row.qty }, { s: row.rating, anchor: 'start' }][j]
   });
 }
