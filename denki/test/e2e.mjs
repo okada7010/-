@@ -549,6 +549,73 @@ assert.equal((await cur()).code, '23', '複製したページは、次の空き�
 await page.keyboard.press('Control+z');
 ok('I/O 表が 24 行を超えると知らせて止まる。ページの複製は次の空きコードになる');
 
+// ---------- Ver2.1：DXF の読み込み ----------
+const dxfText = (() => {
+  const P = list => list.map(([c, v]) => `${String(c).padStart(3, ' ')}\r\n${v}\r\n`).join('');
+  return P([[0, 'SECTION'], [2, 'HEADER'], [9, '$ACADVER'], [1, 'AC1027'], [0, 'ENDSEC'],
+    [0, 'SECTION'], [2, 'TABLES'], [0, 'TABLE'], [2, 'LAYER'], [0, 'LAYER'], [2, '回路<b>'], [70, 0], [62, 1], [6, 'CONTINUOUS'], [0, 'LAYER'], [2, 'WAKU'], [70, 0], [62, 7], [6, 'CONTINUOUS'], [0, 'ENDTAB'], [0, 'ENDSEC'],
+    [0, 'SECTION'], [2, 'ENTITIES'],
+    [0, 'LINE'], [8, '回路<b>'], [10, 0], [20, 0], [11, 200], [21, 0],
+    [0, 'CIRCLE'], [8, '回路<b>'], [10, 100], [20, 50], [40, 20],
+    [0, 'TEXT'], [8, '回路<b>'], [10, 10], [20, 80], [40, 10], [1, '制御電源<i>x</i>'],
+    [0, 'ARC'], [8, '回路<b>'], [10, 150], [20, 50], [40, 10], [50, 0], [51, 90],
+    [0, 'LINE'], [8, 'WAKU'], [10, -50], [20, -50], [11, 400], [21, -50],
+    [0, 'HATCH'], [8, 'WAKU'],
+    [0, 'ENDSEC'], [0, 'EOF']]);
+})();
+const sheetsBefore = await st(() => window.__denki.S.project.sheets.length);
+await page.setInputFiles('#dxfFile', { name: '既設_電源.dxf', mimeType: 'application/dxf', buffer: Buffer.from(dxfText) });
+await page.waitForSelector('#dxLayers');
+const dxBody = await page.textContent('#dlgBody');
+assert.match(dxBody, /既設_電源\.dxf/); assert.match(dxBody, /HATCH/); assert.match(dxBody, /回路<b>/);
+assert.equal(await page.$$eval('#dxLayers [data-layer]', els => els.length), 2);
+assert.equal(await page.$$eval('#dlgBody b, #dlgBody i', els => els.filter(e => e.textContent === 'x').length), 0, '画層名・文字が HTML として入らない');
+await page.uncheck('#dxLayers [data-layer="WAKU"]');
+await page.click('#dlgFoot button.primary');
+await page.waitForFunction(n => window.__denki.S.project.sheets.length === n + 1, sheetsBefore);
+const dr = await cur();
+assert.equal(dr.frame, 'aptPlain'); assert.equal(dr.title, '既設_電源');
+assert.equal(dr.items.length, 1); assert.equal(dr.items[0].t, 'draft'); assert.equal(dr.items[0].shapes.length, 4);
+tt = await svgTexts();
+assert.ok(tt.includes('制御電源<i>x</i>'), '文字はそのまま文字として出る');
+assert.equal(await page.$$eval('#paper [data-id] ', els => els.filter(e => e.getAttribute('stroke') === '#d6201b').length >= 3, ''), true, '画層の色（赤）');
+ok('DXF を選ぶと、画層を選んで、新しいページに下絵として置ける');
+await shot('dxf_in');
+
+const d0 = dr.items[0];
+const da = await scr([d0.x + 5, d0.y + (await st(() => { const z = window.__denki; const it = z.S.project.sheets.find(s => s.id === z.S.sheetId).items[0]; return Math.max(...it.shapes.filter(s => s.k === 'line').map(s => s.y1)); }))]);
+await page.mouse.move(da.x, da.y); await page.mouse.down();
+await page.mouse.move(da.x + 60, da.y + 30, { steps: 6 }); await page.mouse.up();
+const moved2 = (await cur()).items[0];
+assert.ok(moved2.x > d0.x && moved2.y > d0.y, '下絵をドラッグで動かせる');
+await page.waitForSelector('#props [data-pa=explode]');
+await page.click('#props [data-pa=explode]');
+await page.waitForFunction(() => { const z = window.__denki; return z.S.project.sheets.find(s => s.id === z.S.sheetId).items.length === 4; });
+const parts = (await cur()).items;
+assert.deepEqual(parts.map(i => i.t).sort(), ['circle', 'draft', 'line', 'text']);
+assert.equal(parts.find(i => i.t === 'draft').shapes[0].k, 'arc', '円弧は下絵のまま残る');
+assert.equal(parts.find(i => i.t === 'text').text, '制御電源<i>x</i>');
+await page.keyboard.press('Control+z'); await page.keyboard.press('Control+z'); await page.keyboard.press('Control+z');
+await page.waitForFunction(n => window.__denki.S.project.sheets.length === n, sheetsBefore);
+ok('下絵を動かし、「ばらす」で線・円・文字にできる。元に戻すで読み込む前に戻る');
+
+await page.setInputFiles('#dxfFile', { name: '03.dwg', mimeType: 'application/octet-stream', buffer: Buffer.from([0x41, 0x43, 0x31, 0x30, 0x33, 0x32, 0, 0, 0, 3, 5, 9, 0, 1]) });
+await page.waitForFunction(() => /DWG は読めません/.test(document.querySelector('#toast').textContent));
+await page.setInputFiles('#dxfFile', { name: 'こわれた.dxf', mimeType: 'application/dxf', buffer: Buffer.from('これは DXF ではありません') });
+await page.waitForFunction(() => /DXF ではありません/.test(document.querySelector('#toast').textContent));
+assert.equal(await st(() => window.__denki.S.project.sheets.length), sheetsBefore, '読めないファイルでは、図面は変わらない');
+assert.equal(await st(() => document.querySelector('#dlg').open), false);
+ok('DWG・DXF でないファイルは、文言を出して断る');
+
+// 自動保存に入りきらないとき（下絵で図面が大きくなったとき）は、1度だけ知らせる
+await st(() => { window.__setItem = Storage.prototype.setItem; Storage.prototype.setItem = function (k) { if (k.startsWith('denkicad.autosave')) throw new DOMException('quota', 'QuotaExceededError'); return window.__setItem.apply(this, arguments); }; });
+await page.click('#pages [data-act=dupSheet]');
+await page.waitForFunction(() => /自動保存/.test(document.querySelector('#toast').textContent), null, { timeout: 5000 });
+assert.match(await page.textContent('#toast'), /「保存」/);
+await st(() => { Storage.prototype.setItem = window.__setItem; });
+await page.keyboard.press('Control+z');
+ok('自動保存に入りきらないときは、「保存」でファイルにするよう知らせる');
+
 await page.click('[data-act=help]');
 await shot('help');
 await page.click('#dlgFoot button.primary');

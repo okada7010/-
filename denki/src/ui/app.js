@@ -86,7 +86,10 @@ function refresh(save = true) {
 function autosave() {
   clearTimeout(autosave.t);
   autosave.t = setTimeout(() => {
-    try { embedUsed(S.project, S.lib); localStorage.setItem(SAVE_KEY, serializeProject(S.project)); } catch (e) { /* 保存できない環境でも動かす */ }
+    try { embedUsed(S.project, S.lib); localStorage.setItem(SAVE_KEY, serializeProject(S.project)); autosave.failed = false; } catch (e) {
+      // 保存できない環境でも動かす。図面が大きくて入りきらないときは、1度だけ知らせる
+      if (!autosave.failed) { autosave.failed = true; toast('図面が大きく、ブラウザの自動保存に入りきりません。「保存」でファイルに保存してください'); }
+    }
   }, 500);
 }
 
@@ -408,6 +411,7 @@ const A = {
   },
   warnings() { showWarnings(); },
   help() { showHelp(); },
+  dxfIn() { $('#dxfFile').click(); },
   libLoad() { $('#libFile').click(); },
   libSave() {
     for (const d of Object.values(S.project.symbols)) if (!S.lib.symbols[d.id]) S.lib.symbols[d.id] = JSON.parse(JSON.stringify(d));
@@ -684,9 +688,10 @@ function init() {
     } catch (err) { toast(err.message); }
   };
   $('#file').addEventListener('change', e => { const f = e.target.files[0]; e.target.value = ''; if (f) openFile(f); });
+  $('#dxfFile').addEventListener('change', e => { const f = e.target.files[0]; e.target.value = ''; if (f) app.dialogs.dxfIn(f); });
   $('#libFile').addEventListener('change', async e => { const f = e.target.files[0]; e.target.value = ''; if (!f) return; try { loadLibText(await f.text()); } catch (err) { toast(err.message); } });
   window.addEventListener('dragover', e => e.preventDefault());
-  window.addEventListener('drop', e => { e.preventDefault(); const f = e.dataTransfer.files[0]; if (f) openFile(f); });
+  window.addEventListener('drop', e => { e.preventDefault(); const f = e.dataTransfer.files[0]; if (!f) return; if (/\.(dxf|dwg)$/i.test(f.name)) app.dialogs.dxfIn(f); else openFile(f); });
 
   $('#newFrame').innerHTML = PAGE_KINDS.map(k => `<option value="${k.id}">${esc(k.name)}</option>`).join('');
   initSymEditor(app);

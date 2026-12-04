@@ -4,7 +4,9 @@ import { parseRowsTsv, rowsToTsv, seqRows, rowsOverflow } from '../core/iocard.j
 import { SPEC_ITEMS } from '../core/spec.js';
 import { aptBomRows, aptBomCsv } from '../core/bom.js';
 import { hasApt } from '../core/pages.js';
-import { BOM_KEYS, IO_MAX_ROWS, addSheet } from '../core/model.js';
+import { BOM_KEYS, IO_MAX_ROWS, addSheet, addItem } from '../core/model.js';
+import { readDxf, buildDraft, explodeDraft } from '../core/dxfin.js';
+import { suggestCode } from '../core/pages.js';
 import { cleanLogo, cleanPanelCodes, cleanCompanyInfo } from '../core/library.js';
 
 const $ = s => document.querySelector(s);
@@ -299,5 +301,79 @@ export function initDialogs(app) {
         }
       }]
     });
+  };
+
+  // DXF の読み込み：図形を1つの「下絵」としてページに置く
+  D.dxfIn = async file => {
+    let doc, info;
+    try { ({ doc, info } = readDxf(new Uint8Array(await file.arrayBuffer()))); } catch (err) { app.toast(err.message); return; }
+    if (!info.total) { app.toast('読み込める図形がありません（モデル空間に図形がありません）'); return; }
+    const c = info.counts;
+    const skipped = Object.entries(info.skipped);
+    const base = file.name.replace(/\.[^.]+$/, '').slice(0, 40);
+    app.openDialog({
+      title: 'DXF を下絵として読み込む', wide: true,
+      body: `<p><b>${esc(file.name)}</b>　版 ${esc(info.version || '不明')}／文字コード ${esc(info.encoding)}／図形 ${info.total.toLocaleString()} 個（線 ${c.line}・折れ線 ${c.poly}・円 ${c.circle}・円弧 ${c.arc}・文字 ${c.text}）</p>
+        ${skipped.length ? `<p class="note" style="color:#b3261e">読めなかった図形：${skipped.map(([k, n]) => `${esc(k)} ${n} 個`).join('、')}（ハッチング・画像などは読みません）</p>` : ''}
+        <h4>読み込む画層</h4>
+        <div id="dxLayers" style="display:grid;grid-template-columns:repeat(3,1fr);gap:2px 14px;max-height:26vh;overflow:auto">${info.layers.map(l => `<label><input type="checkbox" data-layer="${esc(l.name)}"${l.off ? '' : ' checked'}> ${esc(l.name)}（${l.count}）${l.off ? '　非表示' : ''}</label>`).join('')}</div>
+        <div class="btns"><button type="button" data-dxall="1">全部選ぶ</button><button type="button" data-dxall="0">全部はずす</button></div>
+        <h4>大きさ</h4>
+        <label><input type="radio" name="dxSize" value="fit" checked> 枠に合わせる（図形の全体が枠に入る大きさ）</label><br>
+        <label><input type="radio" name="dxSize" value="real"> 原寸（DXF の 1 単位＝${info.unitMm}mm）</label><br>
+        <label><input type="radio" name="dxSize" value="scale"> 倍率を指定：原寸の <input type="text" id="dxScale" value="0.5" style="width:60px"> 倍</label>
+        <h4>置き先</h4>
+        <label><input type="radio" name="dxDest" value="new" checked> 新しいページ（いまのページの次）</label>　<label><input type="radio" name="dxDest" value="cur"> いまのページ</label>
+        <p class="note">図形は1つの「下絵」として置きます（選ぶ・動かす・消す・ばらす ができます）。図記号・配線としては読み取りません。DWG は読めないので、AutoCAD で DXF で保存してから読み込んでください。</p>`,
+      buttons: [{ label: 'やめる', value: null }, {
+        label: '読み込む', cls: 'primary', run() {
+          const layers = new Set([...document.querySelectorAll('#dxLayers [data-layer]:checked')].map(el => el.dataset.layer));
+          const size = document.querySelector('#dlgBody [name=dxSize]:checked').value;
+          const scale = size === 'scale' ? Number($('#dxScale').value) : 1;
+          if (size === 'scale' && !(scale > 0)) { app.toast('倍率は 0.5 のように、0 より大きい数で入れてください'); return false; }
+          let built;
+          try { built = buildDraft(doc, info, { layers, mode: size === 'fit' ? 'fit' : 'scale', scale }); } catch (err) { app.toast(err.message); return false; }
+          const toNew = document.querySelector('#dlgBody [name=dxDest]:checked').value === 'new';
+          app.commit(() => {
+            const p = S.project;
+            let sheet = app.sheet();
+            if (toNew) {
+              // APT様式のページがある図面は「図枠のみ」、旧様式だけの図面はゾーン枠（チェックの項目を変えないため）
+              const apt = hasApt(p);
+              sheet = addSheet(p, { frame: apt ? 'aptPlain' : 'zone', title: base, code: apt ? suggestCode(p, 'plain') : '' }, p.sheets.indexOf(sheet) + 1);
+              S.sheetId = sheet.id;
+            }
+            const it = addItem(p, sheet, { t: 'draft', name: base, color: 'k', ...built.item });
+            S.sel = new Set([it.id]);
+          });
+          app.view.fit();
+          app.toast(`下絵を置きました（形 ${built.item.shapes.length.toLocaleString()} 個、大きさ ${Math.round(built.box.w)}×${Math.round(built.box.h)}mm、倍率 ${Number(built.scale.toFixed(4))}）`);
+          return true;
+        }
+      }],
+      onOpen(body) {
+        body.addEventListener('click', e => {
+          const b = e.target.closest('[data-dxall]');
+          if (b) body.querySelectorAll('#dxLayers [data-layer]').forEach(el => { el.checked = b.dataset.dxall === '1'; });
+        });
+      }
+    });
+  };
+
+  // 下絵をばらす
+  D.explode = it => {
+    if (!it || it.t !== 'draft') return;
+    const { items, rest } = explodeDraft(it);
+    if (!items.length) { app.toast('ばらせる形（線・円・文字）がありません'); return; }
+    if (items.length > 3000 && !confirm(`${items.length.toLocaleString()} 個の線・円・文字になります。数が多いと動きが重くなります。ばらしますか？（「元に戻す」で戻せます）`)) return;
+    app.commit(() => {
+      const sheet = app.sheet();
+      sheet.items = sheet.items.filter(i => i.id !== it.id);
+      const ids = [];
+      for (const src of items) ids.push(addItem(S.project, sheet, src).id);
+      if (rest.length) addItem(S.project, sheet, { t: 'draft', x: 0, y: 0, name: it.name ? `${it.name}（円弧など）` : '', color: it.color, shapes: rest });
+      S.sel = new Set(ids.length <= 500 ? ids : []);
+    });
+    app.toast(`${items.length.toLocaleString()} 個の線・円・文字にばらしました${rest.length ? `（円弧・塗り ${rest.length} 個は下絵のまま残しました）` : ''}`);
   };
 }

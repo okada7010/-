@@ -445,3 +445,37 @@ export function importDxf(bytes, opts = {}) {
   const built = buildDraft(doc, info, opts);
   return { item: built.item, info, scale: built.scale, box: built.box };
 }
+
+// ---------- ばらす ----------
+// 下絵を、1つずつ直せる物（線・円・文字）の元に分ける。円弧・塗りは rest（下絵のまま残す形）
+const charW = (s, h) => [...String(s)].reduce((a, ch) => a + (ch.charCodeAt(0) < 0x100 ? 0.55 : 1), 0) * h;
+
+export function explodeDraft(it) {
+  const items = [], rest = [];
+  const dx = it.x, dy = it.y;
+  const X = v => r2(v + dx), Y = v => r2(v + dy);
+  for (const s of it.shapes) {
+    const color = s.c || it.color || 'k', dash = !!s.dash;
+    if (s.k === 'line') items.push({ t: 'line', x1: X(s.x1), y1: Y(s.y1), x2: X(s.x2), y2: Y(s.y2), dash, color });
+    else if (s.k === 'poly' && !s.fill) {
+      const n = s.pts.length;
+      for (let i = 0; i < (s.closed ? n : n - 1); i++) {
+        const a = s.pts[i], b = s.pts[(i + 1) % n];
+        items.push({ t: 'line', x1: X(a[0]), y1: Y(a[1]), x2: X(b[0]), y2: Y(b[1]), dash, color });
+      }
+    } else if (s.k === 'circle') items.push({ t: 'circle', cx: X(s.cx), cy: Y(s.cy), r: s.r, dash, color });
+    else if (s.k === 'text') {
+      // 文字の物は左寄せ・向き 90° 刻み
+      const rot = ((Math.round((s.rot || 0) / 90) * 90) % 360 + 360) % 360;
+      const w = charW(s.s, s.h), back = s.anchor === 'middle' ? w / 2 : s.anchor === 'end' ? w : 0;
+      const a = (rot * Math.PI) / 180;
+      items.push({ t: 'text', x: r2(s.x + dx - Math.cos(a) * back), y: r2(s.y + dy - Math.sin(a) * back), text: s.s, h: s.h, rot, color, box: false });
+    } else {
+      const o = { ...s };
+      if (o.k === 'poly') o.pts = o.pts.map(q => [X(q[0]), Y(q[1])]);
+      else { o.cx = X(o.cx); o.cy = Y(o.cy); }
+      rest.push(o);
+    }
+  }
+  return { items, rest };
+}

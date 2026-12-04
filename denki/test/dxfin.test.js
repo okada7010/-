@@ -303,3 +303,29 @@ test('往復：このCADが書き出した DXF（AutoCAD 向け・Jw_cad 向け�
     assert.ok(it.shapes.length > 100);
   }
 });
+
+// ---------- Task 3：ばらす ----------
+import { explodeDraft } from '../src/core/dxfin.js';
+
+test('explodeDraft：線・折れ線の辺・円・文字を1つずつの物にし、円弧・塗りは残す', () => {
+  const it = { id: 'i1', t: 'draft', x: 100, y: 50, name: 'a', color: 'k', shapes: [
+    { k: 'line', x1: 0, y1: 0, x2: 5, y2: 0, c: 'r', dash: true },
+    { k: 'poly', pts: [[0, 0], [4, 0], [4, 4], [0, 4]], closed: true },
+    { k: 'poly', pts: [[0, 0], [1, 0], [1, 1]], closed: true, fill: true },
+    { k: 'circle', cx: 10, cy: 10, r: 3, c: 'b' },
+    { k: 'arc', cx: 20, cy: 10, r: 4, a0: 0, a1: 90 },
+    { k: 'text', x: 10, y: 20, s: 'ABCD', h: 2, anchor: 'middle', rot: 80 },
+    { k: 'text', x: 30, y: 20, s: '電源', h: 4, anchor: 'end' }
+  ] };
+  const { items, rest } = explodeDraft(it);
+  assert.deepEqual(items.map(i => i.t), ['line', 'line', 'line', 'line', 'line', 'circle', 'text', 'text']);
+  assert.deepEqual(items[0], { t: 'line', x1: 100, y1: 50, x2: 105, y2: 50, dash: true, color: 'r' });
+  assert.deepEqual(items[4], { t: 'line', x1: 100, y1: 54, x2: 100, y2: 50, dash: false, color: 'k' }, '閉じた折れ線は最後の辺も');
+  assert.deepEqual(items[5], { t: 'circle', cx: 110, cy: 60, r: 3, dash: false, color: 'b' });
+  assert.equal(items[6].rot, 90);
+  near(items[6].x, 110); near(items[6].y, 70 - (4 * 0.55 * 2) / 2, 1e-9); // 向き 90°（下向き）に、幅の半分だけ戻る
+  near(items[7].x, 130 - 2 * 4); assert.equal(items[7].rot, 0); assert.equal(items[7].text, '電源');
+  assert.deepEqual(rest.map(s => s.k), ['poly', 'arc']);
+  assert.deepEqual(rest[1], { k: 'arc', cx: 120, cy: 60, r: 4, a0: 0, a1: 90 });
+  for (const i of items) assert.ok(cleanItem({ id: 'x1', ...i }), i.t);
+});

@@ -160,6 +160,13 @@ function itemHtml(app, it) {
         <label>行</label><span>${it.rows.length} 行</span>
       </div><div class="btns"><button data-pa="editIo">I/O表を編集…</button></div>
       <p class="note">アドレス（X40 など）は、端子につないだ線の線番になります。行の間隔は 10mm です。</p>`;
+    case 'draft':
+      return `<h4>下絵（読み込んだ図形）</h4><div class="f">
+        <label>名前</label>${inp('name', it.name)}
+        <label>形の数</label><span>${it.shapes.length.toLocaleString()} 個</span>
+        <label>色</label><span>${colorName}（色の付いていない形）</span>
+      </div><div class="btns"><button data-pa="explode">ばらす（線・円・文字を1つずつに）</button></div>
+      <p class="note">下絵は、電気的なつながり・部品表には入りません。上に図記号・配線を置いて描き直せます。ばらすと、線・円・文字を1つずつ直せます（円弧・塗りは下絵のまま残ります）。</p>`;
     case 'table':
       return `<h4>表</h4><div class="f"><label>大きさ</label><span>${it.cols.length} 列 × ${it.cells.length} 行</span><label>色</label><span>${colorName}</span></div>
       <div class="btns"><button data-pa="editTable">表を編集…</button></div>`;
