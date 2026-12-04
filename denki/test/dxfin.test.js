@@ -69,3 +69,237 @@ test('下絵の囲み：全部の形を含み、x,y のずれも入る', () => {
   const b = draftBox({ t: 'draft', x: 10, y: 20, shapes: SHAPES() });
   assert.deepEqual([b.x0, b.y0, b.x1, b.y1], [10, 20, 34, 34]);
 });
+
+// ---------- Task 2：DXF を読む ----------
+import { decodeDxf, parseDxf, flattenDxf, placeShapes, importDxf, aciColor, cleanMtext } from '../src/core/dxfin.js';
+import { toDxf } from '../src/core/dxf.js';
+import { buildSampleApt } from '../src/core/sample.js';
+import { encodeSjis } from '../src/core/sjis.js';
+
+// 自作の DXF：[コード, 値] の並びから文字列を作る
+const pairs = list => list.map(([c, v]) => `${String(c).padStart(3, ' ')}\r\n${v}\r\n`).join('');
+function dxf({ ver = 'AC1027', codepage = null, units = null, layers = [], blocks = [], ents = [] } = {}) {
+  const L = [[0, 'SECTION'], [2, 'HEADER'], [9, '$ACADVER'], [1, ver]];
+  if (codepage) L.push([9, '$DWGCODEPAGE'], [3, codepage]);
+  if (units !== null) L.push([9, '$INSUNITS'], [70, units]);
+  L.push([0, 'ENDSEC'], [0, 'SECTION'], [2, 'TABLES'], [0, 'TABLE'], [2, 'LAYER']);
+  for (const l of layers) L.push([0, 'LAYER'], [2, l.name], [70, l.flags || 0], [62, l.color ?? 7], [6, l.ltype || 'CONTINUOUS']);
+  L.push([0, 'ENDTAB'], [0, 'ENDSEC'], [0, 'SECTION'], [2, 'BLOCKS']);
+  const addAll = list => { for (const e of list) for (const q of e) L.push(q); }; // 数が多いので、展開（...）は使わない
+  for (const b of blocks) { L.push([0, 'BLOCK'], [8, '0'], [2, b.name], [70, 0], [10, b.base ? b.base[0] : 0], [20, b.base ? b.base[1] : 0]); addAll(b.ents); L.push([0, 'ENDBLK']); }
+  L.push([0, 'ENDSEC'], [0, 'SECTION'], [2, 'ENTITIES']); addAll(ents); L.push([0, 'ENDSEC'], [0, 'EOF']);
+  return pairs(L);
+}
+const E = {
+  line: (x1, y1, x2, y2, extra = []) => [[0, 'LINE'], [8, '0'], ...extra, [10, x1], [20, y1], [11, x2], [21, y2]],
+  circle: (x, y, r, extra = []) => [[0, 'CIRCLE'], [8, '0'], ...extra, [10, x], [20, y], [40, r]],
+  arc: (x, y, r, a0, a1, extra = []) => [[0, 'ARC'], [8, '0'], ...extra, [10, x], [20, y], [40, r], [50, a0], [51, a1]],
+  text: (x, y, h, s, extra = []) => [[0, 'TEXT'], [8, '0'], [10, x], [20, y], [40, h], [1, s], ...extra],
+  insert: (name, x, y, extra = []) => [[0, 'INSERT'], [8, '0'], [2, name], [10, x], [20, y], ...extra]
+};
+const flat = (text, opts) => flattenDxf(parseDxf(text), opts);
+const bytesOf = s => new TextEncoder().encode(s);
+
+test('DXF：LINE・CIRCLE・ARC・TEXT を読む', () => {
+  const r = flat(dxf({ ents: [E.line(0, 0, 10, 0), E.circle(5, 5, 2), E.arc(0, 0, 4, 30, 120), E.text(1, 2, 2, '制御電源', [[72, 1], [11, 6], [21, 2]])] }));
+  assert.deepEqual(r.counts, { line: 1, poly: 0, circle: 1, arc: 1, text: 1 });
+  assert.deepEqual(r.shapes[0], { k: 'line', x1: 0, y1: 0, x2: 10, y2: 0, layer: '0' });
+  assert.deepEqual(r.shapes[2], { k: 'arc', cx: 0, cy: 0, r: 4, a0: 30, a1: 120, layer: '0' });
+  const t = r.shapes[3];
+  assert.equal(t.s, '制御電源'); assert.equal(t.anchor, 'middle'); assert.equal(t.h, 2);
+  near(t.x, 6); near(t.y, 3); // 基線 2 ＋ 高さの半分
+});
+
+test('DXF：LWPOLYLINE（閉じる・ふくらみ）と POLYLINE＋VERTEX', () => {
+  const lw = [[0, 'LWPOLYLINE'], [8, '0'], [90, 3], [70, 1], [10, 0], [20, 0], [10, 10], [20, 0], [10, 10], [20, 5]];
+  const half = [[0, 'LWPOLYLINE'], [8, '0'], [90, 2], [70, 0], [10, 0], [20, 0], [42, 1], [10, 10], [20, 0]];
+  const old = [[0, 'POLYLINE'], [8, '0'], [66, 1], [70, 0], [0, 'VERTEX'], [8, '0'], [10, 1], [20, 1], [0, 'VERTEX'], [8, '0'], [10, 2], [20, 2], [0, 'VERTEX'], [8, '0'], [10, 3], [20, 1], [0, 'SEQEND']];
+  const two = [[0, 'LWPOLYLINE'], [8, '0'], [90, 2], [70, 0], [10, 0], [20, 0], [10, 3], [20, 4]];
+  const mesh = [[0, 'POLYLINE'], [8, '0'], [66, 1], [70, 64], [0, 'VERTEX'], [8, '0'], [10, 1], [20, 1], [0, 'SEQEND']];
+  const r = flat(dxf({ ents: [lw, half, old, two, mesh] }));
+  assert.deepEqual(r.counts, { line: 1, poly: 3, circle: 0, arc: 0, text: 0 });
+  assert.deepEqual(r.shapes[0].pts, [[0, 0], [10, 0], [10, 5]]);
+  assert.equal(r.shapes[0].closed, true);
+  // ふくらみ 1 ＝ (0,0) から (10,0) への半円（進む向きの右側＝下にふくらむ）
+  const arc = r.shapes[1].pts;
+  assert.ok(arc.length > 8);
+  for (const [x, y] of arc) near(Math.hypot(x - 5, y), 5, 1e-6);
+  assert.ok(arc.every(q => q[1] <= 1e-9));
+  assert.deepEqual(r.shapes[2].pts, [[1, 1], [2, 2], [3, 1]]);
+  assert.equal(r.skipped.POLYLINE, 1);
+});
+
+test('DXF：MTEXT の書式を取り、行に分ける。記号（%%c・\\U+）を直す', () => {
+  assert.equal(cleanMtext('{\\fMS Gothic|b0|i0;制御\\P電源}'), '制御\n電源');
+  assert.equal(cleanMtext('\\A1;\\H2.5x;AC200V\\~50Hz \\S1/2; \\\\ \\LX\\l'), 'AC200V 50Hz 1/2 \\ X');
+  const mt = [[0, 'MTEXT'], [8, '0'], [10, 10], [20, 20], [40, 2], [71, 1], [3, '{\\fMS Gothic;制御'], [1, '\\P%%c22 \\U+96FB\\U+6E90}']];
+  const r = flat(dxf({ ents: [mt] }));
+  assert.deepEqual(r.shapes.map(s => s.s), ['制御', 'φ22 電源']);
+  near(r.shapes[0].y, 19); near(r.shapes[1].y, 19 - 2 * 1.67, 1e-6);
+  assert.equal(r.shapes[0].anchor, 'start');
+});
+
+test('DXF：画層の色・線種・絞り込み', () => {
+  const layers = [{ name: 'WIRE', color: 1 }, { name: 'DASH', color: 5, ltype: 'DASHED' }, { name: 'OFF', color: -7 }, { name: 'FROZEN', color: 7, flags: 1 }];
+  const on = name => [[8, name]];
+  const text = dxf({ layers, ents: [
+    [[0, 'LINE'], [8, 'WIRE'], [10, 0], [20, 0], [11, 1], [21, 0]],
+    [[0, 'LINE'], [8, 'DASH'], [10, 0], [20, 1], [11, 1], [21, 1]],
+    [[0, 'LINE'], [8, 'DASH'], [62, 3], [6, 'CONTINUOUS'], [10, 0], [20, 2], [11, 1], [21, 2]],
+    [[0, 'LINE'], [8, 'OFF'], [10, 0], [20, 3], [11, 1], [21, 3]]
+  ] });
+  const doc = parseDxf(text);
+  assert.equal(doc.layers.get('OFF').off, true);
+  assert.equal(doc.layers.get('FROZEN').off, true);
+  assert.equal(doc.layers.get('WIRE').off, false);
+  const all = flattenDxf(doc);
+  assert.deepEqual(all.shapes.map(s => [s.c || 'k', !!s.dash]), [['r', false], ['b', true], ['k', false], ['k', false]]);
+  assert.deepEqual([...all.byLayer], [['WIRE', 1], ['DASH', 2], ['OFF', 1]]);
+  const some = flattenDxf(doc, { layers: new Set(['DASH']) });
+  assert.equal(some.shapes.length, 2);
+  assert.equal(all.byLayer.get('DASH'), 2, '絞っても、画層ごとの数は全部の数');
+  assert.deepEqual([aciColor(1), aciColor(5), aciColor(7), aciColor(140), aciColor(30)], ['r', 'b', 'k', 'b', 'k']);
+});
+
+test('DXF：INSERT（基点・倍率・回転・入れ子・属性）。自分自身を呼ぶブロックでも止まる', () => {
+  const blocks = [
+    { name: 'B1', base: [1, 1], ents: [E.line(1, 1, 2, 1, [[62, 0]])] },
+    { name: 'B2', ents: [E.insert('B1', 0, 0), E.circle(0, 0, 1)] },
+    { name: 'LOOP', ents: [E.line(0, 0, 1, 0), E.insert('LOOP', 1, 0)] }
+  ];
+  const withAttr = [[0, 'INSERT'], [8, '0'], [66, 1], [2, 'B1'], [10, 0], [20, 0], [0, 'ATTRIB'], [8, '0'], [10, 5], [20, 5], [40, 2], [1, 'CR1'], [2, 'TAG'], [0, 'SEQEND']];
+  const r = flat(dxf({ blocks, ents: [E.insert('B1', 10, 10, [[41, 2], [42, 2], [50, 90], [62, 1]]), E.insert('B2', 100, 0), withAttr, E.insert('LOOP', 0, 50), E.insert('NONE', 0, 0)] }));
+  const a = r.shapes[0];
+  near(a.x1, 10); near(a.y1, 10); near(a.x2, 10); near(a.y2, 12);
+  assert.equal(a.c, 'r', 'BYBLOCK は挿入の色');
+  const inB2 = r.shapes.slice(1, 3);
+  near(inB2[0].x1, 100); near(inB2[0].x2, 101); assert.equal(inB2[1].k, 'circle'); near(inB2[1].cx, 100);
+  assert.ok(r.shapes.some(s => s.k === 'text' && s.s === 'CR1'));
+  assert.ok(r.shapes.filter(s => s.k === 'line' && s.y1 === 50).length <= 9, '入れ子は 8 段まで');
+  assert.equal(r.skipped['INSERT（ブロックなし）'], 1);
+});
+
+test('DXF：左右反転・縦横で倍率の違うブロックの円・円弧は折れ線になる', () => {
+  const blocks = [{ name: 'S', ents: [E.arc(0, 0, 2, 0, 90), E.circle(5, 0, 1)] }];
+  const r = flat(dxf({ blocks, ents: [E.insert('S', 0, 0, [[41, -1]]), E.insert('S', 0, 20, [[41, 2], [42, 1]])] }));
+  assert.deepEqual(r.shapes.map(s => s.k), ['poly', 'poly', 'poly', 'poly']);
+  const arc = r.shapes[0].pts;
+  near(arc[0][0], -2); near(arc[0][1], 0); near(arc.at(-1)[0], 0); near(arc.at(-1)[1], 2);
+  assert.ok(r.shapes[1].closed);
+  // 押し出し方向が負（鏡像）の円：x が反転する
+  const m = flat(dxf({ ents: [E.circle(5, 0, 1, [[230, -1]])] })).shapes[0];
+  assert.ok((m.k === 'circle' && Math.abs(m.cx + 5) < 1e-9) || (m.k === 'poly' && m.pts.every(q => Math.abs(Math.hypot(q[0] + 5, q[1]) - 1) < 1e-6)));
+});
+
+test('DXF：読まない図形は数える。ペーパー空間は数えない。ELLIPSE・SPLINE・SOLID・寸法は折れ線に', () => {
+  const blocks = [{ name: '*D1', ents: [E.line(0, 0, 5, 0), E.text(2, 1, 1, '5')] }];
+  const ents = [
+    [[0, 'HATCH'], [8, '0']], [[0, 'POINT'], [8, '0'], [10, 0], [20, 0]], [[0, 'LINE'], [8, '0'], [67, 1], [10, 0], [20, 0], [11, 1], [21, 1]],
+    [[0, 'ELLIPSE'], [8, '0'], [10, 0], [20, 0], [11, 4], [21, 0], [40, 0.5], [41, 0], [42, 6.283185307179586]],
+    [[0, 'SPLINE'], [8, '0'], [10, 0], [20, 0], [10, 1], [20, 2], [10, 3], [20, 0]],
+    [[0, 'SOLID'], [8, '0'], [10, 0], [20, 0], [11, 1], [21, 0], [12, 0], [22, 1], [13, 1], [23, 1]],
+    [[0, 'DIMENSION'], [8, '0'], [2, '*D1'], [10, 0], [20, 0]]
+  ];
+  const r = flat(dxf({ blocks, ents }));
+  assert.deepEqual(r.skipped, { HATCH: 1, POINT: 1 });
+  assert.deepEqual(r.shapes.map(s => s.k), ['poly', 'poly', 'poly', 'line', 'text']);
+  assert.ok(r.shapes[0].closed && r.shapes[0].pts.every(q => Math.abs((q[0] / 4) ** 2 + (q[1] / 2) ** 2 - 1) < 1e-6));
+  assert.deepEqual(r.shapes[2].pts, [[0, 0], [1, 0], [1, 1], [0, 1]]);
+  assert.ok(r.shapes[2].fill);
+});
+
+test('DXF：文字コード（UTF-8・Shift_JIS・\\U+XXXX）と、読めないファイルの文言', () => {
+  const body = { ents: [E.text(0, 0, 2, '制御電源')] };
+  assert.equal(decodeDxf(bytesOf(dxf({ ver: 'AC1027', ...body }))).encoding, 'utf-8');
+  const sj = decodeDxf(encodeSjis(dxf({ ver: 'AC1015', codepage: 'ANSI_932', ...body })));
+  assert.equal(sj.encoding, 'shift_jis');
+  assert.equal(flat(sj.text).shapes[0].s, '制御電源');
+  const noHint = decodeDxf(encodeSjis(dxf({ ver: 'AC1009', ...body })));
+  assert.equal(flat(noHint.text).shapes[0].s, '制御電源', '手がかりが無ければ UTF-8、だめなら Shift_JIS');
+  assert.equal(flat(dxf({ ents: [E.text(0, 0, 2, '\\U+5236\\U+5FA1 %%d %%p')] })).shapes[0].s, '制御 ° ±');
+  assert.throws(() => decodeDxf(bytesOf('AutoCAD Binary DXF\r\n\x1a\0')), /バイナリ/);
+  assert.throws(() => decodeDxf(new Uint8Array([0x41, 0x43, 0x31, 0x30, 0x33, 0x32, 0, 0, 0, 3, 5, 9])), /DWG/);
+  assert.throws(() => parseDxf('これは DXF ではありません\n'), /DXF/);
+  assert.throws(() => decodeDxf(new Uint8Array(0)), /空/);
+});
+
+test('DXF：壊れた入力でも落ちない（途中で切れる・コードが数字でない・数値が読めない）', () => {
+  const good = dxf({ ents: [E.line(0, 0, 10, 0), E.circle(5, 5, 2)] });
+  const cut = good.slice(0, good.indexOf('CIRCLE') + 10);
+  assert.equal(flat(cut).shapes.length, 1);
+  const badCode = good.replace('  0\r\nCIRCLE', 'xx\r\nCIRCLE');
+  assert.doesNotThrow(() => flat(badCode));
+  const nan = flat(dxf({ ents: [E.line('abc', 0, 10, 0), E.circle(5, 5, 'x'), E.line(0, 0, 1, 1)] }));
+  assert.equal(nan.shapes.length, 1);
+  assert.equal(nan.skipped['数値が読めない図形'], 2);
+  const none = flat(dxf({ ents: [] }));
+  assert.deepEqual(none.shapes, []);
+});
+
+test('DXF：図形が 60,000 個を超えたら、分かる文言で断る', () => {
+  const many = Array.from({ length: 60001 }, (_, i) => E.line(i, 0, i, 1));
+  assert.throws(() => flat(dxf({ ents: many })), /多すぎ/);
+  // ブロックを何度も置く形でも同じ
+  const blocks = [{ name: 'M', ents: Array.from({ length: 300 }, (_, i) => E.line(i, 0, i, 1)) }];
+  assert.throws(() => flat(dxf({ blocks, ents: Array.from({ length: 201 }, (_, i) => E.insert('M', 0, i)) })), /多すぎ/);
+});
+
+test('placeShapes：枠に合わせる（中央・y を反転・円弧の向き・文字の高さ）', () => {
+  const src = flat(dxf({ ents: [E.line(0, 0, 800, 0), E.line(0, 0, 0, 400), E.arc(400, 200, 100, 0, 90), E.text(100, 300, 10, 'A', [[50, 30]])] })).shapes;
+  const r = placeShapes(src, { mode: 'fit' });
+  near(r.scale, 0.4875);
+  assert.deepEqual([r.x, r.y], [15, 40]);
+  const [bottom, left, arc, text] = r.shapes;
+  assert.deepEqual([bottom.x1, bottom.y1, bottom.x2, bottom.y2], [0, 195, 390, 195]);
+  assert.deepEqual([left.x1, left.y1, left.x2, left.y2], [0, 195, 0, 0]);
+  assert.deepEqual([arc.cx, arc.cy, arc.r, arc.a0, arc.a1], [195, 97.5, 48.75, 270, 0]);
+  near(text.h, 10 * 0.4875 * 1.25, 0.01); assert.equal(text.rot, 330);
+  assert.ok(!('layer' in bottom));
+});
+
+test('placeShapes：原寸・インチ・倍率。大きさが 0 でも数が壊れない', () => {
+  const src = flat(dxf({ ents: [E.line(100, 100, 110, 100), E.line(100, 100, 100, 105)] })).shapes;
+  let r = placeShapes(src, { mode: 'scale' });
+  assert.deepEqual([r.scale, r.x, r.y, r.shapes[0].x2, r.shapes[1].y1, r.shapes[1].y2], [1, 15, 15, 10, 5, 0]);
+  r = placeShapes(src, { mode: 'scale', unitMm: 25.4, scale: 0.5 });
+  near(r.scale, 12.7); near(r.shapes[0].x2, 127);
+  const dot = placeShapes(flat(dxf({ ents: [E.text(5, 5, 2, 'x')] })).shapes, { mode: 'fit' });
+  assert.ok(Number.isFinite(dot.scale) && Number.isFinite(dot.shapes[0].x) && Number.isFinite(dot.x));
+  const vert = placeShapes(flat(dxf({ ents: [E.line(0, 0, 0, 100)] })).shapes, { mode: 'fit' });
+  near(vert.scale, 2.45);
+  assert.deepEqual(placeShapes([], { mode: 'fit' }).shapes, []);
+});
+
+test('importDxf：バイト列から、置くものの元と、画面に出す情報まで', () => {
+  const r = importDxf(bytesOf(dxf({ units: 1, layers: [{ name: 'A', color: 1 }], ents: [[[0, 'LINE'], [8, 'A'], [10, 0], [20, 0], [11, 10], [21, 0]], E.circle(5, 5, 2), [[0, 'HATCH'], [8, '0']]] })), { mode: 'scale' });
+  assert.equal(r.info.version, 'AC1027');
+  assert.equal(r.info.unitMm, 25.4);
+  assert.deepEqual(r.info.layers, [{ name: 'A', count: 1, off: false }, { name: '0', count: 1, off: false }]);
+  assert.deepEqual(r.info.skipped, { HATCH: 1 });
+  assert.equal(r.item.shapes.length, 2);
+  const it = cleanItem({ id: 'i1', t: 'draft', name: 'x', color: 'k', ...r.item });
+  assert.equal(it.shapes.length, 2);
+  near(it.shapes[0].x2 - it.shapes[0].x1, 254);
+  assert.throws(() => importDxf(bytesOf(dxf({ ents: [E.line(0, 0, 1, 1)] })), { layers: new Set(['なし']) }), /図形がありません/);
+});
+
+test('往復：このCADが書き出した DXF（AutoCAD 向け・Jw_cad 向け）を読み戻せる', () => {
+  const p = buildSampleApt();
+  const prims = renderSheet(p, p.sheets[3]);
+  for (const target of ['autocad', 'jwcad']) {
+    const bytes = toDxf([{ name: 'p', prims }], { target });
+    const { text } = decodeDxf(bytes);
+    const r = flat(text);
+    const strings = r.shapes.filter(s => s.k === 'text').map(s => s.s);
+    for (const w of ['電源系統図', 'サンプル工業株式会社', 'ELB1', 'クレーン地上盤図面']) assert.ok(strings.includes(w), `${target} ${w}`);
+    // 2点の折れ線（配線など）は、線として読む
+    const two = q => q.k === 'poly' && q.pts.length === 2 && !q.closed;
+    assert.equal(r.counts.line, prims.filter(q => (q.k === 'line' || two(q)) && !q.screenOnly).length, target);
+    assert.equal(r.counts.text, prims.filter(q => q.k === 'text' && !q.screenOnly).length, target);
+    const placed = placeShapes(r.shapes, { mode: 'scale' });
+    near(placed.scale, 1);
+    // 外枠（400×277）の大きさのまま戻る
+    const it = cleanItem({ id: 'i1', t: 'draft', name: 'x', color: 'k', ...placed });
+    assert.ok(it.shapes.length > 100);
+  }
+});
