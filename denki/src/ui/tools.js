@@ -4,6 +4,7 @@ import { sheetPins } from '../core/net.js';
 import { busSegments } from '../core/frame.js';
 import { distPointSeg, bboxOf } from '../core/geom.js';
 import { cardBox, tableBox } from '../core/iocard.js';
+import { draftBox } from '../core/model.js';
 
 export const snapGrid = (v, g) => Math.round(v / g) * g;
 
@@ -30,6 +31,7 @@ export function itemBox(project, it) {
     case 'conn': return { x0: it.x - 1, y0: it.y - 4, x1: it.x + 10, y1: it.y + 4 };
     case 'rev': return { x0: it.x - 3, y0: it.y - 3, x1: it.x + 3, y1: it.y + 3 };
     case 'iocard': { const b = cardBox(it); return { x0: b.x, y0: b.y, x1: b.x + b.w, y1: b.y + b.h }; }
+    case 'draft': return draftBox(it);
     case 'table': { const b = tableBox(it); return { x0: b.x, y0: b.y, x1: b.x + b.w, y1: b.y + b.h }; }
     default: return { x0: 0, y0: 0, x1: 0, y1: 0 };
   }

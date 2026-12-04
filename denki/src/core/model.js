@@ -8,6 +8,10 @@ export const FILE_VERSION = 2;
 // ページコード（01・21・BOM001）
 export const CODE_RE = /^[A-Za-z0-9]{1,8}$/;
 export const IO_MAX_ROWS = 24;
+// 下絵（DXF から読み込んだ図形）の上限
+export const DRAFT_MAX = 60000;
+export const DRAFT_POLY_MAX = 5000;
+export const DRAFT_TEXT_MAX = 500;
 export const COLORS = ['k', 'r', 'b'];
 export const WIRE_STYLES = ['solid', 'dash', 'shield', 'twist'];
 
@@ -53,6 +57,62 @@ const pt = a => Array.isArray(a) && a.length === 2 && isNum(a[0]) && isNum(a[1])
 
 // id は画面の属性にも入るため、英数字と _ : - だけにする
 export const ID_RE = /^[A-Za-z0-9_:\-]+$/;
+
+// 下絵の形（用紙の mm）。知らない項目は落とす
+export function cleanDraftShape(s) {
+  if (!s || typeof s !== 'object') return null;
+  let o;
+  switch (s.k) {
+    case 'line':
+      if (![s.x1, s.y1, s.x2, s.y2].every(isNum)) return null;
+      o = { k: 'line', x1: s.x1, y1: s.y1, x2: s.x2, y2: s.y2 };
+      break;
+    case 'circle':
+      if (![s.cx, s.cy, s.r].every(isNum) || s.r <= 0) return null;
+      o = { k: 'circle', cx: s.cx, cy: s.cy, r: s.r };
+      break;
+    case 'arc':
+      if (![s.cx, s.cy, s.r, s.a0, s.a1].every(isNum) || s.r <= 0) return null;
+      o = { k: 'arc', cx: s.cx, cy: s.cy, r: s.r, a0: s.a0, a1: s.a1 };
+      break;
+    case 'poly':
+      if (!Array.isArray(s.pts) || s.pts.length < 2 || s.pts.length > DRAFT_POLY_MAX || !s.pts.every(pt)) return null;
+      o = { k: 'poly', pts: s.pts.map(q => [q[0], q[1]]) };
+      if (s.closed === true) o.closed = true;
+      if (s.fill === true) o.fill = true;
+      break;
+    case 'text':
+      if (!isNum(s.x) || !isNum(s.y) || typeof s.s !== 'string' || !isNum(s.h) || s.h <= 0) return null;
+      o = { k: 'text', x: s.x, y: s.y, s: s.s.slice(0, DRAFT_TEXT_MAX), h: s.h };
+      if (['start', 'middle', 'end'].includes(s.anchor)) o.anchor = s.anchor;
+      if (isNum(s.rot) && s.rot !== 0) o.rot = s.rot;
+      break;
+    default:
+      return null;
+  }
+  if (COLORS.includes(s.c)) o.c = s.c;
+  if (s.dash === true && s.k !== 'text') o.dash = true;
+  return o;
+}
+
+// 下絵の囲み（用紙の mm）。形が多いので、shapes ごとに覚えておく
+const boxCache = new WeakMap();
+export function draftBox(it) {
+  let b = boxCache.get(it.shapes);
+  if (!b) {
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    const add = (x, y) => { if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; };
+    for (const s of it.shapes) {
+      if (s.k === 'line') { add(s.x1, s.y1); add(s.x2, s.y2); }
+      else if (s.k === 'circle' || s.k === 'arc') { add(s.cx - s.r, s.cy - s.r); add(s.cx + s.r, s.cy + s.r); }
+      else if (s.k === 'poly') for (const q of s.pts) add(q[0], q[1]);
+      else if (s.k === 'text') { add(s.x, s.y - s.h / 2); add(s.x, s.y + s.h / 2); }
+    }
+    b = Number.isFinite(x0) ? { x0, y0, x1, y1 } : { x0: 0, y0: 0, x1: 0, y1: 0 };
+    boxCache.set(it.shapes, b);
+  }
+  return { x0: b.x0 + it.x, y0: b.y0 + it.y, x1: b.x1 + it.x, y1: b.y1 + it.y };
+}
 
 export function cleanItem(it) {
   if (!it || typeof it !== 'object' || typeof it.id !== 'string' || !ID_RE.test(it.id)) return null;
@@ -110,6 +170,13 @@ export function cleanItem(it) {
         cells: (Array.isArray(it.cells) ? it.cells : []).slice(0, 60).map(row => Array.from({ length: n }, (_, i) => str(Array.isArray(row) ? row[i] : ''))),
         color: color(it.color)
       };
+    }
+    case 'draft': {
+      if (!isNum(it.x) || !isNum(it.y) || !Array.isArray(it.shapes)) return null;
+      const shapes = [];
+      for (const s of it.shapes) { if (shapes.length >= DRAFT_MAX) break; const c = cleanDraftShape(s); if (c) shapes.push(c); }
+      if (!shapes.length) return null;
+      return { ...base, x: it.x, y: it.y, name: str(it.name), shapes, color: color(it.color) };
     }
     case 'rev':
       if (!isNum(it.x) || !isNum(it.y)) return null;
@@ -201,10 +268,13 @@ export function parseProject(text) {
 
 // 元に戻す・やり直し（状態を文字列で積む）
 export class History {
-  constructor(limit = 200) { this.limit = limit; this.past = []; this.future = []; }
+  // limit：回数、maxChars：合計の文字数（下絵のある大きな図面で、記憶が膨らみすぎないように）
+  constructor(limit = 200, maxChars = 60_000_000) { this.limit = limit; this.maxChars = maxChars; this.past = []; this.future = []; }
   push(state) {
     this.past.push(state);
     if (this.past.length > this.limit) this.past.shift();
+    let total = this.past.reduce((a, s) => a + s.length, 0);
+    while (total > this.maxChars && this.past.length > 1) total -= this.past.shift().length;
     this.future.length = 0;
   }
   undo(current) {
