@@ -62,7 +62,7 @@ export function draftDist(it, x, y) {
       }
     } else {
       // 文字：文字の並ぶ線分からの距離（高さの半分まで 0）
-      const w = charW(s.s, s.h), a = ((s.rot || 0) * Math.PI) / 180, back = s.anchor === 'middle' ? w / 2 : s.anchor === 'end' ? w : 0;
+      const w = charW(s.s, s.h) * (s.wf || 1), a = ((s.rot || 0) * Math.PI) / 180, back = s.anchor === 'middle' ? w / 2 : s.anchor === 'end' ? w : 0;
       const p0 = [s.x - Math.cos(a) * back, s.y - Math.sin(a) * back], p1 = [p0[0] + Math.cos(a) * w, p0[1] + Math.sin(a) * w];
       d = Math.max(0, distPointSeg(P, p0, p1) - s.h / 2);
     }

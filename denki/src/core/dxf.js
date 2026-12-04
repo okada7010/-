@@ -77,6 +77,7 @@ export function toDxf(pages, { target = 'autocad' } = {}) {
         case 'text': {
           const h = { start: 0, middle: 1, end: 2 }[p.anchor] ?? 0;
           head('TEXT'); g(10, X(p.x)); g(20, Y(p.y)); g(30, 0); g(40, num(p.h * 0.8)); g(1, String(p.s).replace(/[\r\n]+/g, ' '));
+          if (p.wf) g(41, num(p.wf));
           if (p.rot) g(50, num(norm(-p.rot)));
           g(7, 'STANDARD'); g(72, h); g(11, X(p.x)); g(21, Y(p.y)); g(31, 0); g(73, 2);
           break;

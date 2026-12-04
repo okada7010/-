@@ -9,6 +9,7 @@
     "test": "node --test test/*.test.js"
   },
   "devDependencies": {
+    "@mlightcad/libredwg-web": "0.9.8",
     "esbuild": "^0.28.2"
   }
 }
