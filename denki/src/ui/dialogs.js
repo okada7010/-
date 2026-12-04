@@ -7,6 +7,7 @@ import { hasApt } from '../core/pages.js';
 import { BOM_KEYS, IO_MAX_ROWS, addSheet, addItem } from '../core/model.js';
 import { readDxf, buildDraft, explodeDraft } from '../core/dxfin.js';
 import { suggestCode } from '../core/pages.js';
+import { DWG_TO_DXF } from '../core/dwgguide.js';
 import { cleanLogo, cleanPanelCodes, cleanCompanyInfo } from '../core/library.js';
 
 const $ = s => document.querySelector(s);
@@ -306,7 +307,21 @@ export function initDialogs(app) {
   // DXF の読み込み：図形を1つの「下絵」としてページに置く
   D.dxfIn = async file => {
     let doc, info;
-    try { ({ doc, info } = readDxf(new Uint8Array(await file.arrayBuffer()))); } catch (err) { app.toast(err.message); return; }
+    try { ({ doc, info } = readDxf(new Uint8Array(await file.arrayBuffer()))); } catch (err) {
+      // DWG は直接読めない：DXF にする手順を出す
+      if (/DWG は読めません/.test(err.message)) {
+        app.openDialog({
+          title: 'DWG は直接読めません',
+          body: `<p><b>${esc(file.name)}</b> は DWG 形式です。電気図面CAD は DXF を読むので、次のどちらかで DXF にしてから「DXF読込」で選んでください。</p>
+            <ol>${DWG_TO_DXF.map(s => `<li>${esc(s)}</li>`).join('')}</ol>
+            <p class="note">DWG は Autodesk の専用の形式で、ブラウザだけで確実に読む方法がないためです。ODA File Converter は、フォルダの中の DWG をまとめて DXF にできます。</p>`,
+          buttons: [{ label: '閉じる', cls: 'primary', value: null }]
+        });
+        return;
+      }
+      app.toast(err.message);
+      return;
+    }
     if (!info.total) { app.toast('読み込める図形がありません（モデル空間に図形がありません）'); return; }
     const c = info.counts;
     const skipped = Object.entries(info.skipped);

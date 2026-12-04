@@ -600,12 +600,44 @@ await page.waitForFunction(n => window.__denki.S.project.sheets.length === n, sh
 ok('下絵を動かし、「ばらす」で線・円・文字にできる。元に戻すで読み込む前に戻る');
 
 await page.setInputFiles('#dxfFile', { name: '03.dwg', mimeType: 'application/octet-stream', buffer: Buffer.from([0x41, 0x43, 0x31, 0x30, 0x33, 0x32, 0, 0, 0, 3, 5, 9, 0, 1]) });
-await page.waitForFunction(() => /DWG は読めません/.test(document.querySelector('#toast').textContent));
+await page.waitForFunction(() => document.querySelector('#dlg').open && /DWG は直接読めません/.test(document.querySelector('#dlgTitle').textContent));
+const dwgHelp = await page.textContent('#dlgBody');
+for (const w of ['03.dwg', 'AutoCAD', '名前を付けて保存', 'ODA File Converter', 'DXF読込']) assert.ok(dwgHelp.includes(w), w);
+await page.click('#dlgFoot button.primary');
 await page.setInputFiles('#dxfFile', { name: 'こわれた.dxf', mimeType: 'application/dxf', buffer: Buffer.from('これは DXF ではありません') });
 await page.waitForFunction(() => /DXF ではありません/.test(document.querySelector('#toast').textContent));
 assert.equal(await st(() => window.__denki.S.project.sheets.length), sheetsBefore, '読めないファイルでは、図面は変わらない');
 assert.equal(await st(() => document.querySelector('#dlg').open), false);
-ok('DWG・DXF でないファイルは、文言を出して断る');
+ok('DWG を選ぶと、DXF に変換する手順を出す。DXF でないファイルは、文言を出して断る');
+
+// ---------- Ver2.1：書き出しの形式を選ぶ（JSON・DXF・DWG） ----------
+await page.click('[data-act=sample]');
+await page.waitForFunction(() => window.__denki.S.project.sheets.length === 8);
+await page.click('[data-act=dxf]');
+assert.equal(await page.$$eval('#dlgBody [name=outFmt]', els => els.map(e => e.value).join(',')), 'json,dxf,dwg');
+await page.check('#dlgBody [name=outFmt][value=json]');
+const dlJs = page.waitForEvent('download');
+await page.click('#dlgFoot button.primary');
+const djs = await dlJs;
+assert.match(djs.suggestedFilename(), /^\d{8}_サンプル工業株式会社_クレーン地上盤図面\.json$/);
+assert.equal(JSON.parse(readFileSync(await djs.path(), 'utf8')).app, 'denkicad');
+await page.click('[data-act=dxf]');
+await page.check('#dlgBody [name=outFmt][value=dwg]');
+assert.ok(await page.isVisible('#outDwgNote'));
+assert.match(await page.textContent('#outDwgNote'), /ODA File Converter/);
+const dlW = page.waitForEvent('download');
+await page.click('#dlgFoot button.primary');
+const dw = await dlW;
+assert.match(dw.suggestedFilename(), /^\d{8}_サンプル工業株式会社_クレーン地上盤図面_DWG変換用\.zip$/);
+const wz = readFileSync(await dw.path());
+assert.ok(wz.includes(Buffer.from('21.dxf')) && wz.includes(Buffer.from('BOM001.dxf')) && wz.includes(Buffer.from('DWGにする手順.txt')));
+assert.ok(wz.includes(Buffer.from('ODA File Converter')), '手順の文が入っている');
+assert.ok(wz.includes(Buffer.from('\\U+')), 'AutoCAD 向け（日本語は \\U+XXXX）');
+await page.click('[data-act=dxf]');
+assert.equal(await page.isChecked('#dlgBody [name=outFmt][value=dxf]'), true, '既定は DXF');
+assert.equal(await page.isVisible('#outDwgNote'), false);
+await page.click('#dlgFoot button:has-text("やめる")');
+ok('書き出し：JSON・DXF・DWG（DXF の zip ＋ 変換の手順）を選べる');
 
 // 自動保存に入りきらないとき（下絵で図面が大きくなったとき）は、1度だけ知らせる
 await st(() => { window.__setItem = Storage.prototype.setItem; Storage.prototype.setItem = function (k) { if (k.startsWith('denkicad.autosave')) throw new DOMException('quota', 'QuotaExceededError'); return window.__setItem.apply(this, arguments); }; });

@@ -5,6 +5,9 @@ import { bomRows, bomCsv } from '../core/bom.js';
 import { buildSampleApt } from '../core/sample.js';
 import { zipStore } from '../core/zip.js';
 import { pageLabel, defaultTitle } from '../core/pages.js';
+import { serializeProject } from '../core/model.js';
+import { embedUsed } from '../core/library.js';
+import { DXF_TO_DWG, DWG_NOTES, dwgReadme } from '../core/dwgguide.js';
 import { sheetNo } from '../core/model.js';
 import { sheetSvg } from './view.js';
 import { esc } from './panels.js';
@@ -53,19 +56,48 @@ export function initOutput(app) {
   });
 
   A.dxf = () => app.openDialog({
-    title: 'DXF に書き出す',
-    body: `${pickSheets()}
-      <h4>相手のCAD</h4>
+    title: '書き出し（JSON・DXF・DWG）',
+    body: `<h4>形式</h4>
+      <label><input type="radio" name="outFmt" value="json"> JSON（この CAD の保存形式。あとで続きを描ける。全ページ）</label><br>
+      <label><input type="radio" name="outFmt" value="dxf" checked> DXF（AutoCAD・Jw_cad で開く）</label><br>
+      <label><input type="radio" name="outFmt" value="dwg"> DWG（AutoCAD 用。DXF を zip で出して、AutoCAD か変換ソフトで DWG にする）</label>
+      <div id="outDwgNote" hidden class="note" style="border:1px solid #c9d3e0;border-radius:6px;padding:6px 10px;margin:6px 0">
+        <b>DWG にする手順</b>（同じ内容の「DWGにする手順.txt」が zip に入ります）
+        <ol style="margin:4px 0 4px 18px">${DXF_TO_DWG.map(s => `<li>${esc(s)}</li>`).join('')}</ol>
+        ${DWG_NOTES.map(s => `・${esc(s)}`).join('<br>')}
+      </div>
+      <div id="outPages">${pickSheets()}</div>
+      <div id="outDxfOpts"><h4>相手のCAD</h4>
       <label><input type="radio" name="dxfTarget" value="autocad" checked> AutoCAD 向け（日本語は Unicode の形。文字の形は MS ゴシック）</label><br>
       <label><input type="radio" name="dxfTarget" value="jwcad"> Jw_cad 向け（日本語は Shift_JIS）</label>
       <h4>まとめ方</h4>
       <label><input type="radio" name="dxfSplit" value="one" checked> 1つのファイル（ページを横に 440mm ずつ並べる）</label><br>
       <label><input type="radio" name="dxfSplit" value="zip"> ページごとに分ける（「ページコード.dxf」を zip にまとめる）</label>
-      <p class="note">DXF R12、単位 mm、用紙と同じ 1:1。会社ロゴの画像は出ません（会社名の文字になります）。画層：FRAME（図枠）・SYMBOL（図記号）・WIRE（配線）・TEXT（文字）・AUX（補助線）・REV（改訂）。</p>`,
+      <p class="note">DXF R12、単位 mm、用紙と同じ 1:1。会社ロゴの画像は出ません（会社名の文字になります）。画層：FRAME（図枠）・SYMBOL（図記号）・WIRE（配線）・TEXT（文字）・AUX（補助線）・REV（改訂）。</p></div>`,
     buttons: [{ label: 'やめる', value: null }, {
       label: '書き出す', cls: 'primary', run() {
+        const fmt = document.querySelector('#dlgBody [name=outFmt]:checked').value;
+        if (fmt === 'json') {
+          embedUsed(S.project, S.lib);
+          app.download(`${app.baseName()}.json`, serializeProject(S.project), 'application/json');
+          return true;
+        }
         const list = chosen();
         if (!list.length) { app.toast('ページを選んでください'); return false; }
+        if (fmt === 'dwg') {
+          // DWG：AutoCAD 向けの DXF をページごとに分け、変換の手順と一緒に zip にする
+          const used = new Set();
+          const files = list.map(s => {
+            let name = pageLabel(S.project, s);
+            for (let k = 2; used.has(name); k++) name = `${pageLabel(S.project, s)}_${k}`;
+            used.add(name);
+            return { name: `${name}.dxf`, data: toDxf([{ name: s.title, prims: renderSheet(S.project, s, ctx()) }], { target: 'autocad' }) };
+          });
+          files.push({ name: 'DWGにする手順.txt', data: new TextEncoder().encode(dwgReadme(`${S.project.info.customer || ''} ${S.project.info.name}　DWG 変換用の DXF`.trim())) });
+          app.download(`${app.baseName()}_DWG変換用.zip`, zipStore(files), 'application/zip');
+          app.toast('DXF を zip で保存しました。zip の中の「DWGにする手順.txt」のとおりに、AutoCAD か ODA File Converter で DWG にしてください');
+          return true;
+        }
         const target = document.querySelector('#dlgBody [name=dxfTarget]:checked').value;
         const pages = list.map(s => ({ name: s.title, prims: renderSheet(S.project, s, ctx()) }));
         if (document.querySelector('#dlgBody [name=dxfSplit]:checked').value === 'zip') {
@@ -83,7 +115,17 @@ export function initOutput(app) {
         return true;
       }
     }],
-    onOpen: bindAll
+    onOpen(body) {
+      bindAll(body);
+      const sync = () => {
+        const fmt = body.querySelector('[name=outFmt]:checked').value;
+        body.querySelector('#outDwgNote').hidden = fmt !== 'dwg';
+        body.querySelector('#outPages').hidden = fmt === 'json';
+        body.querySelector('#outDxfOpts').hidden = fmt !== 'dxf';
+      };
+      body.addEventListener('change', e => { if (e.target.name === 'outFmt') sync(); });
+      sync();
+    }
   });
 
   A.bom = () => {
