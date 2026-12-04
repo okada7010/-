@@ -59,6 +59,7 @@ Excel で「PIN・アドレス・コメント」の3列（または「アドレ�
 
 - 「DXF読込」で DWG を選ぶと、組み込みの GNU LibreDWG（WebAssembly 版）が DXF に変換し、DXF と同じ画面（画層・大きさ・置き先）が出ます
 - 部品（`dwg/libredwg-web.js`・`libredwg-web.wasm`、約 8MB）は、DWG を選んだ初回だけ読み込みます。**公開URL（http/https）で開いているときだけ**使えます。`index.html` を手元に置いて開いたとき（file://）は読めないので、下の手順で DXF にしてください
+- 大きさの目安は DWG で 3MB くらいまで（DXF にすると 6 倍ほどになり、DXF の上限 20MB にかかります）。変換は画面とは別の所（Worker）で行い、45 秒で終わらなければ止めます（壊れた DWG で画面が固まらないように）
 - 変換は LibreDWG によるもので、まれに文字や図形が抜けることがあります。おかしいときは、AutoCAD で DXF に保存したものを読み込んでください
 - 確かめ方：`NODE_PATH=$(npm root -g) node test/e2e-dwg.mjs <手元の DWG>`（DWG のファイルはリポジトリに入れません）
 

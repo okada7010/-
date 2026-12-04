@@ -470,3 +470,25 @@ test('文字の幅の倍率：TEXT の 41、無ければ文字スタイルの 41
   assert.equal((out.match(/\r\n 41\r\n0\.7\r\n/g) || []).length, 1);
   assert.equal((out.match(/\r\n 41\r\n0\.8\r\n/g) || []).length, 2);
 });
+
+// ---------- Ver2.2 レビューの指摘 ----------
+test('指摘5：DWG の中に「SECTION」という文字があっても、DWG と見分ける', () => {
+  const dwg = new Uint8Array([...bytesOf('AC1015'), 0, 0, 0, 0, 0, 1, ...bytesOf('SECTION A-A'), 0, 9]);
+  assert.equal(isDwg(dwg), true);
+  assert.throws(() => decodeDxf(dwg), /DWG/);
+  assert.equal(isDwg(bytesOf('AC1032\r\nSECTION')), false);
+});
+
+test('指摘6：埋め込みの図形（101 のあと）の値を、文字の幅の倍率と取り違えない', () => {
+  const attr = [[0, 'INSERT'], [8, '0'], [66, 1], [2, 'B'], [10, 0], [20, 0],
+    [0, 'ATTRIB'], [8, '0'], [10, 5], [20, 5], [40, 2], [1, 'CR1'], [2, 'TAG'], [70, 0], [101, 'Embedded Object'], [10, 99], [20, 99], [40, 9], [41, 5.0], [1, 'うめこみ'],
+    [0, 'SEQEND']];
+  const r = flat(dxf({ blocks: [{ name: 'B', ents: [E.line(0, 0, 1, 0)] }], ents: [attr] }));
+  const t = r.shapes.find(s => s.k === 'text');
+  assert.equal(t.s, 'CR1'); assert.equal(t.wf, undefined); near(t.x, 5); assert.equal(t.h, 2);
+});
+
+test('指摘7：ばらした文字は幅の倍率を持たないので、寄せの基準は倍率なしの幅で決める', () => {
+  const { items } = explodeDraft({ id: 'i1', t: 'draft', x: 0, y: 0, name: 'a', color: 'k', shapes: [{ k: 'text', x: 100, y: 10, s: 'ABCD', h: 2, anchor: 'end', wf: 1.5 }] });
+  near(items[0].x, 100 - 4 * 0.55 * 2);
+});
