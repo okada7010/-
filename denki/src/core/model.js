@@ -70,6 +70,7 @@ export function cleanDraftShape(s) {
     case 'circle':
       if (![s.cx, s.cy, s.r].every(isNum) || s.r <= 0) return null;
       o = { k: 'circle', cx: s.cx, cy: s.cy, r: s.r };
+      if (s.fill === true) o.fill = true;
       break;
     case 'arc':
       if (![s.cx, s.cy, s.r, s.a0, s.a1].every(isNum) || s.r <= 0) return null;

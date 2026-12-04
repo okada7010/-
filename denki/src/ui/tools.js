@@ -37,6 +37,40 @@ export function itemBox(project, it) {
   }
 }
 
+// 下絵の中で、点にいちばん近い形までの距離（囲みではなく、線・円・文字そのもの）
+const charW = (s, h) => [...String(s)].reduce((a, ch) => a + (ch.charCodeAt(0) < 0x100 ? 0.55 : 1), 0) * h;
+export function draftDist(it, x, y) {
+  const px = x - it.x, py = y - it.y, P = [px, py];
+  let best = Infinity;
+  for (const s of it.shapes) {
+    let d;
+    if (s.k === 'line') d = distPointSeg(P, [s.x1, s.y1], [s.x2, s.y2]);
+    else if (s.k === 'poly') {
+      d = Infinity;
+      const n = s.pts.length;
+      for (let i = 1; i < n; i++) d = Math.min(d, distPointSeg(P, s.pts[i - 1], s.pts[i]));
+      if (s.closed && n > 2) d = Math.min(d, distPointSeg(P, s.pts[n - 1], s.pts[0]));
+    } else if (s.k === 'circle') { const r = Math.hypot(px - s.cx, py - s.cy); d = s.fill ? Math.max(0, r - s.r) : Math.abs(r - s.r); }
+    else if (s.k === 'arc') {
+      const ang = ((Math.atan2(py - s.cy, px - s.cx) * 180) / Math.PI + 360) % 360;
+      const span = ((s.a1 - s.a0) % 360 + 360) % 360 || 360, rel = ((ang - s.a0) % 360 + 360) % 360;
+      if (rel <= span) d = Math.abs(Math.hypot(px - s.cx, py - s.cy) - s.r);
+      else {
+        const e = a => [s.cx + s.r * Math.cos((a * Math.PI) / 180), s.cy + s.r * Math.sin((a * Math.PI) / 180)];
+        const [e0, e1] = [e(s.a0), e(s.a1)];
+        d = Math.min(Math.hypot(px - e0[0], py - e0[1]), Math.hypot(px - e1[0], py - e1[1]));
+      }
+    } else {
+      // 文字：文字の並ぶ線分からの距離（高さの半分まで 0）
+      const w = charW(s.s, s.h), a = ((s.rot || 0) * Math.PI) / 180, back = s.anchor === 'middle' ? w / 2 : s.anchor === 'end' ? w : 0;
+      const p0 = [s.x - Math.cos(a) * back, s.y - Math.sin(a) * back], p1 = [p0[0] + Math.cos(a) * w, p0[1] + Math.sin(a) * w];
+      d = Math.max(0, distPointSeg(P, p0, p1) - s.h / 2);
+    }
+    if (d < best) { best = d; if (best === 0) break; }
+  }
+  return best;
+}
+
 // クリックした点に一番近いもの（部品・文字を線より優先）
 export function hitTest(project, sheet, x, y, tol) {
   let best = null, bestD = Infinity;
@@ -53,6 +87,10 @@ export function hitTest(project, sheet, x, y, tol) {
       let d = Infinity;
       for (let i = 0; i < 4; i++) d = Math.min(d, distPointSeg([x, y], c[i], c[(i + 1) % 4]));
       consider(it, d, 0.5);
+    } else if (it.t === 'draft') {
+      // 下絵：形の近くだけ。上に描いた物（線・配線・部品）が近ければ、そちらを先に選ぶ
+      const b = itemBox(project, it);
+      if (x >= b.x0 - tol && x <= b.x1 + tol && y >= b.y0 - tol && y <= b.y1 + tol) consider(it, draftDist(it, x, y), tol + 1);
     } else {
       const b = itemBox(project, it);
       const dx = Math.max(b.x0 - x, 0, x - b.x1), dy = Math.max(b.y0 - y, 0, y - b.y1);

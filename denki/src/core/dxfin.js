@@ -4,6 +4,8 @@ import { DRAFT_MAX, DRAFT_POLY_MAX } from './model.js';
 
 export const DXF_MAX_BYTES = 20 * 1024 * 1024;
 const MAX_DEPTH = 8;
+const MAX_WORK = 3_000_000;   // 図形をたどる回数の上限
+const MAX_POINTS = 600_000;   // 点の合計の上限
 const ARC_STEPS = 48; // 1 周の分割
 
 // ---------- 文字コード ----------
@@ -46,7 +48,9 @@ export function decodeText(s) {
 
 // MTEXT の書式を取る（\P＝改行）
 export function cleanMtext(s) {
-  return decodeText(s).replace(/\\(?:([\\{}])|(~)|([PpNn])|[LlOoKk]|[fFHhCcAaWwQqTt][^;]*;|[Ss]([^;]*);)|[{}]/g, (m, lit, sp, nl, stack) => {
+  // ^I（タブ）・^J（改行）・^M、段落の書式（\\pxqc; など）も取る。改行は大文字の \\P（と \\N・\\X）だけ
+  const t = decodeText(s).replace(/\^I|\t/g, ' ').replace(/\^J/g, '\n').replace(/\^M/g, '');
+  return t.replace(/\\(?:([\\{}])|(~)|([PNX])|p[^;]*;|[LlOoKk]|[fFHhCcAaWwQqTt][^;]*;|[Ss]([^;]*);)|[{}]/g, (m, lit, sp, nl, stack) => {
     if (lit) return lit;
     if (sp) return ' ';
     if (nl) return '\n';
@@ -69,16 +73,17 @@ export function parseDxf(text) {
   const lines = text.split(/\r\n|\r|\n/);
   // [コード, 値] の組にする。コードが数字でなければ、そこで終わりとみなす
   const recs = [];
-  let cur = null;
+  let cur = null, sawEof = false;
   for (let i = 0; i + 1 < lines.length; i += 2) {
     const codeText = lines[i].trim();
     if (!/^-?\d+$/.test(codeText)) break;
     const code = Number(codeText);
     const raw = lines[i + 1];
-    if (code === 0) { cur = new Rec(raw.trim().toUpperCase()); recs.push(cur); }
+    if (code === 0) { cur = new Rec(raw.trim().toUpperCase()); recs.push(cur); if (cur.type === 'EOF') { sawEof = true; break; } }
     else if (cur) cur.p.push([code, code === 1 || code === 3 ? raw : raw.trim()]);
   }
-  const doc = { version: '', units: 0, layers: new Map(), blocks: new Map(), ents: [] };
+  // truncated：EOF まで読めなかった（途中で切れている・読めない行がある）
+  const doc = { version: '', units: 0, layers: new Map(), blocks: new Map(), ents: [], truncated: !sawEof };
   let section = '', block = null, holder = null;
   const pushEnt = r => {
     // 頂点・属性は、直前の POLYLINE・INSERT に付ける
@@ -170,6 +175,9 @@ function bulgePath(verts, closed) {
 
 export function flattenDxf(doc, opts = {}) {
   const want = opts.layers instanceof Set ? opts.layers : null;
+  const countOnly = opts.countOnly === true; // 数えるだけ（画層の一覧用）。形は作らず、個数の上限も見ない
+  let work = 0, points = 0;
+  const TOO_MANY = `図形が多すぎます（${DRAFT_MAX.toLocaleString()} 個まで）。読み込む画層を減らすか、AutoCAD で図面を分けてから保存してください`;
   const shapes = [], skipped = {}, byLayer = new Map();
   const counts = { line: 0, poly: 0, circle: 0, arc: 0, text: 0 };
   const skip = name => { skipped[name] = (skipped[name] || 0) + 1; };
@@ -179,13 +187,16 @@ export function flattenDxf(doc, opts = {}) {
     const flatNums = shape.k === 'poly' ? shape.pts.flat() : Object.values(shape).filter(v => typeof v === 'number');
     if (!flatNums.every(Number.isFinite)) { skip(BAD); return; }
     byLayer.set(st.layer, (byLayer.get(st.layer) || 0) + 1);
+    points += shape.k === 'poly' ? shape.pts.length : 2;
+    if (points > MAX_POINTS) throw new Error(TOO_MANY);
     if (want && !want.has(st.layer)) return;
+    if (countOnly) { counts[shape.k] += 1; return; }
     if (st.color !== 'k') shape.c = st.color;
     if (st.dash && shape.k !== 'text') shape.dash = true;
     shape.layer = st.layer;
     shapes.push(shape);
     counts[shape.k] += 1;
-    if (shapes.length > DRAFT_MAX) throw new Error(`図形が多すぎます（${DRAFT_MAX.toLocaleString()} 個まで）。読み込む画層を減らすか、AutoCAD で図面を分けてから保存してください`);
+    if (shapes.length > DRAFT_MAX) throw new Error(TOO_MANY);
   };
   const polyOut = (pts, T, st, closed = false, fill = false) => {
     let p = pts.map(q => { const r = apply(T, q[0], q[1]); return [tidy(r[0]), tidy(r[1])]; });
@@ -240,7 +251,8 @@ export function flattenDxf(doc, opts = {}) {
     };
     if (!mtext) {
       const ha = e.int(72), va = e.type === 'ATTRIB' ? e.int(74) : e.int(73);
-      const useAlign = (ha !== 0 || va !== 0) && e.get(11) !== undefined;
+      // 両端そろえ（3・5）は始点から左寄せ。ほかの寄せは、そろえ点（11/21）を使う
+      const useAlign = (ha !== 0 || va !== 0) && ha !== 3 && ha !== 5 && e.get(11) !== undefined;
       const x = useAlign ? e.num(11) : e.num(10), y = useAlign ? e.num(21) : e.num(20);
       const anchor = ha === 1 || ha === 4 ? 'middle' : ha === 2 ? 'end' : 'start';
       const off = va === 3 ? -0.5 : va === 2 || ha === 4 ? 0 : 0.5; // 基線・下 → 中心は上へ半分
@@ -262,8 +274,26 @@ export function flattenDxf(doc, opts = {}) {
     });
   };
 
+  // 2点・ふくらみ ±1 の閉じた折れ線＝円。幅が半径まであれば塗った丸（接続の黒丸・ドーナツ）
+  const dotOut = (verts, closed, width, T, st, uniform, scale) => {
+    if (!closed || verts.length !== 2 || !uniform) return false;
+    const [a, b] = verts;
+    if (Math.abs(Math.abs(a[2]) - 1) > 1e-6 || Math.abs(a[2] - b[2]) > 1e-6) return false;
+    const R = Math.hypot(b[0] - a[0], b[1] - a[1]) / 2;
+    if (!(R > 0)) return false;
+    const [cx, cy] = apply(T, (a[0] + b[0]) / 2, (a[1] + b[1]) / 2);
+    const outer = R + Math.max(0, width) / 2, inner = R - Math.max(0, width) / 2;
+    if (width > 0 && inner <= outer * 0.05) out({ k: 'circle', cx: tidy(cx), cy: tidy(cy), r: tidy(outer * scale), fill: true }, st);
+    else out({ k: 'circle', cx: tidy(cx), cy: tidy(cy), r: tidy(R * scale) }, st);
+    return true;
+  };
+
   const emit = (e, T0, ctx, depth, stack) => {
+    // 小さなファイルでも、ブロックの入れ子を展開すると膨大になることがある：仕事の量で打ち切る
+    if (++work > MAX_WORK) throw new Error(TOO_MANY);
     if (e.int(67) === 1) return; // ペーパー空間
+    if (e.int(60) === 1) return; // 見えない図形
+    if (e.type === 'ATTRIB' && (e.int(70) & 1) === 1) return; // 見えない属性
     const st = style(e, ctx);
     // 押し出し方向が負の図形は、x を反転した座標で書かれている
     const ocs = ['CIRCLE', 'ARC', 'TEXT', 'ATTRIB', 'MTEXT', 'INSERT', 'LWPOLYLINE', 'POLYLINE', 'SOLID', 'TRACE', 'ELLIPSE'].includes(e.type) && e.num(230, 1) < 0;
@@ -293,13 +323,15 @@ export function flattenDxf(doc, opts = {}) {
       }
       case 'LWPOLYLINE': {
         const verts = [];
+        let width = e.num(43, 0) || 0;
         for (const [c, v] of e.p) {
           if (c === 10) verts.push([parseFloat(v), NaN, 0]);
           else if (c === 20 && verts.length) verts[verts.length - 1][1] = parseFloat(v);
           else if (c === 42 && verts.length) verts[verts.length - 1][2] = parseFloat(v) || 0;
+          else if (c === 40 && verts.length && !width) width = parseFloat(v) || 0;
         }
         const closed = (e.int(70) & 1) === 1;
-        polyOut(bulgePath(verts, closed), T, st, closed);
+        if (!dotOut(verts, closed, width, T, st, uniform, sx)) polyOut(bulgePath(verts, closed), T, st, closed);
         break;
       }
       case 'POLYLINE': {
@@ -307,7 +339,7 @@ export function flattenDxf(doc, opts = {}) {
         if (flags & (16 | 64)) { skip('POLYLINE'); break; }
         const verts = (e.vertices || []).map(v => [v.num(10), v.num(20), v.num(42, 0) || 0]);
         const closed = (flags & 1) === 1;
-        polyOut(bulgePath(verts, closed), T, st, closed);
+        if (!dotOut(verts, closed, e.num(40, 0) || 0, T, st, uniform, sx)) polyOut(bulgePath(verts, closed), T, st, closed);
         break;
       }
       case 'ELLIPSE': {
@@ -352,7 +384,8 @@ export function flattenDxf(doc, opts = {}) {
         const name = e.get(2);
         const blk = name === undefined ? null : doc.blocks.get(name);
         if (!blk) { if (e.type === 'INSERT') skip('INSERT（ブロックなし）'); else skip('DIMENSION'); break; }
-        if (depth >= MAX_DEPTH || stack.includes(name)) break;
+        if (depth >= MAX_DEPTH) { skip('入れ子が深すぎるブロック'); break; }
+        if (stack.includes(name)) { skip('自分自身を呼ぶブロック'); break; }
         let M = T;
         if (e.type === 'INSERT') {
           const ix = e.num(10), iy = e.num(20), kx = e.num(41, 1), ky = e.num(42, 1), r = rad(e.num(50, 0));
@@ -402,7 +435,7 @@ export function placeShapes(src, { mode = 'fit', scale = 1, unitMm = 1, area = {
   const shapes = src.map(s => {
     let o;
     if (s.k === 'line') o = { k: 'line', x1: X(s.x1), y1: Y(s.y1), x2: X(s.x2), y2: Y(s.y2) };
-    else if (s.k === 'circle') o = { k: 'circle', cx: X(s.cx), cy: Y(s.cy), r: Math.max(0.01, r2(s.r * k)) };
+    else if (s.k === 'circle') { o = { k: 'circle', cx: X(s.cx), cy: Y(s.cy), r: Math.max(0.01, r2(s.r * k)) }; if (s.fill) o.fill = true; }
     // y を反転すると回る向きが逆になる：画面（時計回りに a0→a1）では −終わり → −始まり
     else if (s.k === 'arc') o = { k: 'arc', cx: X(s.cx), cy: Y(s.cy), r: Math.max(0.01, r2(s.r * k)), a0: r2(norm360(-s.a1)), a1: r2(norm360(-s.a0)) };
     else if (s.k === 'poly') { o = { k: 'poly', pts: s.pts.map(q => [X(q[0]), Y(q[1])]) }; if (s.closed) o.closed = true; if (s.fill) o.fill = true; }
@@ -426,9 +459,10 @@ export function placeShapes(src, { mode = 'fit', scale = 1, unitMm = 1, area = {
 export function readDxf(bytes) {
   const { text, encoding } = decodeDxf(bytes);
   const doc = parseDxf(text);
-  const all = flattenDxf(doc);
+  const all = flattenDxf(doc, { countOnly: true });
   const layers = [...all.byLayer].map(([name, count]) => ({ name, count, off: !!(doc.layers.get(name) || {}).off }));
-  return { doc, info: { version: doc.version, encoding, unitMm: UNIT_MM[doc.units] || 1, layers, counts: all.counts, total: all.shapes.length, skipped: all.skipped } };
+  const total = Object.values(all.counts).reduce((a, b) => a + b, 0);
+  return { doc, info: { version: doc.version, encoding, unitMm: UNIT_MM[doc.units] || 1, layers, counts: all.counts, total, skipped: all.skipped, truncated: doc.truncated } };
 }
 
 // 置くものの元（{x, y, shapes}）を作る。opts.layers（Set）を省くと、表示されている画層の全部
@@ -463,7 +497,7 @@ export function explodeDraft(it) {
         const a = s.pts[i], b = s.pts[(i + 1) % n];
         items.push({ t: 'line', x1: X(a[0]), y1: Y(a[1]), x2: X(b[0]), y2: Y(b[1]), dash, color });
       }
-    } else if (s.k === 'circle') items.push({ t: 'circle', cx: X(s.cx), cy: Y(s.cy), r: s.r, dash, color });
+    } else if (s.k === 'circle' && !s.fill) items.push({ t: 'circle', cx: X(s.cx), cy: Y(s.cy), r: s.r, dash, color });
     else if (s.k === 'text') {
       // 文字の物は左寄せ・向き 90° 刻み
       const rot = ((Math.round((s.rot || 0) / 90) * 90) % 360 + 360) % 360;

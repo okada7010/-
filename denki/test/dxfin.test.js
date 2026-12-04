@@ -329,3 +329,102 @@ test('explodeDraft：線・折れ線の辺・円・文字を1つずつの物に�
   assert.deepEqual(rest[1], { k: 'arc', cx: 120, cy: 60, r: 4, a0: 0, a1: 90 });
   for (const i of items) assert.ok(cleanItem({ id: 'x1', ...i }), i.t);
 });
+
+// ---------- 最終レビューの指摘 ----------
+import { hitTest } from '../src/ui/tools.js';
+import { readDxf, buildDraft } from '../src/core/dxfin.js';
+
+test('指摘1：下絵は形の近くを押したときだけ選ばれ、上に描いた線・配線の方が先に選ばれる', () => {
+  const p = newProject();
+  const s = addSheet(p, { frame: 'aptPlain', code: '05' });
+  const d = addItem(p, s, { t: 'draft', x: 20, y: 20, name: 'a', color: 'k', shapes: [
+    { k: 'line', x1: 0, y1: 0, x2: 300, y2: 0 }, { k: 'line', x1: 0, y1: 200, x2: 300, y2: 200 },
+    { k: 'poly', pts: [[0, 0], [0, 200]] }, { k: 'circle', cx: 150, cy: 100, r: 30 }, { k: 'text', x: 50, y: 150, s: 'ABCD', h: 4 }
+  ] });
+  const line = addItem(p, s, { t: 'line', x1: 100, y1: 20, x2: 200, y2: 20, dash: false, color: 'k' }); // 下絵の線の真上
+  const wire = addItem(p, s, { t: 'wire', pts: [[60, 120], [120, 120]], no: '', size: '', style: 'solid', color: 'k', showNo: false });
+  const hit = (x, y) => { const h = hitTest(p, s, x, y, 1.5); return h ? h.id : null; };
+  assert.equal(hit(150, 20), line.id, '重なっていれば、上に描いた線');
+  assert.equal(hit(90, 120.5), wire.id);
+  assert.equal(hit(250, 20.5), d.id, '下絵の線の上');
+  assert.equal(hit(170, 150), d.id, '下絵の円の上（中心から 30）');
+  assert.equal(hit(72, 170), d.id, '下絵の文字の上');
+  assert.equal(hit(100, 80), null, '下絵の囲みの中でも、形の無い所は何も選ばない');
+  assert.equal(hit(170, 120), null, '円の内側の何もない所');
+});
+
+test('指摘2：図形が 60,000 個を超えても、画層の一覧までは出せる（上限は置くときに見る）', () => {
+  const ents = Array.from({ length: 60010 }, (_, i) => [[0, 'LINE'], [8, 'FROZEN'], [10, i], [20, 0], [11, i], [21, 1]]);
+  ents.push([[0, 'LINE'], [8, 'WANT'], [10, 0], [20, 5], [11, 9], [21, 5]]);
+  const { doc, info } = readDxf(bytesOf(dxf({ layers: [{ name: 'FROZEN', flags: 1 }, { name: 'WANT' }], ents })));
+  assert.equal(info.total, 60011);
+  assert.deepEqual(info.layers, [{ name: 'FROZEN', count: 60010, off: true }, { name: 'WANT', count: 1, off: false }]);
+  assert.equal(buildDraft(doc, info, {}).item.shapes.length, 1);
+  assert.throws(() => buildDraft(doc, info, { layers: new Set(['FROZEN', 'WANT']) }), /多すぎ/);
+});
+
+test('指摘3：見えない属性（70 の 1）・見えない図形（60=1）は読まない', () => {
+  const blocks = [{ name: 'B', ents: [E.line(0, 0, 1, 0)] }];
+  const ins = [[0, 'INSERT'], [8, '0'], [66, 1], [2, 'B'], [10, 0], [20, 0],
+    [0, 'ATTRIB'], [8, '0'], [10, 5], [20, 5], [40, 2], [1, 'かくし'], [2, 'T1'], [70, 1],
+    [0, 'ATTRIB'], [8, '0'], [10, 5], [20, 9], [40, 2], [1, 'みえる'], [2, 'T2'], [70, 0], [0, 'SEQEND']];
+  const r = flat(dxf({ blocks, ents: [ins, E.line(0, 10, 5, 10, [[60, 1]]), E.text(0, 20, 2, 'かくし文字', [[60, 1]])] }));
+  assert.deepEqual(r.shapes.filter(s => s.k === 'text').map(s => s.s), ['みえる']);
+  assert.equal(r.counts.line, 1);
+});
+
+test('指摘4：MTEXT の段落の書式（\\\\pxqc; など）を取る。改行は大文字の \\\\P だけ', () => {
+  assert.equal(cleanMtext('\\pxqc;TITLE'), 'TITLE');
+  assert.equal(cleanMtext('\\pi-3,l3,t3;1.\tItem\\Pnext'), '1. Item\nnext');
+  assert.equal(cleanMtext('A^IB^JC^MD'), 'A B\nCD');
+  assert.equal(cleanMtext('path\\\\pump'), 'path\\pump', '\\\\\\\\ のあとの p は文字');
+});
+
+test('指摘5：小さくても展開すると膨大になる DXF は、固まらずに断る', () => {
+  const blocks = [];
+  for (let d = 0; d < 8; d++) blocks.push({ name: 'N' + d, ents: Array.from({ length: 30 }, (_, i) => (d === 7 ? [[0, 'POINT'], [8, '0'], [10, i], [20, 0]] : E.insert('N' + (d + 1), i, 0))) });
+  const t0 = Date.now();
+  assert.throws(() => flat(dxf({ blocks, ents: [E.insert('N0', 0, 0)] })), /多すぎ/);
+  assert.ok(Date.now() - t0 < 5000, `すぐに止まる（${Date.now() - t0}ms）`);
+  // 点の合計にも上限
+  const big = [[0, 'LWPOLYLINE'], [8, '0'], [90, 20000], [70, 0]];
+  for (let i = 0; i < 20000; i++) big.push([10, i], [20, i % 2], [42, 1]);
+  assert.throws(() => flat(dxf({ ents: [big, big] })), /多すぎ/);
+});
+
+test('指摘6：TEXT の両端そろえ（72=3・5）は、始点から左寄せ', () => {
+  const r = flat(dxf({ ents: [E.text(10, 20, 2, 'FIT', [[72, 5], [11, 50], [21, 20]]), E.text(10, 30, 2, 'ALIGNED', [[72, 3], [11, 50], [21, 30]])] }));
+  assert.deepEqual(r.shapes.map(s => [s.x, s.anchor]), [[10, 'start'], [10, 'start']]);
+});
+
+test('指摘7：塗った丸（幅つきの2点の折れ線）は、塗った円として読む。このCADが書き出した接続の黒丸も戻る', () => {
+  const dot = [[0, 'LWPOLYLINE'], [8, '0'], [90, 2], [70, 1], [43, 1], [10, 9.5], [20, 0], [42, 1], [10, 10.5], [20, 0], [42, 1]];
+  const ring = [[0, 'LWPOLYLINE'], [8, '0'], [90, 2], [70, 1], [43, 0.2], [10, 5], [20, 0], [42, 1], [10, 15], [20, 0], [42, 1]];
+  const r = flat(dxf({ ents: [dot, ring] }));
+  assert.deepEqual(r.shapes[0], { k: 'circle', cx: 10, cy: 0, r: 1, fill: true, layer: '0' });
+  assert.deepEqual([r.shapes[1].k, r.shapes[1].r, !!r.shapes[1].fill], ['circle', 5, false]);
+  const p = buildSampleApt();
+  const prims = renderSheet(p, p.sheets[5]); // 入力回路：T字の黒丸がある
+  const dots = prims.filter(q => q.k === 'circle' && q.fill).length;
+  assert.ok(dots >= 3);
+  const back = flat(decodeDxf(toDxf([{ name: 'p', prims }], { target: 'autocad' })).text);
+  assert.equal(back.shapes.filter(s => s.k === 'circle' && s.fill).length, dots);
+  const placed = placeShapes(back.shapes, { mode: 'scale' });
+  const it = cleanItem({ id: 'i1', t: 'draft', name: 'x', color: 'k', ...placed });
+  assert.equal(it.shapes.filter(s => s.k === 'circle' && s.fill).length, dots);
+  const sh = addSheet(p, { frame: 'aptPlain', code: '06' });
+  const placedItem = addItem(p, sh, { t: 'draft', name: 'x', color: 'k', ...placed });
+  assert.equal(renderSheet(p, sh).filter(q => q.itemId === placedItem.id && q.k === 'circle' && q.fill).length, dots);
+  assert.ok(explodeDraft(placedItem).rest.some(s => s.k === 'circle' && s.fill), '塗った円は、ばらしても下絵のまま残す');
+});
+
+test('指摘9：途中で切れた・読めない行がある DXF は、そのことが分かる', () => {
+  const good = dxf({ ents: [E.line(0, 0, 10, 0), E.circle(5, 5, 2)] });
+  assert.equal(readDxf(bytesOf(good)).info.truncated, false);
+  assert.equal(readDxf(bytesOf(good.slice(0, good.indexOf('CIRCLE') + 10))).info.truncated, true);
+  assert.equal(readDxf(bytesOf(good.replace('  0\r\nCIRCLE', 'xx\r\nCIRCLE'))).info.truncated, true);
+  // 入れ子が深すぎるブロックは、読めなかったものとして数える
+  const blocks = Array.from({ length: 10 }, (_, d) => ({ name: 'D' + d, ents: [E.line(d, 0, d, 1), ...(d < 9 ? [E.insert('D' + (d + 1), 0, 0)] : [])] }));
+  const r = flat(dxf({ blocks, ents: [E.insert('D0', 0, 0)] }));
+  assert.equal(r.skipped['入れ子が深すぎるブロック'], 1);
+});

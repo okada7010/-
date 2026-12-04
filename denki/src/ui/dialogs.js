@@ -5,7 +5,7 @@ import { SPEC_ITEMS } from '../core/spec.js';
 import { aptBomRows, aptBomCsv } from '../core/bom.js';
 import { hasApt } from '../core/pages.js';
 import { BOM_KEYS, IO_MAX_ROWS, addSheet, addItem } from '../core/model.js';
-import { readDxf, buildDraft, explodeDraft } from '../core/dxfin.js';
+import { readDxf, buildDraft, explodeDraft, DXF_MAX_BYTES } from '../core/dxfin.js';
 import { suggestCode } from '../core/pages.js';
 import { DWG_TO_DXF } from '../core/dwgguide.js';
 import { cleanLogo, cleanPanelCodes, cleanCompanyInfo } from '../core/library.js';
@@ -307,6 +307,7 @@ export function initDialogs(app) {
   // DXF の読み込み：図形を1つの「下絵」としてページに置く
   D.dxfIn = async file => {
     let doc, info;
+    if (file.size > DXF_MAX_BYTES) { app.toast('ファイルが大きすぎます（20MB まで）。AutoCAD で要らない画層・ブロックを消してから保存してください'); return; }
     try { ({ doc, info } = readDxf(new Uint8Array(await file.arrayBuffer()))); } catch (err) {
       // DWG は直接読めない：DXF にする手順を出す
       if (/DWG は読めません/.test(err.message)) {
@@ -329,6 +330,7 @@ export function initDialogs(app) {
     app.openDialog({
       title: 'DXF を下絵として読み込む', wide: true,
       body: `<p><b>${esc(file.name)}</b>　版 ${esc(info.version || '不明')}／文字コード ${esc(info.encoding)}／図形 ${info.total.toLocaleString()} 個（線 ${c.line}・折れ線 ${c.poly}・円 ${c.circle}・円弧 ${c.arc}・文字 ${c.text}）</p>
+        ${info.truncated ? '<p class="note" style="color:#b3261e">このファイルは途中で切れているか、読めない行があります。読めた所までを読み込みます。</p>' : ''}
         ${skipped.length ? `<p class="note" style="color:#b3261e">読めなかった図形：${skipped.map(([k, n]) => `${esc(k)} ${n} 個`).join('、')}（ハッチング・画像などは読みません）</p>` : ''}
         <h4>読み込む画層</h4>
         <div id="dxLayers" style="display:grid;grid-template-columns:repeat(3,1fr);gap:2px 14px;max-height:26vh;overflow:auto">${info.layers.map(l => `<label><input type="checkbox" data-layer="${esc(l.name)}"${l.off ? '' : ' checked'}> ${esc(l.name)}（${l.count}）${l.off ? '　非表示' : ''}</label>`).join('')}</div>
