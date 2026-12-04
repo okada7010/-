@@ -14,8 +14,9 @@ const CODEPAGES = { ANSI_932: 'shift_jis', ANSI_936: 'gbk', ANSI_949: 'euc-kr', 
 // DWG（AutoCAD の専用の形式）かどうか：先頭が「AC10xx」で、文字の DXF ではない
 export function isDwg(bytes) {
   if (!bytes || bytes.length < 6) return false;
-  const head = new TextDecoder('latin1').decode(bytes.subarray(0, Math.min(bytes.length, 65536)));
-  return /^AC10\d\d/.test(head) && !/SECTION/.test(head);
+  // 先頭が「AC10xx」で、その次が 0（DWG の見出し）。文字のファイルなら、ここは空白か改行になる
+  const head = new TextDecoder('latin1').decode(bytes.subarray(0, 6));
+  return /^AC10\d\d$/.test(head) && bytes.length > 6 && bytes[6] === 0;
 }
 
 export function decodeDxf(bytes) {
@@ -23,7 +24,7 @@ export function decodeDxf(bytes) {
   if (bytes.length > DXF_MAX_BYTES) throw new Error('ファイルが大きすぎます（20MB まで）。AutoCAD で要らない画層・ブロックを消してから保存してください');
   const head = new TextDecoder('latin1').decode(bytes.subarray(0, Math.min(bytes.length, 65536)));
   if (head.startsWith('AutoCAD Binary DXF')) throw new Error('バイナリ形式の DXF は読めません。AutoCAD で「DXF（ASCII）」を選んで保存してください');
-  if (/^AC10\d\d/.test(head) && !/SECTION/.test(head)) throw new Error('DWG は読めません。AutoCAD で「名前を付けて保存」→ 種類「DXF」で保存してから読み込んでください');
+  if (isDwg(bytes)) throw new Error('DWG は読めません。AutoCAD で「名前を付けて保存」→ 種類「DXF」で保存してから読み込んでください');
   const ver = /\$ACADVER\s+1\s+(AC\d{4})/.exec(head);
   const cp = /\$DWGCODEPAGE\s+3\s+(\S+)/.exec(head);
   let encoding = null;
@@ -87,7 +88,8 @@ export function parseDxf(text) {
     const code = Number(codeText);
     const raw = lines[i + 1];
     if (code === 0) { cur = new Rec(raw.trim().toUpperCase()); recs.push(cur); if (cur.type === 'EOF') { sawEof = true; break; } }
-    else if (cur) cur.p.push([code, code === 1 || code === 3 ? raw : raw.trim()]);
+    // 101（埋め込みの図形の始まり）から後ろは読まない：同じコードが別の意味で出てくるため
+    else if (cur && !cur.closed) { if (code === 101) cur.closed = true; else cur.p.push([code, code === 1 || code === 3 ? raw : raw.trim()]); }
   }
   // truncated：EOF まで読めなかった（途中で切れている・読めない行がある）
   const doc = { version: '', units: 0, layers: new Map(), styles: new Map(), blocks: new Map(), ents: [], truncated: !sawEof };
@@ -515,7 +517,8 @@ export function explodeDraft(it) {
     else if (s.k === 'text') {
       // 文字の物は左寄せ・向き 90° 刻み
       const rot = ((Math.round((s.rot || 0) / 90) * 90) % 360 + 360) % 360;
-      const w = charW(s.s, s.h) * (s.wf || 1), back = s.anchor === 'middle' ? w / 2 : s.anchor === 'end' ? w : 0;
+      // 文字の物は幅の倍率を持たない（倍率なしで描く）ので、寄せの基準も倍率なしの幅で決める
+      const w = charW(s.s, s.h), back = s.anchor === 'middle' ? w / 2 : s.anchor === 'end' ? w : 0;
       const a = (rot * Math.PI) / 180;
       items.push({ t: 'text', x: r2(s.x + dx - Math.cos(a) * back), y: r2(s.y + dy - Math.sin(a) * back), text: s.s, h: s.h, rot, color, box: false });
     } else {

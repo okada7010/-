@@ -18,4 +18,4 @@ URL を開くだけで使えます。インストールは要りません。更�
 
 1. 各フォルダの README（`denki/README.md`、`zosaku/README.md`）の手順でソースを直し、`npm run build` で `index.html` を作り、main に取り込む
 2. 公開ページ（GitHub Pages）は **`gh-pages` ブランチ**から出ている。ビルドした `denki/index.html`・`zosaku/index.html` を `gh-pages` の同じ場所に写して取り込むと、数分で同じ URL が新しい版になる。電気図面CAD は、`denki/dwg/`（DWG を読む部品）と `denki/LICENSE` も一緒に写す
-3. `gh-pages` には、ほかにゲーム（PIXEL HORIZON）と録音ツール（`rokuon/`）がある。消さないように、写すのは該当フォルダの `index.html` だけにする
+3. `gh-pages` には、ほかにゲーム（PIXEL HORIZON）と録音ツール（`rokuon/`）がある。消さないように、写すのは該当フォルダの中だけにする（造作3DCAD は `zosaku/index.html`、電気図面CAD は `denki/index.html`・`denki/dwg/`・`denki/LICENSE`）

@@ -4,6 +4,7 @@ import { PAGE_KINDS, suggestCode, pageLabel, newAptProject, isApt, nextCodeAfter
 import { seqRows } from '../core/iocard.js';
 import { runChecks, checkLabel } from '../core/check.js';
 import { initDialogs } from './dialogs.js';
+import { dwgToDxf } from './dwgload.js';
 import { resolveSymbol, symbolWorld, BUILTIN } from '../core/symbols.js';
 import { buildNets, setWireNo, moveItems } from '../core/net.js';
 import { buildXref } from '../core/xref.js';
@@ -521,11 +522,12 @@ function showHelp() {
       <li>下絵は、選ぶ・動かす・消す ができる。右の欄の「ばらす」で、線・円・文字が1つずつ直せる物になる（円弧・塗りは下絵のまま）</li>
       <li>下絵は図記号・配線としては読み取らない（つながり・部品表に入らない）。上に図記号・配線を置いて描き直す</li>
       <li>DWG は、公開URLで開いているときは、そのまま選べる（組み込みの LibreDWG が DXF に変換する。初回だけ約 8MB の部品を読み込む）。index.html を手元に置いて開いたときは読めないので、AutoCAD で DXF に保存するか、ODA File Converter で DXF にしてから読み込む</li>
+      <li>DWG は 3MB くらいまで（DXF にすると 6 倍ほどになり、20MB が上限）。変換に 45 秒以上かかるときは止める</li>
       <li>DWG の変換で文字や図形が抜けることがある。おかしいときは、AutoCAD で DXF に保存したものを読み込む。ハッチング・画像は読まない</li></ul>
       <h5>Ver1.0 の図面</h5><ul>
       <li>Ver1.0 で作ったファイルは、そのまま開けて、見た目も変わらない（旧様式のゾーン枠・ラダー枠・表紙のまま）。旧様式のページも「＋ページ」の種類から足せる</li></ul>
       <h5>ライセンス</h5><ul>
-      <li>電気図面CAD は、DWG を読むために GNU LibreDWG（GPL-3.0）を組み込んでいるため、GPL-3.0 で配布しています。ソースコードは <a href="https://github.com/okada7010/-/tree/main/denki" target="_blank" rel="noopener">GitHub（okada7010/- の denki/）</a> にあります</li></ul>
+      <li>電気図面CAD は、DWG を読むために GNU LibreDWG（GPL-3.0）を組み込んでいるため、GPL-3.0 で配布しています。ソースコードは <a href="https://github.com/okada7010/-/tree/main/denki" target="_blank" rel="noopener">GitHub（okada7010/- の denki/）</a> に、ライセンスの全文は <a href="https://github.com/okada7010/-/blob/main/denki/LICENSE" target="_blank" rel="noopener">LICENSE</a> にあります。このソフトは無保証です</li></ul>
       <h5>注意</h5><ul>
       <li>このツールは電気的な正しさ（電線・ブレーカの選定、法令、防爆構造など）を判断しません。判断は設計者・有資格者が行ってください</li>
       <li>作業中の図面はブラウザに自動で保存されますが、大事な図面は「保存」でファイルにしてください</li></ul></div>`,
@@ -709,7 +711,7 @@ function init() {
   renderPalette(app);
   refresh(false);
   if (restored) toast('前回の続きを開きました');
-  window.__denki = { S, view, A, app, history, refresh, symedit: window.__denkiSymedit, core: { buildNets, buildXref, renderSheet, BUILTIN, runChecks, pageLabel } };
+  window.__denki = { S, view, A, app, history, refresh, symedit: window.__denkiSymedit, core: { buildNets, buildXref, renderSheet, BUILTIN, runChecks, pageLabel }, dwgToDxf };
 }
 
 init();
