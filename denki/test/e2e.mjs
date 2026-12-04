@@ -4,6 +4,8 @@ import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 import { readFileSync } from 'node:fs';
 import assert from 'node:assert/strict';
+import { buildSample } from '../src/core/sample.js';
+import { serializeProject } from '../src/core/model.js';
 const { chromium } = createRequire(import.meta.url)('playwright');
 const here = dirname(fileURLToPath(import.meta.url));
 const out = process.argv[2] || null;
@@ -29,7 +31,13 @@ await page.goto(url);
 await page.waitForFunction(() => window.__denki);
 
 // ---------- 作図の基本 ----------
-await page.click('[data-act=new]');
+// Ver2.0：「新規」は APT様式の図面一式になったので、Ver1.0 の「新規」と同じ状態（ゾーン枠1ページ）は
+// Ver1.0 形式のファイルを「開く」から読ませて作る（以降の確認は Ver1.0 のときのまま）
+await page.setInputFiles('#file', { name: '空_Ver1_0.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify({
+  app: 'denkicad', version: 1, info: { name: '無題' }, parts: {}, symbols: {}, seq: 2,
+  sheets: [{ id: 's1', seqNo: null, dwgNo: '', title: '', frame: 'zone', scale: 1, buses: [], revisions: [], items: [] }]
+})) });
+await page.waitForFunction(() => window.__denki.S.project.sheets.length === 1 && window.__denki.S.project.sheets[0].frame === 'zone');
 await page.selectOption('#newFrame', 'ladder');
 await page.click('#pages [data-act=addSheet]');
 assert.equal((await cur()).frame, 'ladder');
@@ -239,11 +247,18 @@ ok('ライブラリを読み込んでも、手元だけの図記号は消えな�
 await shot('custom');
 
 // ---------- サンプル・出力（Task 11） ----------
-await page.click('[data-act=sample]');
-await page.waitForFunction(() => window.__denki.S.project.sheets.length === 4);
+// Ver2.0：「サンプル」ボタンは APT様式になったので、旧サンプルは Ver1.0 形式のファイルを「開く」から読ませる（互換の確認を兼ねる）
+const v1 = JSON.parse(serializeProject(buildSample()));
+v1.version = 1; delete v1.spec; delete v1.specNote; delete v1.bom; delete v1.info.dwgNo; delete v1.info.qty;
+for (const s of v1.sheets) delete s.code;
+await page.setInputFiles('#file', { name: '旧サンプル_Ver1_0.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(v1)) });
+await page.waitForFunction(() => window.__denki.S.project.sheets.length === 4 && window.__denki.S.project.info.name === 'サンプル_昇降インバータ更新');
+assert.match(await page.textContent('#toast'), /開きました$/, '読めなかったものがない');
+assert.deepEqual(await page.$$eval('#pages .list li .no', els => els.map(e => e.textContent)), ['1', '2', '3', '4']);
 await page.click('#pages li:first-child');
 const cover = await page.$$eval('#paper text', els => els.map(e => e.textContent));
 for (const v of ['目次', '電源回路', '昇降モータ回路', '制御回路']) assert.ok(cover.includes(v), v);
+assert.ok(cover.includes('REVISION') && !cover.includes('電気制御図面'), 'Ver1.0 のファイルは旧様式の図枠のまま');
 assert.equal(await page.isHidden('#btnWarn'), true, 'サンプルに要確認がない');
 ok('サンプルが開き、表紙の目次に3ページが並ぶ');
 await shot('cover');
@@ -280,6 +295,358 @@ await page.click('#dlgFoot button.primary');
 await page.waitForFunction(() => window.__printed === 1);
 assert.equal(await page.$$eval('#printArea .pg svg', els => els.length), 3);
 ok('印刷用に、選んだページ数の A3 の SVG ができる');
+
+// ---------- Ver2.0：APT様式（Task 8） ----------
+const labels = () => page.$$eval('#pages .list li .no', els => els.map(e => e.textContent));
+const svgTexts = () => page.$$eval('#paper text', els => els.map(e => e.textContent));
+const tab = async sel => { await page.press(sel, 'Tab'); };
+await page.click('[data-act=new]');
+await page.waitForFunction(() => window.__denki.S.project.sheets.length === 5);
+assert.deepEqual(await labels(), ['01', '02', '03', '10', 'BOM001']);
+assert.ok((await svgTexts()).includes('電気制御図面'));
+ok('新規：APT様式の図面一式（表紙・目次・配線仕様書・電源系統図・部品表）で始まる');
+
+await page.click('#pages .list li:nth-child(4)');
+await page.fill('#props [data-i=customer]', 'サンプル工業株式会社'); await tab('#props [data-i=customer]');
+await page.waitForFunction(() => window.__denki.S.project.info.customer === 'サンプル工業株式会社');
+await page.fill('#props [data-i=name]', 'クレーン地上盤図面'); await tab('#props [data-i=name]');
+await page.waitForFunction(() => window.__denki.S.project.info.name === 'クレーン地上盤図面');
+let tt = await svgTexts();
+for (const w of ['サンプル工業株式会社', '殿', 'クレーン地上盤図面', '電源系統図', '10', 'A', 'F', '8']) assert.ok(tt.includes(w), w);
+await page.click('#pages .list li:nth-child(1)');
+tt = await svgTexts();
+assert.ok(tt.includes('サンプル工業株式会社') && tt.includes('クレーン地上盤図面'), '表紙にも同じ顧客名・図面名称');
+ok('図面の情報（御納入先・図面名称）を1か所に入れると、表題欄と表紙に出る');
+
+await page.click('#props [data-pa=dwgNo]');
+await page.fill('#dnYear', '26'); await page.fill('#dnCust', 'sm'); await page.fill('#dnMonth', '3'); await page.fill('#dnKind', 'SCC'); await page.fill('#dnSeq', '1');
+assert.equal(await page.inputValue('#dnOut'), 'AE-26SM03-SCC0001');
+await page.click('#dlgFoot button.primary');
+await page.waitForFunction(() => window.__denki.S.project.info.dwgNo === 'AE-26SM03-SCC0001');
+ok('図面番号を、年・顧客略号・月・盤種・連番から組み立てられる');
+
+await page.click('#pages .list li:nth-child(4)');
+await page.selectOption('#newFrame', 'input');
+await page.click('#pages [data-act=addSheet]');
+await page.waitForFunction(() => window.__denki.S.project.sheets.length === 6);
+assert.equal((await cur()).code, '21');
+assert.deepEqual(await labels(), ['01', '02', '03', '10', '21', 'BOM001']);
+tt = await svgTexts();
+for (const w of ['カード種別', 'PIN', 'アドレス', 'コメント', 'X00', 'X0F', 'COM']) assert.ok(tt.includes(w), w);
+await page.selectOption('#newFrame', 'output');
+await page.click('#pages [data-act=addSheet]');
+assert.equal((await cur()).code, '22');
+assert.ok((await svgTexts()).includes('Y0F'));
+ok('入力回路・出力回路のページを足すと、ページコードの候補（21・22）と I/O カードが入る');
+
+await page.fill('#props [data-f=code]', '23'); await tab('#props [data-f=code]');
+await page.waitForFunction(() => window.__denki.S.project.sheets.some(s => s.code === '23'));
+await page.fill('#props [data-f=code]', '2-3'); await tab('#props [data-f=code]');
+await page.waitForFunction(() => /英数字/.test(document.querySelector('#toast').textContent));
+assert.equal((await cur()).code, '23', '形の合わないコードは入らない');
+await page.fill('#props [data-f=title]', '出力回路1（Y000～Y00F）'); await tab('#props [data-f=title]');
+await page.waitForFunction(() => window.__denki.S.project.sheets.some(s => s.title === '出力回路1（Y000～Y00F）'));
+assert.ok((await labels()).includes('23'));
+assert.equal(await page.textContent('#stPage'), 'ページ 23（6/7）');
+await page.click('#pages .list li:nth-child(2)');
+assert.ok((await svgTexts()).includes('出力回路1（Y000～Y00F）'), '目次に頁名が出る');
+ok('ページコード・頁名を変えると、ページの一覧・目次に出る');
+await shot('apt_toc');
+
+// ---------- Ver2.0：I/O カード・表・配線仕様・部品表（Task 9） ----------
+await page.click('#pages .list li:nth-child(5)'); // 21 入力回路
+assert.equal((await cur()).code, '21');
+const card = () => st(() => { const z = window.__denki; return z.S.project.sheets.find(s => s.id === z.S.sheetId).items.find(i => i.t === 'iocard'); });
+await clickMm([200, 45]);
+await page.waitForSelector('#props [data-pa=editIo]');
+await page.click('#props [data-pa=editIo]');
+await page.fill('#ioRows', 'TB1\tx40\t【負】非常停止\nTB2\tX41\tリモート\nTB3\tX42\tオンライン');
+await page.click('#dlgFoot button.primary');
+await page.waitForFunction(() => { const z = window.__denki; const c = z.S.project.sheets.find(s => s.id === z.S.sheetId).items.find(i => i.t === 'iocard'); return c.rows.length === 3 && c.rows[0].addr === 'X40'; });
+assert.ok((await svgTexts()).includes('【負】非常停止'));
+ok('I/O 表を貼り付けると、カード表に出る（アドレスは半角大文字にそろう）');
+
+await page.click('#props [data-pa=editIo]');
+await page.fill('#ioStart', 'X40'); await page.fill('#ioCount', '16'); await page.fill('#ioExtra', 'COM');
+await page.click('#ioSeq');
+const seqLines = (await page.inputValue('#ioRows')).split('\n');
+assert.equal(seqLines.length, 17);
+assert.match(seqLines[15], /X4F/);
+assert.match(seqLines[0], /【負】非常停止/, '連番を振っても、同じ行のコメントは残る');
+await page.click('#dlgFoot button.primary');
+await page.waitForFunction(() => { const z = window.__denki; return z.S.project.sheets.find(s => s.id === z.S.sheetId).items.find(i => i.t === 'iocard').rows.length === 17; });
+await page.fill('#props [data-f=model]', 'RX40C7'); await tab('#props [data-f=model]');
+await page.waitForFunction(() => { const z = window.__denki; return z.S.project.sheets.find(s => s.id === z.S.sheetId).items.find(i => i.t === 'iocard').model === 'RX40C7'; });
+ok('「連番を振る」で 16 点＋COM の行を作れる');
+
+await page.keyboard.press('Escape');
+await wire([[120, 45], [150, 45]]);
+const ioNet = await st(() => { const z = window.__denki; const sh = z.S.project.sheets.find(s => s.id === z.S.sheetId); const w = sh.items.find(i => i.t === 'wire'); const r = z.core.buildNets(z.S.project); return { no: r.nets.find(n => n.id === r.netOf.get(w.id)).no, end: w.pts.at(-1) }; });
+assert.equal(ioNet.no, 'X40');
+assert.deepEqual(ioNet.end, [150, 45]);
+const ca = await scr([200, 45]);
+await page.mouse.move(ca.x, ca.y); await page.mouse.down();
+const cb = await scr([210, 45]);
+await page.mouse.move(cb.x, cb.y, { steps: 6 }); await page.mouse.up();
+assert.equal((await card()).x, 160);
+assert.deepEqual(await st(() => { const z = window.__denki; return z.S.project.sheets.find(s => s.id === z.S.sheetId).items.find(i => i.t === 'wire').pts.at(-1); }), [160, 45]);
+ok('カードの端子から引いた線はアドレスが線番になり、カードを動かすと線の端も付いてくる');
+await page.keyboard.press('Escape');
+
+await page.click('[data-tool=table]');
+await clickMm([40, 240]);
+await page.waitForSelector('#props [data-pa=editTable]');
+await page.click('#props [data-pa=editTable]');
+await page.fill('#tbCols', '20,30'); await page.fill('#tbCells', '局番\t5\n通信速度\t100Mbps');
+await page.click('#dlgFoot button.primary');
+await page.waitForFunction(() => [...document.querySelectorAll('#paper text')].some(e => e.textContent === '通信速度'));
+ok('表を置いて、列の幅と中身（タブ区切り）を入れられる');
+await page.keyboard.press('Escape');
+
+await page.click('[data-act=spec]');
+await page.click('#dlgBody [data-spec=mainVolt][data-n="3"]');
+await page.click('#dlgBody [data-spec=ctrlVolt][data-n="5"]');
+await page.click('#dlgBody [data-spec=ctrlVolt][data-n="10"]');
+await page.click('#dlgBody [data-spec=mainVolt][data-n="1"]');
+await page.click('#dlgFoot button.primary');
+assert.deepEqual(await st(() => window.__denki.S.project.spec), { mainVolt: [1], ctrlVolt: [5, 10] });
+await page.click('#pages .list li:nth-child(3)');
+assert.equal(await page.$$eval('#paper circle', els => els.filter(e => e.getAttribute('r') === '2').length), 3);
+ok('配線仕様：選択肢を押して選ぶと、配線仕様書のページに丸が付く（複数選べるのは決まった項目だけ）');
+await shot('apt_spec');
+
+await page.click('[data-act=bom]');
+await page.click('#bomAdd');
+await page.fill('#dlgBody [data-b="0"][data-k=name]', '端子台'); await page.fill('#dlgBody [data-b="0"][data-k=model]', 'T-20'); await page.fill('#dlgBody [data-b="0"][data-k=qty]', '25');
+await page.click('#bomAdd');
+await page.fill('#dlgBody [data-b="1"][data-k=name]', '【盤外部品】');
+await page.click('#dlgBody [data-bup="1"]');
+await page.click('#dlgFoot button.primary');
+assert.deepEqual(await st(() => window.__denki.S.project.bom.map(r => r.name)), ['【盤外部品】', '端子台']);
+await page.click('#pages .list li:last-child');
+tt = await svgTexts();
+for (const w of ['器具番号', '【盤外部品】', '端子台', 'T-20']) assert.ok(tt.includes(w), w);
+await page.click('[data-act=bom]');
+const dlC = page.waitForEvent('download');
+await page.click('#dlgFoot button:has-text("CSV")');
+assert.match(readFileSync(await (await dlC).path(), 'utf8'), /No\.,器具番号,部品名,型式,メーカー,数量,定格/);
+await page.click('#dlgFoot button:has-text("やめる")');
+ok('部品表：手入力の行を足して並べ替えると、部品表のページと CSV に出る');
+
+// ---------- Ver2.0：出図前チェック・出力・会社情報・新しい盤（Task 10） ----------
+await page.click('[data-act=sample]');
+await page.waitForFunction(() => window.__denki.S.project.sheets.length === 8 && window.__denki.S.project.info.customer === 'サンプル工業株式会社');
+assert.deepEqual(await labels(), ['01', '02', '03', '10', '20', '21', '22', 'BOM001']);
+assert.equal(await page.isHidden('#btnWarn'), true, 'サンプルは出図前チェック 0 件');
+for (const c of ['10', '21', '22', 'BOM001']) { await page.click(`#pages .list li:nth-child(${['01', '02', '03', '10', '20', '21', '22', 'BOM001'].indexOf(c) + 1})`); await page.waitForTimeout(80); await shot('apt_' + c); }
+ok('サンプル（APT様式）が開き、出図前チェックは 0 件');
+
+await page.click('#pages .list li:nth-child(4)');
+await page.fill('#props [data-i=dwgNo]', ''); await tab('#props [data-i=dwgNo]');
+await page.waitForFunction(() => !document.querySelector('#btnWarn').hidden);
+assert.equal(await page.textContent('#btnWarn'), '出図前チェック 1');
+await page.click('#pages .list li:nth-child(6)');
+await page.click('#btnWarn');
+assert.match(await page.textContent('#dlgBody'), /図面番号が入っていません/);
+await page.click('#dlgBody li[data-i="0"]');
+await page.waitForSelector('#props [data-i=dwgNo]');
+assert.equal((await cur()).frame, 'apt', '表題欄の項目を押すと、図面の情報が出るページへ移る');
+await page.fill('#props [data-i=dwgNo]', 'AE-26SM03-SCC0001'); await tab('#props [data-i=dwgNo]');
+await page.waitForFunction(() => document.querySelector('#btnWarn').hidden);
+await page.click('#pages .list li:nth-child(7)');
+await page.fill('#props [data-f=code]', '21'); await tab('#props [data-f=code]');
+await page.waitForFunction(() => !document.querySelector('#btnWarn').hidden);
+await page.click('#pages .list li:nth-child(1)');
+await page.click('#btnWarn');
+assert.match(await page.textContent('#dlgBody'), /ページコード 21 が重なっています/);
+await page.click('#dlgBody li[data-i="0"]');
+assert.equal((await cur()).title, '出力回路1（Y050～Y05F）', '押すと、そのページへ移る');
+await page.fill('#props [data-f=code]', '22'); await tab('#props [data-f=code]');
+await page.waitForFunction(() => document.querySelector('#btnWarn').hidden);
+ok('出図前チェック：件数がボタンに出て、押すとその場所（ページ・図面の情報）へ移る');
+
+await page.click('[data-act=dxf]');
+await page.check('#dlgBody [name=dxfSplit][value=zip]');
+const dlZ = page.waitForEvent('download');
+await page.click('#dlgFoot button.primary');
+const zd = await dlZ;
+assert.match(zd.suggestedFilename(), /^\d{8}_サンプル工業株式会社_クレーン地上盤図面\.zip$/);
+const zbuf = readFileSync(await zd.path());
+assert.equal(zbuf.subarray(0, 2).toString('latin1'), 'PK');
+assert.ok(zbuf.includes(Buffer.from('BOM001.dxf')) && zbuf.includes(Buffer.from('21.dxf')));
+ok('DXF をページごとのファイル（ページコード.dxf）にして、zip で保存できる');
+
+await st(() => { window.__printed = 0; window.__title = ''; window.print = () => { window.__printed += 1; window.__title = document.title; }; });
+await page.click('[data-act=print]');
+await page.check('#dlgBody [name=paper][value=A4]');
+await page.click('#dlgFoot button.primary');
+await page.waitForFunction(() => window.__printed === 1);
+assert.equal(await page.$$eval('#printArea .pg svg', els => els.length), 8);
+assert.match(await page.textContent('#printPage'), /A4 landscape/);
+assert.match(await st(() => window.__title), /^\d{8}_サンプル工業株式会社_クレーン地上盤図面$/);
+assert.equal(await page.title(), '電気図面CAD');
+const dlS = page.waitForEvent('download');
+await page.click('[data-act=save]');
+assert.match((await dlS).suggestedFilename(), /^\d{8}_サンプル工業株式会社_クレーン地上盤図面\.json$/);
+ok('印刷は A4 横も選べ、PDF・保存の名前は「日付_顧客_図面名称」になる');
+
+const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==', 'base64');
+await page.click('[data-act=company]');
+await page.fill('#ciTel', 'TEL 00-0000-0000'); await page.fill('#ciAddr1', '東京都サンプル区1-2-3');
+await page.setInputFiles('#ciLogo', { name: 'logo.svg', mimeType: 'image/svg+xml', buffer: Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"/>') });
+await page.waitForFunction(() => /PNG か JPEG/.test(document.querySelector('#toast').textContent));
+assert.equal(await page.textContent('#ciLogoState'), 'なし');
+await page.setInputFiles('#ciLogo', { name: 'logo.png', mimeType: 'image/png', buffer: PNG });
+await page.waitForFunction(() => document.querySelector('#ciLogoState').textContent === '登録済み');
+await page.fill('#ciCodes', 'SCC,クレーン地上盤\nXYZ,試験盤');
+await page.click('#dlgFoot button.primary');
+await page.click('#pages .list li:nth-child(4)');
+assert.equal(await page.$$eval('#paper image', els => els.length), 1, '表題欄にロゴ');
+await page.click('#pages .list li:nth-child(1)');
+tt = await svgTexts();
+assert.ok(tt.includes('TEL 00-0000-0000') && tt.includes('東京都サンプル区1-2-3'), '表紙に住所・TEL');
+assert.deepEqual(await st(() => window.__denki.S.lib.panelCodes), [{ code: 'SCC', name: 'クレーン地上盤' }, { code: 'XYZ', name: '試験盤' }]);
+ok('会社情報（住所・TEL・ロゴ・盤種コード）をライブラリに入れると、表紙・表題欄に出る。PNG・JPEG 以外のロゴは入らない');
+await shot('apt_cover');
+
+await page.click('[data-act=newPanel]');
+await page.fill('#npName', 'クレーン機上盤図面'); await page.fill('#npDwg', 'AE-26SM03-SCP0001');
+await page.check('#dlgBody [name=npKeep][value=fixed]');
+await page.click('#dlgFoot button.primary');
+await page.waitForFunction(() => window.__denki.S.project.info.dwgNo === 'AE-26SM03-SCP0001');
+const np = await st(() => { const p = window.__denki.S.project; return { codes: p.sheets.map(s => s.code), items: p.sheets.reduce((a, s) => a + s.items.length, 0), info: p.info, bom: p.bom.length, spec: Object.keys(p.spec).length }; });
+assert.deepEqual(np.codes, ['01', '02', '03', '10', 'BOM001']);
+assert.equal(np.items, 0);
+assert.equal(np.info.customer, 'サンプル工業株式会社');
+assert.equal(np.info.name, 'クレーン機上盤図面');
+assert.equal(np.info.author, 'YAMADA');
+assert.deepEqual([np.info.date, np.info.checkDate, np.info.approveDate], ['', '', '']);
+assert.equal(np.bom, 0);
+assert.ok(np.spec > 5, '配線仕様は残る');
+await page.keyboard.press('Control+z');
+await page.waitForFunction(() => window.__denki.S.project.sheets.length === 8);
+ok('「新しい盤」：顧客名・氏名・配線仕様を残し、図面番号・図面名称を入れ直す（元に戻せる）');
+
+// ---------- 最終レビューの指摘（行の上限を知らせる・複製したページのコード） ----------
+await page.click('#pages .list li:nth-child(6)'); // 21 入力回路
+await clickMm([200, 45]);
+await page.waitForSelector('#props [data-pa=editIo]');
+await page.click('#props [data-pa=editIo]');
+const before = (await card()).rows.length;
+await page.fill('#ioRows', Array.from({ length: 32 }, (_, i) => 'X' + (0x40 + i).toString(16).toUpperCase()).join('\n'));
+await page.click('#dlgFoot button.primary');
+await page.waitForFunction(() => /24 行まで/.test(document.querySelector('#toast').textContent));
+assert.ok(await st(() => document.querySelector('#dlg').open), '入りきらないときは、画面を閉じない');
+assert.equal((await card()).rows.length, before, '黙って切らない');
+await page.fill('#ioCount', '32');
+await page.click('#ioSeq');
+assert.equal((await page.inputValue('#ioRows')).split('\n').length, 32, '連番も、入りきらないときは振らない');
+await page.click('#dlgFoot button:has-text("やめる")');
+await page.keyboard.press('Escape');
+await page.click('#pages [data-act=dupSheet]');
+await page.waitForFunction(() => window.__denki.S.project.sheets.length === 9);
+assert.equal((await cur()).code, '23', '複製したページは、次の空きコード');
+await page.keyboard.press('Control+z');
+ok('I/O 表が 24 行を超えると知らせて止まる。ページの複製は次の空きコードになる');
+
+// ---------- Ver2.1：DXF の読み込み ----------
+const dxfText = (() => {
+  const P = list => list.map(([c, v]) => `${String(c).padStart(3, ' ')}\r\n${v}\r\n`).join('');
+  return P([[0, 'SECTION'], [2, 'HEADER'], [9, '$ACADVER'], [1, 'AC1027'], [0, 'ENDSEC'],
+    [0, 'SECTION'], [2, 'TABLES'], [0, 'TABLE'], [2, 'LAYER'], [0, 'LAYER'], [2, '回路<b>'], [70, 0], [62, 1], [6, 'CONTINUOUS'], [0, 'LAYER'], [2, 'WAKU'], [70, 0], [62, 7], [6, 'CONTINUOUS'], [0, 'ENDTAB'], [0, 'ENDSEC'],
+    [0, 'SECTION'], [2, 'ENTITIES'],
+    [0, 'LINE'], [8, '回路<b>'], [10, 0], [20, 0], [11, 200], [21, 0],
+    [0, 'CIRCLE'], [8, '回路<b>'], [10, 100], [20, 50], [40, 20],
+    [0, 'TEXT'], [8, '回路<b>'], [10, 10], [20, 80], [40, 10], [1, '制御電源<i>x</i>'],
+    [0, 'ARC'], [8, '回路<b>'], [10, 150], [20, 50], [40, 10], [50, 0], [51, 90],
+    [0, 'LINE'], [8, 'WAKU'], [10, -50], [20, -50], [11, 400], [21, -50],
+    [0, 'HATCH'], [8, 'WAKU'],
+    [0, 'ENDSEC'], [0, 'EOF']]);
+})();
+const sheetsBefore = await st(() => window.__denki.S.project.sheets.length);
+await page.setInputFiles('#dxfFile', { name: '既設_電源.dxf', mimeType: 'application/dxf', buffer: Buffer.from(dxfText) });
+await page.waitForSelector('#dxLayers');
+const dxBody = await page.textContent('#dlgBody');
+assert.match(dxBody, /既設_電源\.dxf/); assert.match(dxBody, /HATCH/); assert.match(dxBody, /回路<b>/);
+assert.equal(await page.$$eval('#dxLayers [data-layer]', els => els.length), 2);
+assert.equal(await page.$$eval('#dlgBody b, #dlgBody i', els => els.filter(e => e.textContent === 'x').length), 0, '画層名・文字が HTML として入らない');
+await page.uncheck('#dxLayers [data-layer="WAKU"]');
+await page.click('#dlgFoot button.primary');
+await page.waitForFunction(n => window.__denki.S.project.sheets.length === n + 1, sheetsBefore);
+const dr = await cur();
+assert.equal(dr.frame, 'aptPlain'); assert.equal(dr.title, '既設_電源');
+assert.equal(dr.items.length, 1); assert.equal(dr.items[0].t, 'draft'); assert.equal(dr.items[0].shapes.length, 4);
+tt = await svgTexts();
+assert.ok(tt.includes('制御電源<i>x</i>'), '文字はそのまま文字として出る');
+assert.equal(await page.$$eval('#paper [data-id] ', els => els.filter(e => e.getAttribute('stroke') === '#d6201b').length >= 3, ''), true, '画層の色（赤）');
+ok('DXF を選ぶと、画層を選んで、新しいページに下絵として置ける');
+await shot('dxf_in');
+
+const d0 = dr.items[0];
+const da = await scr([d0.x + 5, d0.y + (await st(() => { const z = window.__denki; const it = z.S.project.sheets.find(s => s.id === z.S.sheetId).items[0]; return Math.max(...it.shapes.filter(s => s.k === 'line').map(s => s.y1)); }))]);
+await page.mouse.move(da.x, da.y); await page.mouse.down();
+await page.mouse.move(da.x + 60, da.y + 30, { steps: 6 }); await page.mouse.up();
+const moved2 = (await cur()).items[0];
+assert.ok(moved2.x > d0.x && moved2.y > d0.y, '下絵をドラッグで動かせる');
+await page.waitForSelector('#props [data-pa=explode]');
+await page.click('#props [data-pa=explode]');
+await page.waitForFunction(() => { const z = window.__denki; return z.S.project.sheets.find(s => s.id === z.S.sheetId).items.length === 4; });
+const parts = (await cur()).items;
+assert.deepEqual(parts.map(i => i.t).sort(), ['circle', 'draft', 'line', 'text']);
+assert.equal(parts.find(i => i.t === 'draft').shapes[0].k, 'arc', '円弧は下絵のまま残る');
+assert.equal(parts.find(i => i.t === 'text').text, '制御電源<i>x</i>');
+await page.keyboard.press('Control+z'); await page.keyboard.press('Control+z'); await page.keyboard.press('Control+z');
+await page.waitForFunction(n => window.__denki.S.project.sheets.length === n, sheetsBefore);
+ok('下絵を動かし、「ばらす」で線・円・文字にできる。元に戻すで読み込む前に戻る');
+
+await page.setInputFiles('#dxfFile', { name: '03.dwg', mimeType: 'application/octet-stream', buffer: Buffer.from([0x41, 0x43, 0x31, 0x30, 0x33, 0x32, 0, 0, 0, 3, 5, 9, 0, 1]) });
+await page.waitForFunction(() => document.querySelector('#dlg').open && /DWG は直接読めません/.test(document.querySelector('#dlgTitle').textContent));
+const dwgHelp = await page.textContent('#dlgBody');
+for (const w of ['03.dwg', 'AutoCAD', '名前を付けて保存', 'ODA File Converter', 'DXF読込']) assert.ok(dwgHelp.includes(w), w);
+await page.click('#dlgFoot button.primary');
+await page.setInputFiles('#dxfFile', { name: 'こわれた.dxf', mimeType: 'application/dxf', buffer: Buffer.from('これは DXF ではありません') });
+await page.waitForFunction(() => /DXF ではありません/.test(document.querySelector('#toast').textContent));
+assert.equal(await st(() => window.__denki.S.project.sheets.length), sheetsBefore, '読めないファイルでは、図面は変わらない');
+assert.equal(await st(() => document.querySelector('#dlg').open), false);
+ok('DWG を選ぶと、DXF に変換する手順を出す。DXF でないファイルは、文言を出して断る');
+
+// ---------- Ver2.1：書き出しの形式を選ぶ（JSON・DXF・DWG） ----------
+await page.click('[data-act=sample]');
+await page.waitForFunction(() => window.__denki.S.project.sheets.length === 8);
+await page.click('[data-act=dxf]');
+assert.equal(await page.$$eval('#dlgBody [name=outFmt]', els => els.map(e => e.value).join(',')), 'json,dxf,dwg');
+await page.check('#dlgBody [name=outFmt][value=json]');
+const dlJs = page.waitForEvent('download');
+await page.click('#dlgFoot button.primary');
+const djs = await dlJs;
+assert.match(djs.suggestedFilename(), /^\d{8}_サンプル工業株式会社_クレーン地上盤図面\.json$/);
+assert.equal(JSON.parse(readFileSync(await djs.path(), 'utf8')).app, 'denkicad');
+await page.click('[data-act=dxf]');
+await page.check('#dlgBody [name=outFmt][value=dwg]');
+assert.ok(await page.isVisible('#outDwgNote'));
+assert.match(await page.textContent('#outDwgNote'), /ODA File Converter/);
+const dlW = page.waitForEvent('download');
+await page.click('#dlgFoot button.primary');
+const dw = await dlW;
+assert.match(dw.suggestedFilename(), /^\d{8}_サンプル工業株式会社_クレーン地上盤図面_DWG変換用\.zip$/);
+const wz = readFileSync(await dw.path());
+assert.ok(wz.includes(Buffer.from('21.dxf')) && wz.includes(Buffer.from('BOM001.dxf')) && wz.includes(Buffer.from('DWGにする手順.txt')));
+assert.ok(wz.includes(Buffer.from('ODA File Converter')), '手順の文が入っている');
+assert.ok(wz.includes(Buffer.from('\\U+')), 'AutoCAD 向け（日本語は \\U+XXXX）');
+await page.click('[data-act=dxf]');
+assert.equal(await page.isChecked('#dlgBody [name=outFmt][value=dxf]'), true, '既定は DXF');
+assert.equal(await page.isVisible('#outDwgNote'), false);
+await page.click('#dlgFoot button:has-text("やめる")');
+ok('書き出し：JSON・DXF・DWG（DXF の zip ＋ 変換の手順）を選べる');
+
+// 自動保存に入りきらないとき（下絵で図面が大きくなったとき）は、1度だけ知らせる
+await st(() => { window.__setItem = Storage.prototype.setItem; Storage.prototype.setItem = function (k) { if (k.startsWith('denkicad.autosave')) throw new DOMException('quota', 'QuotaExceededError'); return window.__setItem.apply(this, arguments); }; });
+await page.click('#pages [data-act=dupSheet]');
+await page.waitForFunction(() => /自動保存/.test(document.querySelector('#toast').textContent), null, { timeout: 5000 });
+assert.match(await page.textContent('#toast'), /「保存」/);
+await st(() => { Storage.prototype.setItem = window.__setItem; });
+await page.keyboard.press('Control+z');
+ok('自動保存に入りきらないときは、「保存」でファイルにするよう知らせる');
 
 await page.click('[data-act=help]');
 await shot('help');

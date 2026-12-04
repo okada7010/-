@@ -111,3 +111,9 @@ table.tbl th { background: var(--field); }
   #printArea .pg:last-child { page-break-after: auto; break-after: auto; }
 }
 #hint:empty { display: none; }
+
+/* Ver2.0：配線仕様の選択肢 */
+.spec td { padding: 3px 6px; }
+.spec .opt { margin: 1px 0; padding: 2px 7px; border-radius: 12px; font-size: 12px; }
+.spec .opt.on { background: #1f6feb; color: #fff; border-color: #1f6feb; }
+.spec input[type=text] { width: 150px; }

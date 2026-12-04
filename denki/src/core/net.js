@@ -2,6 +2,7 @@
 import { resolveSymbol, symbolWorld } from './symbols.js';
 import { onSegment, samePt, rnd } from './geom.js';
 import { busSegments } from './frame.js';
+import { cardPins, normAddr } from './iocard.js';
 
 export function sheetPins(project, sheet) {
   const out = [];
@@ -12,6 +13,9 @@ export function sheetPins(project, sheet) {
       for (const q of symbolWorld(d, it).pins) out.push({ itemId: it.id, pin: q.name, x: q.x, y: q.y });
     } else if (it.t === 'conn') {
       out.push({ itemId: it.id, pin: '1', x: it.x, y: it.y });
+    } else if (it.t === 'iocard') {
+      // I/O カード：アドレスのある端子は、つながる線の線番（no）になる
+      for (const q of cardPins(it)) out.push({ itemId: it.id, pin: q.name, x: q.x, y: q.y, no: q.no });
     }
   }
   return out;
@@ -81,7 +85,7 @@ export function buildNets(project) {
     }
     // 端子：線の端、または線の上にあればつなぐ
     for (const pin of sheetPins(project, sheet)) {
-      const key = node(`pin:${pin.itemId}:${pin.pin}`, { kind: 'pin', itemId: pin.itemId, pin: pin.pin, sheetId: sheet.id });
+      const key = node(`pin:${pin.itemId}:${pin.pin}`, { kind: 'pin', itemId: pin.itemId, pin: pin.pin, sheetId: sheet.id, no: pin.no || null });
       const P = [pin.x, pin.y];
       for (const s of sets) if (s.segs.some(([a, b]) => onSegment(P, a, b))) uf.union(key, s.id);
     }
@@ -115,7 +119,11 @@ export function buildNets(project) {
       if (m.kind === 'sig') sigNames.push(m.name);
     }
     for (const sh of project.sheets) for (const it of sh.items) if (it.t === 'wire' && items.has(it.id) && it.no) wireNos.push(it.no);
-    const cands = [...new Set([...wireNos, ...busNames])];
+    const pinNos = ms.filter(m => m.kind === 'pin' && m.no).map(m => m.no);
+    // 同じ線番は1つに（X040 と X40 は同じ）
+    const seenNo = new Map();
+    for (const v of [...wireNos, ...busNames, ...pinNos]) { const k = normAddr(v) || v; if (!seenNo.has(k)) seenNo.set(k, v); }
+    const cands = [...seenNo.values()];
     if (cands.length > 1) warnings.push({ kind: 'conflict', net: id, nos: cands });
     const no = cands[0] || [...new Set(sigNames)][0] || null;
     const net = { id, items, pins, no, sheets };

@@ -17,11 +17,14 @@
       <button data-act="new">新規</button>
       <button data-act="open">開く</button>
       <button data-act="save" title="Ctrl+S">保存</button>
+      <button data-act="dxfIn" title="AutoCAD などの DXF を下絵として読み込む">DXF読込</button>
+      <button data-act="newPanel" title="この盤をもとに、別の盤の図面を作る">新しい盤</button>
       <button data-act="sample">サンプル</button>
     </div>
     <div class="grp"><span class="cap">出力</span>
       <button data-act="print" class="primary">PDF・印刷</button>
-      <button data-act="dxf">DXF</button>
+      <button data-act="dxf" title="JSON・DXF・DWG を選んで書き出す">書き出し</button>
+      <button data-act="spec">配線仕様</button>
       <button data-act="bom">部品表</button>
     </div>
     <div class="grp"><span class="cap">ライブラリ</span>
@@ -29,6 +32,7 @@
       <button data-act="boxedit">機器ボックスを作る</button>
       <button data-act="libLoad">読み込む</button>
       <button data-act="libSave">書き出す</button>
+      <button data-act="company">会社情報</button>
     </div>
     <div class="spacer"></div>
     <button data-act="warnings" id="btnWarn" class="warn" hidden></button>
@@ -44,6 +48,8 @@
       <button data-tool="rect">四角</button>
       <button data-tool="circle">円</button>
       <button data-tool="rev">改訂▲</button>
+      <button data-tool="iocard" title="入出力回路のカード表">I/Oカード</button>
+      <button data-tool="table">表</button>
     </div>
     <div class="grp"><span class="cap">編集</span>
       <button data-act="undo" title="Ctrl+Z">元に戻す</button>
@@ -85,6 +91,7 @@
 <div id="toast" role="status"></div>
 <input type="file" id="file" accept=".json,application/json" hidden>
 <input type="file" id="libFile" accept=".json,application/json" hidden>
+<input type="file" id="dxfFile" accept=".dxf,.dwg" hidden>
 <script>
 /*__JS__*/
 </script>

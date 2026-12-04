@@ -1,17 +1,21 @@
 // 電気図面CAD 本体（画面の操作）
-import { newProject, addSheet, addItem, newId, serializeProject, parseProject, History, cleanItem, sheetNo } from '../core/model.js';
+import { newProject, addSheet, addItem, newId, serializeProject, parseProject, History, cleanItem, sheetNo, CODE_RE } from '../core/model.js';
+import { PAGE_KINDS, suggestCode, pageLabel, newAptProject, isApt, nextCodeAfter } from '../core/pages.js';
+import { seqRows } from '../core/iocard.js';
+import { runChecks, checkLabel } from '../core/check.js';
+import { initDialogs } from './dialogs.js';
 import { resolveSymbol, symbolWorld, BUILTIN } from '../core/symbols.js';
 import { buildNets, setWireNo, moveItems } from '../core/net.js';
 import { buildXref } from '../core/xref.js';
 import { renderSheet } from '../core/render.js';
 import { locate } from '../core/frame.js';
-import { newLibrary, parseLibrary, embedUsed, ensureSymbol, ensurePart, outdated, updateToLatest, mergeLibrary } from '../core/library.js';
+import { newLibrary, parseLibrary, embedUsed, ensureSymbol, ensurePart, outdated, updateToLatest, mergeParsedLibrary } from '../core/library.js';
 import { View } from './view.js';
 import { hitTest, itemsInRect, snapPoint, orthoFrom, snapGrid, nextTag, nextRevNo } from './tools.js';
 import { renderPages, renderPalette, renderProps, esc } from './panels.js';
 import { initSymEditor } from './symedit.js';
 import { initOutput } from './output.js';
-import { buildSample } from '../core/sample.js';
+import { buildSampleApt } from '../core/sample.js';
 
 const VERSION = '__VER__';
 const SAVE_KEY = 'denkicad.autosave.v1';
@@ -29,8 +33,11 @@ const S = {
 const history = new History(200);
 let view;
 
+// 保存・出力の名前：日付_顧客_図面名称（顧客が空なら Ver1.0 と同じ）
+const baseName = () => (S.project.info.customer ? `${stamp()}_${safeName(S.project.info.customer)}_${safeName(S.project.info.name)}` : `電気図面CAD_${safeName(S.project.info.name)}_${stamp()}`);
+
 const app = {
-  S, history,
+  S, history, baseName,
   sheet: () => S.project.sheets.find(s => s.id === S.sheetId) || S.project.sheets[0],
   commit, refresh, toast, setTool, selectOnly, download, openDialog, saveLib, loadLibText, placeSymbol
 };
@@ -50,7 +57,7 @@ function commit(fn) {
 }
 
 function computeCtx() {
-  S.ctx = { nets: buildNets(S.project), xref: buildXref(S.project), frame: { company: S.lib.company, labels: S.lib.frameLabels } };
+  S.ctx = { nets: buildNets(S.project), xref: buildXref(S.project), frame: { company: S.lib.company, labels: S.lib.frameLabels, companyInfo: S.lib.companyInfo, logo: S.lib.logo } };
   return S.ctx;
 }
 
@@ -66,28 +73,33 @@ function refresh(save = true) {
   renderPages(app);
   renderProps(app);
   updateButtons();
-  const nWarn = ctx.xref.warnings.length + ctx.nets.warnings.length;
+  S.checks = runChecks(S.project, ctx);
+  const nWarn = S.checks.length;
   const bw = $('#btnWarn');
   bw.hidden = !nWarn;
-  bw.textContent = `要確認 ${nWarn}`;
+  bw.textContent = `出図前チェック ${nWarn}`;
   $('#stSel').textContent = S.sel.size ? `選択 ${S.sel.size}` : '';
-  $('#stPage').textContent = `ページ ${S.project.sheets.indexOf(sheet) + 1}/${S.project.sheets.length}`;
+  $('#stPage').textContent = `ページ ${pageLabel(S.project, sheet)}（${S.project.sheets.indexOf(sheet) + 1}/${S.project.sheets.length}）`;
   if (save) autosave();
 }
 
 function autosave() {
   clearTimeout(autosave.t);
   autosave.t = setTimeout(() => {
-    try { embedUsed(S.project, S.lib); localStorage.setItem(SAVE_KEY, serializeProject(S.project)); } catch (e) { /* 保存できない環境でも動かす */ }
+    try { embedUsed(S.project, S.lib); localStorage.setItem(SAVE_KEY, serializeProject(S.project)); autosave.failed = false; } catch (e) {
+      // 保存できない環境でも動かす。図面が大きくて入りきらないときは、1度だけ知らせる
+      if (!autosave.failed) { autosave.failed = true; toast('図面が大きく、ブラウザの自動保存に入りきりません。「保存」でファイルに保存してください'); }
+    }
   }, 500);
 }
 
 function saveLib() { try { localStorage.setItem(LIB_KEY, JSON.stringify(S.lib)); } catch (e) { /* 同上 */ } }
 
 function loadLibText(text) {
-  const { lib, dropped } = parseLibrary(text);
+  const parsed = parseLibrary(text);
+  const { lib, dropped } = parsed;
   // 手元のライブラリと合わせる（同じ ID は版の新しい方。手元だけのものは残す）
-  S.lib = mergeLibrary(S.lib, lib);
+  S.lib = mergeParsedLibrary(S.lib, parsed);
   saveLib();
   renderPalette(app);
   refresh(false);
@@ -110,12 +122,14 @@ const HINTS = {
   text: 'クリックした所に文字を置き、右の欄で直す',
   line: '始点と終点をクリック', rect: '2つの角をクリック', circle: '中心と、円の上の1点をクリック',
   rev: 'クリックした所に改訂▲を置く（ページの改訂の行も足せる）',
-  conn: 'クリックした所に行き先（ページ間接続）を置き、右の欄で信号名を入れる'
+  conn: 'クリックした所に行き先（ページ間接続）を置き、右の欄で信号名を入れる',
+  iocard: 'クリックした所に I/O カード（1行目の端子の位置）を置く。右の欄の「I/O表を編集」で、アドレス・コメントを入れる',
+  table: 'クリックした所に表（左上の位置）を置く。右の欄の「表を編集」で、列の幅と中身を入れる'
 };
 
 function renderCtx() {
   const key = S.placing ? 'place' : S.tool;
-  const label = S.placing ? `置く：${S.placing.label}` : ({ select: '選択', wire: '配線', text: '文字', line: '線', rect: '四角', circle: '円', rev: '改訂▲', conn: '行き先' }[S.tool]);
+  const label = S.placing ? `置く：${S.placing.label}` : ({ select: '選択', wire: '配線', text: '文字', line: '線', rect: '四角', circle: '円', rev: '改訂▲', conn: '行き先', iocard: 'I/Oカード', table: '表' }[S.tool]);
   $('#ctx').innerHTML = `<b>${esc(label)}</b><span class="tip">${esc(HINTS[key])}</span>`;
 }
 
@@ -239,6 +253,18 @@ function onDown(e) {
       setTool('select');
       return;
     }
+    case 'iocard': {
+      const [gx, gy] = snapped(x, y);
+      commit(() => { const it = addItem(S.project, sheet, { t: 'iocard', x: gx, y: gy, dir: 'in', model: '', volt: 'DC24V', slot: '', rows: seqRows({ start: 'X00', count: 16, extra: ['COM'] }), color: 'k' }); S.sel = new Set([it.id]); });
+      setTool('select');
+      return;
+    }
+    case 'table': {
+      const [gx, gy] = snapped(x, y);
+      commit(() => { const it = addItem(S.project, sheet, { t: 'table', x: gx, y: gy, cols: [25, 25, 25], rowH: 6, h: 2.5, cells: [['', '', ''], ['', '', ''], ['', '', '']], color: 'k' }); S.sel = new Set([it.id]); });
+      setTool('select');
+      return;
+    }
     case 'line': case 'rect': case 'circle': {
       const p = snapped(x, y);
       if (!S.draft) { S.draft = [p]; return; }
@@ -321,8 +347,9 @@ function cloneTo(sheet, items, off) {
 }
 
 function sheetClone(src) {
-  const s = addSheet(S.project, { frame: src.frame, title: src.title + '（複製）' }, S.project.sheets.indexOf(src) + 1);
+  const s = addSheet(S.project, { frame: src.frame, title: src.title + '（複製）', code: nextCodeAfter(S.project, src.code) }, S.project.sheets.indexOf(src) + 1);
   s.buses = [...src.buses];
+  s.scale = src.scale;
   cloneTo(s, src.items, 0);
   return s;
 }
@@ -330,13 +357,13 @@ function sheetClone(src) {
 const A = {
   new() {
     if (!confirm('いまの図面一式を閉じて、新しく始めます。よろしいですか？（「元に戻す」で戻せます）')) return;
-    commit(() => { S.project = newProject(); S.sheetId = addSheet(S.project, { frame: 'zone', title: '' }).id; S.sel.clear(); });
+    commit(() => { S.project = newAptProject(); S.sheetId = S.project.sheets[0].id; S.sel.clear(); });
     view.fit();
   },
   open() { $('#file').click(); },
   save() {
     embedUsed(S.project, S.lib);
-    download(`電気図面CAD_${safeName(S.project.info.name)}_${stamp()}.json`, serializeProject(S.project), 'application/json');
+    download(`${app.baseName()}.json`, serializeProject(S.project), 'application/json');
   },
   undo() { const prev = history.undo(serializeProject(S.project)); if (prev) { S.project = parseProject(prev).project; refresh(); } },
   redo() { const next = history.redo(serializeProject(S.project)); if (next) { S.project = parseProject(next).project; refresh(); } },
@@ -363,8 +390,15 @@ const A = {
   zoomIn() { const r = $('#paperHost').getBoundingClientRect(); view.zoomAt(r.left + r.width / 2, r.top + r.height / 2, 0.8); },
   zoomOut() { const r = $('#paperHost').getBoundingClientRect(); view.zoomAt(r.left + r.width / 2, r.top + r.height / 2, 1.25); },
   addSheet() {
-    const frame = $('#newFrame').value;
-    commit(() => { const s = addSheet(S.project, { frame, title: '' }, S.project.sheets.indexOf(app.sheet()) + 1); S.sheetId = s.id; S.sel.clear(); });
+    const kind = PAGE_KINDS.find(k => k.id === $('#newFrame').value) || PAGE_KINDS[0];
+    const fixed = { cover: '表紙', toc: '目次', spec: '配線仕様書', bom: '部品表' }[kind.id] || '';
+    commit(() => {
+      const s = addSheet(S.project, { frame: kind.frame, title: fixed, code: suggestCode(S.project, kind.id) }, S.project.sheets.indexOf(app.sheet()) + 1);
+      // 入力回路・出力回路は、I/O カード（16 点＋COM）を1つ置いて始める
+      if (kind.io === 'in') addItem(S.project, s, { t: 'iocard', x: 150, y: 45, dir: 'in', model: '', volt: 'DC24V', slot: '', rows: seqRows({ start: 'X00', count: 16, extra: ['COM'] }), color: 'k' });
+      if (kind.io === 'out') addItem(S.project, s, { t: 'iocard', x: 160, y: 45, dir: 'out', model: '', volt: 'DC24V', slot: '', rows: seqRows({ start: 'Y00', count: 16, extra: ['COM'] }), color: 'k' });
+      S.sheetId = s.id; S.sel.clear();
+    });
   },
   dupSheet() { commit(() => { S.sheetId = sheetClone(app.sheet()).id; S.sel.clear(); }); },
   upSheet() { moveSheet(-1); },
@@ -372,11 +406,12 @@ const A = {
   delSheet() {
     if (S.project.sheets.length <= 1) { toast('ページは1枚以上残します'); return; }
     const s = app.sheet();
-    if (!confirm(`ページ ${sheetNo(S.project, s)}「${s.title || '題名なし'}」を削除します。よろしいですか？`)) return;
+    if (!confirm(`ページ ${pageLabel(S.project, s)}「${s.title || '題名なし'}」を削除します。よろしいですか？`)) return;
     commit(() => { const i = S.project.sheets.indexOf(s); S.project.sheets.splice(i, 1); S.sheetId = S.project.sheets[Math.max(0, i - 1)].id; });
   },
   warnings() { showWarnings(); },
   help() { showHelp(); },
+  dxfIn() { $('#dxfFile').click(); },
   libLoad() { $('#libFile').click(); },
   libSave() {
     for (const d of Object.values(S.project.symbols)) if (!S.lib.symbols[d.id]) S.lib.symbols[d.id] = JSON.parse(JSON.stringify(d));
@@ -405,7 +440,10 @@ function openDialog({ title, body, buttons, onOpen, wide }) {
   return new Promise(resolve => {
     const dlg = $('#dlg');
     $('#dlgTitle').textContent = title;
-    $('#dlgBody').innerHTML = body;
+    // 前のダイアログで付けた操作（クリック・入力）を引き継がないよう、中身の入れ物を作り直す
+    const oldBody = $('#dlgBody'), fresh = oldBody.cloneNode(false);
+    oldBody.replaceWith(fresh);
+    fresh.innerHTML = body;
     dlg.style.width = wide ? 'min(980px, 94vw)' : '';
     const foot = $('#dlgFoot');
     foot.innerHTML = '';
@@ -425,27 +463,19 @@ function openDialog({ title, body, buttons, onOpen, wide }) {
 
 function showWarnings() {
   const ctx = S.ctx || computeCtx();
-  const rows = [];
-  const where = id => { for (const s of S.project.sheets) if (s.items.some(i => i.id === id)) return s; return null; };
-  for (const w of ctx.xref.warnings) {
-    const s = where(w.items[0]);
-    rows.push({ text: w.kind === 'noBody' ? `記号 ${w.tag}：接点はあるが、コイル（本体）がありません` : `記号 ${w.tag}：コイル（本体）が ${w.items.length} 個あります`, sheet: s, id: w.items[0] });
-  }
-  for (const w of ctx.nets.warnings) {
-    const net = ctx.nets.nets.find(n => n.id === (w.nets ? w.nets[0] : w.net));
-    const wid = net && [...net.items].find(id => { const s = where(id); return s && s.items.find(i => i.id === id).t === 'wire'; });
-    rows.push({ text: w.kind === 'dupNo' ? `線番 ${w.no}：別々の線に同じ線番があります` : `つながった線に、違う線番（${w.nos.join('・')}）が付いています`, sheet: wid ? where(wid) : null, id: wid });
-  }
+  const rows = runChecks(S.project, ctx);
   openDialog({
-    title: `要確認 ${rows.length}件`,
-    body: `<p class="note">ツールが見つけた食い違いです。電気的な正しさの判断ではありません。クリックでその場所へ移ります。</p><ol class="warnlist">${rows.map((r, i) => `<li data-i="${i}">${esc(r.text)}${r.sheet ? `（ページ ${sheetNo(S.project, r.sheet)}）` : ''}</li>`).join('')}</ol>`,
+    title: `出図前チェック ${rows.length}件`,
+    body: `<p class="note">ツールが見つけた食い違いです。電気的な正しさの判断ではありません。クリックでその場所へ移ります。</p><ol class="warnlist">${rows.map((r, i) => `<li data-i="${i}">${esc(checkLabel(S.project, r))}</li>`).join('')}</ol>`,
     buttons: [{ label: '閉じる', cls: 'primary', value: null }],
     onOpen(body) {
       body.addEventListener('click', e => {
         const li = e.target.closest('li[data-i]');
         if (!li) return;
         const r = rows[Number(li.dataset.i)];
-        if (r.sheet) { S.sheetId = r.sheet.id; S.sel = new Set(r.id ? [r.id] : []); refresh(false); }
+        // 場所のない項目（表題欄・図面番号など）は、図面の情報が右に出るページ（APT様式の回路）へ移る
+        const target = r.sheetId || (S.project.sheets.find(s => s.frame === 'apt') || S.project.sheets.find(isApt) || {}).id;
+        if (target) { S.sheetId = target; S.sel = new Set(r.itemId ? [r.itemId] : []); refresh(false); }
         $('#dlg').close();
       });
     }
@@ -456,12 +486,20 @@ function showHelp() {
   openDialog({
     title: `電気図面CAD Ver${VERSION} の使い方`, wide: true,
     body: `<div class="help">
+      <h5>図面一式の作り方（社内標準様式）</h5><ul>
+      <li>1ファイル＝1つの盤。「新規」で、表紙（01）・目次（02）・配線仕様書（03）・電源系統図（10）・部品表（BOM001）の図面一式ができる</li>
+      <li>何もない所をクリックすると、右に「図面の情報」（御納入先・図面名称・図面番号・製作台数・設計／検図／承認）が出る。<b>ここだけに入れれば、全ページの表題欄・表紙・目次に出る</b></li>
+      <li>左の「ページ」で種類（回路・入力回路・出力回路 など）を選んで「＋ページ」。ページコード（10、21 …）の候補が入り、右の欄で直せる。目次は自動で並ぶ</li>
+      <li>入力回路・出力回路のページには I/O カードが入る。カードを選んで「I/O表を編集」で、PIN・アドレス・コメントを Excel から貼り付ける。「連番を振る」でも作れる</li>
+      <li>カードの端子（引き出し線の先）から線を引くと、アドレス（X40 など）がそのまま線番になる</li>
+      <li>別の盤を作るときは「新しい盤」。顧客名・氏名・配線仕様を残して、図面番号・図面名称だけ入れ直す</li></ul>
       <h5>描く流れ</h5><ul>
-      <li>左の「ページ」で枠（ゾーン枠・ラダー枠・表紙・目次）を選んで「＋ページ」。何もない所をクリックすると、右にページの題名・番地・母線・改訂・図面一式の情報が出る</li>
       <li>左の「図記号」から選んで用紙をクリックで置く（R＝回転、M＝反転、Esc＝やめる）。記号（CR1 など）は自動で付き、右の欄で直せる</li>
       <li>「配線」（W）で、クリックごとに点を打つ。縦横にそろい、端子・線・母線の上で終わる。Enter・ダブルクリックでも終わる</li>
-      <li>同じ記号のコイル（本体）と接点（付属）には、相手先の番号（例 2-03）が自動で付く。「行き先」は同じ信号名どうしで相手のページ・位置を出す</li>
-      <li>線番は、配線を選んで右の欄に入れる。つながった線の全部に付く</li></ul>
+      <li>同じ記号のコイル（本体）と接点（付属）には、相手の場所（例 22-B7＝22ページのB段7列）が自動で付く。コイルの下には、接点の種類（A＝主接点、a・b）と場所が並ぶ</li>
+      <li>「行き先」は同じ信号名どうしをつなぎ、矢印と相手の場所を出す。母線（P24・N24）は、上端（向き＝上）に前のページ、下端（向き＝下）に次のページが出る</li>
+      <li>線番は、配線を選んで右の欄に入れる。つながった線の全部に付く</li>
+      <li>「出図前チェック」に件数が出たら、押して中身を確かめる（表題欄の空欄、ページコードの重なり、相手のいない行き先、X と Y の取り違え、頁名のアドレス範囲、部品表 など）</li></ul>
       <h5>編集</h5><ul>
       <li>クリック＝選択（Shift で追加）、何もない所をドラッグ＝範囲選択、ドラッグ＝移動（つながる線の端も付いてくる）、矢印キー＝刻みずつ移動</li>
       <li><kbd>Delete</kbd> 削除　<kbd>Ctrl</kbd>+<kbd>Z</kbd>／<kbd>Y</kbd> 元に戻す・やり直し　<kbd>Ctrl</kbd>+<kbd>C</kbd>／<kbd>V</kbd> コピー・貼り付け（ページをまたげる）　<kbd>Ctrl</kbd>+<kbd>D</kbd> 複製</li>
@@ -473,9 +511,18 @@ function showHelp() {
       <li>「書き出す」でライブラリをファイルにし、Box に置いて部員で共有する。各自が「読み込む」で取り込む</li>
       <li>図面のファイルには、使った図記号・部品の定義が入るので、ライブラリがないPCでも同じ図が開ける</li></ul>
       <h5>出力</h5><ul>
-      <li>「PDF・印刷」：ページを選んで A3 横で印刷。プリンターで「PDFに保存」を選ぶと PDF になる</li>
-      <li>「DXF」：AutoCAD 向け・Jw_cad 向けを選んで書き出す</li>
-      <li>「部品表」：記号・品名・型式・メーカー・数量を表で見て、CSV（Excel用）で保存</li></ul>
+      <li>「PDF・印刷」：ページを選んで A3 横か A4 横で印刷。プリンターで「PDFに保存」を選ぶと PDF になる（名前の初期値は「日付_顧客_図面名称」）</li>
+      <li>「書き出し」：形式を JSON・DXF・DWG から選ぶ。DXF は AutoCAD 向け・Jw_cad 向け、1つのファイルかページごと（ページコード.dxf）の zip かを選べる。DWG は、DXF の zip と変換の手順が出るので、AutoCAD か ODA File Converter で DWG にする</li>
+      <li>「配線仕様」：選択肢を押して選ぶと、配線仕様書のページに丸が付く</li>
+      <li>「部品表」：回路の部品（自動）と手入力の行。部品表のページと同じ内容を CSV（Excel用）で保存</li>
+      <li>「会社情報」：表紙の住所・TEL、表題欄のロゴ、盤種コードの候補。ライブラリに入るので「書き出す」で部内に配る</li></ul>
+      <h5>DXF の読み込み（下絵）</h5><ul>
+      <li>「DXF読込」で、AutoCAD などの DXF（ASCII）を選ぶ（用紙へのドラッグでもよい）。読み込む画層・大きさ（枠に合わせる／原寸／倍率）・置き先を選ぶと、図形が1つの「下絵」としてページに入る</li>
+      <li>下絵は、選ぶ・動かす・消す ができる。右の欄の「ばらす」で、線・円・文字が1つずつ直せる物になる（円弧・塗りは下絵のまま）</li>
+      <li>下絵は図記号・配線としては読み取らない（つながり・部品表に入らない）。上に図記号・配線を置いて描き直す</li>
+      <li>DWG は直接読めない。AutoCAD で「名前を付けて保存」→ 種類「DXF」で保存するか、無料の ODA File Converter でフォルダごと DXF にしてから読み込む（DWG を選ぶと手順が出る）。ハッチング・画像は読まない</li></ul>
+      <h5>Ver1.0 の図面</h5><ul>
+      <li>Ver1.0 で作ったファイルは、そのまま開けて、見た目も変わらない（旧様式のゾーン枠・ラダー枠・表紙のまま）。旧様式のページも「＋ページ」の種類から足せる</li></ul>
       <h5>注意</h5><ul>
       <li>このツールは電気的な正しさ（電線・ブレーカの選定、法令、防爆構造など）を判断しません。判断は設計者・有資格者が行ってください</li>
       <li>作業中の図面はブラウザに自動で保存されますが、大事な図面は「保存」でファイルにしてください</li></ul></div>`,
@@ -506,7 +553,7 @@ function onPropChange(e) {
   const sheet = app.sheet();
   const items = selectedItems();
   const val = t.type === 'checkbox' ? t.checked : t.value;
-  if (t.dataset.i) { commit(() => { S.project.info[t.dataset.i] = val.trim(); }); return; }
+  if (t.dataset.i) { commit(() => { S.project.info[t.dataset.i] = val.trim() || (t.dataset.i === 'name' ? '無題' : ''); }); return; }
   if (t.dataset.r !== undefined && t.dataset.k) { commit(() => { sheet.revisions[Number(t.dataset.r)][t.dataset.k] = val.trim(); }); return; }
   if (t.dataset.a && items.length === 1) {
     commit(() => { const it = items[0]; if (val.trim()) it.attrs[t.dataset.a] = val.trim(); else delete it.attrs[t.dataset.a]; });
@@ -528,6 +575,8 @@ function onPropChange(e) {
   commit(() => {
     if (/^bus\d$/.test(f)) { const i = Number(f[3]); while (sheet.buses.length < 4) sheet.buses.push(''); sheet.buses[i] = val.trim(); }
     else if (f === 'seqNo') { const n = Number(val); sheet.seqNo = val.trim() && Number.isFinite(n) ? n : null; }
+    else if (f === 'code') { const c = val.trim(); if (!c || CODE_RE.test(c)) sheet.code = c; else toast('ページコードは半角の英数字 1〜8 文字で入れてください（例 10、21、BOM001）'); }
+    else if (f === 'scaleN') { const n = Number(val); sheet.scale = val.trim() && n > 0 ? 1 / n : 1; }
     else sheet[f] = val.trim();
   });
 }
@@ -539,6 +588,7 @@ function onPropClick(e) {
   if (b.dataset.pa === 'addRev') commit(() => sheet.revisions.push({ no: nextRevNo(sheet), text: '', date: todayIso(), drawn: S.project.info.author, checked: '', approved: '' }));
   else if (b.dataset.pa === 'delRev') commit(() => sheet.revisions.splice(Number(b.dataset.r), 1));
   else if (b.dataset.pa === 'regPart') app.registerPart && app.registerPart(selectedItems()[0]);
+  else if (app.dialogs[b.dataset.pa]) app.dialogs[b.dataset.pa](selectedItems()[0]);
 }
 
 // ---------- キー ----------
@@ -594,8 +644,7 @@ function init() {
     if (t) { S.project = parseProject(t).project; restored = S.project.sheets.length > 0; }
   } catch (e) { /* 壊れた自動保存は使わない */ }
   if (!restored) {
-    S.project = buildSample();
-    if (!S.project.sheets.length) addSheet(S.project, { frame: 'zone' });
+    S.project = buildSampleApt();
   }
   S.sheetId = S.project.sheets[0].id;
 
@@ -644,17 +693,20 @@ function init() {
     } catch (err) { toast(err.message); }
   };
   $('#file').addEventListener('change', e => { const f = e.target.files[0]; e.target.value = ''; if (f) openFile(f); });
+  $('#dxfFile').addEventListener('change', e => { const f = e.target.files[0]; e.target.value = ''; if (f) app.dialogs.dxfIn(f); });
   $('#libFile').addEventListener('change', async e => { const f = e.target.files[0]; e.target.value = ''; if (!f) return; try { loadLibText(await f.text()); } catch (err) { toast(err.message); } });
   window.addEventListener('dragover', e => e.preventDefault());
-  window.addEventListener('drop', e => { e.preventDefault(); const f = e.dataTransfer.files[0]; if (f) openFile(f); });
+  window.addEventListener('drop', e => { e.preventDefault(); const f = e.dataTransfer.files[0]; if (!f) return; if (/\.(dxf|dwg)$/i.test(f.name)) app.dialogs.dxfIn(f); else openFile(f); });
 
+  $('#newFrame').innerHTML = PAGE_KINDS.map(k => `<option value="${k.id}">${esc(k.name)}</option>`).join('');
   initSymEditor(app);
   initOutput(app);
+  initDialogs(app);
   setTool('select');
   renderPalette(app);
   refresh(false);
   if (restored) toast('前回の続きを開きました');
-  window.__denki = { S, view, A, app, history, refresh, symedit: window.__denkiSymedit, core: { buildNets, buildXref, renderSheet, BUILTIN } };
+  window.__denki = { S, view, A, app, history, refresh, symedit: window.__denkiSymedit, core: { buildNets, buildXref, renderSheet, BUILTIN, runChecks, pageLabel } };
 }
 
 init();

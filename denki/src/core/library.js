@@ -10,8 +10,22 @@ const clone = o => JSON.parse(JSON.stringify(o));
 const isNum = v => typeof v === 'number' && Number.isFinite(v);
 
 export function newLibrary() {
-  return { app: LIB_APP, version: 1, company: '株式会社APT', people: [], frameLabels: {}, parts: {}, symbols: {} };
+  return {
+    app: LIB_APP, version: 1, company: '株式会社APT', people: [], frameLabels: {}, parts: {}, symbols: {},
+    companyInfo: { zip: '', addr1: '', addr2: '', tel: '', fax: '' }, logo: '',
+    panelCodes: [{ code: 'SCC', name: 'クレーン地上盤' }, { code: 'SCP', name: 'クレーン機上盤' }, { code: 'CV', name: 'コンベヤ' }, { code: 'ID', name: '台車盤' }, { code: 'IST', name: '入出庫移動台車' }]
+  };
 }
+
+// 会社ロゴ：PNG・JPEG の data URL だけ（約 400KB まで）
+export const LOGO_RE = /^data:image\/(png|jpeg);base64,[A-Za-z0-9+/=]+$/;
+export const LOGO_MAX = 550000;
+export const cleanLogo = v => (typeof v === 'string' && v.length <= LOGO_MAX && LOGO_RE.test(v) ? v : '');
+const INFO_KEYS = ['zip', 'addr1', 'addr2', 'tel', 'fax'];
+export const cleanCompanyInfo = v => Object.fromEntries(INFO_KEYS.map(k => [k, v && typeof v === 'object' && typeof v[k] === 'string' ? v[k] : '']));
+export const cleanPanelCodes = v => (Array.isArray(v) ? v : [])
+  .filter(c => c && typeof c === 'object' && typeof c.code === 'string' && /^[A-Za-z0-9]{1,6}$/.test(c.code))
+  .map(c => ({ code: c.code.toUpperCase(), name: typeof c.name === 'string' ? c.name : '' })).slice(0, 50);
 
 const ANCHORS = ['start', 'middle', 'end'];
 const posOk = p => p && isNum(p.x) && isNum(p.y) && ANCHORS.includes(p.anchor);
@@ -76,11 +90,16 @@ export function parseLibrary(text) {
   if (!raw || raw.app !== LIB_APP) throw new Error('電気図面CADのライブラリではありません');
   const lib = newLibrary();
   let dropped = 0;
+  // ファイルに入っていた項目（入っていない項目で、手元の設定を上書きしないため）
+  const present = ['companyInfo', 'logo', 'panelCodes'].filter(k => raw[k] !== undefined);
   if (typeof raw.company === 'string') lib.company = raw.company;
   if (Array.isArray(raw.people)) lib.people = raw.people.filter(v => typeof v === 'string');
   if (raw.frameLabels && typeof raw.frameLabels === 'object') {
     lib.frameLabels = Object.fromEntries(Object.entries(raw.frameLabels).filter(([, v]) => typeof v === 'string'));
   }
+  if (raw.companyInfo !== undefined) lib.companyInfo = cleanCompanyInfo(raw.companyInfo);
+  if (raw.logo !== undefined) lib.logo = cleanLogo(raw.logo);
+  if (raw.panelCodes !== undefined) lib.panelCodes = cleanPanelCodes(raw.panelCodes);
   for (const [id, d] of Object.entries(raw.symbols || {})) {
     const n = normalizeSymbol(d);
     if (!n || validateSymbol(n).length || n.id !== id) { dropped += 1; continue; }
@@ -91,7 +110,13 @@ export function parseLibrary(text) {
     if (!c || c.id !== id) { dropped += 1; continue; }
     lib.parts[id] = c;
   }
-  return { lib, dropped };
+  return { lib, dropped, present };
+}
+
+// 読み込んだライブラリを手元のものに合わせる。ファイルに入っていなかった盤種コードは、手元のものを残す
+export function mergeParsedLibrary(base, parsed) {
+  const inc = (parsed.present || []).includes('panelCodes') ? parsed.lib : { ...parsed.lib, panelCodes: [] };
+  return mergeLibrary(base, inc);
 }
 
 export const serializeLibrary = lib => JSON.stringify(lib, null, 1);
@@ -183,6 +208,12 @@ export function mergeLibrary(base, incoming) {
   out.company = incoming.company || out.company;
   if (incoming.people && incoming.people.length) out.people = [...incoming.people];
   out.frameLabels = { ...out.frameLabels, ...(incoming.frameLabels || {}) };
+  const ci = cleanCompanyInfo(incoming.companyInfo);
+  out.companyInfo = cleanCompanyInfo(out.companyInfo);
+  for (const k of INFO_KEYS) if (ci[k]) out.companyInfo[k] = ci[k];
+  out.logo = cleanLogo(incoming.logo) || cleanLogo(out.logo);
+  const pc = cleanPanelCodes(incoming.panelCodes);
+  out.panelCodes = pc.length ? pc : cleanPanelCodes(out.panelCodes);
   for (const kind of ['symbols', 'parts']) {
     for (const [id, d] of Object.entries(incoming[kind] || {})) {
       const mine = out[kind][id];

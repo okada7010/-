@@ -4,7 +4,7 @@ URL を開くだけで使えます。インストールは要りません。更�
 
 | ツール | URL | 内容 |
 |---|---|---|
-| 電気図面CAD | https://okada7010.github.io/-/denki/ | 制御盤・機械まわりの電気図面（主回路・シーケンス回路）を描く。相手先番号の自動付け、図記号の編集、共通ライブラリ、PDF・DXF・部品表 |
+| 電気図面CAD | https://okada7010.github.io/-/denki/ | 制御盤の電気図面（展開接続図）を社内標準様式で作る（Ver2.0）。盤ごとの図面番号・ページコード、表紙・目次・配線仕様書・部品表、I/O 表からの入出力回路、出図前チェック、PDF・DXF |
 | 造作3DCAD | https://okada7010.github.io/-/zosaku/ | 建築造作（間仕切り壁の下地・ボード、角材・板材、建具、造作家具）を mm 単位で3Dに組み立て、部材表と寸法表示を出す |
 | 録音・文字起こし・要約 | https://okada7010.github.io/-/rokuon/ | 録音して文字起こし・要約する |
 
@@ -14,6 +14,8 @@ URL を開くだけで使えます。インストールは要りません。更�
 - 別の PC・別のブラウザでは、保存したファイルを「開く」で読み込みます
 - このページと各ツールは、URL を知っている人なら誰でも開けます（GitHub Pages の公開ページ）。客先の図面などはツールの中に入れて公開するのではなく、各自の PC で開いて使ってください
 
-## 作り直すとき
+## 作り直すとき・公開のしかた
 
-各フォルダの README（`denki/README.md`、`zosaku/README.md`）の手順で `npm run build` して `index.html` を作り、main に取り込むと公開ページが新しくなります。
+1. 各フォルダの README（`denki/README.md`、`zosaku/README.md`）の手順でソースを直し、`npm run build` で `index.html` を作り、main に取り込む
+2. 公開ページ（GitHub Pages）は **`gh-pages` ブランチ**から出ている。ビルドした `denki/index.html`・`zosaku/index.html` を `gh-pages` の同じ場所に写して取り込むと、数分で同じ URL が新しい版になる
+3. `gh-pages` には、ほかにゲーム（PIXEL HORIZON）と録音ツール（`rokuon/`）がある。消さないように、写すのは該当フォルダの `index.html` だけにする
