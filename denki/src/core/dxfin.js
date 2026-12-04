@@ -11,6 +11,13 @@ const ARC_STEPS = 48; // 1 周の分割
 // ---------- 文字コード ----------
 const CODEPAGES = { ANSI_932: 'shift_jis', ANSI_936: 'gbk', ANSI_949: 'euc-kr', ANSI_950: 'big5', ANSI_1252: 'windows-1252' };
 
+// DWG（AutoCAD の専用の形式）かどうか：先頭が「AC10xx」で、文字の DXF ではない
+export function isDwg(bytes) {
+  if (!bytes || bytes.length < 6) return false;
+  const head = new TextDecoder('latin1').decode(bytes.subarray(0, Math.min(bytes.length, 65536)));
+  return /^AC10\d\d/.test(head) && !/SECTION/.test(head);
+}
+
 export function decodeDxf(bytes) {
   if (!bytes || !bytes.length) throw new Error('ファイルが空です');
   if (bytes.length > DXF_MAX_BYTES) throw new Error('ファイルが大きすぎます（20MB まで）。AutoCAD で要らない画層・ブロックを消してから保存してください');
@@ -83,7 +90,7 @@ export function parseDxf(text) {
     else if (cur) cur.p.push([code, code === 1 || code === 3 ? raw : raw.trim()]);
   }
   // truncated：EOF まで読めなかった（途中で切れている・読めない行がある）
-  const doc = { version: '', units: 0, layers: new Map(), blocks: new Map(), ents: [], truncated: !sawEof };
+  const doc = { version: '', units: 0, layers: new Map(), styles: new Map(), blocks: new Map(), ents: [], truncated: !sawEof };
   let section = '', block = null, holder = null;
   const pushEnt = r => {
     // 頂点・属性は、直前の POLYLINE・INSERT に付ける
@@ -100,6 +107,8 @@ export function parseDxf(text) {
     if (r.type === 'ENDSEC') { section = ''; block = null; holder = null; continue; }
     if (r.type === 'EOF') break;
     if (section === 'TABLES') {
+      // 文字スタイルの幅の倍率（41）
+      if (r.type === 'STYLE' && r.get(2) !== undefined) { const w = r.num(41, 1); if (w >= 0.1 && w <= 10) doc.styles.set(String(r.get(2)).toUpperCase(), w); }
       if (r.type === 'LAYER') {
         const name = r.get(2);
         if (name !== undefined) { const col = r.int(62, 7); doc.layers.set(name, { color: Math.abs(col), ltype: r.get(6) || 'CONTINUOUS', off: col < 0 || (r.int(70) & 1) === 1 }); }
@@ -242,9 +251,13 @@ export function flattenDxf(doc, opts = {}) {
     const worldRot = rot + tRot;
     const h = h0 * sy;
     const up = [-Math.sin(rot), Math.cos(rot)];
+    // 幅の倍率：TEXT・属性は 41、無ければ文字スタイル。MTEXT の 41 は枠の幅なので、スタイルだけ
+    let wf = mtext ? NaN : e.num(41, NaN);
+    if (!(wf >= 0.1 && wf <= 10)) wf = doc.styles.get(String(e.get(7) || 'STANDARD').toUpperCase()) || 1;
     const place = (lx, ly, str, anchor) => {
       const [x, y] = apply(T, lx, ly);
       const shape = { k: 'text', x: tidy(x), y: tidy(y), s: str, h: tidy(h), anchor };
+      if (Math.abs(wf - 1) > 1e-6) shape.wf = tidy(wf);
       const deg = norm360((worldRot * 180) / Math.PI);
       if (deg > 1e-6) shape.rot = tidy(deg);
       out(shape, st);
@@ -443,6 +456,7 @@ export function placeShapes(src, { mode = 'fit', scale = 1, unitMm = 1, area = {
       // このCADの文字の高さは、DXF の文字の高さの 1.25 倍
       o = { k: 'text', x: X(s.x), y: Y(s.y), s: s.s, h: Math.max(0.3, r2(s.h * k * 1.25)), anchor: s.anchor || 'start' };
       if (s.rot) { const r = r2(norm360(-s.rot)); if (r) o.rot = r; }
+      if (s.wf) o.wf = s.wf;
     }
     if (s.c) o.c = s.c;
     if (s.dash) o.dash = true;
@@ -501,7 +515,7 @@ export function explodeDraft(it) {
     else if (s.k === 'text') {
       // 文字の物は左寄せ・向き 90° 刻み
       const rot = ((Math.round((s.rot || 0) / 90) * 90) % 360 + 360) % 360;
-      const w = charW(s.s, s.h), back = s.anchor === 'middle' ? w / 2 : s.anchor === 'end' ? w : 0;
+      const w = charW(s.s, s.h) * (s.wf || 1), back = s.anchor === 'middle' ? w / 2 : s.anchor === 'end' ? w : 0;
       const a = (rot * Math.PI) / 180;
       items.push({ t: 'text', x: r2(s.x + dx - Math.cos(a) * back), y: r2(s.y + dy - Math.sin(a) * back), text: s.s, h: s.h, rot, color, box: false });
     } else {

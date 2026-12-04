@@ -5,7 +5,8 @@ import { SPEC_ITEMS } from '../core/spec.js';
 import { aptBomRows, aptBomCsv } from '../core/bom.js';
 import { hasApt } from '../core/pages.js';
 import { BOM_KEYS, IO_MAX_ROWS, addSheet, addItem } from '../core/model.js';
-import { readDxf, buildDraft, explodeDraft, DXF_MAX_BYTES } from '../core/dxfin.js';
+import { readDxf, buildDraft, explodeDraft, DXF_MAX_BYTES, isDwg } from '../core/dxfin.js';
+import { dwgToDxf } from './dwgload.js';
 import { suggestCode } from '../core/pages.js';
 import { DWG_TO_DXF } from '../core/dwgguide.js';
 import { cleanLogo, cleanPanelCodes, cleanCompanyInfo } from '../core/library.js';
@@ -306,30 +307,38 @@ export function initDialogs(app) {
 
   // DXF の読み込み：図形を1つの「下絵」としてページに置く
   D.dxfIn = async file => {
-    let doc, info;
+    let doc, info, fromDwg = false;
     if (file.size > DXF_MAX_BYTES) { app.toast('ファイルが大きすぎます（20MB まで）。AutoCAD で要らない画層・ブロックを消してから保存してください'); return; }
-    try { ({ doc, info } = readDxf(new Uint8Array(await file.arrayBuffer()))); } catch (err) {
-      // DWG は直接読めない：DXF にする手順を出す
-      if (/DWG は読めません/.test(err.message)) {
-        app.openDialog({
-          title: 'DWG は直接読めません',
-          body: `<p><b>${esc(file.name)}</b> は DWG 形式です。電気図面CAD は DXF を読むので、次のどちらかで DXF にしてから「DXF読込」で選んでください。</p>
-            <ol>${DWG_TO_DXF.map(s => `<li>${esc(s)}</li>`).join('')}</ol>
-            <p class="note">DWG は Autodesk の専用の形式で、ブラウザだけで確実に読む方法がないためです。ODA File Converter は、フォルダの中の DWG をまとめて DXF にできます。</p>`,
-          buttons: [{ label: '閉じる', cls: 'primary', value: null }]
-        });
-        return;
+    // DWG は直接読めないときの案内（DXF にする手順）
+    const dwgGuide = (title, why) => app.openDialog({
+      title,
+      body: `<p><b>${esc(file.name)}</b> は DWG 形式です。${esc(why)}</p>
+        <p>次のどちらかで DXF にしてから「DXF読込」で選んでください。</p>
+        <ol>${DWG_TO_DXF.map(s => `<li>${esc(s)}</li>`).join('')}</ol>
+        <p class="note">ODA File Converter は、フォルダの中の DWG をまとめて DXF にできます。</p>`,
+      buttons: [{ label: '閉じる', cls: 'primary', value: null }]
+    });
+    try {
+      let bytes = new Uint8Array(await file.arrayBuffer());
+      if (isDwg(bytes)) {
+        // DWG：LibreDWG（WebAssembly）で DXF に変換してから読む。部品は初回だけ読み込む（約 8MB）
+        app.toast('DWG を読む部品を用意しています…（初回は少し時間がかかります）');
+        try { bytes = await dwgToDxf(bytes); fromDwg = true; } catch (err) {
+          if (err.code === 'unavailable') dwgGuide('DWG は直接読めません', 'この開き方では、DWG を読む部品を読み込めません（公開URLで開くと、DWG をそのまま読めます）。');
+          else dwgGuide('DWG を読めませんでした', `${err.message}。壊れているか、対応していない版の DWG かもしれません。`);
+          return;
+        }
       }
-      app.toast(err.message);
-      return;
-    }
+      ({ doc, info } = readDxf(bytes));
+    } catch (err) { app.toast(err.message); return; }
     if (!info.total) { app.toast('読み込める図形がありません（モデル空間に図形がありません）'); return; }
     const c = info.counts;
     const skipped = Object.entries(info.skipped);
     const base = file.name.replace(/\.[^.]+$/, '').slice(0, 40);
     app.openDialog({
-      title: 'DXF を下絵として読み込む', wide: true,
+      title: fromDwg ? 'DWG を下絵として読み込む' : 'DXF を下絵として読み込む', wide: true,
       body: `<p><b>${esc(file.name)}</b>　版 ${esc(info.version || '不明')}／文字コード ${esc(info.encoding)}／図形 ${info.total.toLocaleString()} 個（線 ${c.line}・折れ線 ${c.poly}・円 ${c.circle}・円弧 ${c.arc}・文字 ${c.text}）</p>
+        ${fromDwg ? '<p class="note">DWG を、組み込みの LibreDWG で DXF に変換して読みました。まれに、文字や図形が抜けることがあります。おかしいときは、AutoCAD で DXF に保存したものを読み込んでください。</p>' : ''}
         ${info.truncated ? '<p class="note" style="color:#b3261e">このファイルは途中で切れているか、読めない行があります。読めた所までを読み込みます。</p>' : ''}
         ${skipped.length ? `<p class="note" style="color:#b3261e">読めなかった図形：${skipped.map(([k, n]) => `${esc(k)} ${n} 個`).join('、')}（ハッチング・画像などは読みません）</p>` : ''}
         <h4>読み込む画層</h4>
@@ -341,7 +350,7 @@ export function initDialogs(app) {
         <label><input type="radio" name="dxSize" value="scale"> 倍率を指定：原寸の <input type="text" id="dxScale" value="0.5" style="width:60px"> 倍</label>
         <h4>置き先</h4>
         <label><input type="radio" name="dxDest" value="new" checked> 新しいページ（いまのページの次）</label>　<label><input type="radio" name="dxDest" value="cur"> いまのページ</label>
-        <p class="note">図形は1つの「下絵」として置きます（選ぶ・動かす・消す・ばらす ができます）。図記号・配線としては読み取りません。DWG は読めないので、AutoCAD で DXF で保存してから読み込んでください。</p>`,
+        <p class="note">図形は1つの「下絵」として置きます（選ぶ・動かす・消す・ばらす ができます）。図記号・配線としては読み取りません。</p>`,
       buttons: [{ label: 'やめる', value: null }, {
         label: '読み込む', cls: 'primary', run() {
           const layers = new Set([...document.querySelectorAll('#dxLayers [data-layer]:checked')].map(el => el.dataset.layer));

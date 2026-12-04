@@ -200,7 +200,7 @@ export function renderSheet(project, sheet, ctx = {}) {
           else if (s.k === 'circle') push({ k: 'circle', cx: rnd(s.cx + dx), cy: rnd(s.cy + dy), r: s.r, dash: !!s.dash, ...(s.fill ? { fill: true } : {}) }, it, 'aux', c);
           else if (s.k === 'arc') push({ k: 'arc', cx: rnd(s.cx + dx), cy: rnd(s.cy + dy), r: s.r, a0: s.a0, a1: s.a1, dash: !!s.dash }, it, 'aux', c);
           else if (s.k === 'poly') push({ k: 'poly', pts: s.pts.map(q => [rnd(q[0] + dx), rnd(q[1] + dy)]), closed: !!s.closed, fill: !!s.fill, dash: !!s.dash }, it, 'aux', c);
-          else if (s.k === 'text') push({ k: 'text', x: rnd(s.x + dx), y: rnd(s.y + dy), s: s.s, h: s.h, rot: s.rot || 0, anchor: s.anchor || 'start' }, it, 'text', c);
+          else if (s.k === 'text') push({ k: 'text', x: rnd(s.x + dx), y: rnd(s.y + dy), s: s.s, h: s.h, rot: s.rot || 0, anchor: s.anchor || 'start', ...(s.wf ? { wf: s.wf } : {}) }, it, 'text', c);
         }
         break;
       case 'rev': {

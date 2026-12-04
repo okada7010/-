@@ -32,7 +32,12 @@ export function primToSvg(p, opts = {}) {
       return `<path d="M${f(sx)} ${f(sy)} A${f(p.r)} ${f(p.r)} 0 ${sweep > 180 ? 1 : 0} 1 ${f(ex)} ${f(ey)}" fill="none" ${stroke}${id}/>`;
     }
     case 'text': {
-      const tr = p.rot ? ` transform="rotate(${f(p.rot)} ${f(p.x)} ${f(p.y)})"` : '';
+      // 幅の倍率（下絵の文字）：文字の位置を中心に、横だけ伸び縮みさせる
+      const wf = typeof p.wf === 'number' && p.wf >= 0.1 && p.wf <= 10 && p.wf !== 1 ? p.wf : 0;
+      const parts = [];
+      if (p.rot) parts.push(`rotate(${f(p.rot)} ${f(p.x)} ${f(p.y)})`);
+      if (wf) parts.push(`translate(${f(p.x)} ${f(p.y)})`, `scale(${f(wf)} 1)`, `translate(${f(-p.x)} ${f(-p.y)})`);
+      const tr = parts.length ? ` transform="${parts.join(' ')}"` : '';
       const anchor = ['start', 'middle', 'end'].includes(p.anchor) ? p.anchor : 'start';
       return `<text x="${f(p.x)}" y="${f(p.y)}" font-size="${f(p.h)}" text-anchor="${anchor}" dominant-baseline="central" fill="${col}"${tr}${id}>${esc(p.s)}</text>`;
     }

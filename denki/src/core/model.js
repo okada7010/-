@@ -87,6 +87,7 @@ export function cleanDraftShape(s) {
       o = { k: 'text', x: s.x, y: s.y, s: s.s.slice(0, DRAFT_TEXT_MAX), h: s.h };
       if (['start', 'middle', 'end'].includes(s.anchor)) o.anchor = s.anchor;
       if (isNum(s.rot) && s.rot !== 0) o.rot = s.rot;
+      if (isNum(s.wf) && s.wf >= 0.1 && s.wf <= 10 && s.wf !== 1) o.wf = s.wf; // 幅の倍率
       break;
     default:
       return null;

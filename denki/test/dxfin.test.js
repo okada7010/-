@@ -428,3 +428,45 @@ test('指摘9：途中で切れた・読めない行がある DXF は、その�
   const r = flat(dxf({ blocks, ents: [E.insert('D0', 0, 0)] }));
   assert.equal(r.skipped['入れ子が深すぎるブロック'], 1);
 });
+
+// ---------- Ver2.2：DWG の判定、文字の幅の倍率 ----------
+import { isDwg } from '../src/core/dxfin.js';
+import { primToSvg } from '../src/ui/view.js';
+
+test('isDwg：DWG のファイルを見分ける（DXF・ほかのファイルは違う）', () => {
+  assert.equal(isDwg(new Uint8Array([0x41, 0x43, 0x31, 0x30, 0x33, 0x32, 0, 0, 0, 3, 5, 9])), true);
+  assert.equal(isDwg(bytesOf(dxf({ ents: [E.line(0, 0, 1, 1)] }))), false);
+  assert.equal(isDwg(bytesOf('AC1032 と書いた文書。SECTION もある')), false);
+  assert.equal(isDwg(new Uint8Array(0)), false);
+});
+
+test('文字の幅の倍率：TEXT の 41、無ければ文字スタイルの 41。置いても・保存しても・描いても残る', () => {
+  const P = list => list.map(([c, v]) => `${String(c).padStart(3, ' ')}\r\n${v}\r\n`).join('');
+  const text = P([[0, 'SECTION'], [2, 'HEADER'], [9, '$ACADVER'], [1, 'AC1027'], [0, 'ENDSEC'],
+    [0, 'SECTION'], [2, 'TABLES'], [0, 'TABLE'], [2, 'STYLE'], [0, 'STYLE'], [2, 'NARROW'], [70, 0], [40, 0], [41, 0.8], [3, 'msgothic.ttc'], [0, 'STYLE'], [2, 'Standard'], [70, 0], [40, 0], [41, 1], [0, 'ENDTAB'], [0, 'ENDSEC'],
+    [0, 'SECTION'], [2, 'ENTITIES'],
+    [0, 'TEXT'], [8, '0'], [10, 0], [20, 0], [40, 2], [1, 'A'], [41, 0.7], [7, 'NARROW'],
+    [0, 'TEXT'], [8, '0'], [10, 0], [20, 5], [40, 2], [1, 'B'], [7, 'NARROW'],
+    [0, 'TEXT'], [8, '0'], [10, 0], [20, 10], [40, 2], [1, 'C'], [7, 'Standard'],
+    [0, 'MTEXT'], [8, '0'], [10, 0], [20, 15], [40, 2], [71, 1], [1, 'D'], [7, 'NARROW'],
+    [0, 'ENDSEC'], [0, 'EOF']]);
+  const shapes = flat(text).shapes;
+  assert.deepEqual(shapes.map(s => [s.s, s.wf]), [['A', 0.7], ['B', 0.8], ['C', undefined], ['D', 0.8]]);
+  const placed = placeShapes(shapes, { mode: 'scale' });
+  assert.deepEqual(placed.shapes.map(s => s.wf), [0.7, 0.8, undefined, 0.8]);
+  const it = cleanItem({ id: 'i1', t: 'draft', name: 'x', color: 'k', ...placed });
+  assert.deepEqual(it.shapes.map(s => s.wf), [0.7, 0.8, undefined, 0.8]);
+  assert.equal(cleanItem({ id: 'i2', t: 'draft', x: 0, y: 0, shapes: [{ k: 'text', x: 0, y: 0, s: 'x', h: 2, wf: 99 }, { k: 'text', x: 0, y: 0, s: 'y', h: 2, wf: 'a' }] }).shapes.every(s => !('wf' in s)), true, '極端な値・数でない値は使わない');
+  const p = newProject();
+  const sh = addSheet(p, { frame: 'aptPlain', code: '05' });
+  const placedItem = addItem(p, sh, { t: 'draft', name: 'x', color: 'k', ...placed });
+  const prims = renderSheet(p, sh).filter(q => q.itemId === placedItem.id);
+  assert.deepEqual(prims.map(q => q.wf), [0.7, 0.8, undefined, 0.8]);
+  const svg = primToSvg(prims[0]);
+  assert.match(svg, /scale\(0\.7[ ,]1\)/);
+  assert.ok(!/scale\(/.test(primToSvg(prims[2])));
+  // DXF に書き出すと 41 が出る
+  const out = new TextDecoder('latin1').decode(toDxf([{ name: 'p', prims }], { target: 'autocad' }));
+  assert.equal((out.match(/\r\n 41\r\n0\.7\r\n/g) || []).length, 1);
+  assert.equal((out.match(/\r\n 41\r\n0\.8\r\n/g) || []).length, 2);
+});

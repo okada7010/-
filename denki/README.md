@@ -1,4 +1,4 @@
-# 電気図面CAD（Ver2.1）
+# 電気図面CAD（Ver2.2）
 
 制御盤・機械まわりの電気図面（展開接続図）を、社内標準様式（盤ごとの図面番号・固定のページコード・列1〜8×段A〜F）で一から作るための、ブラウザで動く簡易CADです。`index.html` 1つで動きます（インストール不要）。
 
@@ -39,7 +39,8 @@ Excel で「PIN・アドレス・コメント」の3列（または「アドレ�
 - 読み込む画層、大きさ（枠に合わせる／原寸／倍率）、置き先（新しいページ／いまのページ）を選べます
 - 日本語は Shift_JIS・UTF-8・`\U+XXXX` のどれでも読めます。色は黒・赤・青の3色に寄せます
 - 下絵は図記号・配線としては読み取りません。「ばらす」と、線・円・文字が1つずつ直せます
-- DWG・バイナリ DXF は読めません（AutoCAD で DXF（ASCII）で保存してください）
+- DWG は、公開URLで開いているときは、そのまま選べます（Ver2.2。下の「DWG を直接読む」）。バイナリ DXF は読めません
+- 文字の幅の倍率（TEXT の 41・文字スタイル）を読みます
 - 形は 60,000 個まで。大きな下絵を置くとブラウザの自動保存に入りきらないことがあるので、「保存」でファイルにしてください
 
 ### 書き出しの形式と DWG（Ver2.1）
@@ -52,7 +53,16 @@ Excel で「PIN・アドレス・コメント」の3列（または「アドレ�
 | DXF | AutoCAD 向け／Jw_cad 向け。1つのファイル、またはページごと（`ページコード.dxf`）の zip | 他の CAD で開く |
 | DWG | AutoCAD 向けの DXF をページごとに分けた zip ＋「DWGにする手順.txt」 | AutoCAD の DWG で納める・保管する |
 
-**DWG は、この CAD から直接は読み書きしません**（Autodesk の専用の形式で、ブラウザだけで確実に扱う方法がないため）。DXF を間にはさみます。
+**DWG の書き出しは、DXF を間にはさみます**（DWG を確実に書き出せる無料の部品がないため）。DWG の読み込みは、Ver2.2 から直接できます。
+
+#### DWG を直接読む（Ver2.2）
+
+- 「DXF読込」で DWG を選ぶと、組み込みの GNU LibreDWG（WebAssembly 版）が DXF に変換し、DXF と同じ画面（画層・大きさ・置き先）が出ます
+- 部品（`dwg/libredwg-web.js`・`libredwg-web.wasm`、約 8MB）は、DWG を選んだ初回だけ読み込みます。**公開URL（http/https）で開いているときだけ**使えます。`index.html` を手元に置いて開いたとき（file://）は読めないので、下の手順で DXF にしてください
+- 変換は LibreDWG によるもので、まれに文字や図形が抜けることがあります。おかしいときは、AutoCAD で DXF に保存したものを読み込んでください
+- 確かめ方：`NODE_PATH=$(npm root -g) node test/e2e-dwg.mjs <手元の DWG>`（DWG のファイルはリポジトリに入れません）
+
+#### DXF を間にはさむ手順
 
 - DWG → 読み込む：AutoCAD で「名前を付けて保存」→ DXF。まとめて変換するなら、無料の ODA File Converter（Open Design Alliance）で、Input Folder＝DWG のフォルダ、Output version＝「2018 ASCII DXF」など
 - 書き出す → DWG：「書き出し」で DWG を選んで zip を保存 → 展開 → AutoCAD で開いて DWG で保存。まとめて変換するなら ODA File Converter で、Input files filter＝`*.DXF`、Output version＝「2018 DWG」など
@@ -80,6 +90,10 @@ Ver1.0 で作ったファイル（スキャン図面の描き直し分を含む�
 
 操作の一覧は画面右上の「使い方」にあります。
 
+## ライセンス
+
+電気図面CAD（`denki/`）は、DWG を読むために GNU LibreDWG（GPL-3.0-or-later）の WebAssembly 版（npm `@mlightcad/libredwg-web` 0.9.8）を組み込んでいるため、**GPL-3.0** で配布します。全文は `LICENSE`、部品の出どころとソースコードの場所は `dwg/README.md` にあります。
+
 ## 注意
 
 - このツールは電気的な正しさ（電線・ブレーカの選定、法令、防爆構造など）を判断しません。判断は設計者・有資格者が行ってください
@@ -96,9 +110,10 @@ denki/
     frame.js 図枠・位置　net.js つながり・線番・線の追従　xref.js 相手先番号　render.js 描画リスト
     toc.js 目次（旧様式）　library.js 共通ライブラリ　dxf.js・sjis.js DXF　bom.js 部品表　sample.js サンプル
     pages.js ページコード・種類・目次の行　aptframe.js APT様式の図枠・表題欄・表紙　iocard.js I/O カード・表
-    spec.js 配線仕様　check.js 出図前チェック　zip.js 圧縮なしの zip　dxfin.js DXF の読み込み（下絵）
+    spec.js 配線仕様　check.js 出図前チェック　zip.js 圧縮なしの zip　dxfin.js DXF の読み込み（下絵）　dwgguide.js DWG の手順の文
+  dwg/                ← DWG を読む部品（LibreDWG の WebAssembly 版。ビルドで node_modules から写す。index.html と一緒に配る）
   src/ui/             ← 画面：app.js 操作　view.js 用紙（SVG）　tools.js 判定・吸着　panels.js 左右の欄
-                         symedit.js 図記号の編集　output.js 印刷・DXF・部品表　dialogs.js Ver2.0 の入力画面
+                         symedit.js 図記号の編集　output.js 印刷・DXF・部品表　dialogs.js Ver2.0 の入力画面　dwgload.js DWG を DXF に変換する部品の読み込み
   test/               ← core.test.js（Ver1.0 の計算。書き換えない）、v2.test.js（Ver2.0 の計算）、dxfin.test.js（DXF の読み込み）、e2e.mjs（画面の操作）
 ```
 
