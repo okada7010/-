@@ -343,7 +343,7 @@ export function initDialogs(app) {
       body: `<p><b>${esc(file.name)}</b>　版 ${esc(info.version || '不明')}／文字コード ${esc(info.encoding)}／図形 ${info.total.toLocaleString()} 個（線 ${c.line}・折れ線 ${c.poly}・円 ${c.circle}・円弧 ${c.arc}・文字 ${c.text}）</p>
         ${fromDwg ? '<p class="note">DWG を、組み込みの LibreDWG で DXF に変換して読みました。まれに、文字や図形が抜けることがあります。おかしいときは、AutoCAD で DXF に保存したものを読み込んでください。</p>' : ''}
         ${info.truncated ? '<p class="note" style="color:#b3261e">このファイルは途中で切れているか、読めない行があります。読めた所までを読み込みます。</p>' : ''}
-        ${skipped.length ? `<p class="note" style="color:#b3261e">読めなかった図形：${skipped.map(([k, n]) => `${esc(k)} ${n} 個`).join('、')}（ハッチング・画像などは読みません）</p>` : ''}
+        ${skipped.length ? `<p class="note" style="color:#b3261e">読めなかった図形：${skipped.map(([k, n]) => `${esc(k)} ${n} 個`).join('、')}（模様のハッチング・画像などは読みません）</p>` : ''}
         <h4>読み込む画層</h4>
         <div id="dxLayers" style="display:grid;grid-template-columns:repeat(3,1fr);gap:2px 14px;max-height:26vh;overflow:auto">${info.layers.map(l => `<label><input type="checkbox" data-layer="${esc(l.name)}"${l.off ? '' : ' checked'}> ${esc(l.name)}（${l.count}）${l.off ? '　非表示' : ''}</label>`).join('')}</div>
         <div class="btns"><button type="button" data-dxall="1">全部選ぶ</button><button type="button" data-dxall="0">全部はずす</button></div>

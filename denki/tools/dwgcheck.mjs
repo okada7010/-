@@ -5,15 +5,14 @@
 //   もう一度動かすと、CSV に書いてあるファイルは飛ばす（途中で止めても、続きからできる）
 // 図面のファイルは読むだけで、書き換えない・外へ送らない。結果の CSV には道筋（客先名を含む）が入るので、リポジトリに入れない。
 import { Worker } from 'node:worker_threads';
-import { opendirSync, statSync, readFileSync, existsSync, appendFileSync, writeFileSync } from 'node:fs';
+import { statSync, readFileSync, existsSync, appendFileSync, writeFileSync } from 'node:fs';
 import { join, extname, relative, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { readDxf, buildDraft, isDwg, DXF_MAX_BYTES } from '../src/core/dxfin.js';
+import { line, doneSet, walk, argReader } from './common.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
-const args = process.argv.slice(2);
-const opt = name => { const i = args.indexOf(name); return i >= 0 ? args[i + 1] : null; };
-const root = args.find((a, i) => !a.startsWith('--') && !(i > 0 && args[i - 1].startsWith('--')));
+const { opt, root } = argReader(process.argv.slice(2));
 if (!root || !existsSync(root)) { console.error('使い方： node denki/tools/dwgcheck.mjs <フォルダ> [--out 結果.csv] [--match 文字,文字] [--limit 個数] [--timeout 秒]'); process.exit(2); }
 const outPath = opt('--out') || 'dwgcheck_結果.csv';
 const match = (opt('--match') || '').split(',').map(s => s.trim()).filter(Boolean);
@@ -21,34 +20,10 @@ const limit = Number(opt('--limit')) || Infinity;
 const timeoutMs = (Number(opt('--timeout')) || 60) * 1000;
 
 const HEAD = ['ファイル', '種類', '大きさ(バイト)', '結果', '版', '形の数', '線', '折れ線', '円', '円弧', '文字', '画層の数', '読めなかった図形', '途中で切れ', '文字コード', '変換後(バイト)', '時間(ms)', '理由'];
-const cell = v => { const s = String(v ?? ''); return /[",\r\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; };
-const line = arr => arr.map(cell).join(',') + '\r\n';
 
 // 済んだファイル（CSV の1列目）
-const done = new Set();
-if (existsSync(outPath)) {
-  const text = readFileSync(outPath, 'utf8').replace(/^﻿/, '');
-  for (const ln of text.split(/\r?\n/).slice(1)) {
-    if (!ln) continue;
-    let first = '';
-    if (ln[0] === '"') { let i = 1; for (; i < ln.length; i++) { if (ln[i] === '"' && ln[i + 1] === '"') { first += '"'; i++; } else if (ln[i] === '"') break; else first += ln[i]; } } else first = ln.split(',')[0];
-    done.add(first);
-  }
-} else writeFileSync(outPath, '﻿' + line(HEAD));
-
-// フォルダをたどる（読めないフォルダは飛ばす）
-function* walk(dir) {
-  let d;
-  try { d = opendirSync(dir); } catch (e) { return; }
-  const subs = [];
-  for (let ent = d.readSync(); ent; ent = d.readSync()) {
-    const full = join(dir, ent.name);
-    if (ent.isDirectory()) subs.push(full);
-    else if (ent.isFile() && /^\.(dwg|dxf)$/i.test(extname(ent.name)) && !ent.name.startsWith('~$')) yield full;
-  }
-  d.closeSync();
-  for (const s of subs.sort()) yield* walk(s);
-}
+const done = doneSet(outPath);
+if (!existsSync(outPath)) writeFileSync(outPath, '\uFEFF' + line(HEAD));
 
 // DWG → DXF（別スレッド。時間切れなら止めて作り直す）
 let worker = null, seq = 0;

@@ -19,9 +19,9 @@ export function isDwg(bytes) {
   return /^AC10\d\d$/.test(head) && bytes.length > 6 && bytes[6] === 0;
 }
 
-export function decodeDxf(bytes) {
+// 先頭を見て、種類の誤り（バイナリ DXF・DWG）と文字コードを調べる。encoding が null なら手がかりなし
+function sniffDxf(bytes) {
   if (!bytes || !bytes.length) throw new Error('ファイルが空です');
-  if (bytes.length > DXF_MAX_BYTES) throw new Error('ファイルが大きすぎます（20MB まで）。AutoCAD で要らない画層・ブロックを消してから保存してください');
   const head = new TextDecoder('latin1').decode(bytes.subarray(0, Math.min(bytes.length, 65536)));
   if (head.startsWith('AutoCAD Binary DXF')) throw new Error('バイナリ形式の DXF は読めません。AutoCAD で「DXF（ASCII）」を選んで保存してください');
   if (isDwg(bytes)) throw new Error('DWG は読めません。AutoCAD で「名前を付けて保存」→ 種類「DXF」で保存してから読み込んでください');
@@ -31,12 +31,34 @@ export function decodeDxf(bytes) {
   if (ver && ver[1] >= 'AC1021') encoding = 'utf-8';
   else if (cp && CODEPAGES[cp[1].toUpperCase()]) encoding = CODEPAGES[cp[1].toUpperCase()];
   else if (cp && /^ANSI_125\d$/i.test(cp[1])) encoding = 'windows-1252';
+  return encoding;
+}
+const TOO_BIG = 'ファイルが大きすぎます（20MB まで）。AutoCAD で要らない画層・ブロックを消してから保存してください';
+
+export function decodeDxf(bytes) {
+  if (bytes && bytes.length > DXF_MAX_BYTES) throw new Error(TOO_BIG);
+  const encoding = sniffDxf(bytes);
   if (encoding) {
-    try { return { text: new TextDecoder(encoding).decode(bytes).replace(/^﻿/, ''), encoding }; } catch (e) { /* 知らない文字コードなら下へ */ }
+    try { return { text: new TextDecoder(encoding).decode(bytes).replace(/^\uFEFF/, ''), encoding }; } catch (e) { /* 知らない文字コードなら下へ */ }
   }
   // 手がかりなし：UTF-8 として読め、だめなら Shift_JIS
-  try { return { text: new TextDecoder('utf-8', { fatal: true }).decode(bytes).replace(/^﻿/, ''), encoding: 'utf-8' }; } catch (e) { /* 下へ */ }
+  try { return { text: new TextDecoder('utf-8', { fatal: true }).decode(bytes).replace(/^\uFEFF/, ''), encoding: 'utf-8' }; } catch (e) { /* 下へ */ }
   return { text: new TextDecoder('shift_jis').decode(bytes), encoding: 'shift_jis' };
+}
+
+// UTF-8 として正しい並びか（大きなファイルを、文字列にせずに確かめる）
+function isUtf8(b) {
+  const n = b.length;
+  for (let i = 0; i < n;) {
+    const c = b[i];
+    if (c < 0x80) { i++; continue; }
+    let k;
+    if (c >= 0xc2 && c <= 0xdf) k = 1; else if (c >= 0xe0 && c <= 0xef) k = 2; else if (c >= 0xf0 && c <= 0xf4) k = 3; else return false;
+    if (i + k >= n) return false;
+    for (let j = 1; j <= k; j++) if ((b[i + j] & 0xc0) !== 0x80) return false;
+    i += k + 1;
+  }
+  return true;
 }
 
 // 文字の中の記号：\U+XXXX、%%d（°）、%%p（±）、%%c（φ）、%%u・%%o（下線・上線の切り替え）
@@ -68,32 +90,29 @@ export function cleanMtext(s) {
 }
 
 // ---------- 構造 ----------
+// 記録（図形 1 つ）。p は [コード, 値, コード, 値, …] と平らに並べる（大きな図面で覚える量を減らすため）
 class Rec {
   constructor(type) { this.type = type; this.p = []; }
-  get(code) { for (const [c, v] of this.p) if (c === code) return v; return undefined; }
-  all(code) { const out = []; for (const [c, v] of this.p) if (c === code) out.push(v); return out; }
+  get(code) { const p = this.p; for (let i = 0; i < p.length; i += 2) if (p[i] === code) return p[i + 1]; return undefined; }
+  all(code) { const p = this.p, out = []; for (let i = 0; i < p.length; i += 2) if (p[i] === code) out.push(p[i + 1]); return out; }
   num(code, dflt = NaN) { const v = this.get(code); if (v === undefined) return dflt; const n = parseFloat(v); return Number.isFinite(n) ? n : NaN; }
   int(code, dflt = 0) { const v = this.get(code); const n = parseInt(v, 10); return Number.isFinite(n) ? n : dflt; }
 }
 
-export function parseDxf(text) {
-  if (typeof text !== 'string' || !/(^|\n)\s*0\s*\r?\n\s*SECTION\s*(\r?\n|$)/.test(text)) throw new Error('DXF ではありません（SECTION がありません）。AutoCAD で「DXF（ASCII）」で保存したファイルを選んでください');
-  const lines = text.split(/\r\n|\r|\n/);
-  // [コード, 値] の組にする。コードが数字でなければ、そこで終わりとみなす
-  const recs = [];
-  let cur = null, sawEof = false;
-  for (let i = 0; i + 1 < lines.length; i += 2) {
-    const codeText = lines[i].trim();
-    if (!/^-?\d+$/.test(codeText)) break;
-    const code = Number(codeText);
-    const raw = lines[i + 1];
-    if (code === 0) { cur = new Rec(raw.trim().toUpperCase()); recs.push(cur); if (cur.type === 'EOF') { sawEof = true; break; } }
-    // 101（埋め込みの図形の始まり）から後ろは読まない：同じコードが別の意味で出てくるため
-    else if (cur && !cur.closed) { if (code === 101) cur.closed = true; else cur.p.push([code, code === 1 || code === 3 ? raw : raw.trim()]); }
-  }
+// 読む区画・中身まで読む種類。ほかの種類は、画層（8）と表示の印（60・67）だけ覚える
+const KEEP_SECTIONS = new Set(['HEADER', 'TABLES', 'BLOCKS', 'ENTITIES']);
+const FULL_TYPES = new Set(['LINE', 'CIRCLE', 'ARC', 'LWPOLYLINE', 'POLYLINE', 'VERTEX', 'ELLIPSE', 'SPLINE', 'LEADER', 'SOLID', 'TRACE', 'TEXT', 'ATTRIB', 'MTEXT', 'INSERT', 'DIMENSION', 'HATCH', 'MULTILEADER', 'MLEADER', 'ACAD_TABLE', 'BLOCK']);
+// 覚えない組：ハンドル・サブクラスの印・Z 座標・押し出しの x,y・バイナリ・所有者などの参照・線の太さ・色の細かい指定・拡張データ
+const junk = c => c === 5 || c === 100 || c === 102 || c === 105 || (c >= 30 && c <= 39) || c === 210 || c === 220 || (c >= 310 && c <= 369) || (c >= 370 && c <= 499) || c >= 999;
+const NOT_DXF = 'DXF ではありません（SECTION がありません）。AutoCAD で「DXF（ASCII）」で保存したファイルを選んでください';
+const SECTION_RE = /(^|[\r\n])[ \t]*0[ \t]*(\r\n|\r|\n)[ \t]*SECTION[ \t]*(\r\n|\r|\n|$)/;
+
+// 組（コード・値）を順に受け取って、図面の構造を作る。文字列から読むときも、バイト列から読むときも同じ
+function makeBuilder() {
   // truncated：EOF まで読めなかった（途中で切れている・読めない行がある）
-  const doc = { version: '', units: 0, layers: new Map(), styles: new Map(), blocks: new Map(), ents: [], truncated: !sawEof };
-  let section = '', block = null, holder = null;
+  const doc = { version: '', units: 0, layers: new Map(), styles: new Map(), blocks: new Map(), ents: [], truncated: true, sectionBytes: {} };
+  let section = '', secStart = 0, block = null, holder = null, cur = null, mode = 0; // mode 0：覚えない、1：全部、2：要るものだけ、3：画層と印だけ
+  let headerName = '';
   const pushEnt = r => {
     // 頂点・属性は、直前の POLYLINE・INSERT に付ける
     if (r.type === 'VERTEX') { if (holder && holder.type === 'POLYLINE') holder.vertices.push(r); return; }
@@ -104,10 +123,10 @@ export function parseDxf(text) {
     if (r.type === 'INSERT') { r.attribs = []; if (r.int(66) === 1) holder = r; }
     (block ? block.ents : doc.ents).push(r);
   };
-  for (const r of recs) {
-    if (r.type === 'SECTION') { section = String(r.get(2) || '').toUpperCase(); block = null; holder = null; if (section === 'HEADER') readHeader(r, doc); continue; }
-    if (r.type === 'ENDSEC') { section = ''; block = null; holder = null; continue; }
-    if (r.type === 'EOF') break;
+  const finish = () => {
+    const r = cur;
+    cur = null;
+    if (!r) return;
     if (section === 'TABLES') {
       // 文字スタイルの幅の倍率（41）
       if (r.type === 'STYLE' && r.get(2) !== undefined) { const w = r.num(41, 1); if (w >= 0.1 && w <= 10) doc.styles.set(String(r.get(2)).toUpperCase(), w); }
@@ -120,18 +139,104 @@ export function parseDxf(text) {
       else if (r.type === 'ENDBLK') { if (block) doc.blocks.set(block.name, block); block = null; holder = null; }
       else if (block) pushEnt(r);
     } else if (section === 'ENTITIES') pushEnt(r);
-  }
-  return doc;
+  };
+  return {
+    doc,
+    // この組の値が要るか（要らなければ、バイト列を文字にしない）
+    wants(code) {
+      if (mode === 0) return false;
+      if (mode === 1) return true;
+      if (cur && cur.closed) return false;
+      if (mode === 3) return code === 8 || code === 60 || code === 67;
+      return code === 101 || !junk(code);
+    },
+    // 組を 1 つ受け取る。false を返したら、そこで終わり（EOF）
+    pair(code, raw, offset) {
+      if (code === 0) {
+        finish();
+        const type = raw.trim().toUpperCase();
+        if (type === 'SECTION') { section = '?'; secStart = offset; block = null; holder = null; mode = 1; headerName = ''; return true; }
+        if (type === 'ENDSEC') { if (section && section !== '?' && offset !== undefined) doc.sectionBytes[section] = (doc.sectionBytes[section] || 0) + (offset - secStart); section = ''; block = null; holder = null; mode = 0; return true; }
+        if (type === 'EOF') { doc.truncated = false; return false; }
+        if (section === 'TABLES') mode = type === 'LAYER' || type === 'STYLE' ? 2 : 0;
+        else if (section === 'BLOCKS' || section === 'ENTITIES') mode = FULL_TYPES.has(type) ? 2 : 3;
+        else mode = 0;
+        // 読まない種類（mode 3）も、種類と画層だけは覚える（読めなかった図形として数えるため）。ENDBLK・SEQEND もここ
+        cur = mode ? new Rec(type) : null;
+        return true;
+      }
+      if (section === '?') {
+        // SECTION の名前（2）。HEADER だけ中身を読む
+        if (code === 2) { section = raw.trim().toUpperCase(); mode = section === 'HEADER' ? 1 : 0; }
+        return true;
+      }
+      if (section === 'HEADER') {
+        if (code === 9) headerName = raw.trim();
+        else if (headerName === '$ACADVER' && code === 1) doc.version = raw.trim();
+        else if (headerName === '$INSUNITS' && code === 70) doc.units = parseInt(raw, 10) || 0;
+        return true;
+      }
+      if (!cur || cur.closed) return true;
+      // 101（埋め込みの図形の始まり）から後ろは読まない：同じコードが別の意味で出てくるため
+      if (code === 101) { cur.closed = true; return true; }
+      if (mode === 3 ? code === 8 || code === 60 || code === 67 : !junk(code)) cur.p.push(code, code === 1 || code === 3 ? raw : raw.trim());
+      return true;
+    },
+    end() { finish(); return doc; }
+  };
 }
 
-// HEADER は「9 $名前」のあとに値が並ぶ（SECTION の記録の中に全部入っている）
-function readHeader(rec, doc) {
-  let name = '';
-  for (const [c, v] of rec.p) {
-    if (c === 9) { name = v; continue; }
-    if (name === '$ACADVER' && c === 1) doc.version = v.trim();
-    if (name === '$INSUNITS' && c === 70) doc.units = parseInt(v, 10) || 0;
+export function parseDxf(text) {
+  if (typeof text !== 'string' || !SECTION_RE.test(text)) throw new Error(NOT_DXF);
+  const lines = text.split(/\r\n|\r|\n/);
+  const b = makeBuilder();
+  // [コード, 値] の組にする。コードが数字でなければ、そこで終わりとみなす
+  for (let i = 0; i + 1 < lines.length; i += 2) {
+    const codeText = lines[i].trim();
+    if (!/^-?\d+$/.test(codeText)) break;
+    if (b.pair(Number(codeText), lines[i + 1]) === false) break;
   }
+  return b.end();
+}
+
+// バイト列のまま読む：全体を 1 つの文字列にしない（数十〜数百 MB の DXF でも、覚えるのは要る組だけ）
+export function parseDxfBytes(bytes, opts = {}) {
+  let encoding = opts.encoding || sniffDxf(bytes);
+  if (!encoding) encoding = isUtf8(bytes) ? 'utf-8' : 'shift_jis';
+  const n = bytes.length;
+  if (!SECTION_RE.test(new TextDecoder('latin1').decode(bytes.subarray(0, Math.min(n, 1 << 20))))) throw new Error(NOT_DXF);
+  let dec;
+  try { dec = new TextDecoder(encoding); } catch (e) { encoding = 'utf-8'; dec = new TextDecoder('utf-8'); }
+  const value = (a, z) => {
+    let ascii = z - a <= 4096;
+    if (ascii) for (let k = a; k < z; k++) if (bytes[k] >= 0x80) { ascii = false; break; }
+    return ascii ? String.fromCharCode.apply(null, bytes.subarray(a, z)) : dec.decode(bytes.subarray(a, z));
+  };
+  const b = makeBuilder();
+  let i = bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf ? 3 : 0;
+  while (i < n) {
+    // コードの行
+    const start = i;
+    let j = i;
+    while (j < n && bytes[j] !== 10 && bytes[j] !== 13) j++;
+    if (j >= n) break; // 値の行が無い
+    let k = i;
+    while (k < j && (bytes[k] === 32 || bytes[k] === 9)) k++;
+    const neg = bytes[k] === 45;
+    if (neg) k++;
+    let code = 0, digits = 0;
+    while (k < j && bytes[k] >= 48 && bytes[k] <= 57) { code = code * 10 + (bytes[k] - 48); k++; digits++; }
+    while (k < j && (bytes[k] === 32 || bytes[k] === 9)) k++;
+    if (!digits || k !== j) break; // 数字でない → ここで終わり
+    if (neg) code = -code;
+    i = bytes[j] === 13 && bytes[j + 1] === 10 ? j + 2 : j + 1;
+    // 値の行
+    j = i;
+    while (j < n && bytes[j] !== 10 && bytes[j] !== 13) j++;
+    if (code === 0 || b.wants(code)) { if (b.pair(code, value(i, j), start) === false) break; }
+    i = j >= n ? n : bytes[j] === 13 && bytes[j + 1] === 10 ? j + 2 : j + 1;
+  }
+  return { doc: b.end(), encoding };
 }
 
 // ---------- 図形にする ----------
@@ -184,13 +289,197 @@ function bulgePath(verts, closed) {
   return pts;
 }
 
+// 形の範囲 [x0, y0, x1, y1] を広げる（文字は基準の点だけ）
+function growBox(box, s) {
+  let x0, y0, x1, y1;
+  if (s.k === 'line') { x0 = Math.min(s.x1, s.x2); x1 = Math.max(s.x1, s.x2); y0 = Math.min(s.y1, s.y2); y1 = Math.max(s.y1, s.y2); }
+  else if (s.k === 'circle' || s.k === 'arc') { x0 = s.cx - s.r; x1 = s.cx + s.r; y0 = s.cy - s.r; y1 = s.cy + s.r; }
+  else if (s.k === 'poly') { x0 = y0 = Infinity; x1 = y1 = -Infinity; for (const q of s.pts) { if (q[0] < x0) x0 = q[0]; if (q[0] > x1) x1 = q[0]; if (q[1] < y0) y0 = q[1]; if (q[1] > y1) y1 = q[1]; } }
+  else { x0 = x1 = s.x; y0 = y1 = s.y; }
+  if (!box) return [x0, y0, x1, y1];
+  if (x0 < box[0]) box[0] = x0;
+  if (y0 < box[1]) box[1] = y0;
+  if (x1 > box[2]) box[2] = x1;
+  if (y1 > box[3]) box[3] = y1;
+  return box;
+}
+
+const dist2 = (a, b) => (a[0] - b[0]) ** 2 + (a[1] - b[1]) ** 2;
+const ringArea = pts => { let a = 0; for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) a += pts[j][0] * pts[i][1] - pts[i][0] * pts[j][1]; return a / 2; };
+const inRing = (pts, x, y) => { let c = false; for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) { const xi = pts[i][0], yi = pts[i][1], xj = pts[j][0], yj = pts[j][1]; if ((yi > y) !== (yj > y) && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi) c = !c; } return c; };
+
+// HATCH の境界を読む。塗りつぶし（70=1）でなければ null。返すのは [{ pts } または { circle: [cx, cy, r], pts }]
+// 穴（ほかの境界の内側にある境界）は、外側の多角形に切れ目でつないで 1 つにする
+function hatchLoops(e) {
+  const p = e.p, n = p.length;
+  let i = 0, solid = false, found = false;
+  for (; i < n; i += 2) {
+    if (p[i] === 70) solid = parseInt(p[i + 1], 10) === 1;
+    else if (p[i] === 91) { found = true; i += 2; break; }
+  }
+  if (!solid || !found) return null;
+  const raw = [];
+  let cur = null, edge = null;
+  for (; i < n; i += 2) {
+    const c = p[i], v = p[i + 1];
+    if (c === 92) { const flag = parseInt(v, 10) || 0; cur = { poly: (flag & 2) !== 0, verts: [], edges: [] }; raw.push(cur); edge = null; continue; }
+    if (c === 75 || c === 76 || c === 98) break; // 境界の並びの終わり（このあとは模様・種の点）
+    if (!cur) continue;
+    if (cur.poly) {
+      if (c === 10) cur.verts.push([parseFloat(v), NaN, 0]);
+      else if (c === 20 && cur.verts.length) cur.verts[cur.verts.length - 1][1] = parseFloat(v);
+      else if (c === 42 && cur.verts.length) cur.verts[cur.verts.length - 1][2] = parseFloat(v) || 0;
+      else if (c === 97) cur = null; // 元の図形の数 → この境界は終わり
+      continue;
+    }
+    if (c === 72) { edge = { t: parseInt(v, 10), v: {}, x: [], y: [], fx: [], fy: [], fit: false }; cur.edges.push(edge); continue; }
+    if (!edge) { if (c === 97) cur = null; continue; }
+    if (c === 97) {
+      // スプラインの辺の中の 97 は「通る点の数」。境界の終わりの 97 と、次の組で見分ける
+      const nx = p[i + 2];
+      if (edge.t === 4 && !edge.fit && (nx === 11 || nx === 72 || nx === 97)) { edge.fit = true; continue; }
+      cur = null; edge = null;
+      continue;
+    }
+    if (edge.t === 4) {
+      if (c === 10) edge.x.push(parseFloat(v)); else if (c === 20) edge.y.push(parseFloat(v));
+      else if (c === 11) edge.fx.push(parseFloat(v)); else if (c === 21) edge.fy.push(parseFloat(v));
+    } else if (edge.v[c] === undefined) edge.v[c] = parseFloat(v);
+  }
+  const ok = pts => pts.length >= 3 && pts.every(q => Number.isFinite(q[0]) && Number.isFinite(q[1]));
+  const loops = [];
+  for (const r of raw) {
+    let pts, circle = null;
+    if (r.poly) {
+      const vs = r.verts;
+      if (vs.length === 2 && Math.abs(Math.abs(vs[0][2]) - 1) < 1e-6 && Math.abs(vs[0][2] - vs[1][2]) < 1e-6) {
+        circle = [(vs[0][0] + vs[1][0]) / 2, (vs[0][1] + vs[1][1]) / 2, Math.hypot(vs[1][0] - vs[0][0], vs[1][1] - vs[0][1]) / 2];
+      }
+      pts = bulgePath(vs, true);
+    } else {
+      pts = [];
+      const parts = r.edges.map(edgePoints).filter(q => q.length >= 2);
+      if (r.edges.length === 1 && r.edges[0].t === 2 && parts.length === 1) {
+        const v = r.edges[0].v;
+        if (Math.abs(Math.abs(v[51] - v[50]) - 360) < 1e-6) circle = [v[10], v[20], v[40]];
+      }
+      parts.forEach((part, k) => {
+        let q = part;
+        if (!pts.length) {
+          // 最初の辺：次の辺につながる側を終わりにする
+          const next = parts[1];
+          if (next && Math.min(dist2(q[0], next[0]), dist2(q[0], next[next.length - 1])) < Math.min(dist2(q[q.length - 1], next[0]), dist2(q[q.length - 1], next[next.length - 1]))) q = [...q].reverse();
+        } else if (dist2(pts[pts.length - 1], q[q.length - 1]) < dist2(pts[pts.length - 1], q[0])) q = [...q].reverse();
+        for (const pt of q) { const last = pts[pts.length - 1]; if (!last || dist2(last, pt) > 1e-18) pts.push(pt); }
+      });
+    }
+    if (pts.length > 1 && dist2(pts[0], pts[pts.length - 1]) < 1e-18) pts.pop();
+    if (circle && !(circle.every(Number.isFinite) && circle[2] > 0)) circle = null;
+    if (ok(pts)) loops.push({ pts, circle });
+  }
+  // 境界が多すぎるときは、入れ子（穴）を調べずにそのまま塗る（調べる手間が境界の数の 2 乗になるため）
+  if (loops.length <= 1 || loops.length > 200) return loops;
+  // 入れ子の深さ（ほかの境界の内側にいくつ入っているか）：偶数＝塗る、奇数＝穴
+  const depth = loops.map((a, k) => loops.reduce((d, b, m) => d + (m !== k && inRing(b.pts, a.pts[0][0], a.pts[0][1]) ? 1 : 0), 0));
+  const out = [];
+  loops.forEach((lp, k) => {
+    if (depth[k] % 2) return;
+    const holes = loops.filter((h, m) => depth[m] === depth[k] + 1 && inRing(lp.pts, h.pts[0][0], h.pts[0][1]));
+    if (!holes.length) { out.push(lp); return; }
+    let ring = ringArea(lp.pts) < 0 ? [...lp.pts].reverse() : [...lp.pts];
+    for (const h of holes) {
+      const hole = ringArea(h.pts) > 0 ? [...h.pts].reverse() : [...h.pts];
+      // いちばん近い頂点どうしを切れ目でつなぐ
+      let bi = 0, bj = 0, best = Infinity;
+      for (let a = 0; a < ring.length; a++) for (let b = 0; b < hole.length; b++) { const d = dist2(ring[a], hole[b]); if (d < best) { best = d; bi = a; bj = b; } }
+      ring = [...ring.slice(0, bi + 1), ...hole.slice(bj), ...hole.slice(0, bj + 1), ...ring.slice(bi)];
+    }
+    out.push({ pts: ring, circle: null });
+  });
+  return out;
+}
+
+// HATCH の境界の辺（線・円弧・楕円弧・スプライン）を点の並びに
+function edgePoints(ed) {
+  const v = ed.v;
+  if (ed.t === 1) return [[v[10], v[20]], [v[11], v[21]]];
+  if (ed.t === 2) {
+    // 時計回り（73=0）の円弧は、角度が左右を裏返した向きで書かれている
+    const ccw = v[73] !== 0;
+    return ccw ? arcPoints(v[10], v[20], v[40], v[50], v[51]) : arcPoints(v[10], v[20], v[40], -v[51], -v[50]);
+  }
+  if (ed.t === 3) {
+    const a = Math.hypot(v[11], v[21]), ang = Math.atan2(v[21], v[11]), ccw = v[73] !== 0;
+    let t0 = rad(ccw ? v[50] : -v[51]), t1 = rad(ccw ? v[51] : -v[50]);
+    while (t1 <= t0) t1 += Math.PI * 2;
+    const steps = Math.max(2, Math.ceil(((t1 - t0) / (Math.PI * 2)) * ARC_STEPS)), pts = [];
+    for (let i = 0; i <= steps; i++) {
+      const t = t0 + ((t1 - t0) * i) / steps, px = a * Math.cos(t), py = a * v[40] * Math.sin(t);
+      pts.push([v[10] + px * Math.cos(ang) - py * Math.sin(ang), v[20] + px * Math.sin(ang) + py * Math.cos(ang)]);
+    }
+    return pts;
+  }
+  if (ed.t === 4) {
+    const X = ed.fx.length >= 2 ? ed.fx : ed.x, Y = ed.fx.length >= 2 ? ed.fy : ed.y;
+    return X.map((x, i) => [x, Y[i]]);
+  }
+  return [];
+}
+
+// MULTILEADER の中身：文字（内容・位置・高さ・向き・寄せ）と、引出線（頂点 → 着地点）
+function mleaderParts(e) {
+  const p = e.p, m = { text: null, x: NaN, y: NaN, h: NaN, dx: NaN, dy: NaN, at: 1, lines: [] };
+  let state = '', leader = null, line = null;
+  const num = v => parseFloat(v);
+  for (let i = 0; i < p.length; i += 2) {
+    const c = p[i], v = p[i + 1];
+    if (state === '') { if (c === 300) state = 'ctx'; continue; }
+    if (state === 'ctx') {
+      if (c === 301) break;
+      if (c === 302) { leader = { has: true, seen: false, x: NaN, y: NaN, lines: [] }; state = 'leader'; }
+      else if (c === 304 && m.text === null) m.text = v;
+      else if (c === 12 && Number.isNaN(m.x)) m.x = num(v);
+      else if (c === 22 && Number.isNaN(m.y)) m.y = num(v);
+      else if (c === 41 && Number.isNaN(m.h)) m.h = num(v);
+      else if (c === 13 && Number.isNaN(m.dx)) m.dx = num(v);
+      else if (c === 23 && Number.isNaN(m.dy)) m.dy = num(v);
+      else if (c === 171) { const a = parseInt(v, 10); if (a >= 1 && a <= 3) m.at = a; }
+    } else if (state === 'leader') {
+      if (c === 303) {
+        // 引出線の終わり：頂点の並びに、着地点をつなぐ
+        const land = leader.has && Number.isFinite(leader.x) && Number.isFinite(leader.y) ? [leader.x, leader.y] : null;
+        for (const ln of leader.lines) { const pts = ln.filter(q => Number.isFinite(q[0]) && Number.isFinite(q[1])); if (land) pts.push(land); m.lines.push(pts); }
+        leader = null; state = 'ctx';
+      } else if (c === 304) { line = []; leader.lines.push(line); state = 'line'; }
+      else if (c === 290 && !leader.seen) { leader.seen = true; leader.has = String(v).trim() !== '0'; }
+      else if (c === 10 && Number.isNaN(leader.x)) leader.x = num(v);
+      else if (c === 20 && Number.isNaN(leader.y)) leader.y = num(v);
+    } else if (state === 'line') {
+      if (c === 305) state = 'leader';
+      else if (c === 10) line.push([num(v), NaN]);
+      else if (c === 20 && line.length) line[line.length - 1][1] = num(v);
+    }
+  }
+  return m;
+}
+
 export function flattenDxf(doc, opts = {}) {
   const want = opts.layers instanceof Set ? opts.layers : null;
   const countOnly = opts.countOnly === true; // 数えるだけ（画層の一覧用）。形は作らず、個数の上限も見ない
-  let work = 0, points = 0;
+  // 上限は呼ぶ側で変えられる（画面は既定のまま。調べる道具は大きくする）
+  const maxShapes = opts.maxShapes > 0 ? opts.maxShapes : DRAFT_MAX;
+  const maxPoints = opts.maxPoints > 0 ? opts.maxPoints : MAX_POINTS;
+  const maxWork = opts.maxWork > 0 ? opts.maxWork : MAX_WORK;
+  // only(i)：モデル空間の i 番めの図形を展開するか。pick(i, 範囲, 形の数)：展開した形を残すか
+  const only = typeof opts.only === 'function' ? opts.only : null;
+  const pick = typeof opts.pick === 'function' ? opts.pick : null;
+  let work = 0, points = 0, buf = null, bufPoints = 0;
   const TOO_MANY = `図形が多すぎます（${DRAFT_MAX.toLocaleString()} 個まで）。読み込む画層を減らすか、AutoCAD で図面を分けてから保存してください`;
+  const tooMany = () => Object.assign(new Error(TOO_MANY), { budget: true });
   const shapes = [], skipped = {}, byLayer = new Map();
   const counts = { line: 0, poly: 0, circle: 0, arc: 0, text: 0 };
+  // seen：選ぶ前（画層・only・pick で絞る前）の全部の数
+  const seen = { line: 0, poly: 0, circle: 0, arc: 0, text: 0, points: 0 };
   const skip = name => { skipped[name] = (skipped[name] || 0) + 1; };
   const BAD = '数値が読めない図形';
 
@@ -198,8 +487,15 @@ export function flattenDxf(doc, opts = {}) {
     const flatNums = shape.k === 'poly' ? shape.pts.flat() : Object.values(shape).filter(v => typeof v === 'number');
     if (!flatNums.every(Number.isFinite)) { skip(BAD); return; }
     byLayer.set(st.layer, (byLayer.get(st.layer) || 0) + 1);
-    points += shape.k === 'poly' ? shape.pts.length : 2;
-    if (points > MAX_POINTS) throw new Error(TOO_MANY);
+    const np = shape.k === 'poly' ? shape.pts.length : 2;
+    seen[shape.k] += 1; seen.points += np;
+    // pick で選ぶときは、図形 1 つぶんをためてから決める
+    if (buf) { bufPoints += np; if (bufPoints > maxPoints) throw tooMany(); buf.push(shape, st); return; }
+    keep(shape, st, np);
+  };
+  const keep = (shape, st, np) => {
+    points += np;
+    if (points > maxPoints) throw tooMany();
     if (want && !want.has(st.layer)) return;
     if (countOnly) { counts[shape.k] += 1; return; }
     if (st.color !== 'k') shape.c = st.color;
@@ -207,7 +503,7 @@ export function flattenDxf(doc, opts = {}) {
     shape.layer = st.layer;
     shapes.push(shape);
     counts[shape.k] += 1;
-    if (shapes.length > DRAFT_MAX) throw new Error(TOO_MANY);
+    if (shapes.length > maxShapes) throw tooMany();
   };
   const polyOut = (pts, T, st, closed = false, fill = false) => {
     let p = pts.map(q => { const r = apply(T, q[0], q[1]); return [tidy(r[0]), tidy(r[1])]; });
@@ -303,15 +599,41 @@ export function flattenDxf(doc, opts = {}) {
     return true;
   };
 
+  // 塗りつぶしの HATCH：境界を塗った多角形（丸は塗った円）にする。描けたら true
+  const hatchOut = (e, T, st, uniform, scale) => {
+    const loops = hatchLoops(e);
+    if (!loops) return false;
+    let drawn = false;
+    for (const lp of loops) {
+      if (lp.circle && uniform) { const [x, y] = apply(T, lp.circle[0], lp.circle[1]); out({ k: 'circle', cx: tidy(x), cy: tidy(y), r: tidy(lp.circle[2] * scale), fill: true }, st); drawn = true; }
+      else if (lp.pts.length >= 3) { polyOut(lp.pts, T, st, true, true); drawn = true; }
+    }
+    return drawn;
+  };
+  // MULTILEADER：文字は MTEXT と同じ置き方、引出線は折れ線。描けたら true
+  const mleaderOut = (e, T, st) => {
+    const m = mleaderParts(e);
+    let drawn = false;
+    for (const ln of m.lines) if (ln.length >= 2) { polyOut(ln, T, st); drawn = true; }
+    if (m.text !== null && Number.isFinite(m.x) && Number.isFinite(m.y) && m.h > 0) {
+      const t = new Rec('MTEXT');
+      t.p.push(10, String(m.x), 20, String(m.y), 40, String(m.h), 71, String(m.at));
+      if (Number.isFinite(m.dx) && Number.isFinite(m.dy) && (m.dx || m.dy)) t.p.push(11, String(m.dx), 21, String(m.dy));
+      const s = cleanMtext(m.text);
+      if (s.trim()) { textOut(t, T, st, s, true); drawn = true; }
+    }
+    return drawn;
+  };
+
   const emit = (e, T0, ctx, depth, stack) => {
     // 小さなファイルでも、ブロックの入れ子を展開すると膨大になることがある：仕事の量で打ち切る
-    if (++work > MAX_WORK) throw new Error(TOO_MANY);
+    if (++work > maxWork) throw tooMany();
     if (e.int(67) === 1) return; // ペーパー空間
     if (e.int(60) === 1) return; // 見えない図形
     if (e.type === 'ATTRIB' && (e.int(70) & 1) === 1) return; // 見えない属性
     const st = style(e, ctx);
     // 押し出し方向が負の図形は、x を反転した座標で書かれている
-    const ocs = ['CIRCLE', 'ARC', 'TEXT', 'ATTRIB', 'MTEXT', 'INSERT', 'LWPOLYLINE', 'POLYLINE', 'SOLID', 'TRACE', 'ELLIPSE'].includes(e.type) && e.num(230, 1) < 0;
+    const ocs = ['CIRCLE', 'ARC', 'TEXT', 'ATTRIB', 'MTEXT', 'INSERT', 'LWPOLYLINE', 'POLYLINE', 'SOLID', 'TRACE', 'ELLIPSE', 'HATCH', 'ACAD_TABLE'].includes(e.type) && e.num(230, 1) < 0;
     const T = ocs ? mul(T0, MIRROR_X) : T0;
     const det = T[0] * T[3] - T[1] * T[2];
     const sx = Math.hypot(T[0], T[1]), sy2 = Math.hypot(T[2], T[3]);
@@ -339,7 +661,8 @@ export function flattenDxf(doc, opts = {}) {
       case 'LWPOLYLINE': {
         const verts = [];
         let width = e.num(43, 0) || 0;
-        for (const [c, v] of e.p) {
+        for (let i = 0; i < e.p.length; i += 2) {
+          const c = e.p[i], v = e.p[i + 1];
           if (c === 10) verts.push([parseFloat(v), NaN, 0]);
           else if (c === 20 && verts.length) verts[verts.length - 1][1] = parseFloat(v);
           else if (c === 42 && verts.length) verts[verts.length - 1][2] = parseFloat(v) || 0;
@@ -395,10 +718,11 @@ export function flattenDxf(doc, opts = {}) {
       case 'MTEXT':
         textOut(e, T, st, cleanMtext(e.all(3).join('') + (e.get(1) ?? '')), true);
         break;
-      case 'INSERT': case 'DIMENSION': {
+      case 'INSERT': case 'DIMENSION': case 'ACAD_TABLE': {
+        // ACAD_TABLE は、表の見た目を持つ匿名ブロック（*T…）を、位置（10/20）と横の向き（11/21）で描く
         const name = e.get(2);
         const blk = name === undefined ? null : doc.blocks.get(name);
-        if (!blk) { if (e.type === 'INSERT') skip('INSERT（ブロックなし）'); else skip('DIMENSION'); break; }
+        if (!blk) { if (e.type === 'INSERT') skip('INSERT（ブロックなし）'); else skip(e.type); break; }
         if (depth >= MAX_DEPTH) { skip('入れ子が深すぎるブロック'); break; }
         if (stack.includes(name)) { skip('自分自身を呼ぶブロック'); break; }
         let M = T;
@@ -408,20 +732,46 @@ export function flattenDxf(doc, opts = {}) {
           const c = Math.cos(r), s = Math.sin(r);
           M = mul(T, [c * kx, s * kx, -s * ky, c * ky, ix, iy]);
           M = mul(M, [1, 0, 0, 1, -blk.base[0], -blk.base[1]]);
+        } else if (e.type === 'ACAD_TABLE') {
+          const ix = e.num(10), iy = e.num(20), dx = e.num(11, 1), dy = e.num(21, 0);
+          if (![ix, iy, dx, dy].every(Number.isFinite)) { skip(BAD); break; }
+          const r = dx || dy ? Math.atan2(dy, dx) : 0, c = Math.cos(r), s = Math.sin(r);
+          M = mul(mul(T, [c, s, -s, c, ix, iy]), [1, 0, 0, 1, -blk.base[0], -blk.base[1]]);
         }
         const inner = { layer: st.layer, color: st.color, dash: st.dash };
         for (const c of blk.ents) emit(c, M, inner, depth + 1, [...stack, name]);
         for (const a of e.attribs || []) emit(a, T0, inner, depth + 1, stack);
         break;
       }
+      case 'HATCH':
+        // 形が読めなくても、この図形を数えるだけにする（図面全体は読めるように）
+        try { if (!hatchOut(e, T, st, uniform, sx)) skip('HATCH'); } catch (err) { if (err && err.budget) throw err; skip('HATCH'); }
+        break;
+      case 'MULTILEADER': case 'MLEADER':
+        try { if (!mleaderOut(e, T, st)) skip('MULTILEADER'); } catch (err) { if (err && err.budget) throw err; skip('MULTILEADER'); }
+        break;
+      case 'POINT':
+        // Defpoints 画層の点は、寸法の基準点（印刷しない）。黙って捨てる
+        if (!/^defpoints$/i.test(e.get(8) || '')) skip('POINT');
+        break;
       case 'ATTDEF': case 'VIEWPORT': case 'SEQEND': case 'VERTEX':
         break;
       default:
         skip(e.type);
     }
   };
-  for (const e of doc.ents) emit(e, IDENT, null, 0, []);
-  return { shapes, counts, byLayer, skipped };
+  for (let i = 0; i < doc.ents.length; i++) {
+    if (only && !only(i)) continue;
+    if (!pick) { emit(doc.ents[i], IDENT, null, 0, []); continue; }
+    buf = []; bufPoints = 0;
+    emit(doc.ents[i], IDENT, null, 0, []);
+    const got = buf;
+    buf = null;
+    let box = null;
+    for (let k = 0; k < got.length; k += 2) box = growBox(box, got[k]);
+    if (pick(i, box, got.length / 2)) for (let k = 0; k < got.length; k += 2) keep(got[k], got[k + 1], got[k].k === 'poly' ? got[k].pts.length : 2);
+  }
+  return { shapes, counts, byLayer, skipped, seen };
 }
 
 // ---------- 用紙に置く ----------
@@ -472,9 +822,11 @@ export function placeShapes(src, { mode = 'fit', scale = 1, unitMm = 1, area = {
 
 // ---------- まとめ ----------
 // 画面に出す情報（版・単位・画層ごとの数・読めなかった種類）
-export function readDxf(bytes) {
-  const { text, encoding } = decodeDxf(bytes);
-  const doc = parseDxf(text);
+// opts.maxBytes：大きさの上限（省くと 20MB）。バイト列のまま読むので、上限を外しても全体を文字列にはしない
+export function readDxf(bytes, opts = {}) {
+  const maxBytes = opts.maxBytes === undefined ? DXF_MAX_BYTES : opts.maxBytes;
+  if (bytes && bytes.length > maxBytes) throw new Error(TOO_BIG);
+  const { doc, encoding } = parseDxfBytes(bytes);
   const all = flattenDxf(doc, { countOnly: true });
   const layers = [...all.byLayer].map(([name, count]) => ({ name, count, off: !!(doc.layers.get(name) || {}).off }));
   const total = Object.values(all.counts).reduce((a, b) => a + b, 0);
