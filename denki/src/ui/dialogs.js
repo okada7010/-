@@ -322,12 +322,15 @@ export function initDialogs(app) {
       let bytes = new Uint8Array(await file.arrayBuffer());
       if (isDwg(bytes)) {
         // DWG：LibreDWG（WebAssembly）で DXF に変換してから読む。部品は初回だけ読み込む（約 8MB）
-        app.toast('DWG を読む部品を用意しています…（初回は少し時間がかかります）');
+        app.toast('DWG を変換しています…（初回は、部品の読み込みに少し時間がかかります）');
         try { bytes = await dwgToDxf(bytes); fromDwg = true; } catch (err) {
           if (err.code === 'unavailable') dwgGuide('DWG は直接読めません', 'この開き方では、DWG を読む部品を読み込めません（公開URLで開くと、DWG をそのまま読めます）。');
+          else if (err.code === 'loadfail') { console.warn('DWG を読む部品を読み込めませんでした：', err.message); dwgGuide('DWG を読む部品を読み込めませんでした', '通信の状態を確かめて、もう一度選んでください。それでも読めないときは、下の手順を使ってください。'); }
           else dwgGuide('DWG を読めませんでした', `${err.message}。壊れているか、対応していない版の DWG かもしれません。`);
           return;
         }
+        // DWG は DXF にすると 6 倍ほどの大きさになる
+        if (bytes.length > DXF_MAX_BYTES) { app.toast('変換した図面が大きすぎます（DXF で 20MB まで。DWG ではおよそ 3MB まで）。AutoCAD で要らない画層・ブロックを消すか、図面を分けてから読み込んでください'); return; }
       }
       ({ doc, info } = readDxf(bytes));
     } catch (err) { app.toast(err.message); return; }
