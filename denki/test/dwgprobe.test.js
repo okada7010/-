@@ -1,7 +1,7 @@
 // くわしく調べる道具（tools/dwgprobe.mjs・probe.mjs）の確認。実際の DWG は使わない（客先の図面をリポジトリに入れないため）
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { mkdtempSync, writeFileSync, readFileSync, mkdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
@@ -88,4 +88,32 @@ test('dwgprobe：前の結果の CSV から、読めなかった図面だけを�
   rows = parseCsv(readFileSync(out2, 'utf8'));
   assert.equal(rows.length, 1 + 3);
   assert.equal(rows.slice(1).find(r => r[0].endsWith('10.dxf'))[col('シートの数')], '1');
+});
+
+test('dwgprobe：時間切れの図面は、--retry でやり直せる。--from の指定の誤りは、黙って進まずに止める', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'dk-probe2-'));
+  writeFileSync(join(dir, '制御盤.dxf'), book(['01', '02', '03', '04']));
+  const out = join(dir, 'くわしい.csv');
+  const run = extra => execFileSync('node', [tool, dir, '--out', out, ...extra], { encoding: 'utf8', timeout: 120000 });
+  // 1 ミリ秒では終わらない → 時間切れとして書き、次へ進む
+  assert.match(run(['--timeout', '0.001']), /時間切れ 1/);
+  let rows = parseCsv(readFileSync(out, 'utf8'));
+  const iRes = rows[0].indexOf('結果'), iWhy = rows[0].indexOf('理由');
+  assert.equal(rows[1][iRes], '時間切れ');
+  assert.match(rows[1][iWhy], /--retry/);
+  // そのままやり直しても飛ばす。--retry を付けると、もう一度調べて行を足す
+  assert.match(run([]), /済み 1/);
+  assert.match(run(['--retry']), /調べた 1/);
+  rows = parseCsv(readFileSync(out, 'utf8'));
+  assert.equal(rows.length, 3);
+  assert.equal(rows[2][iRes], '調べた');
+  assert.match(run(['--retry']), /済み 1/, '調べ終えたものは、--retry でも飛ばす');
+  // --from：値が無い・見出しが読めない CSV
+  const bad = args => spawnSync('node', [tool, dir, '--out', join(dir, 'x.csv'), ...args], { encoding: 'utf8', timeout: 60000 });
+  let r = bad(['--from']);
+  assert.equal(r.status, 2); assert.match(r.stderr, /--from のあとに値がありません/);
+  const sj = join(dir, 'excel.csv');
+  writeFileSync(sj, Buffer.from([0x83, 0x74, 0x83, 0x40, 0x83, 0x43, 0x83, 0x8b, 0x2c, 0x8c, 0x8b, 0x89, 0xca, 0x0d, 0x0a, 0x61, 0x2c, 0x62, 0x0d, 0x0a]));
+  r = bad(['--from', sj]);
+  assert.equal(r.status, 2); assert.match(r.stderr, /列が見つかりません/);
 });

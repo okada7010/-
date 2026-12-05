@@ -22,6 +22,9 @@ parentPort.on('message', async ({ id, file }) => {
   try {
     let bytes = new Uint8Array(readFileSync(file));
     row.size = bytes.length;
+    // 途中経過を親に知らせる（時間切れ・メモリ不足のときも、どこまで進んだかを残すため）
+    const note = stage => parentPort.postMessage({ id, stage, part: { size: row.size, ver: row.ver, dxfSize: row.dxfSize, convMs: row.convMs } });
+    note('変換の途中');
     if (!bytes.length) throw fail('読めない', 'ファイルが空');
     if (isDwg(bytes)) {
       row.ver = new TextDecoder('latin1').decode(bytes.subarray(0, 6));
@@ -34,12 +37,13 @@ parentPort.on('message', async ({ id, file }) => {
         m.FS.writeFile('in.dwg', bytes);
         code = m.dwg_write_dxf('in.dwg', 'out.dxf');
         out = m.FS.analyzePath('out.dxf', false).exists ? m.FS.readFile('out.dxf') : null;
-      } catch (err) { throw fail('変換できない', '変換の途中で止まった'); } finally { rm('in.dwg'); rm('out.dxf'); }
+      } catch (err) { row.trap = true; throw fail('変換できない', '変換の途中で止まった'); } finally { rm('in.dwg'); rm('out.dxf'); }
       if (!out || !out.length || code >= 128) throw fail('変換できない', `コード ${code}`);
       if (code) row.why = `変換のコード ${code}（読めない部分あり）`;
       bytes = out;
       row.dxfSize = bytes.length; row.convMs = Date.now() - t0;
     }
+    note('解析の途中');
     const dwgVer = row.ver;
     Object.assign(row, probeDxf(bytes));
     if (dwgVer) row.ver = dwgVer;

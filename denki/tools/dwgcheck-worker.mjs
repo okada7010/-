@@ -23,5 +23,5 @@ parentPort.on('message', async ({ id, bytes }) => {
     const out = m.FS.analyzePath('out.dxf', false).exists ? m.FS.readFile('out.dxf') : null;
     if (!out || !out.length || code >= 128) parentPort.postMessage({ id, fail: `コード ${code}` });
     else { const copy = out.slice(); parentPort.postMessage({ id, dxf: copy, code }, [copy.buffer]); }
-  } catch (err) { parentPort.postMessage({ id, fail: '変換の途中で止まった' }); } finally { rm('in.dwg'); rm('out.dxf'); }
+  } catch (err) { parentPort.postMessage({ id, fail: '変換の途中で止まった', trap: true }); } finally { rm('in.dwg'); rm('out.dxf'); }
 });

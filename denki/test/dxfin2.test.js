@@ -13,8 +13,8 @@ const dxf = (ents, { blocks = [], tables = [], ver } = {}) => P([...HEAD(ver),
   [0, 'SECTION'], [2, 'ENTITIES'], ...ents, [0, 'ENDSEC'], [0, 'EOF']]);
 const flat = (ents, extra) => flattenDxf(parseDxf(dxf(ents, extra)));
 const bytesOf = text => new TextEncoder().encode(text);
-// 点が多角形の中か（偶奇）
-const inside = (pts, x, y) => { let c = false; for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) { const [xi, yi] = pts[i], [xj, yj] = pts[j]; if ((yi > y) !== (yj > y) && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi) c = !c; } return c; };
+// 点が塗られるか。画面は <polygon>（巻き数が 0 でなければ塗る）で描くので、同じ決まりで確かめる
+const inside = (pts, x, y) => { let w = 0; for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) { const [xj, yj] = pts[j], [xi, yi] = pts[i]; if ((yj <= y) !== (yi <= y)) { const t = (xi - xj) * (y - yj) - (x - xj) * (yi - yj); if (yi > yj ? t > 0 : t < 0) w += yi > yj ? 1 : -1; } } return w !== 0; };
 const sq = (x0, y0, x1, y1) => [[10, x0], [20, y0], [10, x1], [20, y0], [10, x1], [20, y1], [10, x0], [20, y1]];
 const hatchPoly = (verts, flag = 3) => [[92, flag], [72, 0], [73, 1], [93, verts.length / 2], ...verts, [97, 0]];
 const hatch = (paths, { solid = 1, layer = '0' } = {}) => [[0, 'HATCH'], [5, 'A1'], [330, '1F'], [100, 'AcDbEntity'], [8, layer], [100, 'AcDbHatch'], [10, 0], [20, 0], [30, 0], [210, 0], [220, 0], [230, 1], [2, solid ? 'SOLID' : 'ANSI31'], [70, solid], [71, 0], [91, paths.length], ...paths.flat(), [75, 0], [76, 1], [98, 1], [10, 999], [20, 999]];
@@ -250,10 +250,10 @@ test('シート：同じ大きさの枠（閉じた長方形）が並んでい�
   near(d.covered, 186 / 188);
   assert.equal(d.sheets[0].attrs.ZITEM1, '図面 02');
   // 選んだシートに入る図形だけを形にする
-  const f = flattenSheet(doc, ix, d.sheets[5]);
+  const f = flattenSheet(doc, d, d.sheets[5]);
   assert.equal(f.shapes.length, 31);
   for (const s of f.shapes) { const x = s.x1 ?? s.x ?? s.pts[0][0], y = s.y1 ?? s.y ?? s.pts[0][1]; assert.ok(x >= 0 && x <= 420 && y >= 320 && y <= 620, `左上のシートの中：${x},${y}`); }
-  assert.equal(flattenSheet(doc, ix, d.sheets[5], { layers: new Set(['WIRE']) }).shapes.length, 20);
+  assert.equal(flattenSheet(doc, d, d.sheets[5], { layers: new Set(['WIRE']) }).shapes.length, 20);
 });
 
 test('シート：札が無ければ、上の行から・左から右の順に通し番号。枠がブロックでも分けられる', () => {
@@ -287,4 +287,146 @@ test('読み込みのまとめ（readDxf・buildDraft）は、追加した図形
   assert.deepEqual(info.skipped, {});
   const built = buildDraft(doc, info, {});
   assert.equal(built.item.shapes.filter(s => s.fill).length, 1);
+});
+
+// ---------- レビューで見つかった点 ----------
+const paintedAt = (r, x, y) => r.shapes.some(s => s.fill && s.k === 'poly' && inside(s.pts, x, y));
+
+test('HATCH：穴が外側やほかの穴に触れていても、頂点の並びの始まりに関係なく穴を塗らない', () => {
+  const rect = (x0, y0, x1, y1, start = 0) => { const v = [[x0, y0], [x1, y0], [x1, y1], [x0, y1]]; return [...v.slice(start), ...v.slice(0, start)].flatMap(q => [[10, q[0]], [20, q[1]]]); };
+  for (let a = 0; a < 4; a++) for (let b = 0; b < 4; b++) {
+    // 辺 x=40 を分け合う 2 つの穴、右の辺にぴったり付いた穴、右上の角を分け合う穴
+    const r = flat([...hatch([hatchPoly(sq(0, 0, 100, 100)), hatchPoly(rect(20, 20, 40, 40, a), 19), hatchPoly(rect(40, 20, 60, 40, b), 19), hatchPoly(rect(80, 45, 100, 55, a), 19), hatchPoly(rect(90, 90, 100, 100, b), 19)])]);
+    assert.deepEqual(r.skipped, {});
+    for (const [x, y] of [[30, 30], [50, 30], [90, 50], [95, 95]]) assert.ok(!paintedAt(r, x, y), `穴 (${x},${y}) は塗らない（始まり ${a},${b}）`);
+    for (const [x, y] of [[10, 10], [70, 70], [50, 60]]) assert.ok(paintedAt(r, x, y), `外側 (${x},${y}) は塗る`);
+  }
+});
+
+test('HATCH：塗り方（75）— いちばん外だけ（1）は島を塗らない。内側を無視（2）は穴も塗る', () => {
+  const three = style => { const h = hatch([hatchPoly(sq(0, 0, 100, 100)), hatchPoly(sq(20, 20, 80, 80), 19), hatchPoly(sq(40, 40, 60, 60), 19)]); return flat(h.map(q => (q[0] === 75 ? [75, style] : q))); };
+  const at = (r, x, y) => paintedAt(r, x, y);
+  let r = three(0);
+  assert.deepEqual([at(r, 10, 10), at(r, 30, 30), at(r, 50, 50)], [true, false, true], 'ふつう：1 つおき');
+  r = three(1);
+  assert.deepEqual([at(r, 10, 10), at(r, 30, 30), at(r, 50, 50)], [true, false, false], 'いちばん外だけ');
+  r = three(2);
+  assert.deepEqual([at(r, 10, 10), at(r, 30, 30), at(r, 50, 50)], [true, true, true], '内側を無視');
+});
+
+test('HATCH：間違って塗りそうなときは描かない（境界の 1 つが読めない・境界が多すぎる・多角形が長すぎる・淡い色の塗り）', () => {
+  // 外側だけ読めない → 穴だけを塗ってしまわない
+  const badOuter = [[92, 3], [72, 0], [73, 1], [93, 4], [10, 'x'], [20, 0], [10, 100], [20, 0], [10, 100], [20, 100], [10, 0], [20, 100], [97, 0]];
+  let r = flat([...hatch([badOuter, hatchPoly(sq(40, 40, 60, 60), 19)])]);
+  assert.equal(r.shapes.length, 0); assert.deepEqual(r.skipped, { HATCH: 1 });
+  // 境界が 200 個を超える（島の多い下地）→ 島まで塗ってしまわない
+  const islands = Array.from({ length: 201 }, (_, i) => hatchPoly(sq(10 + (i % 20) * 40, 10 + Math.floor(i / 20) * 40, 30 + (i % 20) * 40, 30 + Math.floor(i / 20) * 40), 19));
+  r = flat([...hatch([hatchPoly(sq(0, 0, 1000, 1000)), ...islands])]);
+  assert.equal(r.shapes.length, 0); assert.deepEqual(r.skipped, { HATCH: 1 });
+  // 1 つの多角形にできないほど長い（5000 点を超える）→ 切れた線にしない
+  const long = []; for (let i = 0; i < 6000; i++) { const a = (i / 6000) * Math.PI * 2; long.push([10, Math.cos(a) * 100], [20, Math.sin(a) * 100]); }
+  r = flat([...hatch([hatchPoly(long)])]);
+  assert.equal(r.shapes.length, 0); assert.deepEqual(r.skipped, { HATCH: 1 });
+  // 白・灰色の塗り（文字の下地）は、黒で塗ると文字を隠す → 描かずに数える。色 7（白黒）は描く
+  const colored = extra => { const h = hatch([hatchPoly(sq(0, 0, 10, 5))]); h.splice(5, 0, ...extra); return flat(h, { tables: [[0, 'LAYER'], [2, 'GRAY'], [70, 0], [62, 9], [6, 'CONTINUOUS']] }); };
+  for (const extra of [[[62, 255]], [[62, 254]], [[62, 9]], [[62, 8]], [[62, 7], [420, 16777215]], [[420, 13421772]]]) {
+    r = colored(extra);
+    assert.equal(r.shapes.length, 0, JSON.stringify(extra)); assert.deepEqual(r.skipped, { 'HATCH（淡い色の塗り）': 1 });
+  }
+  for (const extra of [[[62, 7]], [[62, 1]], [[62, 250]], [[420, 255]], []]) assert.equal(colored(extra).shapes.length, 1, JSON.stringify(extra));
+  const byLayer = hatch([hatchPoly(sq(0, 0, 10, 5))], { layer: 'GRAY' });
+  assert.deepEqual(flat(byLayer, { tables: [[0, 'LAYER'], [2, 'GRAY'], [70, 0], [62, 9], [6, 'CONTINUOUS']] }).skipped, { 'HATCH（淡い色の塗り）': 1 });
+});
+
+test('HATCH：境界の終わりは 75（97 が無くても、種の点を境界にしない）。楕円弧・スプラインの辺も読む', () => {
+  // 97 の無い折れ線の境界：75 で終わる。98 のあとの種の点（999,999）は入れない
+  const h = [[0, 'HATCH'], [8, '0'], [70, 1], [91, 1], [92, 3], [72, 0], [73, 1], [93, 4], ...sq(0, 0, 10, 5), [75, 0], [76, 1], [98, 1], [10, 999], [20, 999]];
+  let r = flat(h);
+  assert.deepEqual(r.shapes[0].pts, [[0, 0], [10, 0], [10, 5], [0, 5]]);
+  // 楕円弧（中心 0,0・長軸 10・比 0.5）の 30°→150° と、それを閉じる線。50/51 は中心から見た角度
+  const t = a => Math.atan2(Math.sin(a) / 0.5, Math.cos(a)), ex = a => [10 * Math.cos(t(a)), 5 * Math.sin(t(a))];
+  const p30 = ex(Math.PI / 6), p150 = ex((Math.PI * 5) / 6);
+  near(p30[1] / p30[0], Math.tan(Math.PI / 6), 1e-9);
+  r = flat([...hatch([[[92, 1], [93, 2], [72, 3], [10, 0], [20, 0], [11, 10], [21, 0], [40, 0.5], [50, 30], [51, 150], [73, 1], [72, 1], [10, p150[0]], [20, p150[1]], [11, p30[0]], [21, p30[1]], [97, 0]]])]);
+  assert.equal(r.shapes.length, 1);
+  const pts = r.shapes[0].pts;
+  assert.ok(pts.some(q => Math.abs(q[0] - p30[0]) < 1e-5 && Math.abs(q[1] - p30[1]) < 1e-5), '楕円弧の始まりが、線の端とつながる');
+  assert.ok(pts.some(q => Math.abs(q[0]) < 1 && q[1] > 4.9), 'てっぺん（0,5）の近くを通る');
+  for (const q of pts) near((q[0] / 10) ** 2 + (q[1] / 5) ** 2, 1, 1e-6);
+  for (const q of pts) assert.ok(q[1] >= p30[1] - 1e-6, `弧は線より上：${q}`);
+  // スプラインの辺：通る点（11/21）があればそれを、無ければ制御点（10/20）を結ぶ。辺の中の 97 は「通る点の数」
+  const spl = fit => [[92, 1], [93, 2], [72, 4], [94, 3], [73, 0], [74, 0], [95, 8], [96, 4], [40, 0], [40, 0], [40, 0], [40, 0], [40, 1], [40, 1], [40, 1], [40, 1], [10, 0], [20, 0], [10, 3], [20, 9], [10, 7], [20, 9], [10, 10], [20, 0],
+    ...(fit ? [[97, 3], [11, 0], [21, 0], [11, 5], [21, 6], [11, 10], [21, 0]] : [[97, 0]]), [72, 1], [10, 10], [20, 0], [11, 0], [21, 0], [97, 0]];
+  r = flat([...hatch([spl(true)])]);
+  assert.deepEqual(r.shapes[0].pts, [[0, 0], [5, 6], [10, 0]]);
+  r = flat([...hatch([spl(false)])]);
+  assert.deepEqual(r.shapes[0].pts, [[0, 0], [3, 9], [7, 9], [10, 0]]);
+});
+
+test('MULTILEADER：着地点が無い（290=0）引出線は頂点だけ。文字の向き（13/23）と寄せ（171）を使う', () => {
+  const ml = (has, dir, at) => [[0, 'MULTILEADER'], [8, '0'], [300, 'CONTEXT_DATA{'], [41, 2], [290, 1], [304, 'A'], [12, 50], [22, 20], [13, dir[0]], [23, dir[1]], [171, at],
+    [302, 'LEADER{'], [290, has], [291, 0], [10, 0], [20, 0], [304, 'LEADER_LINE{'], [10, 10], [20, 5], [10, 30], [20, 18], [305, '}'], [303, '}'], [301, '}']];
+  let r = flat(ml(0, [1, 0], 3));
+  assert.deepEqual(r.shapes.find(s => s.k === 'line' || s.k === 'poly'), { k: 'line', x1: 10, y1: 5, x2: 30, y2: 18, layer: '0' });
+  assert.equal(r.shapes.find(s => s.k === 'text').anchor, 'end');
+  r = flat(ml(1, [0, 1], 2));
+  assert.deepEqual(r.shapes.find(s => s.k === 'poly').pts, [[10, 5], [30, 18], [0, 0]]);
+  const t = r.shapes.find(s => s.k === 'text');
+  assert.equal(t.anchor, 'middle'); assert.equal(t.rot, 90);
+});
+
+test('読み方：BOM つきで区画が 1 つだけの DXF も読める。読まない種類の 101 のあとは覚えない（文字列でもバイト列でも同じ）。UTF-8 の見分けは厳しく', () => {
+  const one = P([[0, 'SECTION'], [2, 'ENTITIES'], [0, 'LINE'], [8, '0'], [10, 0], [20, 0], [11, 1], [21, 1], [0, 'ENDSEC'], [0, 'EOF']]);
+  assert.equal(readDxf(new Uint8Array([0xef, 0xbb, 0xbf, ...bytesOf(one)])).info.total, 1);
+  const foo = P([[0, 'SECTION'], [2, 'ENTITIES'], [0, 'FOO'], [8, 'L'], [101, 'Embedded Object'], [67, 1], [0, 'ENDSEC'], [0, 'EOF']]);
+  assert.equal(parseDxf(foo).ents[0].get(67), undefined);
+  assert.equal(parseDxfBytes(bytesOf(foo)).doc.ents[0].get(67), undefined);
+  assert.deepEqual(flattenDxf(parseDxfBytes(bytesOf(foo)).doc).skipped, { FOO: 1 });
+  // 長すぎる形・サロゲート・範囲の外は UTF-8 ではない → Shift_JIS として読む
+  const hintless = mid => new Uint8Array([...bytesOf(P([[0, 'SECTION'], [2, 'ENTITIES'], [0, 'TEXT'], [8, '0'], [10, 0], [20, 0], [40, 2]]) + '  1\r\n'), ...mid, ...bytesOf('\r\n' + P([[0, 'ENDSEC'], [0, 'EOF']]))]);
+  for (const mid of [[0xe0, 0x80, 0x80], [0xed, 0xa0, 0x80], [0xf0, 0x80, 0x80, 0x80], [0xf4, 0x90, 0x80, 0x80]]) assert.equal(parseDxfBytes(hintless(mid)).encoding, 'shift_jis', mid.map(v => v.toString(16)).join(' '));
+  assert.equal(parseDxfBytes(hintless([0xf0, 0x9f, 0x98, 0x80])).encoding, 'utf-8');
+});
+
+test('上限：たどる回数（maxWork）・点の数（maxPoints）も呼ぶ側で変えられる。pick のときも 1 つの図形の点の数を見る', () => {
+  const lines = parseDxf(dxf(Array.from({ length: 30 }, (_, i) => [[0, 'LINE'], [8, '0'], [10, i], [20, 0], [11, i], [21, 5]]).flat()));
+  assert.throws(() => flattenDxf(lines, { maxWork: 10 }), /多すぎ/);
+  assert.throws(() => flattenDxf(lines, { maxPoints: 20 }), /多すぎ/);
+  assert.equal(flattenDxf(lines, { maxWork: 100, maxPoints: 100 }).shapes.length, 30);
+  const blk = []; for (let i = 0; i < 30; i++) blk.push([0, 'LINE'], [8, '0'], [10, i], [20, 0], [11, i], [21, 5]);
+  const ins = parseDxf(dxf([[0, 'INSERT'], [8, '0'], [2, 'B'], [10, 0], [20, 0]], { blocks: [[0, 'BLOCK'], [2, 'B'], [10, 0], [20, 0], ...blk, [0, 'ENDBLK']] }));
+  assert.throws(() => flattenDxf(ins, { maxPoints: 20, pick: () => false }), /多すぎ/);
+});
+
+test('シート：重なる枠（二重の枠）は 1 つにする。数えた形の数と、取り出した形の数が合う。行は枠の上の辺でまとめる', () => {
+  // 3 枚が横に並ぶ。真ん中は 0.001 だけ高い。同じ場所に二重の枠。枠の少し上に、はぐれた線（範囲を広げる）
+  const ents = [];
+  [0, 450, 900].forEach((ox, k) => {
+    const oy = k === 1 ? 0.001 : 0;
+    for (const d of [0, 1]) ents.push([0, 'LWPOLYLINE'], [8, 'AUX'], [90, 4], [70, 1], [10, ox + d], [20, oy + d], [10, ox + 400 + d], [20, oy + d], [10, ox + 400 + d], [20, oy + 277 + d], [10, ox + d], [20, oy + 277 + d]);
+    for (let i = 0; i < 10; i++) ents.push([0, 'LINE'], [8, '0'], [10, ox + 20 + i * 5], [20, oy + 50], [11, ox + 20 + i * 5], [21, oy + 200]);
+  });
+  ents.push([0, 'LINE'], [8, '0'], [10, 0], [20, 277 + 69.25], [11, 5], [21, 277 + 69.25]);
+  const doc = parseDxf(dxf(ents));
+  const d = detectSheets(doc, indexEntities(doc));
+  assert.equal(d.sheets.length, 3, '二重の枠は 1 つ');
+  assert.deepEqual([d.cols, d.rows], [3, 1]);
+  assert.deepEqual(d.sheets.map(s => Math.round(s.box[0] / 450)), [0, 1, 2]);
+  assert.deepEqual(d.sheets.map(s => s.label), ['1', '2', '3']);
+  for (const s of d.sheets) assert.equal(flattenSheet(doc, d, s).shapes.length, s.shapes);
+  assert.equal(d.sheets.reduce((a, s) => a + s.shapes, 0) + d.outside, 37);
+});
+
+test('シート：一部の枠にだけ札があるとき、札の無い枠の番号は札と区別する（同じ札を 2 つ作らない）', () => {
+  const ents = [];
+  [0, 1, 2, 3].forEach(k => {
+    const ox = k * 450;
+    ents.push([0, 'LWPOLYLINE'], [8, 'AUX'], [90, 4], [70, 1], [10, ox], [20, 0], [10, ox + 400], [20, 0], [10, ox + 400], [20, 277], [10, ox], [20, 277]);
+    for (let i = 0; i < 5; i++) ents.push([0, 'LINE'], [8, '0'], [10, ox + 20 + i * 5], [20, 50], [11, ox + 20 + i * 5], [21, 200]);
+    if (k % 2 === 0) ents.push([0, 'INSERT'], [8, '0'], [2, 'TITLE'], [10, ox], [20, 0], [66, 1], [0, 'ATTRIB'], [8, '0'], [10, ox + 380], [20, 10], [40, 3], [1, String(k + 2)], [2, 'PAGE'], [0, 'SEQEND'], [8, '0']);
+  });
+  const doc = parseDxf(dxf(ents, { blocks: [[0, 'BLOCK'], [2, 'TITLE'], [10, 0], [20, 0], [0, 'ENDBLK']] }));
+  const d = detectSheets(doc, indexEntities(doc));
+  assert.deepEqual(d.sheets.map(s => s.label), ['2', '#2', '4', '#4']);
+  assert.equal(new Set(d.sheets.map(s => s.label)).size, 4);
 });

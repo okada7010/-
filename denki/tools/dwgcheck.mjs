@@ -5,11 +5,11 @@
 //   もう一度動かすと、CSV に書いてあるファイルは飛ばす（途中で止めても、続きからできる）
 // 図面のファイルは読むだけで、書き換えない・外へ送らない。結果の CSV には道筋（客先名を含む）が入るので、リポジトリに入れない。
 import { Worker } from 'node:worker_threads';
-import { statSync, readFileSync, existsSync, appendFileSync, writeFileSync } from 'node:fs';
+import { statSync, readFileSync, existsSync, writeFileSync } from 'node:fs';
 import { join, extname, relative, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { readDxf, buildDraft, isDwg, DXF_MAX_BYTES } from '../src/core/dxfin.js';
-import { line, doneSet, walk, argReader } from './common.mjs';
+import { line, doneSet, appendRow, walk, argReader } from './common.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const { opt, root } = argReader(process.argv.slice(2));
@@ -32,7 +32,8 @@ function convert(bytes) {
     if (!worker) worker = new Worker(join(here, 'dwgcheck-worker.mjs'));
     const id = ++seq, w = worker;
     const finish = v => { clearTimeout(timer); w.off('message', onMsg); w.off('error', onErr); resolve(v); };
-    const onMsg = m => { if (m.id === id) finish(m); };
+    // 変換の途中で止まったあとは、変換の部品の中身が当てにならないので、下請けを作り直す
+    const onMsg = m => { if (m.id !== id) return; if (m.trap) { w.terminate(); worker = null; } finish(m); };
     const onErr = err => { worker = null; finish({ load: String((err && err.message) || err) }); };
     const timer = setTimeout(() => { w.terminate(); worker = null; finish({ timeout: true }); }, timeoutMs);
     w.on('message', onMsg); w.on('error', onErr);
@@ -81,7 +82,7 @@ for (const file of walk(root)) {
   }
   stats[row.result] = (stats[row.result] || 0) + 1;
   if (row.result !== '読めた' && failures.length < 50) failures.push(`${row.result}：${rel}（${row.why}）`);
-  appendFileSync(outPath, line([row.file, row.kind, row.size, row.result, row.ver, row.shapes, row.c.line ?? '', row.c.poly ?? '', row.c.circle ?? '', row.c.arc ?? '', row.c.text ?? '', row.layers, row.skipped, row.truncated, row.enc, row.dxfSize, Date.now() - t0, row.why]));
+  appendRow(outPath, line([row.file, row.kind, row.size, row.result, row.ver, row.shapes, row.c.line ?? '', row.c.poly ?? '', row.c.circle ?? '', row.c.arc ?? '', row.c.text ?? '', row.layers, row.skipped, row.truncated, row.enc, row.dxfSize, Date.now() - t0, row.why]));
   if (n % 25 === 0) console.log(`  ${n} 個め… ${Object.entries(stats).map(([k, v]) => `${k} ${v}`).join('・')}（${Math.round((Date.now() - t00) / 1000)} 秒）`);
 }
 if (worker) await worker.terminate();

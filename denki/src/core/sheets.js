@@ -1,5 +1,5 @@
 // 図面集（1 つのモデル空間に、何枚もの図面を並べたもの）を、シート（図枠）ごとに分ける。
-// 流れ：indexEntities（図形ごとの範囲と形の数）→ detectSheets（同じ大きさの枠の並びを探す）→ flattenSheet（選んだ 1 枚だけ形にする）
+// 流れ：indexEntities（図形ごとの範囲と形の数）→ detectSheets（同じ大きさの枠の並びを探し、図形をシートに割り当てる）→ flattenSheet（選んだ 1 枚だけ形にする）
 import { flattenDxf } from './dxfin.js';
 
 // 調べるときの上限（形は持たないので、画面の上限より大きくしてよい）
@@ -44,6 +44,7 @@ function isRect(e) {
   return pts.every(q => (Math.abs(q[0] - x0) <= eps || Math.abs(q[0] - x1) <= eps) && (Math.abs(q[1] - y0) <= eps || Math.abs(q[1] - y1) <= eps));
 }
 
+const SHEETS_MAX = 5000;
 const sizeKey = (w, h) => `${Number(w.toPrecision(3))}x${Number(h.toPrecision(3))}`;
 const PAGE_TAG = /^(PAGE|SHEET|SHEETNO|PAGENO|頁|ページ|ﾍﾟｰｼﾞ)$/i;
 const natural = (a, b) => String(a).localeCompare(String(b), 'ja', { numeric: true });
@@ -113,10 +114,11 @@ function assign(index, frames) {
 // - 無ければ「全体で 1 枚」
 export function detectSheets(doc, index, opts = {}) {
   const minCover = opts.minCover ?? 0.5;
-  if (!index.total || !index.extents) return { method: 'none', sheets: [], size: [0, 0], cols: 0, rows: 0, covered: 0, outside: 0 };
+  if (!index.total || !index.extents) return { method: 'none', sheets: [], owner: new Int32Array(index.n).fill(-1), size: [0, 0], cols: 0, rows: 0, covered: 0, outside: 0 };
   let best = null;
   for (const g of frameGroups(doc, index).slice(0, opts.tries ?? 8)) {
-    if (g.members.length < 2) continue;
+    // 数千個もある組は記号（端子・接点など）。枠ではないので調べない（調べる手間も大きい）
+    if (g.members.length < 2 || g.members.length > SHEETS_MAX) continue;
     const frames = dedupe(g.members);
     if (frames.length < 2) continue;
     const a = assign(index, frames);
@@ -126,11 +128,13 @@ export function detectSheets(doc, index, opts = {}) {
     if (!best || cover > best.cover + 0.02 || (cover > best.cover - 0.02 && g.w * g.h > best.g.w * best.g.h)) best = { g, frames, a, cover };
   }
   if (!best) {
-    return { method: 'none', sheets: [{ box: [...index.extents], label: '1', shapes: index.total, attrs: {} }], size: [index.extents[2] - index.extents[0], index.extents[3] - index.extents[1]], cols: 1, rows: 1, covered: 1, outside: 0 };
+    const owner = new Int32Array(index.n).fill(-1);
+    for (let i = 0; i < index.n; i++) if (!Number.isNaN(index.boxes[i * 4])) owner[i] = 0;
+    return { method: 'none', sheets: [{ id: 0, box: [...index.extents], label: '1', shapes: index.total, attrs: {} }], owner, size: [index.extents[2] - index.extents[0], index.extents[3] - index.extents[1]], cols: 1, rows: 1, covered: 1, outside: 0 };
   }
   const { g, frames, a } = best;
-  const sheets = frames.map((f, k) => ({ box: f.box, label: '', shapes: a.counts[k], attrs: {} }));
-  // 札：枠の中にある挿入の属性（PAGE など）。属性の位置で、どの枠のものかを決める
+  const sheets = frames.map((f, k) => ({ id: k, box: f.box, label: '', shapes: a.counts[k], attrs: {} }));
+  // 札：その枠に入る挿入（中心が枠の中）の属性（PAGE など）
   for (let i = 0; i < index.n; i++) {
     const e = doc.ents[i];
     if (e.type !== 'INSERT' || !e.attribs || !e.attribs.length) continue;
@@ -144,27 +148,24 @@ export function detectSheets(doc, index, opts = {}) {
       if (!s.label && PAGE_TAG.test(tag)) s.label = val.slice(0, 20);
     }
   }
-  // 並び：行（上から）・列（左から）。札が全部にあれば札の順、無ければ並びの順に通し番号
-  const rowOf = s => Math.round((index.extents[3] - s.box[3]) / (g.h * 0.5));
-  const colOf = s => Math.round((s.box[0] - index.extents[0]) / (g.w * 0.5));
-  sheets.sort((p, q) => rowOf(p) - rowOf(q) || p.box[0] - q.box[0]);
-  const cols = new Set(sheets.map(colOf)).size, rows = new Set(sheets.map(rowOf)).size;
+  // 並び：行（上から）・列（左から）。行は、枠の上の辺が近いものどうしをまとめる
+  const byTop = [...sheets].sort((p, q) => q.box[3] - p.box[3]);
+  const rowOf = new Map();
+  let row = -1, top = Infinity;
+  for (const s of byTop) { if (top - s.box[3] > g.h * 0.5) { row += 1; top = s.box[3]; } rowOf.set(s, row); }
+  sheets.sort((p, q) => rowOf.get(p) - rowOf.get(q) || p.box[0] - q.box[0]);
+  const lefts = [...sheets].map(s => s.box[0]).sort((p, q) => p - q);
+  let cols = 0, left = -Infinity;
+  for (const x of lefts) if (x - left > g.w * 0.5) { cols += 1; left = x; }
+  // 札が全部にあれば札の順。無ければ並びの順に通し番号（一部だけ札があるときは、番号に # を付けて札と区別する）
+  const some = sheets.some(s => s.label);
   if (sheets.every(s => s.label)) sheets.sort((p, q) => natural(p.label, q.label));
-  else sheets.forEach((s, k) => { if (!s.label) s.label = String(k + 1); });
-  return { method: g.rect >= g.block ? 'rect' : 'block', sheets, size: [Number(g.w.toPrecision(6)), Number(g.h.toPrecision(6))], cols, rows, covered: a.covered / index.total, outside: index.total - a.covered };
+  else sheets.forEach((s, k) => { if (!s.label) s.label = some ? `#${k + 1}` : String(k + 1); });
+  return { method: g.rect >= g.block ? 'rect' : 'block', sheets, owner: a.owner, size: [Number(g.w.toPrecision(6)), Number(g.h.toPrecision(6))], cols, rows: row + 1, covered: a.covered / index.total, outside: index.total - a.covered };
 }
 
-// 選んだシートに中心が入る図形だけを形にする（opts は flattenDxf と同じ：layers など）
-export function flattenSheet(doc, index, sheet, opts = {}) {
-  const [x0, y0, x1, y1] = sheet.box;
-  const mx = (x1 - x0) * 1e-6, my = (y1 - y0) * 1e-6;
-  return flattenDxf(doc, {
-    ...opts,
-    only(i) {
-      const bx = index.boxes[i * 4];
-      if (Number.isNaN(bx)) return false;
-      const cx = (bx + index.boxes[i * 4 + 2]) / 2, cy = (index.boxes[i * 4 + 1] + index.boxes[i * 4 + 3]) / 2;
-      return cx >= x0 - mx && cx <= x1 + mx && cy >= y0 - my && cy <= y1 + my;
-    }
-  });
+// 選んだシートの図形だけを形にする（det は detectSheets の結果。opts は flattenDxf と同じ：layers など）
+// どの図形がどのシートのものかは、detectSheets が決めたとおりにする（数えた形の数と合うように）
+export function flattenSheet(doc, det, sheet, opts = {}) {
+  return flattenDxf(doc, { ...opts, only: i => det.owner[i] === sheet.id });
 }

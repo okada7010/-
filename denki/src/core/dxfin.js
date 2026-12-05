@@ -33,10 +33,10 @@ function sniffDxf(bytes) {
   else if (cp && /^ANSI_125\d$/i.test(cp[1])) encoding = 'windows-1252';
   return encoding;
 }
-const TOO_BIG = 'ファイルが大きすぎます（20MB まで）。AutoCAD で要らない画層・ブロックを消してから保存してください';
+const tooBig = max => `ファイルが大きすぎます（${Math.round(max / 1024 / 1024)}MB まで）。AutoCAD で要らない画層・ブロックを消してから保存してください`;
 
 export function decodeDxf(bytes) {
-  if (bytes && bytes.length > DXF_MAX_BYTES) throw new Error(TOO_BIG);
+  if (bytes && bytes.length > DXF_MAX_BYTES) throw new Error(tooBig(DXF_MAX_BYTES));
   const encoding = sniffDxf(bytes);
   if (encoding) {
     try { return { text: new TextDecoder(encoding).decode(bytes).replace(/^\uFEFF/, ''), encoding }; } catch (e) { /* 知らない文字コードなら下へ */ }
@@ -56,6 +56,9 @@ function isUtf8(b) {
     if (c >= 0xc2 && c <= 0xdf) k = 1; else if (c >= 0xe0 && c <= 0xef) k = 2; else if (c >= 0xf0 && c <= 0xf4) k = 3; else return false;
     if (i + k >= n) return false;
     for (let j = 1; j <= k; j++) if ((b[i + j] & 0xc0) !== 0x80) return false;
+    // 長すぎる形・サロゲート・範囲の外は UTF-8 ではない
+    const d = b[i + 1];
+    if ((c === 0xe0 && d < 0xa0) || (c === 0xed && d > 0x9f) || (c === 0xf0 && d < 0x90) || (c === 0xf4 && d > 0x8f)) return false;
     i += k + 1;
   }
   return true;
@@ -99,11 +102,10 @@ class Rec {
   int(code, dflt = 0) { const v = this.get(code); const n = parseInt(v, 10); return Number.isFinite(n) ? n : dflt; }
 }
 
-// 読む区画・中身まで読む種類。ほかの種類は、画層（8）と表示の印（60・67）だけ覚える
-const KEEP_SECTIONS = new Set(['HEADER', 'TABLES', 'BLOCKS', 'ENTITIES']);
+// 読む区画は HEADER・TABLES（LAYER・STYLE）・BLOCKS・ENTITIES。中身まで読む種類は次のとおり。ほかの種類は、画層（8）と表示の印（60・67）だけ覚える
 const FULL_TYPES = new Set(['LINE', 'CIRCLE', 'ARC', 'LWPOLYLINE', 'POLYLINE', 'VERTEX', 'ELLIPSE', 'SPLINE', 'LEADER', 'SOLID', 'TRACE', 'TEXT', 'ATTRIB', 'MTEXT', 'INSERT', 'DIMENSION', 'HATCH', 'MULTILEADER', 'MLEADER', 'ACAD_TABLE', 'BLOCK']);
-// 覚えない組：ハンドル・サブクラスの印・Z 座標・押し出しの x,y・バイナリ・所有者などの参照・線の太さ・色の細かい指定・拡張データ
-const junk = c => c === 5 || c === 100 || c === 102 || c === 105 || (c >= 30 && c <= 39) || c === 210 || c === 220 || (c >= 310 && c <= 369) || (c >= 370 && c <= 499) || c >= 999;
+// 覚えない組：ハンドル・サブクラスの印・Z 座標・押し出しの x,y・バイナリ・所有者などの参照・線の太さ・拡張データ（色の直接指定 420 は、塗りの色を見るので残す）
+const junk = c => c === 5 || c === 100 || c === 102 || c === 105 || (c >= 30 && c <= 39) || c === 210 || c === 220 || (c >= 310 && c <= 369) || (c >= 370 && c <= 499 && c !== 420) || c >= 999;
 const NOT_DXF = 'DXF ではありません（SECTION がありません）。AutoCAD で「DXF（ASCII）」で保存したファイルを選んでください';
 const SECTION_RE = /(^|[\r\n])[ \t]*0[ \t]*(\r\n|\r|\n)[ \t]*SECTION[ \t]*(\r\n|\r|\n|$)/;
 
@@ -147,8 +149,9 @@ function makeBuilder() {
       if (mode === 0) return false;
       if (mode === 1) return true;
       if (cur && cur.closed) return false;
+      if (code === 101) return true;
       if (mode === 3) return code === 8 || code === 60 || code === 67;
-      return code === 101 || !junk(code);
+      return !junk(code);
     },
     // 組を 1 つ受け取る。false を返したら、そこで終わり（EOF）
     pair(code, raw, offset) {
@@ -204,7 +207,8 @@ export function parseDxfBytes(bytes, opts = {}) {
   let encoding = opts.encoding || sniffDxf(bytes);
   if (!encoding) encoding = isUtf8(bytes) ? 'utf-8' : 'shift_jis';
   const n = bytes.length;
-  if (!SECTION_RE.test(new TextDecoder('latin1').decode(bytes.subarray(0, Math.min(n, 1 << 20))))) throw new Error(NOT_DXF);
+  const bom = bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf ? 3 : 0;
+  if (!SECTION_RE.test(new TextDecoder('latin1').decode(bytes.subarray(bom, Math.min(n, 1 << 20))))) throw new Error(NOT_DXF);
   let dec;
   try { dec = new TextDecoder(encoding); } catch (e) { encoding = 'utf-8'; dec = new TextDecoder('utf-8'); }
   const value = (a, z) => {
@@ -213,7 +217,7 @@ export function parseDxfBytes(bytes, opts = {}) {
     return ascii ? String.fromCharCode.apply(null, bytes.subarray(a, z)) : dec.decode(bytes.subarray(a, z));
   };
   const b = makeBuilder();
-  let i = bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf ? 3 : 0;
+  let i = bom;
   while (i < n) {
     // コードの行
     const start = i;
@@ -308,11 +312,24 @@ const dist2 = (a, b) => (a[0] - b[0]) ** 2 + (a[1] - b[1]) ** 2;
 const ringArea = pts => { let a = 0; for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) a += pts[j][0] * pts[i][1] - pts[i][0] * pts[j][1]; return a / 2; };
 const inRing = (pts, x, y) => { let c = false; for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) { const xi = pts[i][0], yi = pts[i][1], xj = pts[j][0], yj = pts[j][1]; if ((yi > y) !== (yj > y) && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi) c = !c; } return c; };
 
-// HATCH の境界を読む。塗りつぶし（70=1）でなければ null。返すのは [{ pts } または { circle: [cx, cy, r], pts }]
-// 穴（ほかの境界の内側にある境界）は、外側の多角形に切れ目でつないで 1 つにする
+// 多角形の中の点（頂点や辺の上ではなく、確かに内側の点）。無ければ null
+function innerPoint(pts) {
+  const n = pts.length;
+  for (let i = 0; i < n; i++) {
+    const a = pts[(i + n - 1) % n], b = pts[i], c = pts[(i + 1) % n];
+    const m = [(a[0] + b[0] + c[0]) / 3, (a[1] + b[1] + c[1]) / 3];
+    if (inRing(pts, m[0], m[1])) return m;
+  }
+  return null;
+}
+const HATCH_LOOPS_MAX = 200;
+
+// HATCH の境界を読む。塗りつぶし（70=1）でなければ null。返すのは [{ pts, circle: [cx, cy, r]｜null }]
+// 穴（ほかの境界の内側にある境界）は、外側の多角形に切れ目でつないで 1 つにする。
+// 間違って塗ると図面を隠すので、読めない境界が 1 つでもあれば全体をやめる（null を返し、読めなかった図形として数える）
 function hatchLoops(e) {
   const p = e.p, n = p.length;
-  let i = 0, solid = false, found = false;
+  let i = 0, solid = false, found = false, style = 0;
   for (; i < n; i += 2) {
     if (p[i] === 70) solid = parseInt(p[i + 1], 10) === 1;
     else if (p[i] === 91) { found = true; i += 2; break; }
@@ -323,7 +340,9 @@ function hatchLoops(e) {
   for (; i < n; i += 2) {
     const c = p[i], v = p[i + 1];
     if (c === 92) { const flag = parseInt(v, 10) || 0; cur = { poly: (flag & 2) !== 0, verts: [], edges: [] }; raw.push(cur); edge = null; continue; }
-    if (c === 75 || c === 76 || c === 98) break; // 境界の並びの終わり（このあとは模様・種の点）
+    // 境界の並びの終わり（このあとは模様・種の点）。75 は塗り方：0＝ふつう（1 つおき）、1＝いちばん外だけ、2＝内側を無視
+    if (c === 75) { style = parseInt(v, 10) || 0; break; }
+    if (c === 76 || c === 98) break;
     if (!cur) continue;
     if (cur.poly) {
       if (c === 10) cur.verts.push([parseFloat(v), NaN, 0]);
@@ -346,7 +365,8 @@ function hatchLoops(e) {
       else if (c === 11) edge.fx.push(parseFloat(v)); else if (c === 21) edge.fy.push(parseFloat(v));
     } else if (edge.v[c] === undefined) edge.v[c] = parseFloat(v);
   }
-  const ok = pts => pts.length >= 3 && pts.every(q => Number.isFinite(q[0]) && Number.isFinite(q[1]));
+  if (!raw.length || raw.length > HATCH_LOOPS_MAX) return null;
+  const ok = pts => pts.length >= 3 && pts.length <= DRAFT_POLY_MAX && pts.every(q => Number.isFinite(q[0]) && Number.isFinite(q[1]));
   const loops = [];
   for (const r of raw) {
     let pts, circle = null;
@@ -358,12 +378,13 @@ function hatchLoops(e) {
       pts = bulgePath(vs, true);
     } else {
       pts = [];
-      const parts = r.edges.map(edgePoints).filter(q => q.length >= 2);
-      if (r.edges.length === 1 && r.edges[0].t === 2 && parts.length === 1) {
+      const parts = r.edges.map(edgePoints);
+      if (!parts.length || parts.some(q => q.length < 2)) return null;
+      if (r.edges.length === 1 && r.edges[0].t === 2) {
         const v = r.edges[0].v;
         if (Math.abs(Math.abs(v[51] - v[50]) - 360) < 1e-6) circle = [v[10], v[20], v[40]];
       }
-      parts.forEach((part, k) => {
+      parts.forEach(part => {
         let q = part;
         if (!pts.length) {
           // 最初の辺：次の辺につながる側を終わりにする
@@ -375,17 +396,24 @@ function hatchLoops(e) {
     }
     if (pts.length > 1 && dist2(pts[0], pts[pts.length - 1]) < 1e-18) pts.pop();
     if (circle && !(circle.every(Number.isFinite) && circle[2] > 0)) circle = null;
-    if (ok(pts)) loops.push({ pts, circle });
+    if (!ok(pts)) return null;
+    loops.push({ pts, circle });
   }
-  // 境界が多すぎるときは、入れ子（穴）を調べずにそのまま塗る（調べる手間が境界の数の 2 乗になるため）
-  if (loops.length <= 1 || loops.length > 200) return loops;
-  // 入れ子の深さ（ほかの境界の内側にいくつ入っているか）：偶数＝塗る、奇数＝穴
-  const depth = loops.map((a, k) => loops.reduce((d, b, m) => d + (m !== k && inRing(b.pts, a.pts[0][0], a.pts[0][1]) ? 1 : 0), 0));
+  if (loops.length === 1) return loops;
+  // 入れ子の深さ（ほかの境界の内側にいくつ入っているか）。確かに内側の点で調べる（頂点は、ほかの境界に触れていることがある）
+  const inner = loops.map(lp => innerPoint(lp.pts));
+  if (inner.some(q => !q)) return null;
+  // k が m の内側か：k の内側の点が m の中にあり、k のほうが小さい（外側の境界の内側の点が、穴の中に落ちることがあるため、面積も見る）
+  const area = loops.map(lp => Math.abs(ringArea(lp.pts)));
+  const within = (k, m) => m !== k && area[k] < area[m] && inRing(loops[m].pts, inner[k][0], inner[k][1]);
+  const depth = loops.map((_, k) => loops.reduce((d, __, m) => d + (within(k, m) ? 1 : 0), 0));
   const out = [];
-  loops.forEach((lp, k) => {
-    if (depth[k] % 2) return;
-    const holes = loops.filter((h, m) => depth[m] === depth[k] + 1 && inRing(lp.pts, h.pts[0][0], h.pts[0][1]));
-    if (!holes.length) { out.push(lp); return; }
+  for (let k = 0; k < loops.length; k++) {
+    const lp = loops[k];
+    // ふつう：深さが偶数の所を塗る。いちばん外だけ・内側を無視：深さ 0 だけ
+    if (style === 0 ? depth[k] % 2 : depth[k] > 0) continue;
+    const holes = style === 2 ? [] : loops.filter((_, m) => depth[m] === depth[k] + 1 && within(m, k));
+    if (!holes.length) { out.push(lp); continue; }
     let ring = ringArea(lp.pts) < 0 ? [...lp.pts].reverse() : [...lp.pts];
     for (const h of holes) {
       const hole = ringArea(h.pts) > 0 ? [...h.pts].reverse() : [...h.pts];
@@ -394,8 +422,10 @@ function hatchLoops(e) {
       for (let a = 0; a < ring.length; a++) for (let b = 0; b < hole.length; b++) { const d = dist2(ring[a], hole[b]); if (d < best) { best = d; bi = a; bj = b; } }
       ring = [...ring.slice(0, bi + 1), ...hole.slice(bj), ...hole.slice(0, bj + 1), ...ring.slice(bi)];
     }
+    // つないだ結果が長すぎると、塗った多角形にできない
+    if (ring.length > DRAFT_POLY_MAX) return null;
     out.push({ pts: ring, circle: null });
-  });
+  }
   return out;
 }
 
@@ -410,8 +440,10 @@ function edgePoints(ed) {
   }
   if (ed.t === 3) {
     const a = Math.hypot(v[11], v[21]), ang = Math.atan2(v[21], v[11]), ccw = v[73] !== 0;
-    let t0 = rad(ccw ? v[50] : -v[51]), t1 = rad(ccw ? v[51] : -v[50]);
-    while (t1 <= t0) t1 += Math.PI * 2;
+    // DXF の 50/51 は中心から見た角度。点を並べるには、楕円の媒介変数に直す
+    const param = deg => { const r = rad(deg), turn = Math.floor(r / (Math.PI * 2) + 0.5) * Math.PI * 2, q = r - turn; return Math.atan2(Math.sin(q) / v[40], Math.cos(q)) + turn; };
+    let t0 = param(ccw ? v[50] : -v[51]), t1 = param(ccw ? v[51] : -v[50]);
+    while (t1 <= t0 + 1e-12) t1 += Math.PI * 2;
     const steps = Math.max(2, Math.ceil(((t1 - t0) / (Math.PI * 2)) * ARC_STEPS)), pts = [];
     for (let i = 0; i <= steps; i++) {
       const t = t0 + ((t1 - t0) * i) / steps, px = a * Math.cos(t), py = a * v[40] * Math.sin(t);
@@ -474,7 +506,8 @@ export function flattenDxf(doc, opts = {}) {
   const only = typeof opts.only === 'function' ? opts.only : null;
   const pick = typeof opts.pick === 'function' ? opts.pick : null;
   let work = 0, points = 0, buf = null, bufPoints = 0;
-  const TOO_MANY = `図形が多すぎます（${DRAFT_MAX.toLocaleString()} 個まで）。読み込む画層を減らすか、AutoCAD で図面を分けてから保存してください`;
+  const custom = opts.maxShapes > 0 || opts.maxPoints > 0 || opts.maxWork > 0;
+  const TOO_MANY = custom ? '図形が多すぎます（決めた上限を超えました）' : `図形が多すぎます（${DRAFT_MAX.toLocaleString()} 個まで）。読み込む画層を減らすか、AutoCAD で図面を分けてから保存してください`;
   const tooMany = () => Object.assign(new Error(TOO_MANY), { budget: true });
   const shapes = [], skipped = {}, byLayer = new Map();
   const counts = { line: 0, poly: 0, circle: 0, arc: 0, text: 0 };
@@ -602,7 +635,7 @@ export function flattenDxf(doc, opts = {}) {
   // 塗りつぶしの HATCH：境界を塗った多角形（丸は塗った円）にする。描けたら true
   const hatchOut = (e, T, st, uniform, scale) => {
     const loops = hatchLoops(e);
-    if (!loops) return false;
+    if (!loops || !loops.length) return false;
     let drawn = false;
     for (const lp of loops) {
       if (lp.circle && uniform) { const [x, y] = apply(T, lp.circle[0], lp.circle[1]); out({ k: 'circle', cx: tidy(x), cy: tidy(y), r: tidy(lp.circle[2] * scale), fill: true }, st); drawn = true; }
@@ -623,6 +656,15 @@ export function flattenDxf(doc, opts = {}) {
       if (s.trim()) { textOut(t, T, st, s, true); drawn = true; }
     }
     return drawn;
+  };
+
+  // 塗りの色が淡いか：色の直接指定（420）は明るさで、色番号は 8・9・252〜255（灰色・白）で見る。7（白黒）は黒として描く
+  const paleFill = (e, layer) => {
+    const rgb = e.get(420);
+    if (rgb !== undefined) { const v = parseInt(rgb, 10); if (Number.isFinite(v)) return (((v >> 16) & 255) * 299 + ((v >> 8) & 255) * 587 + (v & 255) * 114) / 1000 > 150; }
+    let cn = e.get(62) === undefined ? 256 : Math.abs(e.int(62, 256));
+    if (cn === 256) { const L = doc.layers.get(layer); cn = L ? L.color : 7; }
+    return cn === 8 || cn === 9 || (cn >= 252 && cn <= 255);
   };
 
   const emit = (e, T0, ctx, depth, stack) => {
@@ -744,6 +786,8 @@ export function flattenDxf(doc, opts = {}) {
         break;
       }
       case 'HATCH':
+        // 白・灰色の塗り（文字の下地や網かけ）は、黒で塗ると下の文字を隠すので描かない
+        if (e.int(70) === 1 && paleFill(e, st.layer)) { skip('HATCH（淡い色の塗り）'); break; }
         // 形が読めなくても、この図形を数えるだけにする（図面全体は読めるように）
         try { if (!hatchOut(e, T, st, uniform, sx)) skip('HATCH'); } catch (err) { if (err && err.budget) throw err; skip('HATCH'); }
         break;
@@ -825,7 +869,7 @@ export function placeShapes(src, { mode = 'fit', scale = 1, unitMm = 1, area = {
 // opts.maxBytes：大きさの上限（省くと 20MB）。バイト列のまま読むので、上限を外しても全体を文字列にはしない
 export function readDxf(bytes, opts = {}) {
   const maxBytes = opts.maxBytes === undefined ? DXF_MAX_BYTES : opts.maxBytes;
-  if (bytes && bytes.length > maxBytes) throw new Error(TOO_BIG);
+  if (bytes && bytes.length > maxBytes) throw new Error(tooBig(maxBytes));
   const { doc, encoding } = parseDxfBytes(bytes);
   const all = flattenDxf(doc, { countOnly: true });
   const layers = [...all.byLayer].map(([name, count]) => ({ name, count, off: !!(doc.layers.get(name) || {}).off }));
