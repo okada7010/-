@@ -33,7 +33,7 @@ function sniffDxf(bytes) {
   else if (cp && /^ANSI_125\d$/i.test(cp[1])) encoding = 'windows-1252';
   return encoding;
 }
-const tooBig = max => `ファイルが大きすぎます（${Math.round(max / 1024 / 1024)}MB まで）。AutoCAD で要らない画層・ブロックを消してから保存してください`;
+export const tooBig = max => `ファイルが大きすぎます（${Math.round(max / 1024 / 1024)}MB まで）。AutoCAD で要らない画層・ブロックを消してから保存してください`;
 
 export function decodeDxf(bytes) {
   if (bytes && bytes.length > DXF_MAX_BYTES) throw new Error(tooBig(DXF_MAX_BYTES));
@@ -527,9 +527,10 @@ export function flattenDxf(doc, opts = {}) {
     keep(shape, st, np);
   };
   const keep = (shape, st, np) => {
+    // 選ばなかった画層の形は持たないので、点の数にも入れない（画層で絞れば、大きな図面も読めるように）
+    if (want && !want.has(st.layer)) return;
     points += np;
     if (points > maxPoints) throw tooMany();
-    if (want && !want.has(st.layer)) return;
     if (countOnly) { counts[shape.k] += 1; return; }
     if (st.color !== 'k') shape.c = st.color;
     if (st.dash && shape.k !== 'text') shape.dash = true;
@@ -819,7 +820,7 @@ export function flattenDxf(doc, opts = {}) {
 }
 
 // ---------- 用紙に置く ----------
-const UNIT_MM = { 1: 25.4, 2: 304.8, 4: 1, 5: 10, 6: 1000 };
+export const UNIT_MM = { 1: 25.4, 2: 304.8, 4: 1, 5: 10, 6: 1000 };
 const r2 = v => Math.round(v * 100) / 100;
 
 export function placeShapes(src, { mode = 'fit', scale = 1, unitMm = 1, area = { x: 15, y: 15, w: 390, h: 245 } } = {}) {

@@ -7,10 +7,17 @@ import { dirname, join } from 'node:path';
 const here = dirname(fileURLToPath(import.meta.url));
 const VER = '2.2';
 
+// 画面とは別の処理（Worker）で動かす部分を先にまとめ、文字列として画面の側に埋め込む（単一 HTML のまま配れるように）
+const worker = await build({
+  entryPoints: [join(here, 'src/worker/dxfworker.js')],
+  bundle: true, minify: true, format: 'iife', target: 'es2020', write: false,
+  legalComments: 'none', charset: 'utf8'
+});
 const result = await build({
   entryPoints: [join(here, 'src/ui/app.js')],
   bundle: true, minify: true, format: 'iife', target: 'es2020', write: false,
-  legalComments: 'none', charset: 'utf8'
+  legalComments: 'none', charset: 'utf8',
+  define: { __DXF_WORKER__: JSON.stringify(worker.outputFiles[0].text) }
 });
 const js = result.outputFiles[0].text.replaceAll('__VER__', VER).replace(/<\/script/gi, '<\\/script');
 const css = readFileSync(join(here, 'src/ui/style.css'), 'utf8');
