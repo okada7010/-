@@ -313,17 +313,20 @@ export function initDialogs(app) {
   const progress = (name, onCancel) => {
     let shown = false, done = false, p = null, stage = '', tick = null;
     const t0 = Date.now();
+    const stop = () => { if (!done) { done = true; onCancel(); } };
     const render = () => { const el = $('#imStage'); if (el) el.textContent = `${STAGES[stage] || '読み込んでいます…'}（${Math.round((Date.now() - t0) / 1000)} 秒）`; };
     const timer = setTimeout(() => {
       shown = true;
       p = app.openDialog({
         title: '読み込んでいます',
         body: `<p><b>${esc(name)}</b></p><p id="imStage"></p><p class="note">大きな図面は、数十秒から数分かかることがあります。「やめる」で止められます。</p>`,
-        buttons: [{ label: 'やめる', value: 'cancel' }]
+        buttons: [{ label: 'やめる', run() { stop(); return 'cancel'; } }]
       });
+      // Esc でも、押した時点で止める（閉じた知らせは少し遅れて届くので、それを待たない）
+      $('#dlg').addEventListener('cancel', stop, { once: true });
       render();
       tick = setInterval(render, 500);
-      p.then(() => { clearInterval(tick); if (!done) onCancel(); });
+      p.then(() => { clearInterval(tick); $('#dlg').removeEventListener('cancel', stop); stop(); });
     }, 300);
     return {
       stage(v) { stage = v; if (shown) render(); },
@@ -412,17 +415,17 @@ export function initDialogs(app) {
           const btn = document.querySelector('#dlgFoot button.primary');
           btn.disabled = true; btn.textContent = '作っています…';
           ses.build({ sheetIds, layers, mode: size === 'fit' ? 'fit' : 'scale', scale, whole }).then(built => {
-            if (!open) return;
+            if (!open || !$('#dlg').open) return;
             const drafts = built.drafts;
             app.commit(() => {
               const p = S.project;
               let sheet = app.sheet(), first = null;
               // APT様式のページがある図面は「図枠のみ」、旧様式だけの図面はゾーン枠（チェックの項目を変えないため）
               const apt = hasApt(p);
-              const codes = toNew && apt ? pageCodes(p.sheets.map(q => q.code).filter(Boolean), drafts.map(d => d.label), 5) : [];
+              const codes = toNew && apt ? pageCodes(p.sheets.map(q => q.code).filter(Boolean), drafts.map(d => (d.tagged ? d.label : '')), 5) : [];
               let at = p.sheets.indexOf(sheet) + 1;
               drafts.forEach((d, k) => {
-                const label = nameOf.get(d.id) || d.label;
+                const label = whole ? '' : (nameOf.get(d.id) || d.label);
                 const name = label ? `${base} ${label}`.slice(0, 60) : base;
                 if (toNew) sheet = addSheet(p, { frame: apt ? 'aptPlain' : 'zone', title: name, code: codes[k] || '' }, at++);
                 const it = addItem(p, sheet, { t: 'draft', name, color: 'k', ...d.item });
@@ -439,8 +442,11 @@ export function initDialogs(app) {
             $('#dlg').close();
           }).catch(err => {
             if (!open) return;
+            if (err.code === 'cancelled') return;
+            // 読み込みの処理が止まった（時間切れ・記憶不足）ときは、続けられないので閉じる
+            if (err.code === 'crashed') { $('#dlg').close(); app.toast(`${err.message}。もう一度ファイルを選んでください`); return; }
             busy = false; btn.disabled = false; btn.textContent = '読み込む';
-            if (err.code !== 'cancelled') app.toast(err.message);
+            app.toast(err.message);
           });
           return false;
         }

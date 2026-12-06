@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 
 const here = dirname(fileURLToPath(import.meta.url));
-const VER = '2.2';
+const VER = '2.3';
 
 // 画面とは別の処理（Worker）で動かす部分を先にまとめ、文字列として画面の側に埋め込む（単一 HTML のまま配れるように）
 const worker = await build({

@@ -41,7 +41,7 @@ function startWorker() {
       if (dead) return Promise.reject(mkErr('crashed', '読み込みの処理が止まっています'));
       return new Promise((resolve, reject) => {
         const id = ++seq;
-        const timer = setTimeout(() => { waiting.delete(id); kill(); reject(mkErr('failed', '時間がかかりすぎたので、止めました')); }, timeoutMs);
+        const timer = setTimeout(() => { waiting.delete(id); kill(); reject(mkErr('crashed', '時間がかかりすぎたので、止めました')); }, timeoutMs);
         waiting.set(id, { resolve, reject, timer, onStage });
         worker.postMessage({ id, op, ...body }, transfer);
       });
@@ -91,7 +91,7 @@ export function startImport(bytes, { onStage = () => {} } = {}) {
     opened,
     async build(opts) {
       check();
-      if (worker) return (await worker.call('build', { opts }, [], { timeoutMs: 180_000 })).result;
+      if (worker) return (await worker.call('build', { opts }, [], { timeoutMs: 600_000 })).result;
       if (!local) throw mkErr('failed', '先にファイルを開いてください');
       return buildSheets(local, opts);
     },

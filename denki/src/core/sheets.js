@@ -133,7 +133,8 @@ export function detectSheets(doc, index, opts = {}) {
     return { method: 'none', sheets: [{ id: 0, box: [...index.extents], label: '1', shapes: index.total, attrs: {} }], owner, size: [index.extents[2] - index.extents[0], index.extents[3] - index.extents[1]], cols: 1, rows: 1, covered: 1, outside: 0 };
   }
   const { g, frames, a } = best;
-  const sheets = frames.map((f, k) => ({ id: k, box: f.box, label: '', shapes: a.counts[k], attrs: {} }));
+  // tagged：札が図面の属性から来た（false は、並びの順に振った通し番号）
+  const sheets = frames.map((f, k) => ({ id: k, box: f.box, label: '', tagged: false, shapes: a.counts[k], attrs: {} }));
   // 札：その枠に入る挿入（中心が枠の中）の属性（PAGE など）
   for (let i = 0; i < index.n; i++) {
     const e = doc.ents[i];
@@ -145,7 +146,7 @@ export function detectSheets(doc, index, opts = {}) {
       const tag = String(at.get(2) || '').trim(), val = String(at.get(1) || '').trim();
       if (!tag || !val) continue;
       if (s.attrs[tag] === undefined) s.attrs[tag] = val.slice(0, 60);
-      if (!s.label && PAGE_TAG.test(tag)) s.label = val.slice(0, 20);
+      if (!s.label && PAGE_TAG.test(tag)) { s.label = val.slice(0, 20); s.tagged = true; }
     }
   }
   // 並び：行（上から）・列（左から）。行は、枠の上の辺が近いものどうしをまとめる

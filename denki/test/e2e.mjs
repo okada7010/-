@@ -658,6 +658,7 @@ assert.match(await page.textContent('#dxSheetSum'), /全体を 1 枚として/);
 await page.click('#dlgFoot button.primary');
 await page.waitForFunction(n => window.__denki.S.project.sheets.length === n + 1, sheetsB);
 assert.equal((await cur()).items[0].shapes.length, 6 * 2 + 75 + 1, '分けずに全体を 1 枚');
+assert.equal((await cur()).title, '図面集', '全体を 1 枚にしたときの頁名に、シートの札を付けない');
 await page.keyboard.press('Control+z');
 await page.waitForFunction(n => window.__denki.S.project.sheets.length === n, sheetsB);
 ok('シートに分けずに、全体を 1 枚として読むこともできる');

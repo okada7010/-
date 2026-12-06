@@ -39,7 +39,7 @@ export function openDxf(bytes, opts = {}) {
     counts: { line: s.line, poly: s.poly, circle: s.circle, arc: s.arc, text: s.text },
     total: ix.total, skipped: ix.skipped, truncated: doc.truncated,
     method: det.method,
-    sheets: det.method === 'none' ? [] : det.sheets.map(q => ({ id: q.id, label: q.label, shapes: q.shapes })),
+    sheets: det.method === 'none' ? [] : det.sheets.map(q => ({ id: q.id, label: q.label, tagged: !!q.tagged, shapes: q.shapes })),
     sheetSize: det.size, outside: det.method === 'none' ? 0 : det.outside
   };
   return { doc, ix, det, info };
@@ -67,7 +67,7 @@ export function buildSheets(job, opts = {}) {
     }
     if (!flat.shapes.length) throw new Error(NOTHING);
     const p = place(flat);
-    return { drafts: [{ id: 0, label: '', item: { x: p.x, y: p.y, shapes: p.shapes }, scale: p.scale, box: p.box }], empty: [], total: p.shapes.length };
+    return { drafts: [{ id: 0, label: '', tagged: false, item: { x: p.x, y: p.y, shapes: p.shapes }, scale: p.scale, box: p.box }], empty: [], total: p.shapes.length };
   }
   const ids = Array.isArray(opts.sheetIds) ? opts.sheetIds : det.sheets.map(q => q.id);
   if (!ids.length) throw new Error('読み込むシートを選んでください');
@@ -87,14 +87,14 @@ export function buildSheets(job, opts = {}) {
     total += flat.shapes.length;
     if (total > maxShapes) throw Object.assign(new Error(`選んだシートの図形が多すぎます（合わせて ${maxShapes.toLocaleString()} 個まで）。選ぶシートか画層を減らして、何回かに分けて読み込んでください`), { budget: true });
     const p = place(flat);
-    drafts.push({ id, label: sheet.label, item: { x: p.x, y: p.y, shapes: p.shapes }, scale: p.scale, box: p.box });
+    drafts.push({ id, label: sheet.label, tagged: !!sheet.tagged, item: { x: p.x, y: p.y, shapes: p.shapes }, scale: p.scale, box: p.box });
   }
   if (!drafts.length) throw new Error(NOTHING);
   return { drafts, empty, total };
 }
 
 // 読み込んだシートに付けるページコード。札がコードとして使え（英数字 8 文字まで）、空いていれば札。
-// そうでなければ start からの空き番号（2 桁）。空きが無ければ空文字
+// そうでなければ start からの空き番号（2 桁。使い切ったら 3 桁の 100〜999）。空きが無ければ空文字
 export function pageCodes(usedCodes, labels, start = 5) {
   const used = new Set(usedCodes);
   // 札をそのまま使えるものを先に決める（空き番号が、あとの札とぶつからないように）
@@ -104,7 +104,7 @@ export function pageCodes(usedCodes, labels, start = 5) {
   });
   return out.map(c => {
     if (c !== null) return c;
-    for (let n = start; n < 100; n++) { const v = String(n).padStart(2, '0'); if (!used.has(v)) { used.add(v); return v; } }
+    for (let n = start; n < 1000; n++) { const v = String(n).padStart(2, '0'); if (!used.has(v)) { used.add(v); return v; } }
     return '';
   });
 }

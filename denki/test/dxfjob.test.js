@@ -39,6 +39,11 @@ test('開く：版・文字コード・画層・形の数と、見つけたシ�
   assert.equal(i.method, 'rect');
   assert.deepEqual(i.sheets.map(s => s.label), ['01', '02', '03', '04', '05', '06']);
   assert.deepEqual(i.sheets.map(s => s.shapes), [22, 22, 22, 22, 22, 22]);
+  assert.ok(i.sheets.every(s => s.tagged === true), '札は図面の属性から');
+  // 札の無い図面集：通し番号を振るが、属性の札ではないと分かる
+  const bare = openDxf(book({ pages: ['', '', '', ''] })).info;
+  assert.deepEqual(bare.sheets.map(s => [s.label, s.tagged]), [['1', false], ['2', false], ['3', false], ['4', false]]);
+  assert.equal(buildSheets(openDxf(book({ pages: ['', '', '', ''] })), {}).drafts[0].tagged, false);
   assert.deepEqual(i.sheetSize, [400, 277]);
   assert.equal(i.outside, 2);
   // 画面へ送れる形（数・文字・配列だけ）であること
@@ -146,9 +151,11 @@ test('ページコード：札が使えるコード（英数字 8 文字まで�
   assert.deepEqual(pageCodes(used, ['A-1', '#2', '123456789'], 5), ['05', '06', '07']);
   // 同じ札が 2 つ → 2 つめは空き番号
   assert.deepEqual(pageCodes([], ['20', '20'], 5), ['20', '05']);
-  // 空きが無ければ空文字（コードなし）
+  // 2 桁を使い切ったら 3 桁。それも無ければ空文字（コードなし）
   const full = Array.from({ length: 95 }, (_, k) => String(k + 5).padStart(2, '0'));
-  assert.deepEqual(pageCodes(full, ['x-y'], 5), ['']);
+  assert.deepEqual(pageCodes(full, ['x-y', ''], 5), ['100', '101']);
+  const all = Array.from({ length: 995 }, (_, k) => String(k + 5).padStart(2, '0'));
+  assert.deepEqual(pageCodes(all, ['x-y'], 5), ['']);
 });
 
 test('DWG の変換を待つ時間：大きさに合わせて延ばす（小さくても 90 秒、長くても 10 分）', () => {
