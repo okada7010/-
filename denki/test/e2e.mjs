@@ -610,6 +610,97 @@ assert.equal(await st(() => window.__denki.S.project.sheets.length), sheetsBefor
 assert.equal(await st(() => document.querySelector('#dlg').open), false);
 ok('DWG を選ぶと、DXF に変換する手順を出す。DXF でないファイルは、文言を出して断る');
 
+// ---------- Ver2.3：図面集をシートごとに読む・大きな DXF ----------
+const PP = list => list.map(([c, v]) => `${String(c).padStart(3, ' ')}\r\n${v}\r\n`).join('');
+const bookText = (() => {
+  const ents = [];
+  ['41', '42', '43', '44', '45', '46'].forEach((pg, k) => {
+    const ox = (k % 3) * 450, oy = (1 - Math.floor(k / 3)) * 320;
+    ents.push([0, 'LWPOLYLINE'], [8, 'AUX'], [90, 4], [70, 1], [10, ox + 10], [20, oy + 10], [10, ox + 410], [20, oy + 10], [10, ox + 410], [20, oy + 287], [10, ox + 10], [20, oy + 287]);
+    ents.push([0, 'INSERT'], [8, 'TITLE'], [2, 'TITLE'], [10, ox], [20, oy], [66, 1], [0, 'ATTRIB'], [8, 'TITLE'], [10, ox + 395], [20, oy + 14], [40, 3], [1, pg], [2, 'PAGE'], [0, 'SEQEND'], [8, '0']);
+    for (let i = 0; i < 10 + k; i++) ents.push([0, 'LINE'], [8, 'WIRE'], [10, ox + 30 + i * 10], [20, oy + 60], [11, ox + 30 + i * 10], [21, oy + 200]);
+  });
+  ents.push([0, 'LINE'], [8, '0'], [10, -200], [20, -200], [11, -150], [21, -200]);
+  return PP([[0, 'SECTION'], [2, 'HEADER'], [9, '$ACADVER'], [1, 'AC1027'], [0, 'ENDSEC'],
+    [0, 'SECTION'], [2, 'BLOCKS'], [0, 'BLOCK'], [2, 'TITLE'], [10, 0], [20, 0], [0, 'ATTDEF'], [8, '0'], [10, 395], [20, 14], [40, 3], [1, ''], [2, 'PAGE'], [0, 'ENDBLK'], [0, 'ENDSEC'],
+    [0, 'SECTION'], [2, 'ENTITIES'], ...ents, [0, 'ENDSEC'], [0, 'EOF']]);
+})();
+const sheetsB = await st(() => window.__denki.S.project.sheets.length);
+await page.setInputFiles('#dxfFile', { name: '図面集.dxf', mimeType: 'application/dxf', buffer: Buffer.from(bookText) });
+await page.waitForSelector('#dxSheets');
+const bkBody = await page.textContent('#dlgBody');
+assert.match(bkBody, /6 枚 見つかりました/); assert.match(bkBody, /400×277/); assert.match(bkBody, /枠の外の図形（1 個）/);
+assert.doesNotMatch(bkBody, /この開き方では、20MB/, '画面とは別の処理で読めている');
+assert.equal(await page.$$eval('#dxSheets [data-sheet]:checked', els => els.length), 6, 'はじめは全部を選んである');
+assert.match(await page.textContent('#dxSheetSum'), /選んだシート 6 枚・形 87 個/);
+assert.equal(await page.isDisabled('[name=dxDest][value=cur]'), true, '2 枚以上は新しいページに置く');
+await page.click('[data-dxsheets="0"]');
+for (const id of await page.$$eval('#dxSheets label', els => els.filter(e => /^\s*(42|44|45)/.test(e.textContent)).map(e => e.querySelector('input').dataset.sheet))) await page.check(`#dxSheets [data-sheet="${id}"]`);
+assert.match(await page.textContent('#dxSheetSum'), /選んだシート 3 枚/);
+await page.click('#dlgFoot button.primary');
+await page.waitForFunction(n => window.__denki.S.project.sheets.length === n + 3, sheetsB);
+await page.waitForFunction(() => !document.querySelector('#dlg').open);
+const bk = await st(() => { const z = window.__denki, p = z.S.project, i = p.sheets.findIndex(s => s.id === z.S.sheetId); return p.sheets.slice(i, i + 3).map(s => ({ code: s.code, title: s.title, frame: s.frame, n: s.items.length, shapes: s.items[0].shapes.length, t: s.items[0].t })); });
+assert.deepEqual(bk.map(s => s.code), ['42', '44', '45'], '札をページコードにする');
+assert.deepEqual(bk.map(s => s.title), ['図面集 42', '図面集 44', '図面集 45']);
+assert.deepEqual(bk.map(s => s.shapes), [2 + 11, 2 + 13, 2 + 14], 'そのシートの図形だけ');
+assert.ok(bk.every(s => s.frame === 'aptPlain' && s.n === 1 && s.t === 'draft'));
+assert.match(await page.textContent('#toast'), /下絵を 3 ページに置きました/);
+await shot('dxf_sheets');
+await page.keyboard.press('Control+z');
+await page.waitForFunction(n => window.__denki.S.project.sheets.length === n, sheetsB);
+ok('図面集（同じ枠が並ぶ DXF）は、シートを選んで 1 枚ずつページにできる。札がページコードになり、1 回の「元に戻す」で戻る');
+
+await page.setInputFiles('#dxfFile', { name: '図面集.dxf', mimeType: 'application/dxf', buffer: Buffer.from(bookText) });
+await page.waitForSelector('#dxSheets');
+await page.check('#dxWhole');
+assert.match(await page.textContent('#dxSheetSum'), /全体を 1 枚として/);
+await page.click('#dlgFoot button.primary');
+await page.waitForFunction(n => window.__denki.S.project.sheets.length === n + 1, sheetsB);
+assert.equal((await cur()).items[0].shapes.length, 6 * 2 + 75 + 1, '分けずに全体を 1 枚');
+assert.equal((await cur()).title, '図面集', '全体を 1 枚にしたときの頁名に、シートの札を付けない');
+await page.keyboard.press('Control+z');
+await page.waitForFunction(n => window.__denki.S.project.sheets.length === n, sheetsB);
+ok('シートに分けずに、全体を 1 枚として読むこともできる');
+
+// 20MB を超える DXF（いままでは選んだ時点で断っていた）。画層で絞れば読める。絞らなければ、多すぎると知らせて画面は開いたまま
+const bigBuf = (() => {
+  const one = PP([[0, 'LINE'], [8, 'BIG'], [10, 0], [20, 0], [11, 1], [21, 1]]);
+  const keep = PP(Array.from({ length: 10 }, (_, i) => [[0, 'LINE'], [8, 'KEEP'], [10, i * 10], [20, 0], [11, i * 10], [21, 100]]).flat());
+  return Buffer.concat([Buffer.from(PP([[0, 'SECTION'], [2, 'ENTITIES']])), Buffer.from(one.repeat(Math.ceil(22 * 1024 * 1024 / one.length))), Buffer.from(keep), Buffer.from(PP([[0, 'ENDSEC'], [0, 'EOF']]))]);
+})();
+assert.ok(bigBuf.length > 20 * 1024 * 1024);
+await page.setInputFiles('#dxfFile', { name: '大きい.dxf', mimeType: 'application/dxf', buffer: bigBuf });
+await page.waitForSelector('#dxLayers', { timeout: 120000 });
+assert.equal(await page.$('#dxSheets'), null, '枠が並んでいなければ、シートの欄は出さない');
+await page.click('#dlgFoot button.primary');
+await page.waitForFunction(() => /図形が多すぎます/.test(document.querySelector('#toast').textContent), null, { timeout: 120000 });
+assert.ok(await st(() => document.querySelector('#dlg').open), '多すぎるときは、画面を閉じない');
+await page.waitForFunction(() => !document.querySelector('#dlgFoot button.primary').disabled);
+await page.uncheck('#dxLayers [data-layer="BIG"]');
+await page.click('#dlgFoot button.primary');
+await page.waitForFunction(n => window.__denki.S.project.sheets.length === n + 1, sheetsB, { timeout: 120000 });
+assert.equal((await cur()).items[0].shapes.length, 10);
+await page.keyboard.press('Control+z');
+await page.waitForFunction(n => window.__denki.S.project.sheets.length === n, sheetsB);
+ok('20MB を超える DXF も選べる。図形が多すぎるときは知らせ、画層で絞れば読める');
+
+// 途中でやめる：読み込みの処理ごと止まる（始めてすぐ・読んでいる途中のどちらでも）
+const cancelled = await page.evaluate(async b64 => {
+  const bin = atob(b64), bytes = () => { const u = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i); return u; };
+  const out = [];
+  const a = window.__denki.startImport(bytes());
+  a.cancel();
+  try { await a.opened; out.push('opened'); } catch (err) { out.push(err.code); }
+  let b = null;
+  b = window.__denki.startImport(bytes(), { onStage: v => { if (v === 'parse') b.cancel(); } });
+  try { await b.opened; out.push('opened'); } catch (err) { out.push(err.code); }
+  try { await b.build({}); out.push('built'); } catch (err) { out.push(err.code); }
+  return out;
+}, Buffer.from(bookText).toString('base64'));
+assert.deepEqual(cancelled, ['cancelled', 'cancelled', 'cancelled']);
+ok('読み込みは途中でやめられる');
+
 // ---------- Ver2.1：書き出しの形式を選ぶ（JSON・DXF・DWG） ----------
 await page.click('[data-act=sample]');
 await page.waitForFunction(() => window.__denki.S.project.sheets.length === 8);

@@ -5,6 +5,7 @@ import { seqRows } from '../core/iocard.js';
 import { runChecks, checkLabel } from '../core/check.js';
 import { initDialogs } from './dialogs.js';
 import { dwgToDxf } from './dwgload.js';
+import { startImport } from './importer.js';
 import { resolveSymbol, symbolWorld, BUILTIN } from '../core/symbols.js';
 import { buildNets, setWireNo, moveItems } from '../core/net.js';
 import { buildXref } from '../core/xref.js';
@@ -522,7 +523,9 @@ function showHelp() {
       <li>下絵は、選ぶ・動かす・消す ができる。右の欄の「ばらす」で、線・円・文字が1つずつ直せる物になる（円弧・塗りは下絵のまま）</li>
       <li>下絵は図記号・配線としては読み取らない（つながり・部品表に入らない）。上に図記号・配線を置いて描き直す</li>
       <li>DWG は、公開URLで開いているときは、そのまま選べる（組み込みの LibreDWG が DXF に変換する。初回だけ約 8MB の部品を読み込む）。index.html を手元に置いて開いたときは読めないので、AutoCAD で DXF に保存するか、ODA File Converter で DXF にしてから読み込む</li>
-      <li>DWG は 3MB くらいまで（DXF にすると 6 倍ほどになり、20MB が上限）。変換に 45 秒以上かかるときは止める</li>
+      <li>図面集（同じ大きさの図枠が並んだ図面）は、シートの一覧が出る。選んだシートを 1 枚ずつ新しいページにする（札がページコードになる）。一度に 100 枚・形 20 万個まで。分け方が合わないときは「全体を 1 枚として読み込む」</li>
+      <li>大きな図面は、読むのに数十秒から数分かかる。進み具合が出ている間は「やめる」で止められる。1 枚の下絵は形 6 万個まで（超えるときは、読み込む画層を減らす）。ファイルは 600MB まで</li>
+      <li>とても大きな図面では、記憶が足りずにブラウザのタブが止まることがある。大きな図面を読み込む前に、作業中の図面を「保存」しておく</li>
       <li>DWG の変換で文字や図形が抜けることがある。おかしいときは、AutoCAD で DXF に保存したものを読み込む。ハッチング・画像は読まない</li></ul>
       <h5>Ver1.0 の図面</h5><ul>
       <li>Ver1.0 で作ったファイルは、そのまま開けて、見た目も変わらない（旧様式のゾーン枠・ラダー枠・表紙のまま）。旧様式のページも「＋ページ」の種類から足せる</li></ul>
@@ -711,7 +714,7 @@ function init() {
   renderPalette(app);
   refresh(false);
   if (restored) toast('前回の続きを開きました');
-  window.__denki = { S, view, A, app, history, refresh, symedit: window.__denkiSymedit, core: { buildNets, buildXref, renderSheet, BUILTIN, runChecks, pageLabel }, dwgToDxf };
+  window.__denki = { S, view, A, app, history, refresh, symedit: window.__denkiSymedit, core: { buildNets, buildXref, renderSheet, BUILTIN, runChecks, pageLabel }, dwgToDxf, startImport };
 }
 
 init();
