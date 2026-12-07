@@ -16,6 +16,7 @@ export function loadConfig(dir) {
     extraDirs: user.extraDirs ?? [],
     claudeCommand: user.claudeCommand ?? 'claude',
     speechRate: user.speechRate ?? 1.1,
+    allowedMcpTools: user.allowedMcpTools ?? [],
   };
   if (!Number.isInteger(c.port) || c.port < 1 || c.port > 65535) throw new Error('config.local.json の port は 1〜65535 の数にしてください');
   if (typeof c.workDir !== 'string' || !fs.existsSync(c.workDir) || !fs.statSync(c.workDir).isDirectory())
@@ -23,5 +24,7 @@ export function loadConfig(dir) {
   if (!Array.isArray(c.extraDirs) || c.extraDirs.some((d) => typeof d !== 'string')) throw new Error('config.local.json の extraDirs は、フォルダの道の並びにしてください');
   if (typeof c.claudeCommand !== 'string' || c.claudeCommand === '') throw new Error('config.local.json の claudeCommand は文字で書いてください');
   if (typeof c.speechRate !== 'number' || !(c.speechRate >= 0.5 && c.speechRate <= 2)) throw new Error('config.local.json の speechRate は 0.5〜2 の数にしてください');
+  if (!Array.isArray(c.allowedMcpTools) || c.allowedMcpTools.some((d) => typeof d !== 'string' || !d.startsWith('mcp__')))
+    throw new Error('config.local.json の allowedMcpTools は、mcp__ で始まる道具の名前の並びにしてください');
   return c;
 }

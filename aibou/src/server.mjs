@@ -7,11 +7,13 @@ import { fileURLToPath } from 'node:url';
 import { classify } from './classify.mjs';
 
 const PUBLIC = fileURLToPath(new URL('../public/', import.meta.url));
+const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8' };
 const MAX_BODY = 1024 * 1024;
 const escAttr = (s) => String(s).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 
-export function createApp({ config, brain, token, confirmTimeoutMs = 60000 }) {
+// token は画面用、hookToken はフック用。分けておくと、承認されたコマンドが自分で確認に「はい」と答えられない。
+export function createApp({ config, brain, token, hookToken, confirmTimeoutMs = 60000 }) {
   const clients = new Set();
   const confirms = new Map(); // id → { info, finish(yes, why) }
   let approvedHosts = new Set();
@@ -31,7 +33,10 @@ export function createApp({ config, brain, token, confirmTimeoutMs = 60000 }) {
   // 道具を使ってよいかを決める。フック（/hook）と偽の頭脳の両方が、ここを通る。
   function decide(toolName, toolInput) {
     if (!current) return Promise.resolve({ decision: 'deny', reason: '作業中ではありません' });
-    const r = classify(toolName, toolInput, { dirs: [config.workDir, ...config.extraDirs], cwd: config.workDir, approvedHosts });
+    const r = classify(toolName, toolInput, {
+      dirs: [config.workDir, ...config.extraDirs], cwd: config.workDir, approvedHosts,
+      protectedDirs: [ROOT], allowedMcpTools: config.allowedMcpTools ?? [],
+    });
     if (r.decision === 'allow') {
       broadcast('activity', { label: r.label, detail: r.detail });
       refreshState();
@@ -72,14 +77,14 @@ export function createApp({ config, brain, token, confirmTimeoutMs = 60000 }) {
       text, sessionId,
       onEvent(e) {
         if (current !== mine) return;
-        if (e.type === 'session') sessionId = e.id;
+        if (e.type === 'session') { if (!mine.discard) sessionId = e.id; }
         else if (e.type === 'text') {
           // 途中の言葉だけを作業の様子に出す（最後の言葉は返事として出るので、重ねない）
           if (mine.lastText) broadcast('activity', { label: '相棒', detail: mine.lastText.slice(0, 200) });
           mine.lastText = e.text;
         }
         else if (e.type === 'done') {
-          if (e.sessionId) sessionId = e.sessionId;
+          if (e.sessionId && !mine.discard) sessionId = e.sessionId;
           current = null;
           denyAllConfirms('作業が終わりました');
           let t = e.text || (e.isError ? 'うまくいきませんでした。' : 'おわりました。');
@@ -95,9 +100,9 @@ export function createApp({ config, brain, token, confirmTimeoutMs = 60000 }) {
     res.writeHead(code, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' });
     res.end(JSON.stringify(body));
   };
-  const tokenOk = (t) => {
-    if (typeof t !== 'string') return false;
-    const a = Buffer.from(t); const b = Buffer.from(token);
+  const tokenOk = (t, want = token) => {
+    if (typeof t !== 'string' || typeof want !== 'string') return false;
+    const a = Buffer.from(t); const b = Buffer.from(want);
     return a.length === b.length && crypto.timingSafeEqual(a, b);
   };
   function readBody(req) {
@@ -147,6 +152,7 @@ export function createApp({ config, brain, token, confirmTimeoutMs = 60000 }) {
     async '/stop'(req, res) { await readBody(req); stopWork(); json(res, 200, { ok: true }); },
     async '/new'(req, res) {
       await readBody(req);
+      if (current) current.discard = true;
       stopWork();
       sessionId = null;
       approvedHosts = new Set();
@@ -194,7 +200,7 @@ export function createApp({ config, brain, token, confirmTimeoutMs = 60000 }) {
     }
     if (post[p]) {
       if (req.method !== 'POST') { res.writeHead(405); return res.end(); }
-      if (!tokenOk(req.headers['x-aibou-token'])) { res.writeHead(401); return res.end('unauthorized'); }
+      if (!tokenOk(req.headers['x-aibou-token'], p === '/hook' ? hookToken : token)) { res.writeHead(401); return res.end('unauthorized'); }
       post[p](req, res).catch((e) => { if (!res.headersSent) json(res, e.status ?? 500, { error: e.status ? '受け取れない内容です' : 'サーバーの中で失敗しました' }); });
       return;
     }

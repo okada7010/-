@@ -51,7 +51,7 @@ test('コマンド：読むだけと分かるものだけ通す', () => {
   for (const c of ['ls -la', 'cat a.txt', 'git status', 'git log --oneline', 'git remote -v', 'cat a | grep b', 'pwd', 'dir'])
     assert.equal(isReadOnlyCommand(c), true, c);
   for (const c of ['cat a; rm b', 'ls && curl http://x', 'echo $(rm x)', 'echo hi > f', 'cat a | sh', 'find . -delete',
-    'find . -exec rm {} +', 'rm -rf x', 'git push', 'git remote add o u', 'git branch -D x', 'echo `rm x`', 'ls\nrm x', 'cat < f', '', 'npm install', 'ls & rm x',
+'rm -rf x', 'git push', 'git remote add o u', 'git branch -D x', 'echo `rm x`', 'ls\nrm x', 'cat < f', '', 'npm install', 'ls & rm x',
     'git log --output=x', 'git diff --output x'])
     assert.equal(isReadOnlyCommand(c), false, c);
   assert.equal(d('Bash', { command: 'ls' }), 'allow');
@@ -60,11 +60,8 @@ test('コマンド：読むだけと分かるものだけ通す', () => {
   assert.equal(d('Bash', {}), 'ask');
 });
 
-test('MCP：読む系だけ通す', () => {
+test('MCP：既定はすべて確認', () => {
   assert.equal(d('mcp__Gmail__send_message', {}), 'ask');
-  assert.equal(d('mcp__Drive__search_files', {}), 'allow');
-  assert.equal(d('mcp__Drive__get_file_metadata', {}), 'allow');
-  assert.equal(d('mcp__Notion__notion-search', {}), 'allow');
   assert.equal(d('mcp__Drive__trash_file', {}), 'ask');
   assert.equal(d('mcp__Drive__create_file', {}), 'ask');
   assert.equal(d('mcp__x__getaway_delete', {}), 'ask');
@@ -92,4 +89,55 @@ test('読むだけのコマンドでも、外を指していたら確認', () =>
   assert.equal(d('Bash', { command: 'cat sub/a.txt' }), 'allow');
   assert.equal(d('Bash', { command: 'ls /work/sub' }), 'allow');
   assert.equal(d('Bash', { command: 'grep -r foo .' }), 'allow');
+});
+
+// ── 最終レビューで見つかった抜け道
+test('引用符・バックスラッシュ・波かっこ・ワイルドカードを含むコマンドは確認', () => {
+  for (const c of ['find . -del\\ete', 'find . -de""lete', "find . -ex''ec rm {} +", 'cat ""/etc/hostname', 'cat {/etc/passwd,x}',
+    'cat *', 'ls ?', 'cat a[b]', 'echo ~root', 'echo %USERPROFILE%', 'echo !x', 'cat (a)', 'echo a^b'])
+    assert.equal(isReadOnlyCommand(c), false, c);
+});
+test('find・rg は通さない。値つきのオプションも通さない', () => {
+  for (const c of ['find .', 'rg --pre bash x evil.sh', 'rg foo', 'date -f/etc/passwd', 'date -s 2020', 'date +%s', 'wc --files0-from=/etc/x',
+    'git diff --outp=x', 'git log --output x', 'git show --ext-diff', 'tree -o out', 'git -c core.pager=x log', 'git log -p --exec=x'])
+    assert.equal(isReadOnlyCommand(c), false, c);
+  for (const c of ['date', 'git log --oneline -5', 'git diff --stat', 'git show HEAD', 'git status --short', 'head -n 5 a.txt', 'tree', 'wc -l a.txt', 'grep -rn foo .'])
+    assert.equal(isReadOnlyCommand(c), true, c);
+});
+test('オプションの後ろの値も道として調べる', () => {
+  assert.equal(d('Bash', { command: 'grep -f /etc/passwd a.txt' }), 'ask');
+  assert.equal(d('Bash', { command: 'git diff /etc/passwd' }), 'ask');
+});
+test('Glob・Grep の pattern・glob が外を指していたら確認', () => {
+  assert.equal(d('Glob', { pattern: '/etc/**' }), 'ask');
+  assert.equal(d('Glob', { pattern: '../**/*.md' }), 'ask');
+  assert.equal(d('Glob', { pattern: 'C:\\Users\\**' }), 'ask');
+  assert.equal(d('Glob', { pattern: '~/**' }), 'ask');
+  assert.equal(d('Glob', { pattern: '**/*.md' }), 'allow');
+  assert.equal(d('Glob', { pattern: '/work/sub/*.md' }), 'allow');
+  assert.equal(d('Grep', { pattern: 'x', glob: '/etc/*' }), 'ask');
+  assert.equal(d('Grep', { pattern: '/etc/passwd' }), 'allow'); // Grep の pattern は探す言葉
+});
+test('Windows のドライブ相対の道は外とみなす', () => {
+  assert.equal(isInside('C:foo', ['C:\\w'], 'C:\\w'), false);
+  assert.equal(isInside('C:Users\\x\\Startup\\a.bat', ['C:\\'], 'C:\\w'), false);
+  assert.equal(isInside('C:\\w\\a', ['C:\\w'], 'C:\\w'), true);
+});
+test('MCP は、設定で許した道具だけ通す', () => {
+  for (const n of ['mcp__postgres__query', 'mcp__fetch__fetch', 'mcp__dc__read_file', 'mcp__x__get_and_delete', 'mcp__Drive__search_files'])
+    assert.equal(d(n, {}), 'ask', n);
+  const c = ctx({ allowedMcpTools: ['mcp__Drive__search_files', 'mcp__Notion__*'] });
+  assert.equal(d('mcp__Drive__search_files', {}, c), 'allow');
+  assert.equal(d('mcp__Drive__trash_file', {}, c), 'ask');
+  assert.equal(d('mcp__Notion__notion-search', {}, c), 'allow');
+  assert.equal(d('mcp__NotionX__a', {}, c), 'ask');
+  assert.equal(d('mcp__Notion', {}, c), 'ask');
+});
+test('動きを変えるファイルと、相棒自身への書き込みは確認', () => {
+  for (const p of ['/work/CLAUDE.md', '/work/sub/claude.md', '/work/CLAUDE.local.md', '/work/.claude/skills/a/SKILL.md', '/work/.claude/settings.json',
+    '/work/.git/hooks/pre-commit', '/work/.mcp.json', '/work/aibou/src/hook.mjs', '/work/aibou/config.local.json'])
+    assert.equal(d('Write', { file_path: p }, ctx({ protectedDirs: ['/work/aibou'] })), 'ask', p);
+  assert.equal(d('Edit', { file_path: '/work/aibou2/a.txt' }, ctx({ protectedDirs: ['/work/aibou'] })), 'allow');
+  assert.equal(d('Read', { file_path: '/work/CLAUDE.md' }), 'allow');
+  assert.equal(d('Write', { file_path: '/work/メモ/claude.md.txt' }), 'allow');
 });

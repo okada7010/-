@@ -9,12 +9,13 @@ import { loadConfig } from '../src/config.mjs';
 import { createFakeBrain } from '../src/fakeBrain.mjs';
 
 const TOKEN = 'a'.repeat(48);
+const HOOK_TOKEN = 'h'.repeat(48);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 async function start(t, { script, confirmTimeoutMs = 60000 } = {}) {
   const brain = createFakeBrain(script ? { script } : {});
   const config = { port: 0, workDir: '/work', extraDirs: [], claudeCommand: 'claude', speechRate: 1.1 };
-  const app = createApp({ config, brain, token: TOKEN, confirmTimeoutMs });
+  const app = createApp({ config, brain, token: TOKEN, hookToken: HOOK_TOKEN, confirmTimeoutMs });
   await new Promise((r) => app.server.listen(0, '127.0.0.1', r));
   const port = app.server.address().port;
   const base = `http://127.0.0.1:${port}`;
@@ -23,6 +24,7 @@ async function start(t, { script, confirmTimeoutMs = 60000 } = {}) {
   const post = (p, body, headers = {}) => fetch(base + p, {
     method: 'POST', headers: { 'content-type': 'application/json', 'x-aibou-token': TOKEN, ...headers }, body: JSON.stringify(body ?? {}),
   });
+  const hook = (body, tk = HOOK_TOKEN) => post('/hook', body, { 'x-aibou-token': tk });
   const events = () => new Promise((resolve) => {
     const ev = [];
     const req = http.get(`${base}/events?t=${TOKEN}`, (res) => {
@@ -45,7 +47,7 @@ async function start(t, { script, confirmTimeoutMs = 60000 } = {}) {
       } });
     });
   });
-  return { app, brain, port, base, post, events };
+  return { app, brain, port, base, post, hook, events };
 }
 const raw = (port, { method = 'GET', path: p = '/', headers = {} }) => new Promise((resolve) => {
   const req = http.request({ host: '127.0.0.1', port, method, path: p, headers }, (res) => { res.resume(); res.on('end', () => resolve(res.statusCode)); });
@@ -59,7 +61,7 @@ test('Host・Origin・合言葉', async (t) => {
   assert.equal(await raw(s.port, { headers: { host: `localhost:${s.port}` } }), 200);
   assert.equal((await s.post('/say', { text: 'x' }, { origin: 'https://evil.example.com' })).status, 403);
   assert.equal((await s.post('/say', { text: 'x' }, { 'x-aibou-token': 'wrong' })).status, 401);
-  assert.equal((await s.post('/hook', { tool_name: 'Read', tool_input: {} }, { 'x-aibou-token': '' })).status, 401);
+  assert.equal((await s.hook({ tool_name: 'Read', tool_input: {} }, { 'x-aibou-token': '' })).status, 401);
   assert.equal((await fetch(`${s.base}/events`)).status, 401);
   assert.equal((await fetch(`${s.base}/events?t=bad`)).status, 401);
   assert.equal(s.brain.calls.length, 0);
@@ -115,15 +117,15 @@ test('フック：通すもの・確認するもの・はい・いいえ', async
   const s = await start(t, { script: () => new Promise((r) => { hold = r; }) });
   const e = await s.events();
   // 作業中でないときは deny
-  assert.deepEqual(await (await s.post('/hook', { tool_name: 'Read', tool_input: { file_path: '/work/a' } })).json(), { decision: 'deny', reason: '作業中ではありません' });
+  assert.deepEqual(await (await s.hook({ tool_name: 'Read', tool_input: { file_path: '/work/a' } })).json(), { decision: 'deny', reason: '作業中ではありません' });
   await s.post('/say', { text: 'やって' });
-  const r1 = await (await s.post('/hook', { tool_name: 'Read', tool_input: { file_path: '/work/a.txt' } })).json();
+  const r1 = await (await s.hook({ tool_name: 'Read', tool_input: { file_path: '/work/a.txt' } })).json();
   assert.equal(r1.decision, 'allow');
   const act = await e.waitFor((x) => x.name === 'activity');
   assert.deepEqual(act.data, { label: 'ファイルを読む', detail: '/work/a.txt' });
   await e.waitFor((x) => x.name === 'state' && x.data.state === 'working');
 
-  const p = s.post('/hook', { tool_name: 'Bash', tool_input: { command: 'rm a' } }).then((r) => r.json());
+  const p = s.hook({ tool_name: 'Bash', tool_input: { command: 'rm a' } }).then((r) => r.json());
   const c = await e.waitFor((x) => x.name === 'confirm');
   assert.equal(c.data.label, 'コマンドを動かす');
   assert.equal(c.data.detail, 'rm a');
@@ -136,7 +138,7 @@ test('フック：通すもの・確認するもの・はい・いいえ', async
   assert.deepEqual((await e.waitFor((x) => x.name === 'confirm_done')).data, { id: c.data.id, yes: true });
   assert.equal((await s.post('/answer', { id: c.data.id, yes: true })).status, 404);
 
-  const p2 = s.post('/hook', { tool_name: 'mcp__Gmail__send_message', tool_input: { to: 'x' } }).then((r) => r.json());
+  const p2 = s.hook({ tool_name: 'mcp__Gmail__send_message', tool_input: { to: 'x' } }).then((r) => r.json());
   const c2 = await e.waitFor((x) => x.name === 'confirm' && x.data.id !== c.data.id);
   await s.post('/answer', { id: c2.data.id, yes: false });
   const d2 = await p2;
@@ -151,15 +153,15 @@ test('WebFetch：はいと答えたサイトは、その会話のあいだ通す
   const s = await start(t, { script: () => new Promise((r) => { hold = r; }) });
   const e = await s.events();
   await s.post('/say', { text: 'x' });
-  const p = s.post('/hook', { tool_name: 'WebFetch', tool_input: { url: 'https://example.com/a' } }).then((r) => r.json());
+  const p = s.hook({ tool_name: 'WebFetch', tool_input: { url: 'https://example.com/a' } }).then((r) => r.json());
   const c = await e.waitFor((x) => x.name === 'confirm');
   await s.post('/answer', { id: c.data.id, yes: true });
   assert.equal((await p).decision, 'allow');
-  assert.equal((await (await s.post('/hook', { tool_name: 'WebFetch', tool_input: { url: 'https://example.com/b' } })).json()).decision, 'allow');
+  assert.equal((await (await s.hook({ tool_name: 'WebFetch', tool_input: { url: 'https://example.com/b' } })).json()).decision, 'allow');
   hold('ok'); await e.waitFor((x) => x.name === 'say');
   await s.post('/new');
   await s.post('/say', { text: 'y' });
-  const p3 = s.post('/hook', { tool_name: 'WebFetch', tool_input: { url: 'https://example.com/c' } });
+  const p3 = s.hook({ tool_name: 'WebFetch', tool_input: { url: 'https://example.com/c' } });
   await e.waitFor((x) => x.name === 'confirm' && x.data.id !== c.data.id);
   await s.post('/stop'); await p3;
 });
@@ -169,7 +171,7 @@ test('時間切れは「いいえ」。画面が切れていても同じ', async
   const s = await start(t, { script: () => new Promise((r) => { hold = r; }), confirmTimeoutMs: 50 });
   const e = await s.events();
   await s.post('/say', { text: 'x' });
-  const p = s.post('/hook', { tool_name: 'Bash', tool_input: { command: 'rm a' } }).then((r) => r.json());
+  const p = s.hook({ tool_name: 'Bash', tool_input: { command: 'rm a' } }).then((r) => r.json());
   await e.waitFor((x) => x.name === 'confirm');
   e.req.destroy();
   const d = await p;
@@ -182,7 +184,7 @@ test('止める：確認は「いいえ」になり、待機に戻る', async (t
   const s = await start(t, { script: () => new Promise(() => {}) });
   const e = await s.events();
   await s.post('/say', { text: 'x' });
-  const p = s.post('/hook', { tool_name: 'Bash', tool_input: { command: 'rm a' } }).then((r) => r.json());
+  const p = s.hook({ tool_name: 'Bash', tool_input: { command: 'rm a' } }).then((r) => r.json());
   await e.waitFor((x) => x.name === 'confirm');
   assert.equal((await s.post('/stop')).status, 200);
   assert.equal((await p).decision, 'deny');
@@ -205,7 +207,7 @@ test('頭脳の失敗は、エラーとして伝えて待機に戻る', async (t
 test('あとからつないだ画面にも、いまの状態と待っている確認が届く', async (t) => {
   const s = await start(t, { script: () => new Promise(() => {}) });
   await s.post('/say', { text: 'x' });
-  const p = s.post('/hook', { tool_name: 'Bash', tool_input: { command: 'rm a' } });
+  const p = s.hook({ tool_name: 'Bash', tool_input: { command: 'rm a' } });
   await sleep(30);
   const e = await s.events();
   await e.waitFor((x) => x.name === 'state' && x.data.state === 'confirming');
@@ -235,4 +237,28 @@ test('loadConfig', () => {
   assert.throws(() => loadConfig(dir), /port/);
   fs.writeFileSync(path.join(dir, 'config.local.json'), JSON.stringify({ workDir: path.join(dir, 'ない') }));
   assert.throws(() => loadConfig(dir), /workDir/);
+});
+
+test('合言葉は 2 つ：フック用では画面の操作ができず、画面用ではフックに答えられない', async (t) => {
+  const s = await start(t, { script: () => new Promise(() => {}) });
+  await s.post('/say', { text: 'x' });
+  assert.equal((await s.hook({ tool_name: 'Read', tool_input: { file_path: '/work/a' } }, TOKEN)).status, 401);
+  assert.equal((await s.post('/answer', { id: 'x', yes: true }, { 'x-aibou-token': HOOK_TOKEN })).status, 401);
+  assert.equal((await s.post('/stop', {}, { 'x-aibou-token': HOOK_TOKEN })).status, 401);
+  assert.equal((await fetch(`${s.base}/events?t=${HOOK_TOKEN}`)).status, 401);
+  assert.equal((await fetch(s.base + '/')).ok && (await (await fetch(s.base + '/')).text()).includes(HOOK_TOKEN), false);
+  await s.post('/stop');
+});
+
+test('作業中に「新しい会話」を押したら、古い会話の ID に戻らない', async (t) => {
+  let n = 0;
+  const s = await start(t, { script: async () => { if (n++ === 0) await sleep(40); return 'ok'; } });
+  const e = await s.events();
+  await s.post('/say', { text: '一' });
+  await sleep(10);
+  await s.post('/new');
+  await e.waitFor((x) => x.name === 'state' && x.data.state === 'idle' && e.ev.some((y) => y.name === 'say'));
+  await s.post('/say', { text: '二' });
+  await e.waitFor((x) => x.name === 'say' && x.data.text === 'ok');
+  assert.equal(s.brain.calls[1].sessionId, null);
 });

@@ -25,7 +25,8 @@ speech.setVoice(prefs.voice);
 let serverState = 'idle';
 let listening = false;
 let speaking = false;
-const pending = new Map(); // 確認の id → { el, asked }
+const pending = new Map(); // 確認の id → { el, info, asked }
+let voiceQueue = Promise.resolve();
 
 function render() {
   const s = listening ? 'listening' : speaking ? 'speaking' : serverState;
@@ -142,7 +143,8 @@ function showConfirm(info) {
   $('confirms').append(el);
   pending.set(info.id, { el, info, asked: false });
   render();
-  askByVoice(info.id);
+  // 確認が重なっても、声では 1 件ずつ順に聞く
+  voiceQueue = voiceQueue.then(() => askByVoice(info.id)).catch(() => {});
 }
 
 // ── サーバーの出来事

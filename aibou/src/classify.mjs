@@ -5,10 +5,17 @@ const READ_TOOLS = new Set(['Read', 'Glob', 'Grep', 'LS', 'NotebookRead']);
 const WRITE_TOOLS = new Set(['Write', 'Edit', 'MultiEdit', 'NotebookEdit']);
 const PASS_TOOLS = new Set(['TodoWrite', 'Task', 'Agent', 'Skill', 'ToolSearch', 'AskUserQuestion',
   'TaskCreate', 'TaskUpdate', 'TaskList', 'TaskGet', 'ExitPlanMode']);
-const READ_COMMANDS = new Set(['ls', 'dir', 'pwd', 'cat', 'type', 'head', 'tail', 'wc', 'find', 'grep', 'rg',
-  'findstr', 'where', 'which', 'whoami', 'date', 'echo', 'tree', 'stat']);
-const GIT_READ = new Set(['status', 'log', 'diff', 'show', 'branch']);
-const MCP_READ = /^(get|list|search|read|fetch|query|find|view|describe|who_am_i)(?![a-z])/i;
+// find と rg は入れない（-exec・--pre などでコードが動く。探すのは Glob・Grep の道具でできる）
+const READ_COMMANDS = new Set(['ls', 'dir', 'pwd', 'cat', 'type', 'head', 'tail', 'wc', 'grep', 'findstr',
+  'where', 'which', 'whoami', 'date', 'echo', 'tree', 'stat']);
+const GIT_READ = new Set(['status', 'log', 'diff', 'show']);
+const GIT_FLAGS = new Set(['--oneline', '--stat', '--name-only', '--name-status', '--cached', '--staged', '--graph',
+  '--all', '--short', '-s', '-p', '-n']);
+const GIT_BRANCH_FLAGS = new Set(['-a', '-r', '-v', '-vv', '--list', '--all']);
+// シェルが特別に扱う字。1 つでもあれば、読むだけとはみなさない（引用符で禁止の語を隠す手を防ぐ）
+const SHELL_SPECIAL = /[;&><`\n\r\\"'{}*?[\]~$%!^()]/;
+const PROTECTED_NAMES = new Set(['claude.md', 'claude.local.md', '.mcp.json']);
+const PROTECTED_DIRS = new Set(['.claude', '.git']);
 
 const cut = (s, n = 200) => { s = String(s ?? ''); return s.length > n ? s.slice(0, n - 1) + '…' : s; };
 
@@ -30,6 +37,7 @@ function parts(p, cwd) {
 export function isInside(p, dirs, cwd) {
   if (typeof p !== 'string' || p === '' || p.includes('\0')) return false;
   if (p.startsWith('~')) return false;
+  if (/^[a-zA-Z]:(?![\\/])/.test(p)) return false; // 「C:foo」は、そのドライブの今いる場所からの道。どこを指すか分からない
   const a = parts(p, cwd);
   return dirs.some((dir) => {
     const b = parts(dir, cwd);
@@ -38,8 +46,10 @@ export function isInside(p, dirs, cwd) {
 }
 
 function words(seg) {
-  return seg.trim().split(/\s+/).filter(Boolean).map((w) => w.replace(/^["']|["']$/g, ''));
+  return seg.trim().split(/\s+/).filter(Boolean);
 }
+
+const isFlag = (a) => /^-[a-zA-Z0-9]+$/.test(a) || /^--[a-z][a-z-]*$/.test(a);
 
 function segmentIsReadOnly(seg) {
   const w = words(seg);
@@ -47,37 +57,61 @@ function segmentIsReadOnly(seg) {
   const cmd = w[0];
   const args = w.slice(1);
   if (cmd === 'git') {
-    if (args.some((a) => a.startsWith('--output') || a === '-o')) return false;
-    if (GIT_READ.has(args[0])) {
-      if (args[0] === 'branch') return args.slice(1).every((a) => ['-a', '-r', '-v', '-vv', '--list', '--all'].includes(a));
-      return true;
-    }
-    return args[0] === 'remote' && (args.length === 1 || (args.length === 2 && args[1] === '-v'));
+    const sub = args[0];
+    const rest = args.slice(1);
+    if (sub === 'remote') return rest.length === 0 || (rest.length === 1 && rest[0] === '-v');
+    if (sub === 'branch') return rest.every((a) => GIT_BRANCH_FLAGS.has(a));
+    if (!GIT_READ.has(sub)) return false;
+    return rest.every((a) => (a.startsWith('-') ? GIT_FLAGS.has(a) || /^-\d+$/.test(a) : /^[\w./@:-]+$/.test(a)));
   }
   if (!READ_COMMANDS.has(cmd)) return false;
-  if (cmd === 'find' && args.some((a) => /^-(delete|exec|execdir|ok|okdir|fls|fprint.*)$/.test(a))) return false;
-  if (cmd === 'date' && args.some((a) => a === '-s' || a.startsWith('--set'))) return false;
-  if (cmd === 'tree' && args.some((a) => a === '-o')) return false;
-  return true;
+  if (cmd === 'date') return args.length === 0;
+  if (cmd === 'tree') return args.every((a) => (a.startsWith('-') ? /^-[adfL]+$/.test(a) : true));
+  return args.every((a) => !a.startsWith('-') || isFlag(a));
 }
 
 export function isReadOnlyCommand(cmd) {
   if (typeof cmd !== 'string' || cmd.trim() === '') return false;
-  if (/[;&><`\n\r]|\$\(/.test(cmd)) return false;
+  if (SHELL_SPECIAL.test(cmd)) return false;
   return cmd.split('|').every(segmentIsReadOnly);
 }
 
-// 読むだけのコマンドでも、作業フォルダの外を指していたら確認する。
+// 読むだけのコマンドでも、引数が作業フォルダの外を指していたら確認する。
 function commandStaysInside(cmd, ctx) {
   for (const seg of cmd.split('|')) {
     for (const a of words(seg).slice(1)) {
       if (a.startsWith('-')) continue;
-      if (/^[~$%]/.test(a) || a.includes('$')) return false;
-      const looksLikePath = a.includes('/') || a.includes('\\') || a === '..' || /^[a-zA-Z]:/.test(a);
-      if (looksLikePath && !isInside(a, ctx.dirs, ctx.cwd)) return false;
+      if (!isInside(a, ctx.dirs, ctx.cwd)) return false;
     }
   }
   return true;
+}
+
+// Glob の pattern などが、作業フォルダの外を指していないか。
+function patternInside(pat, ctx) {
+  if (pat === undefined || pat === null) return true;
+  if (typeof pat !== 'string') return false;
+  const s = pat.replace(/\\/g, '/');
+  if (s.startsWith('~') || s.split('/').includes('..')) return false;
+  if (/^[a-zA-Z]:/.test(s) || s.startsWith('/')) {
+    const fixed = s.slice(0, s.search(/[*?[{]|$/));
+    const dir = fixed.slice(0, fixed.lastIndexOf('/') + 1) || '/';
+    return isInside(dir, ctx.dirs, ctx.cwd);
+  }
+  return true;
+}
+
+// 書き換えると Claude Code や相棒の動きが変わる場所か。
+function isProtected(p, ctx) {
+  if (typeof p !== 'string') return true;
+  const segs = p.replace(/\\/g, '/').split('/').map((x) => x.toLowerCase());
+  if (segs.some((x) => PROTECTED_DIRS.has(x))) return true;
+  if (PROTECTED_NAMES.has(segs.at(-1))) return true;
+  return isInside(p, ctx.protectedDirs ?? [], ctx.cwd);
+}
+
+function mcpAllowed(name, list) {
+  return (list ?? []).some((pat) => (pat.endsWith('__*') ? name.startsWith(pat.slice(0, -1)) && name.length > pat.length - 1 : pat === name));
 }
 
 export function classify(toolName, toolInput, ctx) {
@@ -87,11 +121,13 @@ export function classify(toolName, toolInput, ctx) {
 
   if (READ_TOOLS.has(name)) {
     const p = input.file_path ?? input.path ?? input.notebook_path ?? ctx.cwd;
-    return res(isInside(p, ctx.dirs, ctx.cwd) ? 'allow' : 'ask', 'ファイルを読む', input.pattern ? `${p}（${input.pattern}）` : p);
+    const ok = isInside(p, ctx.dirs, ctx.cwd) && patternInside(input.glob, ctx) && (name !== 'Glob' || patternInside(input.pattern, ctx));
+    return res(ok ? 'allow' : 'ask', 'ファイルを読む', input.pattern ? `${p}（${input.pattern}）` : p);
   }
   if (WRITE_TOOLS.has(name)) {
     const p = input.file_path ?? input.notebook_path;
-    return res(isInside(p, ctx.dirs, ctx.cwd) ? 'allow' : 'ask', 'ファイルを書く', p ?? '（場所が分かりません）');
+    const ok = isInside(p, ctx.dirs, ctx.cwd) && !isProtected(p, ctx);
+    return res(ok ? 'allow' : 'ask', 'ファイルを書く', p ?? '（場所が分かりません）');
   }
   if (name === 'WebSearch') return res('allow', 'ウェブを検索する', input.query);
   if (PASS_TOOLS.has(name)) return res('allow', '段取りをする', input.description ?? input.skill ?? name);
@@ -110,9 +146,8 @@ export function classify(toolName, toolInput, ctx) {
     return res(ok ? 'allow' : 'ask', 'コマンドを動かす', c ?? '（中身が分かりません）');
   }
   if (name.startsWith('mcp__')) {
-    const last = name.split('__').pop();
-    const read = MCP_READ.test(last) || /[_-]search/i.test(last);
-    return res(read ? 'allow' : 'ask', read ? '外のサービスを見る' : '外のサービスを操作する', `${name} ${JSON.stringify(input)}`);
+    const read = mcpAllowed(name, ctx.allowedMcpTools);
+    return res(read ? 'allow' : 'ask', read ? '外のサービスを使う（設定で許可済み）' : '外のサービスを使う', `${name} ${JSON.stringify(input)}`);
   }
   return res('ask', '道具を使う', `${name} ${JSON.stringify(input)}`);
 }

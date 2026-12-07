@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
-import { parseStreamLine, buildArgs, createClaudeBrain, VOICE_PROMPT } from '../src/brain.mjs';
+import { parseStreamLine, buildArgs, hookSettings, winCommandLine, createClaudeBrain, VOICE_PROMPT } from '../src/brain.mjs';
 
 test('parseStreamLine', () => {
   assert.deepEqual(parseStreamLine('{"type":"system","subtype":"init","session_id":"s1"}'), [{ type: 'session', id: 's1' }]);
@@ -15,32 +15,35 @@ test('parseStreamLine', () => {
     assert.deepEqual(parseStreamLine(l), [], l);
 });
 
-test('buildArgs', () => {
-  const a = buildArgs({ text: 'やあ', sessionId: null, hookPath: '/x/hook.mjs', extraDirs: ['/d1'], voicePrompt: 'VP' });
-  assert.deepEqual(a.slice(0, 7), ['-p', 'やあ', '--output-format', 'stream-json', '--verbose', '--permission-prompts', 'none']);
-  const s = JSON.parse(a[a.indexOf('--settings') + 1]);
+test('buildArgs：発話も設定の中身も、引数に入れない', () => {
+  const a = buildArgs({ sessionId: null, settingsFile: '/t/settings.json', promptFile: '/t/voice.txt', extraDirs: ['/d1'] });
+  assert.deepEqual(a, ['-p', '--output-format', 'stream-json', '--verbose', '--permission-prompts', 'none',
+    '--settings', '/t/settings.json', '--append-system-prompt-file', '/t/voice.txt', '--add-dir', '/d1']);
+  const b = buildArgs({ sessionId: 'abc', settingsFile: '/t/s', promptFile: '/t/v', extraDirs: [] });
+  assert.deepEqual(b.slice(-2), ['--resume', 'abc']);
+  assert.ok(VOICE_PROMPT.length > 50);
+});
+
+test('hookSettings：node は絶対の道、フックは / 区切り', () => {
+  const s = hookSettings('C:\\Program Files\\nodejs\\node.exe', 'C:\\a b\\hook.mjs');
   const h = s.hooks.PreToolUse[0];
   assert.equal(h.matcher, '*');
   assert.equal(h.hooks[0].type, 'command');
   assert.equal(h.hooks[0].timeout, 120);
-  assert.ok(h.hooks[0].command.includes('/x/hook.mjs'));
-  assert.equal(a[a.indexOf('--append-system-prompt') + 1], 'VP');
-  assert.equal(a.includes('--resume'), false);
-  assert.deepEqual(a.slice(a.indexOf('--add-dir'), a.indexOf('--add-dir') + 2), ['--add-dir', '/d1']);
-  const b = buildArgs({ text: 't', sessionId: 'abc', hookPath: '/x/hook.mjs', extraDirs: [], voicePrompt: 'VP' });
-  assert.equal(b[b.indexOf('--resume') + 1], 'abc');
-  assert.equal(b.includes('--add-dir'), false);
-  // 「-」で始まる発話が、オプションとして読まれない
-  const c = buildArgs({ text: '--help', sessionId: null, hookPath: '/x/hook.mjs', extraDirs: [], voicePrompt: 'VP' });
-  assert.notEqual(c[1], '--help');
-  assert.ok(VOICE_PROMPT.length > 50);
+  assert.equal(h.hooks[0].command, '"C:/Program Files/nodejs/node.exe" "C:/a b/hook.mjs"');
+});
+
+test('winCommandLine：cmd に渡す 1 行。危ない字のある道は断る', () => {
+  assert.equal(winCommandLine('claude.cmd', ['-p', '--settings', 'C:\\t m p\\s.json']), '"claude.cmd" -p --settings "C:\\t m p\\s.json"');
+  for (const bad of ['a"b', 'a%b', 'a&b', 'a^b', 'a|b', 'a<b', 'a>b', 'a\nb'])
+    assert.throws(() => winCommandLine('claude.cmd', ['--add-dir', bad]), /使えない字/, bad);
 });
 
 function fakeSpawn(script) {
   const calls = [];
   const spawn = (cmd, args, opts) => {
     const p = new EventEmitter();
-    p.stdout = new EventEmitter(); p.stderr = new EventEmitter();
+    p.stdout = new EventEmitter(); p.stderr = new EventEmitter(); p.stdin = { written: '', on() {}, end(t) { this.written += t ?? ''; } };
     p.killed = false; p.kill = () => { p.killed = true; queueMicrotask(() => p.emit('close', null, 'SIGTERM')); };
     calls.push({ cmd, args, opts, p });
     queueMicrotask(() => script(p));
@@ -68,8 +71,10 @@ test('正常：done は 1 回、env と stdin', async () => {
   assert.equal(o.cwd, '/w');
   assert.equal(o.env.AIBOU_PORT, '1234');
   assert.equal(o.env.AIBOU_TOKEN, 'tok');
-  assert.equal(o.stdio[0], 'ignore');
+  assert.equal(o.stdio[0], 'pipe');
   assert.notEqual(o.shell, true);
+  assert.equal(f.calls[0].p.stdin.written, 'x');
+  assert.equal(f.calls[0].args.includes('x'), false);
 });
 
 test('claude が無い：done（isError）1 回', async () => {
@@ -116,4 +121,25 @@ test('onEvent が例外を投げても落ちない', async () => {
   const f = fakeSpawn((p) => { p.stdout.emit('data', Buffer.from('{"type":"result","result":"ok","is_error":false,"session_id":"s"}\n')); p.emit('close', 0, null); });
   mk(f.spawn).run({ text: 'x', sessionId: null, onEvent: () => { throw new Error('x'); } });
   await new Promise((r) => setTimeout(r, 20));
+});
+
+test('日本語がチャンクの境目で切れても化けない', async () => {
+  const line = Buffer.from('{"type":"result","result":"日報を作りました","is_error":false,"session_id":"s"}\n');
+  for (let cut = 1; cut < line.length; cut++) {
+    const f = fakeSpawn((p) => { p.stdout.emit('data', line.subarray(0, cut)); p.stdout.emit('data', line.subarray(cut)); p.emit('close', 0, null); });
+    const ev = [];
+    mk(f.spawn).run({ text: 'x', sessionId: null, onEvent: (e) => ev.push(e) });
+    await new Promise((r) => setTimeout(r, 2));
+    assert.equal(ev[0]?.text, '日報を作りました', `cut=${cut}`);
+  }
+});
+
+test('止めても close が来ないとき、時間で「止めました」を出す', async () => {
+  const calls = [];
+  const spawn = (cmd, args, opts) => { const p = new EventEmitter(); p.stdout = new EventEmitter(); p.stderr = new EventEmitter(); p.stdin = { on() {}, end() {} }; p.kill = () => {}; calls.push(p); return p; };
+  const ev = [];
+  const h = createClaudeBrain({ cwd: '/w', extraDirs: [], port: 1, token: 't', spawn, stopGraceMs: 20 }).run({ text: 'x', sessionId: null, onEvent: (e) => ev.push(e) });
+  h.stop();
+  await new Promise((r) => setTimeout(r, 60));
+  assert.equal(ev.length, 1); assert.equal(ev[0].stopped, true);
 });
