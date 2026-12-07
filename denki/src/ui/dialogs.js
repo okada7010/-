@@ -369,9 +369,10 @@ export function initDialogs(app) {
     const skipped = Object.entries(info.skipped);
     const base = file.name.replace(/\.[^.]+$/, '').slice(0, 40);
     const sheets = info.sheets, multi = sheets.length > 1;
-    const inSheets = sheets.reduce((a, q) => a + q.shapes, 0);
+    const inSheets = sheets.reduce((a, q) => a + (q.over ? 0 : q.shapes), 0);
+    const nOver = sheets.filter(q => q.over).length;
     // 全部を選んでも上限に収まるときだけ、はじめから全部を選んでおく
-    const allOn = multi && sheets.length <= IMPORT_MAX_SHEETS && inSheets <= IMPORT_MAX_SHAPES;
+    const allOn = multi && sheets.length - nOver <= IMPORT_MAX_SHEETS && inSheets <= IMPORT_MAX_SHAPES;
     const num = n => Number(n).toLocaleString();
     // 同じ札が 2 つ以上あるときは、並びの番号を添えて見分けられるようにする
     const dup = new Set(sheets.map(q => q.label)).size !== sheets.length;
@@ -384,9 +385,10 @@ export function initDialogs(app) {
         ${info.truncated ? '<p class="note" style="color:#b3261e">このファイルは途中で切れているか、読めない行があります。読めた所までを読み込みます。</p>' : ''}
         ${skipped.length ? `<p class="note" style="color:#b3261e">読めなかった図形：${skipped.map(([k, n]) => `${esc(k)} ${n} 個`).join('、')}（模様のハッチング・画像などは読みません）</p>` : ''}
         ${multi ? `<h4>読み込むシート（${num(sheets.length)} 枚 見つかりました）</h4>
-        <p class="note">同じ大きさの枠（${num(info.sheetSize[0])}×${num(info.sheetSize[1])}）が並んでいるので、1 枚ずつに分けました。選んだシートを、1 枚ずつ新しいページにします（一度に ${IMPORT_MAX_SHEETS} 枚・形 ${num(IMPORT_MAX_SHAPES)} 個まで）。</p>
-        <div id="dxSheets" style="display:grid;grid-template-columns:repeat(${dup ? 4 : 6},1fr);gap:2px 14px;max-height:22vh;overflow:auto">${sheets.map(q => `<label title="形 ${num(q.shapes)} 個"><input type="checkbox" data-sheet="${q.id}" data-n="${q.shapes}"${allOn ? ' checked' : ''}> ${esc(nameOf.get(q.id))}<span class="note">（${num(q.shapes)}）</span></label>`).join('')}</div>
+        <p class="note">図枠（${num(info.sheetSize[0])}×${num(info.sheetSize[1])} など）が並んでいるので、1 枚ずつに分けました。選んだシートを、1 枚ずつ新しいページにします（一度に ${IMPORT_MAX_SHEETS} 枚・形 ${num(IMPORT_MAX_SHAPES)} 個まで）。</p>
+        <div id="dxSheets" style="display:grid;grid-template-columns:repeat(${dup ? 4 : 6},1fr);gap:2px 14px;max-height:22vh;overflow:auto">${sheets.map(q => `<label title="形 ${num(q.shapes)} 個"${q.over ? ' style="color:#b3261e"' : ''}><input type="checkbox" data-sheet="${q.id}" data-n="${q.shapes}"${allOn && !q.over ? ' checked' : ''}> ${esc(nameOf.get(q.id))}<span class="note">（${num(q.shapes)}${q.over ? '・多い' : ''}）</span></label>`).join('')}</div>
         <div class="btns"><button type="button" data-dxsheets="1">全部選ぶ</button><button type="button" data-dxsheets="0">全部はずす</button><span id="dxSheetSum" class="note"></span></div>
+        ${nOver ? `<p class="note" style="color:#b3261e">赤いシート（${nOver} 枚）は、形が ${num(info.perSheet)} 個を超えます（盤の外形図・配置図など）。読み込むには、下の画層を減らしてください。はじめは選んでいません。</p>` : ''}
         ${info.outside ? `<label><input type="checkbox" data-sheet="${OUTSIDE}" data-n="${info.outside}"> 枠の外の図形（${num(info.outside)} 個）も、1 ページとして読み込む</label><br>` : ''}
         <label><input type="checkbox" id="dxWhole"> シートに分けずに、全体を 1 枚として読み込む（分け方が合わないとき）</label>` : ''}
         <h4>読み込む画層</h4>

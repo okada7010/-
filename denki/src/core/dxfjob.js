@@ -34,13 +34,15 @@ export function openDxf(bytes, opts = {}) {
   const det = detectSheets(doc, ix);
   const layers = [...ix.byLayer].map(([name, count]) => ({ name, count, off: !!(doc.layers.get(name) || {}).off }));
   const s = ix.seen;
+  // 1 枚の下絵に入る形の数（これを超えるシートは、画層を減らさないと読めない）
+  const perSheet = opts.perSheet > 0 ? opts.perSheet : DRAFT_MAX;
   const info = {
     version: doc.version, encoding, unitMm: UNIT_MM[doc.units] || 1, layers,
     counts: { line: s.line, poly: s.poly, circle: s.circle, arc: s.arc, text: s.text },
     total: ix.total, skipped: ix.skipped, truncated: doc.truncated,
     method: det.method,
-    sheets: det.method === 'none' ? [] : det.sheets.map(q => ({ id: q.id, label: q.label, tagged: !!q.tagged, shapes: q.shapes })),
-    sheetSize: det.size, outside: det.method === 'none' ? 0 : det.outside
+    sheets: det.method === 'none' ? [] : det.sheets.map(q => ({ id: q.id, label: q.label, tagged: !!q.tagged, shapes: q.shapes, over: q.shapes > perSheet })),
+    perSheet, sheetSize: det.size, outside: det.method === 'none' ? 0 : det.outside
   };
   return { doc, ix, det, info };
 }

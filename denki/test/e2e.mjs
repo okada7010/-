@@ -629,7 +629,7 @@ const sheetsB = await st(() => window.__denki.S.project.sheets.length);
 await page.setInputFiles('#dxfFile', { name: '図面集.dxf', mimeType: 'application/dxf', buffer: Buffer.from(bookText) });
 await page.waitForSelector('#dxSheets');
 const bkBody = await page.textContent('#dlgBody');
-assert.match(bkBody, /6 枚 見つかりました/); assert.match(bkBody, /400×277/); assert.match(bkBody, /枠の外の図形（1 個）/);
+assert.match(bkBody, /6 枚 見つかりました/); assert.match(bkBody, /400×277 など/); assert.match(bkBody, /枠の外の図形（1 個）/);
 assert.doesNotMatch(bkBody, /この開き方では、20MB/, '画面とは別の処理で読めている');
 assert.equal(await page.$$eval('#dxSheets [data-sheet]:checked', els => els.length), 6, 'はじめは全部を選んである');
 assert.match(await page.textContent('#dxSheetSum'), /選んだシート 6 枚・形 87 個/);

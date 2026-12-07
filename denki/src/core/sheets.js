@@ -70,24 +70,6 @@ export function frameGroups(doc, index) {
   return [...groups.values()].sort((a, b) => b.members.length * b.w * b.h - a.members.length * a.w * a.h);
 }
 
-// 重なる枠（同じ場所の二重の枠）を 1 つにする
-function dedupe(members) {
-  const kept = [];
-  const sorted = [...members].sort((a, b) => a.box[0] - b.box[0] || a.box[1] - b.box[1]);
-  for (const m of sorted) {
-    const [x0, y0, x1, y1] = m.box, area = (x1 - x0) * (y1 - y0);
-    let clash = false;
-    for (let k = kept.length - 1; k >= 0; k--) {
-      const q = kept[k].box;
-      if (q[0] < x0 - (x1 - x0) * 1.5) break; // これより左は重ならない（同じ大きさの組なので）
-      const ix = Math.min(x1, q[2]) - Math.max(x0, q[0]), iy = Math.min(y1, q[3]) - Math.max(y0, q[1]);
-      if (ix > 0 && iy > 0 && ix * iy > area * 0.1) { clash = true; break; }
-    }
-    if (!clash) kept.push(m);
-  }
-  return kept;
-}
-
 // 図形の中心が入る枠を探して、枠ごとの形の数を数える。frames は x0 の順に並んでいること
 function assign(index, frames) {
   const counts = new Uint32Array(frames.length), owner = new Int32Array(index.n).fill(-1);
@@ -109,23 +91,48 @@ function assign(index, frames) {
   return { counts, owner, covered };
 }
 
-// シートを見つける。返すのは { method: 'rect'｜'block'｜'none', sheets: [{ box, label, shapes, attrs }], size, cols, rows, covered, outside }
-// - 同じ大きさの枠が 2 個以上あり、重ならず、形の半分以上を囲む組のうち、いちばん多く囲むものをシートにする
-// - 無ければ「全体で 1 枚」
+// 用紙の形か（縦横の比。A 列は 1.414、図枠の内側の線は 1.44 くらい。縦置きはその逆）
+const PAPER = [1.38, 1.5];
+const paperRatio = (w, h) => { const r = w >= h ? w / h : h / w; return r >= PAPER[0] && r <= PAPER[1]; };
+
+// 大きさの違う枠をまとめて、重なり・入れ子を除く（大きい枠を残す）。返すのは x0 の順
+function outermost(members) {
+  const kept = [];
+  for (const m of [...members].sort((p, q) => (q.box[2] - q.box[0]) * (q.box[3] - q.box[1]) - (p.box[2] - p.box[0]) * (p.box[3] - p.box[1]))) {
+    const [x0, y0, x1, y1] = m.box, area = (x1 - x0) * (y1 - y0);
+    let clash = false;
+    for (const q of kept) {
+      const ix = Math.min(x1, q.box[2]) - Math.max(x0, q.box[0]), iy = Math.min(y1, q.box[3]) - Math.max(y0, q.box[1]);
+      if (ix > 0 && iy > 0 && ix * iy > area * 0.1) { clash = true; break; }
+    }
+    if (!clash) kept.push(m);
+  }
+  return kept.sort((p, q) => p.box[0] - q.box[0] || p.box[1] - q.box[1]);
+}
+
+// シートを見つける。返すのは { method: 'rect'｜'block'｜'none', sheets: [{ id, box, label, tagged, shapes, attrs }], owner, size, cols, rows, covered, outside }
+// - 図枠の候補は、用紙の形の長方形・ブロック。同じ向き・近い縦横の比なら、大きさ（倍率）が違ってもまとめて 1 つの図面集とみる
+//   （実物の図面集は、1 つのモデル空間に 10 倍・4 倍・等倍などの図枠が混ざる）
+// - 図枠が 2 つ以上あり、形の半分以上を囲むときにシートに分ける。無ければ「全体で 1 枚」
 export function detectSheets(doc, index, opts = {}) {
   const minCover = opts.minCover ?? 0.5;
   if (!index.total || !index.extents) return { method: 'none', sheets: [], owner: new Int32Array(index.n).fill(-1), size: [0, 0], cols: 0, rows: 0, covered: 0, outside: 0 };
+  // 数千個もある組は記号（端子・接点など）。枠ではないので調べない（調べる手間も大きい）
+  const groups = frameGroups(doc, index).filter(g => paperRatio(g.w, g.h) && g.members.length <= SHEETS_MAX);
   let best = null;
-  for (const g of frameGroups(doc, index).slice(0, opts.tries ?? 8)) {
-    // 数千個もある組は記号（端子・接点など）。枠ではないので調べない（調べる手間も大きい）
-    if (g.members.length < 2 || g.members.length > SHEETS_MAX) continue;
-    const frames = dedupe(g.members);
+  for (const seed of groups.slice(0, opts.tries ?? 8)) {
+    // 種（seed）と同じ向き・近い比の組を集める。小さすぎる枠（種の 1/20 未満）は記号とみて入れない
+    const land = seed.w >= seed.h, r0 = seed.w / seed.h;
+    const family = groups.filter(g => (g.w >= g.h) === land && Math.abs(g.w / g.h / r0 - 1) <= 0.03 && g.w >= seed.w / 20 && g.w <= seed.w * 20);
+    const members = family.flatMap(g => g.members);
+    if (members.length < 2 || members.length > SHEETS_MAX) continue;
+    const frames = outermost(members);
     if (frames.length < 2) continue;
     const a = assign(index, frames);
     const cover = a.covered / index.total;
     if (cover < minCover) continue;
-    // ほぼ同じだけ囲むなら、大きい枠（外側の枠）を選ぶ
-    if (!best || cover > best.cover + 0.02 || (cover > best.cover - 0.02 && g.w * g.h > best.g.w * best.g.h)) best = { g, frames, a, cover };
+    const g = { ...seed, rect: family.reduce((n, q) => n + q.rect, 0), block: family.reduce((n, q) => n + q.block, 0) };
+    if (!best || cover > best.cover + 0.02) best = { g, frames, a, cover };
   }
   if (!best) {
     const owner = new Int32Array(index.n).fill(-1);
@@ -153,7 +160,7 @@ export function detectSheets(doc, index, opts = {}) {
   const byTop = [...sheets].sort((p, q) => q.box[3] - p.box[3]);
   const rowOf = new Map();
   let row = -1, top = Infinity;
-  for (const s of byTop) { if (top - s.box[3] > g.h * 0.5) { row += 1; top = s.box[3]; } rowOf.set(s, row); }
+  for (const s of byTop) { if (top - s.box[3] > Math.min(g.h, s.box[3] - s.box[1]) * 0.5) { row += 1; top = s.box[3]; } rowOf.set(s, row); }
   sheets.sort((p, q) => rowOf.get(p) - rowOf.get(q) || p.box[0] - q.box[0]);
   const lefts = [...sheets].map(s => s.box[0]).sort((p, q) => p - q);
   let cols = 0, left = -Infinity;
