@@ -40,9 +40,11 @@
     <p id="status" class="status" role="status">待機しています</p>
     <p id="heard" class="heard" aria-live="polite"></p>
     <div class="controls">
-      <button id="mic" type="button" class="mic">押して話す</button>
+      <button id="convo" type="button" class="mic" aria-pressed="true">会話モード：入</button>
+      <button id="mic" type="button" class="mic" hidden>押して話す</button>
       <button id="stop" type="button" class="stop">止める</button>
     </div>
+    <p id="convo-note" class="note" hidden>画面のどこかをクリックすると、会話を始めます。</p>
     <p id="mic-note" class="note" hidden>このブラウザでは声の入力が使えません。文字で入力してください。</p>
     <ul class="lamps" aria-label="つながりの状態">
       <li id="lamp-server" data-on="false">サーバー</li>
@@ -73,7 +75,8 @@
   <label class="check"><input id="speak-on" type="checkbox"> 返事を声で読み上げる</label>
   <div class="notice">
     <h3>知っておくこと</h3>
-    <p>声の入力は、ブラウザの会社（Google や Microsoft）のサーバーへ音声を送って文字にします。客先名などを声に出すときは、この点に注意してください。気になる内容は、文字で入力してください。</p>
+    <p>声の入力は、ブラウザの会社（Google や Microsoft）のサーバーへ音声を送って文字にします。<strong>会話モードが「入」のあいだは、マイクが拾った音（周りの会話も）を送り続けます。</strong>打ち合わせ中や、客先の話をするときは「切」にしてください。</p>
+    <p>会話モードでは、聞こえた言葉がそのまま頼みごとになります。そのため、確認への答えは「実行して」とはっきり言ったときだけ「はい」とみなします（「はい」だけでは実行しません）。作業中に「止めて」と言うと止まります。</p>
     <p>頭脳は、この PC の Claude Code です。利用の上限は、ふだんの Claude Code と共有します。</p>
   </div>
   <div class="dialog-actions"><button id="test-voice" type="button">声を試す</button><button id="close-settings" type="button">閉じる</button></div>
