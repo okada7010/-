@@ -5,9 +5,9 @@ import { SPEC_ITEMS } from '../core/spec.js';
 import { aptBomRows, aptBomCsv } from '../core/bom.js';
 import { hasApt } from '../core/pages.js';
 import { BOM_KEYS, IO_MAX_ROWS, addSheet, addItem } from '../core/model.js';
-import { readDxf, buildDraft, explodeDraft, DXF_MAX_BYTES, isDwg } from '../core/dxfin.js';
-import { dwgToDxf } from './dwgload.js';
-import { suggestCode } from '../core/pages.js';
+import { explodeDraft } from '../core/dxfin.js';
+import { pageCodes, IMPORT_MAX_SHEETS, IMPORT_MAX_SHAPES, OUTSIDE } from '../core/dxfjob.js';
+import { startImport, IMPORT_MAX_BYTES } from './importer.js';
 import { DWG_TO_DXF } from '../core/dwgguide.js';
 import { cleanLogo, cleanPanelCodes, cleanCompanyInfo } from '../core/library.js';
 
@@ -305,10 +305,38 @@ export function initDialogs(app) {
     });
   };
 
-  // DXF の読み込み：図形を1つの「下絵」としてページに置く
+  // 読み込みの進み具合（少し待っても終わらないときだけ出す）。「やめる」・Esc で止められる
+  const STAGES = {
+    convert: 'DWG を DXF に変換しています…（初回は、部品の読み込みに少し時間がかかります）',
+    parse: 'ファイルを読んでいます…', index: '図形を調べています…', sheets: 'シートを探しています…'
+  };
+  const progress = (name, onCancel) => {
+    let shown = false, done = false, p = null, stage = '', tick = null;
+    const t0 = Date.now();
+    const stop = () => { if (!done) { done = true; onCancel(); } };
+    const render = () => { const el = $('#imStage'); if (el) el.textContent = `${STAGES[stage] || '読み込んでいます…'}（${Math.round((Date.now() - t0) / 1000)} 秒）`; };
+    const timer = setTimeout(() => {
+      shown = true;
+      p = app.openDialog({
+        title: '読み込んでいます',
+        body: `<p><b>${esc(name)}</b></p><p id="imStage"></p><p class="note">大きな図面は、数十秒から数分かかることがあります。「やめる」で止められます。</p>`,
+        buttons: [{ label: 'やめる', run() { stop(); return 'cancel'; } }]
+      });
+      // Esc でも、押した時点で止める（閉じた知らせは少し遅れて届くので、それを待たない）
+      $('#dlg').addEventListener('cancel', stop, { once: true });
+      render();
+      tick = setInterval(render, 500);
+      p.then(() => { clearInterval(tick); $('#dlg').removeEventListener('cancel', stop); stop(); });
+    }, 300);
+    return {
+      stage(v) { stage = v; if (shown) render(); },
+      async close() { done = true; clearTimeout(timer); if (shown) { $('#dlg').close(); await p; } }
+    };
+  };
+
+  // DXF・DWG の読み込み：図形を「下絵」としてページに置く。図面集（同じ枠が並ぶもの）は、選んだシートを 1 枚ずつページにする
   D.dxfIn = async file => {
-    let doc, info, fromDwg = false;
-    if (file.size > DXF_MAX_BYTES) { app.toast('ファイルが大きすぎます（20MB まで）。AutoCAD で要らない画層・ブロックを消してから保存してください'); return; }
+    if (file.size > IMPORT_MAX_BYTES) { app.toast(`ファイルが大きすぎます（${Math.round(IMPORT_MAX_BYTES / 1048576)}MB まで）。AutoCAD で要らない画層・ブロックを消すか、図面を分けてから保存してください`); return; }
     // DWG は直接読めないときの案内（DXF にする手順）
     const dwgGuide = (title, why) => app.openDialog({
       title,
@@ -318,34 +346,53 @@ export function initDialogs(app) {
         <p class="note">ODA File Converter は、フォルダの中の DWG をまとめて DXF にできます。</p>`,
       buttons: [{ label: '閉じる', cls: 'primary', value: null }]
     });
-    try {
-      let bytes = new Uint8Array(await file.arrayBuffer());
-      if (isDwg(bytes)) {
-        // DWG：LibreDWG（WebAssembly）で DXF に変換してから読む。部品は初回だけ読み込む（約 8MB）
-        app.toast('DWG を変換しています…（初回は、部品の読み込みに少し時間がかかります）');
-        try { bytes = await dwgToDxf(bytes); fromDwg = true; } catch (err) {
-          if (err.code === 'unavailable') dwgGuide('DWG は直接読めません', 'この開き方では、DWG を読む部品を読み込めません（公開URLで開くと、DWG をそのまま読めます）。');
-          else if (err.code === 'loadfail') { console.warn('DWG を読む部品を読み込めませんでした：', err.message); dwgGuide('DWG を読む部品を読み込めませんでした', '通信の状態を確かめて、もう一度選んでください。それでも読めないときは、下の手順を使ってください。'); }
-          else dwgGuide('DWG を読めませんでした', `${err.message}。壊れているか、対応していない版の DWG かもしれません。`);
-          return;
-        }
-        // DWG は DXF にすると 6 倍ほどの大きさになる
-        if (bytes.length > DXF_MAX_BYTES) { app.toast('変換した図面が大きすぎます（DXF で 20MB まで。DWG ではおよそ 3MB まで）。AutoCAD で要らない画層・ブロックを消すか、図面を分けてから読み込んでください'); return; }
-      }
-      ({ doc, info } = readDxf(bytes));
-    } catch (err) { app.toast(err.message); return; }
-    if (!info.total) { app.toast('読み込める図形がありません（モデル空間に図形がありません）'); return; }
-    const c = info.counts;
+    let bytes;
+    try { bytes = new Uint8Array(await file.arrayBuffer()); } catch (err) { app.toast('ファイルを読めませんでした（大きすぎるか、ほかで開いています）'); return; }
+    let ses = null;
+    const prog = progress(file.name, () => { if (ses) ses.cancel(); });
+    ses = startImport(bytes, { onStage: v => prog.stage(v) });
+    bytes = null;
+    let info;
+    try { info = await ses.opened; } catch (err) {
+      await prog.close();
+      ses.close();
+      if (err.code === 'cancelled') return;
+      if (err.code === 'unavailable') dwgGuide('DWG は直接読めません', 'この開き方では、DWG を読む部品を読み込めません（公開URLで開くと、DWG をそのまま読めます）。');
+      else if (err.code === 'loadfail') { console.warn('DWG を読む部品を読み込めませんでした：', err.message); dwgGuide('DWG を読む部品を読み込めませんでした', '通信の状態を確かめて、もう一度選んでください。それでも読めないときは、下の手順を使ってください。'); }
+      else if (err.code === 'failed' && err.dwg) dwgGuide('DWG を読めませんでした', `${err.message}。壊れているか、対応していない版の DWG かもしれません。`);
+      else app.toast(err.message);
+      return;
+    }
+    await prog.close();
+    if (!info.total) { ses.close(); app.toast('読み込める図形がありません（モデル空間に図形がありません）'); return; }
+    const c = info.counts, fromDwg = info.fromDwg;
     const skipped = Object.entries(info.skipped);
     const base = file.name.replace(/\.[^.]+$/, '').slice(0, 40);
+    const sheets = info.sheets, multi = sheets.length > 1;
+    const inSheets = sheets.reduce((a, q) => a + (q.over ? 0 : q.shapes), 0);
+    const nOver = sheets.filter(q => q.over).length;
+    // 全部を選んでも上限に収まるときだけ、はじめから全部を選んでおく
+    const allOn = multi && sheets.length - nOver <= IMPORT_MAX_SHEETS && inSheets <= IMPORT_MAX_SHAPES;
+    const num = n => Number(n).toLocaleString();
+    // 同じ札が 2 つ以上あるときは、並びの番号を添えて見分けられるようにする
+    const dup = new Set(sheets.map(q => q.label)).size !== sheets.length;
+    const nameOf = new Map(sheets.map((q, k) => [q.id, dup ? `${k + 1}枚め（${q.label}）` : q.label]));
+    let busy = false, open = true;
     app.openDialog({
       title: fromDwg ? 'DWG を下絵として読み込む' : 'DXF を下絵として読み込む', wide: true,
-      body: `<p><b>${esc(file.name)}</b>　版 ${esc(info.version || '不明')}／文字コード ${esc(info.encoding)}／図形 ${info.total.toLocaleString()} 個（線 ${c.line}・折れ線 ${c.poly}・円 ${c.circle}・円弧 ${c.arc}・文字 ${c.text}）</p>
+      body: `<p><b>${esc(file.name)}</b>　版 ${esc(info.version || '不明')}／文字コード ${esc(info.encoding)}／図形 ${num(info.total)} 個（線 ${c.line}・折れ線 ${c.poly}・円 ${c.circle}・円弧 ${c.arc}・文字 ${c.text}）</p>
         ${fromDwg ? '<p class="note">DWG を、組み込みの LibreDWG で DXF に変換して読みました。まれに、文字や図形が抜けることがあります。おかしいときは、AutoCAD で DXF に保存したものを読み込んでください。</p>' : ''}
         ${info.truncated ? '<p class="note" style="color:#b3261e">このファイルは途中で切れているか、読めない行があります。読めた所までを読み込みます。</p>' : ''}
-        ${skipped.length ? `<p class="note" style="color:#b3261e">読めなかった図形：${skipped.map(([k, n]) => `${esc(k)} ${n} 個`).join('、')}（ハッチング・画像などは読みません）</p>` : ''}
+        ${skipped.length ? `<p class="note" style="color:#b3261e">読めなかった図形：${skipped.map(([k, n]) => `${esc(k)} ${n} 個`).join('、')}（模様のハッチング・画像などは読みません）</p>` : ''}
+        ${multi ? `<h4>読み込むシート（${num(sheets.length)} 枚 見つかりました）</h4>
+        <p class="note">図枠（${num(info.sheetSize[0])}×${num(info.sheetSize[1])} など）が並んでいるので、1 枚ずつに分けました。選んだシートを、1 枚ずつ新しいページにします（一度に ${IMPORT_MAX_SHEETS} 枚・形 ${num(IMPORT_MAX_SHAPES)} 個まで）。</p>
+        <div id="dxSheets" style="display:grid;grid-template-columns:repeat(${dup ? 4 : 6},1fr);gap:2px 14px;max-height:22vh;overflow:auto">${sheets.map(q => `<label title="形 ${num(q.shapes)} 個"${q.over ? ' style="color:#b3261e"' : ''}><input type="checkbox" data-sheet="${q.id}" data-n="${q.shapes}"${allOn && !q.over ? ' checked' : ''}> ${esc(nameOf.get(q.id))}<span class="note">（${num(q.shapes)}${q.over ? '・多い' : ''}）</span></label>`).join('')}</div>
+        <div class="btns"><button type="button" data-dxsheets="1">全部選ぶ</button><button type="button" data-dxsheets="0">全部はずす</button><span id="dxSheetSum" class="note"></span></div>
+        ${nOver ? `<p class="note" style="color:#b3261e">赤いシート（${nOver} 枚）は、形が ${num(info.perSheet)} 個を超えます（盤の外形図・配置図など）。読み込むには、下の画層を減らしてください。はじめは選んでいません。</p>` : ''}
+        ${info.outside ? `<label><input type="checkbox" data-sheet="${OUTSIDE}" data-n="${info.outside}"> 枠の外の図形（${num(info.outside)} 個）も、1 ページとして読み込む</label><br>` : ''}
+        <label><input type="checkbox" id="dxWhole"> シートに分けずに、全体を 1 枚として読み込む（分け方が合わないとき）</label>` : ''}
         <h4>読み込む画層</h4>
-        <div id="dxLayers" style="display:grid;grid-template-columns:repeat(3,1fr);gap:2px 14px;max-height:26vh;overflow:auto">${info.layers.map(l => `<label><input type="checkbox" data-layer="${esc(l.name)}"${l.off ? '' : ' checked'}> ${esc(l.name)}（${l.count}）${l.off ? '　非表示' : ''}</label>`).join('')}</div>
+        <div id="dxLayers" style="display:grid;grid-template-columns:repeat(3,1fr);gap:2px 14px;max-height:${multi ? 18 : 26}vh;overflow:auto">${info.layers.map(l => `<label><input type="checkbox" data-layer="${esc(l.name)}"${l.off ? '' : ' checked'}> ${esc(l.name)}（${l.count}）${l.off ? '　非表示' : ''}</label>`).join('')}</div>
         <div class="btns"><button type="button" data-dxall="1">全部選ぶ</button><button type="button" data-dxall="0">全部はずす</button></div>
         <h4>大きさ</h4>
         <label><input type="radio" name="dxSize" value="fit" checked> 枠に合わせる（図形の全体が枠に入る大きさ）</label><br>
@@ -353,40 +400,86 @@ export function initDialogs(app) {
         <label><input type="radio" name="dxSize" value="scale"> 倍率を指定：原寸の <input type="text" id="dxScale" value="0.5" style="width:60px"> 倍</label>
         <h4>置き先</h4>
         <label><input type="radio" name="dxDest" value="new" checked> 新しいページ（いまのページの次）</label>　<label><input type="radio" name="dxDest" value="cur"> いまのページ</label>
-        <p class="note">図形は1つの「下絵」として置きます（選ぶ・動かす・消す・ばらす ができます）。図記号・配線としては読み取りません。</p>`,
+        <p class="note">図形は「下絵」として置きます（選ぶ・動かす・消す・ばらす ができます）。図記号・配線としては読み取りません。${info.inWorker ? '' : 'この開き方では、20MB までの DXF を読めます。'}</p>`,
       buttons: [{ label: 'やめる', value: null }, {
         label: '読み込む', cls: 'primary', run() {
-          const layers = new Set([...document.querySelectorAll('#dxLayers [data-layer]:checked')].map(el => el.dataset.layer));
+          if (busy) return false;
+          const layers = [...document.querySelectorAll('#dxLayers [data-layer]:checked')].map(el => el.dataset.layer);
           const size = document.querySelector('#dlgBody [name=dxSize]:checked').value;
           const scale = size === 'scale' ? Number($('#dxScale').value) : 1;
           if (size === 'scale' && !(scale > 0)) { app.toast('倍率は 0.5 のように、0 より大きい数で入れてください'); return false; }
-          let built;
-          try { built = buildDraft(doc, info, { layers, mode: size === 'fit' ? 'fit' : 'scale', scale }); } catch (err) { app.toast(err.message); return false; }
-          const toNew = document.querySelector('#dlgBody [name=dxDest]:checked').value === 'new';
-          app.commit(() => {
-            const p = S.project;
-            let sheet = app.sheet();
-            if (toNew) {
+          const whole = !multi || $('#dxWhole').checked;
+          const sheetIds = whole ? undefined : [...document.querySelectorAll('#dlgBody [data-sheet]:checked')].map(el => Number(el.dataset.sheet));
+          if (!whole && !sheetIds.length) { app.toast('読み込むシートを選んでください'); return false; }
+          const toNew = (!whole && sheetIds.length > 1) || document.querySelector('#dlgBody [name=dxDest]:checked').value === 'new';
+          // 形にするのは別の処理（数が多いと少しかかる）。終わったら置いて、この画面を閉じる
+          busy = true;
+          const btn = document.querySelector('#dlgFoot button.primary');
+          btn.disabled = true; btn.textContent = '作っています…';
+          ses.build({ sheetIds, layers, mode: size === 'fit' ? 'fit' : 'scale', scale, whole }).then(built => {
+            if (!open || !$('#dlg').open) return;
+            const drafts = built.drafts;
+            app.commit(() => {
+              const p = S.project;
+              let sheet = app.sheet(), first = null;
               // APT様式のページがある図面は「図枠のみ」、旧様式だけの図面はゾーン枠（チェックの項目を変えないため）
               const apt = hasApt(p);
-              sheet = addSheet(p, { frame: apt ? 'aptPlain' : 'zone', title: base, code: apt ? suggestCode(p, 'plain') : '' }, p.sheets.indexOf(sheet) + 1);
-              S.sheetId = sheet.id;
-            }
-            const it = addItem(p, sheet, { t: 'draft', name: base, color: 'k', ...built.item });
-            S.sel = new Set([it.id]);
+              const codes = toNew && apt ? pageCodes(p.sheets.map(q => q.code).filter(Boolean), drafts.map(d => (d.tagged ? d.label : '')), 5) : [];
+              let at = p.sheets.indexOf(sheet) + 1;
+              drafts.forEach((d, k) => {
+                const label = whole ? '' : (nameOf.get(d.id) || d.label);
+                const name = label ? `${base} ${label}`.slice(0, 60) : base;
+                if (toNew) sheet = addSheet(p, { frame: apt ? 'aptPlain' : 'zone', title: name, code: codes[k] || '' }, at++);
+                const it = addItem(p, sheet, { t: 'draft', name, color: 'k', ...d.item });
+                if (!first) first = { sheet, it };
+              });
+              S.sheetId = first.sheet.id;
+              S.sel = new Set([first.it.id]);
+            });
+            app.view.fit();
+            const d0 = drafts[0];
+            const none = built.empty.length ? `。選んだ画層に図形が無いシート：${built.empty.slice(0, 8).join('、')}${built.empty.length > 8 ? ' ほか' : ''}` : '';
+            if (drafts.length > 1) app.toast(`下絵を ${drafts.length} ページに置きました（形 ${num(built.total)} 個）${none}`);
+            else app.toast(`下絵を置きました（形 ${num(d0.item.shapes.length)} 個、大きさ ${Math.round(d0.box.w)}×${Math.round(d0.box.h)}mm、倍率 ${Number(d0.scale.toFixed(4))}）${none}`);
+            $('#dlg').close();
+          }).catch(err => {
+            if (!open) return;
+            if (err.code === 'cancelled') return;
+            // 読み込みの処理が止まった（時間切れ・記憶不足）ときは、続けられないので閉じる
+            if (err.code === 'crashed') { $('#dlg').close(); app.toast(`${err.message}。もう一度ファイルを選んでください`); return; }
+            busy = false; btn.disabled = false; btn.textContent = '読み込む';
+            app.toast(err.message);
           });
-          app.view.fit();
-          app.toast(`下絵を置きました（形 ${built.item.shapes.length.toLocaleString()} 個、大きさ ${Math.round(built.box.w)}×${Math.round(built.box.h)}mm、倍率 ${Number(built.scale.toFixed(4))}）`);
-          return true;
+          return false;
         }
       }],
       onOpen(body) {
+        const sum = () => {
+          const el = $('#dxSheetSum');
+          if (!el) return;
+          const on = [...body.querySelectorAll('[data-sheet]:checked')];
+          const whole = $('#dxWhole').checked;
+          const n = on.reduce((a, q) => a + Number(q.dataset.n), 0);
+          const over = on.length > IMPORT_MAX_SHEETS || n > IMPORT_MAX_SHAPES;
+          el.textContent = whole ? '　全体を 1 枚として読み込みます' : `　選んだシート ${num(on.length)} 枚・形 ${num(n)} 個${over ? '（多すぎます。減らしてください）' : ''}`;
+          el.style.color = !whole && over ? '#b3261e' : '';
+          body.querySelectorAll('[data-sheet]').forEach(q => { q.disabled = whole; });
+          // 2 枚以上は、1 枚ずつ新しいページにする
+          const cur = body.querySelector('[name=dxDest][value=cur]');
+          const many = !whole && on.length > 1;
+          cur.disabled = many;
+          if (many && cur.checked) body.querySelector('[name=dxDest][value=new]').checked = true;
+        };
         body.addEventListener('click', e => {
           const b = e.target.closest('[data-dxall]');
           if (b) body.querySelectorAll('#dxLayers [data-layer]').forEach(el => { el.checked = b.dataset.dxall === '1'; });
+          const q = e.target.closest('[data-dxsheets]');
+          if (q) { body.querySelectorAll('#dxSheets [data-sheet]').forEach(el => { el.checked = q.dataset.dxsheets === '1'; }); sum(); }
         });
+        body.addEventListener('change', e => { if (e.target.matches('[data-sheet], #dxWhole')) sum(); });
+        sum();
       }
-    });
+    }).then(() => { open = false; ses.close(); });
   };
 
   // 下絵をばらす

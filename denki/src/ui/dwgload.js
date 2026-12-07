@@ -18,7 +18,8 @@ self.onmessage = async e => {
     const out = m.FS.analyzePath('out.dxf', false).exists ? m.FS.readFile('out.dxf') : null;
     // 128 以上は重大な誤り（LibreDWG の DWG_ERR_CRITICAL）。それ未満は、読めない部分があっても続けられる
     if (!out || !out.length || code >= 128) { self.postMessage({ fail: 'この DWG は変換できませんでした（コード ' + code + '）' }); return; }
-    const copy = out.slice();
+    // 変換用の記憶（wasm）の上にあるときだけ写す（写さずに渡せるなら、大きな図面で記憶を二重に使わない）
+    const copy = m.HEAPU8 && out.buffer === m.HEAPU8.buffer ? out.slice() : out;
     self.postMessage({ dxf: copy }, [copy.buffer]);
   } catch (err) { self.postMessage({ fail: '変換の途中で止まりました' }); }
 };`;
@@ -27,10 +28,12 @@ const mkErr = (code, message) => { const e = new Error(message); e.code = code; 
 export const DWG_TIMEOUT_MS = 45000;
 
 // DWG のバイト列 → DXF のバイト列。失敗は Error（code：'unavailable'＝この開き方では使えない、
-// 'loadfail'＝部品を読み込めない、'failed'＝変換できない・時間切れ）
-export function dwgToDxf(bytes, { timeoutMs = DWG_TIMEOUT_MS } = {}) {
+// 'loadfail'＝部品を読み込めない、'failed'＝変換できない・時間切れ、'cancelled'＝途中でやめた）
+// signal（AbortSignal）を渡すと、途中でやめられる
+export function dwgToDxf(bytes, { timeoutMs = DWG_TIMEOUT_MS, signal } = {}) {
   // ファイルを直接開いたとき（file://）は、ブラウザの決まりで部品を読み込めない
   if (location.protocol === 'file:') return Promise.reject(mkErr('unavailable', 'file:// では読み込めません'));
+  if (signal && signal.aborted) return Promise.reject(mkErr('cancelled', 'やめました'));
   return new Promise((resolve, reject) => {
     const base = new URL('dwg/', document.baseURI).href;
     let url, worker;
@@ -39,11 +42,13 @@ export function dwgToDxf(bytes, { timeoutMs = DWG_TIMEOUT_MS } = {}) {
       worker = new Worker(url, { type: 'module' });
     } catch (err) { if (url) URL.revokeObjectURL(url); reject(mkErr('loadfail', String((err && err.message) || err))); return; }
     let timer = null;
-    const done = (fn, v) => { clearTimeout(timer); worker.terminate(); URL.revokeObjectURL(url); fn(v); };
+    const onAbort = () => done(reject, mkErr('cancelled', 'やめました'));
+    const done = (fn, v) => { clearTimeout(timer); if (signal) signal.removeEventListener('abort', onAbort); worker.terminate(); URL.revokeObjectURL(url); fn(v); };
+    if (signal) signal.addEventListener('abort', onAbort, { once: true });
     timer = setTimeout(() => done(reject, mkErr('failed', '変換に時間がかかりすぎたので、止めました')), timeoutMs);
     worker.onmessage = e => {
       const d = e.data || {};
-      if (d.dxf) done(resolve, new Uint8Array(d.dxf));
+      if (d.dxf) done(resolve, d.dxf instanceof Uint8Array ? d.dxf : new Uint8Array(d.dxf));
       else if (d.fail) done(reject, mkErr('failed', d.fail));
       else done(reject, mkErr('loadfail', d.load || '読み込めませんでした'));
     };
