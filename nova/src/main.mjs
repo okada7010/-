@@ -18,8 +18,15 @@ const fake = process.env.NOVA_FAKE === '1';
 if (!fake && !fs.existsSync(path.join(root, 'config.local.json'))) {
   if (await firstSetup({ root }) === null) { console.error('仕事用のフォルダが決まらなかったので、終了します。'); process.exit(1); }
 }
+// PC の起動直後は、Googleドライブなどのフォルダがまだ見えないことがある。見えるまで少し待つ。
 let config;
-try { config = loadConfig(root); } catch (e) { console.error(e.message); process.exit(1); }
+for (let waited = 0; ; waited += 3) {
+  try { config = loadConfig(root); break; } catch (e) {
+    if (!/workDir のフォルダが見つかりません/.test(e.message) || waited >= 120) { console.error(e.message); process.exit(1); }
+    if (waited === 0) console.log('仕事用のフォルダが、まだ見えません。見えるまで待ちます（最長 2 分）…');
+    await new Promise((r) => setTimeout(r, 3000));
+  }
+}
 
 const token = crypto.randomBytes(24).toString('hex');
 const hookToken = crypto.randomBytes(24).toString('hex');
