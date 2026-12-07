@@ -1,7 +1,10 @@
 // NOVA を起動する。
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
+import fs from 'node:fs';
+import path from 'node:path';
 import { loadConfig } from './config.mjs';
+import { firstSetup } from './setup.mjs';
 import { isInside } from './classify.mjs';
 import { spawn } from 'node:child_process';
 import { HOOK_PATH } from './brain.mjs';
@@ -10,15 +13,19 @@ import { createClaudeBrain } from './brain.mjs';
 import { createFakeBrain } from './fakeBrain.mjs';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
+const fake = process.env.NOVA_FAKE === '1';
+// 設定ファイルが無ければ、仕事用のフォルダを聞いて作る
+if (!fake && !fs.existsSync(path.join(root, 'config.local.json'))) {
+  if (await firstSetup({ root }) === null) { console.error('仕事用のフォルダが決まらなかったので、終了します。'); process.exit(1); }
+}
 let config;
 try { config = loadConfig(root); } catch (e) { console.error(e.message); process.exit(1); }
 
 const token = crypto.randomBytes(24).toString('hex');
 const hookToken = crypto.randomBytes(24).toString('hex');
-const fake = process.env.NOVA_FAKE === '1';
 if (!fake && isInside(config.workDir, [root], root)) {
   console.error('作業フォルダ（workDir）が決まっていないか、NOVA のフォルダの中になっています。');
-  console.error('config.example.json を写して config.local.json を作り、workDir に仕事用のフォルダを書いてください。');
+  console.error('NOVA のフォルダの config.local.json を消して、起動し直してください。仕事用のフォルダを聞き直します。');
   process.exit(1);
 }
 const brain = fake
@@ -41,6 +48,7 @@ app.server.listen(config.port, '127.0.0.1', () => {
   if (fake) console.log('※ 試験用の頭脳で動いています（Claude Code は呼びません）');
   console.log('止めるときは、この窓で Ctrl+C を押してください。');
   selfTest();
+  if (process.env.NOVA_OPEN === '1' && process.platform === 'win32') spawn('cmd', ['/c', 'start', '', `http://127.0.0.1:${config.port}/`], { stdio: 'ignore', windowsHide: true }).on('error', () => {});
 });
 
 // フックがサーバーに届くかを、起動のときに 1 回確かめる。届かないなら、確認の仕組みが働かないので止める。
