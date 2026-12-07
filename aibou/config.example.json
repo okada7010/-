@@ -1,6 +1,6 @@
 {
   "port": 8765,
-  "workDir": "G:\\マイドライブ\\岡田‗会社‗個人",
+  "workDir": "C:\\仕事用フォルダ",
   "extraDirs": [],
   "claudeCommand": "claude",
   "speechRate": 1.1

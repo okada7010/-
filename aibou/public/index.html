@@ -6,6 +6,68 @@
 <meta name="aibou-token" content="__AIBOU_TOKEN__">
 <meta name="aibou-rate" content="__AIBOU_RATE__">
 <title>相棒</title>
+<link rel="stylesheet" href="style.css">
 </head>
-<body></body>
+<body data-state="idle">
+<header class="top">
+  <h1>相棒</h1>
+  <p id="link" class="link" role="status" hidden>サーバーにつながっていません</p>
+  <div class="top-actions">
+    <button id="new" type="button">新しい会話</button>
+    <button id="open-settings" type="button">設定</button>
+  </div>
+</header>
+
+<main class="grid">
+  <section class="panel talk" aria-labelledby="talk-h">
+    <h2 id="talk-h">会話</h2>
+    <ol id="log" class="log" aria-live="polite"></ol>
+    <form id="form" class="type">
+      <label class="sr" for="text">文字で入力</label>
+      <input id="text" type="text" autocomplete="off" placeholder="文字で入力（Enter で送る）" maxlength="4000">
+      <button type="submit">送る</button>
+    </form>
+  </section>
+
+  <section class="panel core" aria-label="相棒">
+    <canvas id="face" width="360" height="360" aria-hidden="true"></canvas>
+    <p id="status" class="status" role="status">待機しています</p>
+    <p id="heard" class="heard" aria-live="polite"></p>
+    <div class="controls">
+      <button id="mic" type="button" class="mic">押して話す</button>
+      <button id="stop" type="button" class="stop">止める</button>
+    </div>
+    <p id="mic-note" class="note" hidden>このブラウザでは声の入力が使えません。文字で入力してください。</p>
+  </section>
+
+  <section class="panel side">
+    <div class="confirm-area">
+      <h2>確認</h2>
+      <p id="no-confirm" class="empty">確認することはありません</p>
+      <div id="confirms"></div>
+    </div>
+    <div class="activity-area">
+      <h2>作業の様子</h2>
+      <ol id="activity" class="activity"></ol>
+    </div>
+  </section>
+</main>
+
+<dialog id="settings" aria-labelledby="set-h">
+  <h2 id="set-h">設定</h2>
+  <label for="voice">読み上げの声</label>
+  <select id="voice"></select>
+  <label for="rate">話す速さ <output id="rate-out"></output></label>
+  <input id="rate" type="range" min="0.6" max="1.8" step="0.1">
+  <label class="check"><input id="speak-on" type="checkbox"> 返事を声で読み上げる</label>
+  <div class="notice">
+    <h3>知っておくこと</h3>
+    <p>声の入力は、ブラウザの会社（Google や Microsoft）のサーバーへ音声を送って文字にします。客先名などを声に出すときは、この点に注意してください。気になる内容は、文字で入力してください。</p>
+    <p>頭脳は、この PC の Claude Code です。利用の上限は、ふだんの Claude Code と共有します。</p>
+  </div>
+  <div class="dialog-actions"><button id="test-voice" type="button">声を試す</button><button id="close-settings" type="button">閉じる</button></div>
+</dialog>
+
+<script type="module" src="app.js"></script>
+</body>
 </html>

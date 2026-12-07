@@ -73,7 +73,11 @@ export function createApp({ config, brain, token, confirmTimeoutMs = 60000 }) {
       onEvent(e) {
         if (current !== mine) return;
         if (e.type === 'session') sessionId = e.id;
-        else if (e.type === 'text') broadcast('activity', { label: '相棒', detail: e.text.slice(0, 200) });
+        else if (e.type === 'text') {
+          // 途中の言葉だけを作業の様子に出す（最後の言葉は返事として出るので、重ねない）
+          if (mine.lastText) broadcast('activity', { label: '相棒', detail: mine.lastText.slice(0, 200) });
+          mine.lastText = e.text;
+        }
         else if (e.type === 'done') {
           if (e.sessionId) sessionId = e.sessionId;
           current = null;
