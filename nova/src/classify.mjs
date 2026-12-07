@@ -101,7 +101,7 @@ function patternInside(pat, ctx) {
   return true;
 }
 
-// 書き換えると Claude Code や相棒の動きが変わる場所か。
+// 書き換えると Claude Code やNOVA の動きが変わる場所か。
 function isProtected(p, ctx) {
   if (typeof p !== 'string') return true;
   const segs = p.replace(/\\/g, '/').split('/').map((x) => x.toLowerCase());

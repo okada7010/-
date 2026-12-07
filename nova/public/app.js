@@ -1,11 +1,11 @@
-// 相棒の画面。サーバーの出来事（SSE）を映し、声と文字のやりとりを受け持つ。
+// NOVA の画面。サーバーの出来事（SSE）を映し、声と文字のやりとりを受け持つ。
 import { parseAnswer } from './answer.js';
 import { createFace } from './face.js';
 import { createSpeech } from './speech.js';
 
 const $ = (id) => document.getElementById(id);
-const token = document.querySelector('meta[name="aibou-token"]').content;
-const defaultRate = Number(document.querySelector('meta[name="aibou-rate"]').content) || 1.1;
+const token = document.querySelector('meta[name="nova-token"]').content;
+const defaultRate = Number(document.querySelector('meta[name="nova-rate"]').content) || 1.1;
 
 const STATUS = {
   idle: '待機しています', listening: '聞いています', thinking: '考えています',
@@ -13,10 +13,10 @@ const STATUS = {
 };
 
 function loadPrefs() {
-  try { return JSON.parse(localStorage.getItem('aibou-prefs')) ?? {}; } catch { return {}; }
+  try { return JSON.parse(localStorage.getItem('nova-prefs')) ?? {}; } catch { return {}; }
 }
 const prefs = { voice: '', rate: defaultRate, speakOn: true, ...loadPrefs() };
-const savePrefs = () => { try { localStorage.setItem('aibou-prefs', JSON.stringify(prefs)); } catch { /* 保存できなくても動く */ } };
+const savePrefs = () => { try { localStorage.setItem('nova-prefs', JSON.stringify(prefs)); } catch { /* 保存できなくても動く */ } };
 
 const face = createFace($('face'));
 const speech = createSpeech({ rate: prefs.rate });
@@ -27,6 +27,25 @@ let listening = false;
 let speaking = false;
 const pending = new Map(); // 確認の id → { el, info, asked }
 let voiceQueue = Promise.resolve();
+const count = { talk: 0, tool: 0, yes: 0, no: 0 };
+let workStart = 0;
+let connected = false;
+
+const two = (n) => String(n).padStart(2, '0');
+function renderGauges() {
+  const now = new Date();
+  $('clock').textContent = `${two(now.getHours())}:${two(now.getMinutes())}:${two(now.getSeconds())}`;
+  $('date').textContent = `${now.getFullYear()}年${two(now.getMonth() + 1)}月${two(now.getDate())}日`;
+  const sec = workStart ? Math.floor((Date.now() - workStart) / 1000) : 0;
+  $('elapsed').textContent = `作業時間 ${two(Math.floor(sec / 60))}:${two(sec % 60)}`;
+  $('talk-count').textContent = String(count.talk);
+  $('tool-count').textContent = String(count.tool);
+  $('confirm-count').textContent = String(count.yes + count.no);
+  $('confirm-split').textContent = `はい ${count.yes} ／ いいえ ${count.no}`;
+  $('lamp-server').dataset.on = String(connected);
+  $('lamp-mic').dataset.on = String(speech.supported.listen);
+  $('lamp-voice').dataset.on = String(speech.supported.speak && prefs.speakOn);
+}
 
 function render() {
   const s = listening ? 'listening' : speaking ? 'speaking' : serverState;
@@ -39,6 +58,7 @@ function render() {
   $('text').disabled = busy;
   $('form').querySelector('button').disabled = busy;
   $('no-confirm').hidden = pending.size > 0;
+  renderGauges();
 }
 
 function addLog(kind, who, text) {
@@ -62,14 +82,14 @@ function addActivity(label, detail) {
 
 async function post(path, body = {}) {
   try {
-    const r = await fetch(path, { method: 'POST', headers: { 'content-type': 'application/json', 'x-aibou-token': token }, body: JSON.stringify(body) });
+    const r = await fetch(path, { method: 'POST', headers: { 'content-type': 'application/json', 'x-nova-token': token }, body: JSON.stringify(body) });
     if (!r.ok) {
       const j = await r.json().catch(() => ({}));
       return { ok: false, error: j.error ?? '送れませんでした' };
     }
     return { ok: true };
   } catch {
-    return { ok: false, error: 'サーバーにつながりません。相棒のサーバーが動いているか確かめてください' };
+    return { ok: false, error: 'サーバーにつながりません。NOVA のサーバーが動いているか確かめてください' };
   }
 }
 
@@ -149,26 +169,29 @@ function showConfirm(info) {
 
 // ── サーバーの出来事
 const es = new EventSource(`/events?t=${encodeURIComponent(token)}`);
-es.onopen = () => { $('link').hidden = true; };
-es.onerror = () => { $('link').hidden = false; };
+es.onopen = () => { $('link').hidden = true; connected = true; renderGauges(); };
+es.onerror = () => { $('link').hidden = false; connected = false; renderGauges(); };
 const on = (name, fn) => es.addEventListener(name, (e) => fn(JSON.parse(e.data)));
 on('state', (d) => {
+  if (d.state !== 'idle' && serverState === 'idle') workStart = Date.now();
+  if (d.state === 'idle') workStart = 0;
   serverState = d.state;
   if (d.state === 'idle') { for (const c of pending.values()) c.el.remove(); pending.clear(); }
   render();
 });
 on('user', (d) => { addLog('me', 'あなた', d.text); $('heard').textContent = ''; });
-on('activity', (d) => addActivity(d.label, d.detail));
+on('activity', (d) => { if (d.label !== 'NOVA') count.tool++; addActivity(d.label, d.detail); renderGauges(); });
 on('confirm', showConfirm);
 on('confirm_done', (d) => {
   const c = pending.get(d.id);
   if (!c) return;
   c.el.remove(); pending.delete(d.id);
+  if (d.yes) count.yes++; else count.no++;
   addActivity(d.yes ? '「はい」と答えました' : '「いいえ」としました', c.info.label);
   if (listening) speech.stopListening();
   render();
 });
-on('say', (d) => { addLog(d.isError ? 'err' : 'bot', '相棒', d.text); speak(d.text); });
+on('say', (d) => { if (!d.isError && !d.stopped) count.talk++; addLog(d.isError ? 'err' : 'bot', 'NOVA', d.text); speak(d.text); });
 
 // ── 操作
 $('mic').addEventListener('click', async () => {
@@ -197,6 +220,7 @@ $('new').addEventListener('click', async () => {
   const r = await post('/new');
   if (!r.ok) { addLog('err', 'お知らせ', r.error); return; }
   $('log').replaceChildren(); $('activity').replaceChildren(); $('heard').textContent = '';
+  count.talk = 0; count.tool = 0; count.yes = 0; count.no = 0; renderGauges();
 });
 
 // ── 設定
@@ -226,7 +250,8 @@ $('rate').addEventListener('input', () => {
   prefs.rate = Number($('rate').value); $('rate-out').textContent = String(prefs.rate); speech.setRate(prefs.rate); savePrefs();
 });
 $('speak-on').addEventListener('change', () => { prefs.speakOn = $('speak-on').checked; if (!prefs.speakOn) speech.stopSpeaking(); savePrefs(); });
-$('test-voice').addEventListener('click', () => speak('こんにちは。相棒です。この声でお話しします。'));
+$('test-voice').addEventListener('click', () => speak('こんにちは。NOVA です。この声でお話しします。'));
 
 if (!speech.supported.listen) $('mic-note').hidden = false;
+setInterval(renderGauges, 1000);
 render();

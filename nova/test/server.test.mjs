@@ -22,9 +22,9 @@ async function start(t, { script, confirmTimeoutMs = 60000 } = {}) {
   const streams = [];
   t.after(() => { streams.forEach((s) => s.destroy()); app.close(); });
   const post = (p, body, headers = {}) => fetch(base + p, {
-    method: 'POST', headers: { 'content-type': 'application/json', 'x-aibou-token': TOKEN, ...headers }, body: JSON.stringify(body ?? {}),
+    method: 'POST', headers: { 'content-type': 'application/json', 'x-nova-token': TOKEN, ...headers }, body: JSON.stringify(body ?? {}),
   });
-  const hook = (body, tk = HOOK_TOKEN) => post('/hook', body, { 'x-aibou-token': tk });
+  const hook = (body, tk = HOOK_TOKEN) => post('/hook', body, { 'x-nova-token': tk });
   const events = () => new Promise((resolve) => {
     const ev = [];
     const req = http.get(`${base}/events?t=${TOKEN}`, (res) => {
@@ -60,8 +60,8 @@ test('Host・Origin・合言葉', async (t) => {
   assert.equal(await raw(s.port, { headers: { host: `127.0.0.1:${s.port}` } }), 200);
   assert.equal(await raw(s.port, { headers: { host: `localhost:${s.port}` } }), 200);
   assert.equal((await s.post('/say', { text: 'x' }, { origin: 'https://evil.example.com' })).status, 403);
-  assert.equal((await s.post('/say', { text: 'x' }, { 'x-aibou-token': 'wrong' })).status, 401);
-  assert.equal((await s.hook({ tool_name: 'Read', tool_input: {} }, { 'x-aibou-token': '' })).status, 401);
+  assert.equal((await s.post('/say', { text: 'x' }, { 'x-nova-token': 'wrong' })).status, 401);
+  assert.equal((await s.hook({ tool_name: 'Read', tool_input: {} }, { 'x-nova-token': '' })).status, 401);
   assert.equal((await fetch(`${s.base}/events`)).status, 401);
   assert.equal((await fetch(`${s.base}/events?t=bad`)).status, 401);
   assert.equal(s.brain.calls.length, 0);
@@ -71,14 +71,14 @@ test('画面と静的ファイル。public の外は出さない', async (t) => 
   const s = await start(t);
   const r = await fetch(s.base + '/');
   const html = await r.text();
-  assert.ok(html.includes(`<meta name="aibou-token" content="${TOKEN}">`));
+  assert.ok(html.includes(`<meta name="nova-token" content="${TOKEN}">`));
   assert.match(r.headers.get('content-security-policy'), /default-src 'self'/);
   assert.equal(r.headers.get('cache-control'), 'no-store');
   assert.equal((await fetch(s.base + '/answer.js')).status, 200);
   assert.equal(await raw(s.port, { path: '/../src/server.mjs', headers: { host: `127.0.0.1:${s.port}` } }), 404);
   assert.equal(await raw(s.port, { path: '/%2e%2e/src/server.mjs', headers: { host: `127.0.0.1:${s.port}` } }), 404);
   assert.equal((await fetch(s.base + '/nothing.js')).status, 404);
-  assert.equal((await fetch(s.base + '/say', { headers: { 'x-aibou-token': TOKEN } })).status, 405);
+  assert.equal((await fetch(s.base + '/say', { headers: { 'x-nova-token': TOKEN } })).status, 405);
 });
 
 test('話しかける → 返事。会話が続く。新しい会話', async (t) => {
@@ -217,14 +217,14 @@ test('あとからつないだ画面にも、いまの状態と待っている�
 
 test('壊れた JSON・大きすぎる本文', async (t) => {
   const s = await start(t);
-  const h = { 'content-type': 'application/json', 'x-aibou-token': TOKEN };
+  const h = { 'content-type': 'application/json', 'x-nova-token': TOKEN };
   assert.equal((await fetch(s.base + '/say', { method: 'POST', headers: h, body: '{こわれた' })).status, 400);
   assert.equal((await fetch(s.base + '/say', { method: 'POST', headers: h, body: JSON.stringify({ text: 'あ'.repeat(700000) }) })).status, 413);
   assert.equal((await fetch(s.base + '/say', { method: 'POST', headers: h, body: 'null' })).status, 400);
 });
 
 test('loadConfig', () => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aibou-'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'nova-'));
   const c = loadConfig(dir);
   assert.equal(c.port, 8765); assert.equal(c.claudeCommand, 'claude'); assert.equal(c.speechRate, 1.1);
   assert.deepEqual(c.extraDirs, []); assert.equal(c.workDir, process.cwd());
@@ -243,8 +243,8 @@ test('合言葉は 2 つ：フック用では画面の操作ができず、画�
   const s = await start(t, { script: () => new Promise(() => {}) });
   await s.post('/say', { text: 'x' });
   assert.equal((await s.hook({ tool_name: 'Read', tool_input: { file_path: '/work/a' } }, TOKEN)).status, 401);
-  assert.equal((await s.post('/answer', { id: 'x', yes: true }, { 'x-aibou-token': HOOK_TOKEN })).status, 401);
-  assert.equal((await s.post('/stop', {}, { 'x-aibou-token': HOOK_TOKEN })).status, 401);
+  assert.equal((await s.post('/answer', { id: 'x', yes: true }, { 'x-nova-token': HOOK_TOKEN })).status, 401);
+  assert.equal((await s.post('/stop', {}, { 'x-nova-token': HOOK_TOKEN })).status, 401);
   assert.equal((await fetch(`${s.base}/events?t=${HOOK_TOKEN}`)).status, 401);
   assert.equal((await fetch(s.base + '/')).ok && (await (await fetch(s.base + '/')).text()).includes(HOOK_TOKEN), false);
   await s.post('/stop');

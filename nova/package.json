@@ -1,9 +1,9 @@
 {
-  "name": "aibou",
+  "name": "nova",
   "version": "1.0.0",
   "private": true,
   "type": "module",
-  "description": "音声アシスタント「相棒」（声で Claude Code にタスクを頼む。PC の中だけで動く）",
+  "description": "音声アシスタント「NOVA」（声で Claude Code にタスクを頼む。PC の中だけで動く）",
   "scripts": {
     "start": "node src/main.mjs",
     "test": "node --test"

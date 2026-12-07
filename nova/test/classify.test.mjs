@@ -133,11 +133,11 @@ test('MCP は、設定で許した道具だけ通す', () => {
   assert.equal(d('mcp__NotionX__a', {}, c), 'ask');
   assert.equal(d('mcp__Notion', {}, c), 'ask');
 });
-test('動きを変えるファイルと、相棒自身への書き込みは確認', () => {
+test('動きを変えるファイルと、NOVA自身への書き込みは確認', () => {
   for (const p of ['/work/CLAUDE.md', '/work/sub/claude.md', '/work/CLAUDE.local.md', '/work/.claude/skills/a/SKILL.md', '/work/.claude/settings.json',
-    '/work/.git/hooks/pre-commit', '/work/.mcp.json', '/work/aibou/src/hook.mjs', '/work/aibou/config.local.json'])
-    assert.equal(d('Write', { file_path: p }, ctx({ protectedDirs: ['/work/aibou'] })), 'ask', p);
-  assert.equal(d('Edit', { file_path: '/work/aibou2/a.txt' }, ctx({ protectedDirs: ['/work/aibou'] })), 'allow');
+    '/work/.git/hooks/pre-commit', '/work/.mcp.json', '/work/nova/src/hook.mjs', '/work/nova/config.local.json'])
+    assert.equal(d('Write', { file_path: p }, ctx({ protectedDirs: ['/work/nova'] })), 'ask', p);
+  assert.equal(d('Edit', { file_path: '/work/nova2/a.txt' }, ctx({ protectedDirs: ['/work/nova'] })), 'allow');
   assert.equal(d('Read', { file_path: '/work/CLAUDE.md' }), 'allow');
   assert.equal(d('Write', { file_path: '/work/メモ/claude.md.txt' }), 'allow');
 });

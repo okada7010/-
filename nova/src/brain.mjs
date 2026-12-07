@@ -63,7 +63,7 @@ export function createClaudeBrain({ command = 'claude', cwd, extraDirs = [], por
   let files = null;
   const prepare = () => {
     if (files) return files;
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aibou-'));
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'nova-'));
     files = { settingsFile: path.join(dir, 'settings.json'), promptFile: path.join(dir, 'voice.txt') };
     fs.writeFileSync(files.settingsFile, JSON.stringify(hookSettings(process.execPath, HOOK_PATH)));
     fs.writeFileSync(files.promptFile, VOICE_PROMPT);
@@ -89,7 +89,7 @@ export function createClaudeBrain({ command = 'claude', cwd, extraDirs = [], por
       };
       try {
         const args = buildArgs({ sessionId, ...prepare(), extraDirs });
-        const env = { ...process.env, AIBOU_PORT: String(port), AIBOU_TOKEN: token };
+        const env = { ...process.env, NOVA_PORT: String(port), NOVA_TOKEN: token };
         const opts = { cwd, env, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true };
         // Windows の .cmd は直接は起動できないので、cmd を経由する（shell:true は使わない）
         child = /\.(cmd|bat)$/i.test(command)

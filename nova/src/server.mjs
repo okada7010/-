@@ -1,4 +1,4 @@
-// 相棒のサーバー。画面を配り、発話を頭脳に渡し、道具の可否を決める。127.0.0.1 だけで使う。
+// NOVA のサーバー。画面を配り、発話を頭脳に渡し、道具の可否を決める。127.0.0.1 だけで使う。
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -40,7 +40,7 @@ export function createApp({ config, brain, token, hookToken, confirmTimeoutMs = 
     if (r.decision === 'allow') {
       broadcast('activity', { label: r.label, detail: r.detail });
       refreshState();
-      return Promise.resolve({ decision: 'allow', reason: '相棒：確認のいらない操作です' });
+      return Promise.resolve({ decision: 'allow', reason: 'NOVA：確認のいらない操作です' });
     }
     return new Promise((resolve) => {
       const id = crypto.randomBytes(8).toString('hex');
@@ -80,7 +80,7 @@ export function createApp({ config, brain, token, hookToken, confirmTimeoutMs = 
         if (e.type === 'session') { if (!mine.discard) sessionId = e.id; }
         else if (e.type === 'text') {
           // 途中の言葉だけを作業の様子に出す（最後の言葉は返事として出るので、重ねない）
-          if (mine.lastText) broadcast('activity', { label: '相棒', detail: mine.lastText.slice(0, 200) });
+          if (mine.lastText) broadcast('activity', { label: 'NOVA', detail: mine.lastText.slice(0, 200) });
           mine.lastText = e.text;
         }
         else if (e.type === 'done') {
@@ -180,8 +180,8 @@ export function createApp({ config, brain, token, hookToken, confirmTimeoutMs = 
       let body = fs.readFileSync(path.join(PUBLIC, name));
       if (name === 'index.html') {
         body = Buffer.from(body.toString('utf8')
-          .replace('__AIBOU_TOKEN__', escAttr(token))
-          .replace('__AIBOU_RATE__', escAttr(config.speechRate)));
+          .replace('__NOVA_TOKEN__', escAttr(token))
+          .replace('__NOVA_RATE__', escAttr(config.speechRate)));
       }
       res.writeHead(200, { 'content-type': TYPES[path.extname(name)], ...SECURITY });
       return res.end(req.method === 'HEAD' ? undefined : body);
@@ -200,7 +200,7 @@ export function createApp({ config, brain, token, hookToken, confirmTimeoutMs = 
     }
     if (post[p]) {
       if (req.method !== 'POST') { res.writeHead(405); return res.end(); }
-      if (!tokenOk(req.headers['x-aibou-token'], p === '/hook' ? hookToken : token)) { res.writeHead(401); return res.end('unauthorized'); }
+      if (!tokenOk(req.headers['x-nova-token'], p === '/hook' ? hookToken : token)) { res.writeHead(401); return res.end('unauthorized'); }
       post[p](req, res).catch((e) => { if (!res.headersSent) json(res, e.status ?? 500, { error: e.status ? '受け取れない内容です' : 'サーバーの中で失敗しました' }); });
       return;
     }

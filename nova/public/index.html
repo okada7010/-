@@ -3,15 +3,15 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="aibou-token" content="__AIBOU_TOKEN__">
-<meta name="aibou-rate" content="__AIBOU_RATE__">
-<title>相棒</title>
+<meta name="nova-token" content="__NOVA_TOKEN__">
+<meta name="nova-rate" content="__NOVA_RATE__">
+<title>NOVA</title>
 <link rel="stylesheet" href="style.css">
 </head>
 <body data-state="idle">
 <header class="top">
-  <h1>相棒</h1>
-  <p id="link" class="link" role="status" hidden>サーバーにつながっていません。相棒を起動し直したときは、このページを読み込み直してください</p>
+  <div class="brand"><h1>NOVA</h1><p class="sub">音声タスク端末</p></div>
+  <p id="link" class="link" role="status" hidden>サーバーにつながっていません。NOVA を起動し直したときは、このページを読み込み直してください</p>
   <div class="top-actions">
     <button id="new" type="button">新しい会話</button>
     <button id="open-settings" type="button">設定</button>
@@ -29,8 +29,14 @@
     </form>
   </section>
 
-  <section class="panel core" aria-label="相棒">
-    <canvas id="face" width="360" height="360" aria-hidden="true"></canvas>
+  <section class="panel core" aria-label="NOVA">
+    <div class="hud">
+      <dl class="read tl"><dt>時刻</dt><dd id="clock">--:--:--</dd><dd id="date" class="small"></dd></dl>
+      <dl class="read tr"><dt>この会話</dt><dd><span id="talk-count">0</span><span class="unit">往復</span></dd><dd id="elapsed" class="small">作業時間 00:00</dd></dl>
+      <canvas id="face" width="520" height="520" aria-hidden="true"></canvas>
+      <dl class="read bl"><dt>道具を使った回数</dt><dd><span id="tool-count">0</span><span class="unit">回</span></dd></dl>
+      <dl class="read br"><dt>確認</dt><dd><span id="confirm-count">0</span><span class="unit">件</span></dd><dd id="confirm-split" class="small">はい 0 ／ いいえ 0</dd></dl>
+    </div>
     <p id="status" class="status" role="status">待機しています</p>
     <p id="heard" class="heard" aria-live="polite"></p>
     <div class="controls">
@@ -38,6 +44,11 @@
       <button id="stop" type="button" class="stop">止める</button>
     </div>
     <p id="mic-note" class="note" hidden>このブラウザでは声の入力が使えません。文字で入力してください。</p>
+    <ul class="lamps" aria-label="つながりの状態">
+      <li id="lamp-server" data-on="false">サーバー</li>
+      <li id="lamp-mic" data-on="false">マイク</li>
+      <li id="lamp-voice" data-on="false">読み上げ</li>
+    </ul>
   </section>
 
   <section class="panel side">

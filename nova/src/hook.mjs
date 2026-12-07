@@ -1,9 +1,9 @@
 #!/usr/bin/env node
-// Claude Code の PreToolUse フック。道具を使う前に必ず呼ばれ、相棒のサーバーに可否を聞く。
+// Claude Code の PreToolUse フック。道具を使う前に必ず呼ばれ、NOVA のサーバーに可否を聞く。
 // サーバーに聞けないときは、必ず「deny」にする。
 import http from 'node:http';
 
-const DENY_REASON = '相棒のサーバーに確認できませんでした';
+const DENY_REASON = 'NOVA のサーバーに確認できませんでした';
 let finished = false;
 
 function finish(decision, reason) {
@@ -15,8 +15,8 @@ function finish(decision, reason) {
 }
 const deny = () => finish('deny', DENY_REASON);
 
-const port = Number(process.env.AIBOU_PORT);
-const token = process.env.AIBOU_TOKEN;
+const port = Number(process.env.NOVA_PORT);
+const token = process.env.NOVA_TOKEN;
 setTimeout(deny, 110_000).unref();
 
 let input = '';
@@ -30,7 +30,7 @@ process.stdin.on('end', () => {
   const body = JSON.stringify({ tool_name: j.tool_name, tool_input: j.tool_input });
   const req = http.request({
     host: '127.0.0.1', port, path: '/hook', method: 'POST',
-    headers: { 'content-type': 'application/json', 'content-length': Buffer.byteLength(body), 'x-aibou-token': token },
+    headers: { 'content-type': 'application/json', 'content-length': Buffer.byteLength(body), 'x-nova-token': token },
   }, (res) => {
     let out = '';
     res.setEncoding('utf8');

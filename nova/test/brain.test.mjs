@@ -69,8 +69,8 @@ test('正常：done は 1 回、env と stdin', async () => {
   assert.equal(ev[2].isError, false);
   const o = f.calls[0].opts;
   assert.equal(o.cwd, '/w');
-  assert.equal(o.env.AIBOU_PORT, '1234');
-  assert.equal(o.env.AIBOU_TOKEN, 'tok');
+  assert.equal(o.env.NOVA_PORT, '1234');
+  assert.equal(o.env.NOVA_TOKEN, 'tok');
   assert.equal(o.stdio[0], 'pipe');
   assert.notEqual(o.shell, true);
   assert.equal(f.calls[0].p.stdin.written, 'x');
