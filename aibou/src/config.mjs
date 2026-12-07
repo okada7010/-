@@ -1,0 +1,27 @@
+// 設定を読む。config.local.json が無ければ既定で動く。
+import fs from 'node:fs';
+import path from 'node:path';
+
+export function loadConfig(dir) {
+  const file = path.join(dir, 'config.local.json');
+  let user = {};
+  if (fs.existsSync(file)) {
+    try { user = JSON.parse(fs.readFileSync(file, 'utf8').replace(/^﻿/, '')); }
+    catch (e) { throw new Error(`config.local.json を読めません（JSON の書き方を確かめてください）：${e.message}`); }
+    if (!user || typeof user !== 'object' || Array.isArray(user)) throw new Error('config.local.json の中身は { } の形にしてください');
+  }
+  const c = {
+    port: user.port ?? 8765,
+    workDir: user.workDir ?? process.cwd(),
+    extraDirs: user.extraDirs ?? [],
+    claudeCommand: user.claudeCommand ?? 'claude',
+    speechRate: user.speechRate ?? 1.1,
+  };
+  if (!Number.isInteger(c.port) || c.port < 1 || c.port > 65535) throw new Error('config.local.json の port は 1〜65535 の数にしてください');
+  if (typeof c.workDir !== 'string' || !fs.existsSync(c.workDir) || !fs.statSync(c.workDir).isDirectory())
+    throw new Error(`config.local.json の workDir のフォルダが見つかりません：${c.workDir}`);
+  if (!Array.isArray(c.extraDirs) || c.extraDirs.some((d) => typeof d !== 'string')) throw new Error('config.local.json の extraDirs は、フォルダの道の並びにしてください');
+  if (typeof c.claudeCommand !== 'string' || c.claudeCommand === '') throw new Error('config.local.json の claudeCommand は文字で書いてください');
+  if (typeof c.speechRate !== 'number' || !(c.speechRate >= 0.5 && c.speechRate <= 2)) throw new Error('config.local.json の speechRate は 0.5〜2 の数にしてください');
+  return c;
+}

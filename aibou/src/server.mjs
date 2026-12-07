@@ -1,0 +1,210 @@
+// 相棒のサーバー。画面を配り、発話を頭脳に渡し、道具の可否を決める。127.0.0.1 だけで使う。
+import http from 'node:http';
+import fs from 'node:fs';
+import path from 'node:path';
+import crypto from 'node:crypto';
+import { fileURLToPath } from 'node:url';
+import { classify } from './classify.mjs';
+
+const PUBLIC = fileURLToPath(new URL('../public/', import.meta.url));
+const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8' };
+const MAX_BODY = 1024 * 1024;
+const escAttr = (s) => String(s).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+
+export function createApp({ config, brain, token, confirmTimeoutMs = 60000 }) {
+  const clients = new Set();
+  const confirms = new Map(); // id → { info, finish(yes, why) }
+  let approvedHosts = new Set();
+  let sessionId = null;
+  let current = null; // 動いている作業 { handle }
+  let state = 'idle';
+
+  const send = (res, name, data) => { try { res.write(`event: ${name}\ndata: ${JSON.stringify(data)}\n\n`); } catch { /* 切れた画面は close で外れる */ } };
+  const broadcast = (name, data) => { for (const res of clients) send(res, name, data); };
+  const setState = (s) => { if (state !== s) { state = s; broadcast('state', { state }); } };
+  const refreshState = () => { if (current) setState(confirms.size > 0 ? 'confirming' : 'working'); };
+
+  function denyAllConfirms(why) {
+    for (const c of [...confirms.values()]) c.finish(false, why);
+  }
+
+  // 道具を使ってよいかを決める。フック（/hook）と偽の頭脳の両方が、ここを通る。
+  function decide(toolName, toolInput) {
+    if (!current) return Promise.resolve({ decision: 'deny', reason: '作業中ではありません' });
+    const r = classify(toolName, toolInput, { dirs: [config.workDir, ...config.extraDirs], cwd: config.workDir, approvedHosts });
+    if (r.decision === 'allow') {
+      broadcast('activity', { label: r.label, detail: r.detail });
+      refreshState();
+      return Promise.resolve({ decision: 'allow', reason: '相棒：確認のいらない操作です' });
+    }
+    return new Promise((resolve) => {
+      const id = crypto.randomBytes(8).toString('hex');
+      const info = { id, label: r.label, detail: r.detail, question: `${r.label}。${r.detail}。実行してよいですか` };
+      const timer = setTimeout(() => finish(false, '時間内に答えがなかったので、取りやめました'), confirmTimeoutMs);
+      function finish(yes, why) {
+        if (!confirms.has(id)) return;
+        clearTimeout(timer);
+        confirms.delete(id);
+        if (yes && r.host) approvedHosts.add(r.host);
+        broadcast('confirm_done', { id, yes });
+        if (yes) broadcast('activity', { label: r.label, detail: r.detail });
+        refreshState();
+        resolve({ decision: yes ? 'allow' : 'deny', reason: yes ? '利用者が「はい」と答えました' : why });
+      }
+      confirms.set(id, { info, finish });
+      broadcast('confirm', info);
+      refreshState();
+    });
+  }
+  brain.setAsk?.(decide);
+
+  function stopWork() {
+    denyAllConfirms('利用者が止めました');
+    current?.handle.stop();
+  }
+
+  function say(text) {
+    const mine = {};
+    current = mine;
+    broadcast('user', { text });
+    setState('thinking');
+    mine.handle = brain.run({
+      text, sessionId,
+      onEvent(e) {
+        if (current !== mine) return;
+        if (e.type === 'session') sessionId = e.id;
+        else if (e.type === 'text') broadcast('activity', { label: '相棒', detail: e.text.slice(0, 200) });
+        else if (e.type === 'done') {
+          if (e.sessionId) sessionId = e.sessionId;
+          current = null;
+          denyAllConfirms('作業が終わりました');
+          let t = e.text || (e.isError ? 'うまくいきませんでした。' : 'おわりました。');
+          if (e.isError) t += ' 続かないときは「新しい会話」を押してください。';
+          broadcast('say', { text: t, isError: !!e.isError, stopped: !!e.stopped });
+          setState('idle');
+        }
+      },
+    });
+  }
+
+  const json = (res, code, body) => {
+    res.writeHead(code, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' });
+    res.end(JSON.stringify(body));
+  };
+  const tokenOk = (t) => {
+    if (typeof t !== 'string') return false;
+    const a = Buffer.from(t); const b = Buffer.from(token);
+    return a.length === b.length && crypto.timingSafeEqual(a, b);
+  };
+  function readBody(req) {
+    return new Promise((resolve, reject) => {
+      const chunks = []; let size = 0;
+      req.on('data', (d) => {
+        size += d.length;
+        if (size > MAX_BODY) { reject(Object.assign(new Error('too large'), { status: 413 })); req.resume(); return; }
+        chunks.push(d);
+      });
+      req.on('end', () => {
+        if (size > MAX_BODY) return;
+        try {
+          const j = JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}');
+          if (!j || typeof j !== 'object' || Array.isArray(j)) throw new Error('not object');
+          resolve(j);
+        } catch { reject(Object.assign(new Error('bad json'), { status: 400 })); }
+      });
+      req.on('error', reject);
+    });
+  }
+
+  const files = new Map(fs.readdirSync(PUBLIC).filter((f) => TYPES[path.extname(f)]).map((f) => [`/${f}`, f]));
+  const SECURITY = {
+    'content-security-policy': "default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+    'x-content-type-options': 'nosniff',
+    'referrer-policy': 'no-referrer',
+    'cache-control': 'no-store',
+  };
+
+  const post = {
+    async '/say'(req, res) {
+      const b = await readBody(req);
+      if (typeof b.text !== 'string' || b.text.trim() === '') return json(res, 400, { error: '話す内容がありません' });
+      if (current) return json(res, 409, { error: 'いま作業中です。終わるまで待つか、止めてください' });
+      say(b.text.trim().slice(0, 4000));
+      json(res, 200, { ok: true });
+    },
+    async '/answer'(req, res) {
+      const b = await readBody(req);
+      if (typeof b.id !== 'string' || typeof b.yes !== 'boolean') return json(res, 400, { error: '答えの形が違います' });
+      const c = confirms.get(b.id);
+      if (!c) return json(res, 404, { error: 'その確認は、もう終わっています' });
+      c.finish(b.yes, '利用者が「いいえ」と答えました');
+      json(res, 200, { ok: true });
+    },
+    async '/stop'(req, res) { await readBody(req); stopWork(); json(res, 200, { ok: true }); },
+    async '/new'(req, res) {
+      await readBody(req);
+      stopWork();
+      sessionId = null;
+      approvedHosts = new Set();
+      json(res, 200, { ok: true });
+    },
+    async '/hook'(req, res) {
+      const b = await readBody(req);
+      json(res, 200, await decide(b.tool_name, b.tool_input));
+    },
+  };
+
+  const server = http.createServer((req, res) => {
+    const port = server.address()?.port;
+    const hosts = [`127.0.0.1:${port}`, `localhost:${port}`];
+    if (!hosts.includes(req.headers.host)) { res.writeHead(403); return res.end('forbidden'); }
+    const origin = req.headers.origin;
+    if (origin !== undefined && !hosts.some((h) => origin === `http://${h}`)) { res.writeHead(403); return res.end('forbidden'); }
+    let url;
+    try { url = new URL(req.url, `http://${req.headers.host}`); } catch { res.writeHead(400); return res.end(); }
+    const p = url.pathname;
+
+    if (p === '/' || files.has(p)) {
+      if (req.method !== 'GET' && req.method !== 'HEAD') { res.writeHead(405); return res.end(); }
+      const name = p === '/' ? 'index.html' : files.get(p);
+      let body = fs.readFileSync(path.join(PUBLIC, name));
+      if (name === 'index.html') {
+        body = Buffer.from(body.toString('utf8')
+          .replace('__AIBOU_TOKEN__', escAttr(token))
+          .replace('__AIBOU_RATE__', escAttr(config.speechRate)));
+      }
+      res.writeHead(200, { 'content-type': TYPES[path.extname(name)], ...SECURITY });
+      return res.end(req.method === 'HEAD' ? undefined : body);
+    }
+    if (p === '/events') {
+      if (req.method !== 'GET') { res.writeHead(405); return res.end(); }
+      if (!tokenOk(url.searchParams.get('t'))) { res.writeHead(401); return res.end('unauthorized'); }
+      res.writeHead(200, { 'content-type': 'text/event-stream; charset=utf-8', 'cache-control': 'no-store', connection: 'keep-alive', 'x-content-type-options': 'nosniff' });
+      res.write('retry: 2000\n\n');
+      clients.add(res);
+      send(res, 'state', { state });
+      for (const c of confirms.values()) send(res, 'confirm', c.info);
+      const ping = setInterval(() => { try { res.write(': ping\n\n'); } catch { /* close で片づく */ } }, 20000);
+      req.on('close', () => { clearInterval(ping); clients.delete(res); });
+      return;
+    }
+    if (post[p]) {
+      if (req.method !== 'POST') { res.writeHead(405); return res.end(); }
+      if (!tokenOk(req.headers['x-aibou-token'])) { res.writeHead(401); return res.end('unauthorized'); }
+      post[p](req, res).catch((e) => { if (!res.headersSent) json(res, e.status ?? 500, { error: e.status ? '受け取れない内容です' : 'サーバーの中で失敗しました' }); });
+      return;
+    }
+    res.writeHead(404); res.end('not found');
+  });
+
+  return {
+    server,
+    decide,
+    close() {
+      stopWork();
+      for (const res of clients) res.end();
+      server.close();
+      server.closeAllConnections?.();
+    },
+  };
+}
