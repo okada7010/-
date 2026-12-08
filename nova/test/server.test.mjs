@@ -12,10 +12,10 @@ const TOKEN = 'a'.repeat(48);
 const HOOK_TOKEN = 'h'.repeat(48);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-async function start(t, { script, confirmTimeoutMs = 60000, voicevoxUrl = 'http://127.0.0.1:1', saveLogDir, loadRules, confirmMode = 'standard', whisper } = {}) {
+async function start(t, { script, confirmTimeoutMs = 60000, voicevoxUrl = 'http://127.0.0.1:1', saveLogDir, loadRules, confirmMode = 'standard', whisper, wordsFile } = {}) {
   const brain = createFakeBrain(script ? { script } : {});
   const config = { port: 0, workDir: '/work', extraDirs: [], claudeCommand: 'claude', speechRate: 1.1, voicevoxUrl, logDir: '', confirmMode };
-  const app = createApp({ config, brain, token: TOKEN, hookToken: HOOK_TOKEN, confirmTimeoutMs, saveSetting: (k, v) => { if (k === 'logDir') saveLogDir?.(v); }, loadRules, whisper });
+  const app = createApp({ config, brain, token: TOKEN, hookToken: HOOK_TOKEN, confirmTimeoutMs, saveSetting: (k, v) => { if (k === 'logDir') saveLogDir?.(v); }, loadRules, whisper, wordsFile });
   await new Promise((r) => app.server.listen(0, '127.0.0.1', r));
   const port = app.server.address().port;
   const base = `http://127.0.0.1:${port}`;
@@ -382,4 +382,32 @@ test('Whisper：/stt に WAV を送ると文字が返る。切り替えると起
   assert.equal((await a.post('/stt-engine', { engine: 'cloud' })).status, 400);
   const b = await start(t);
   assert.equal((await fetch(`${b.base}/stt`, { method: 'POST', headers: { 'x-nova-token': TOKEN }, body: wav })).status, 503);
+});
+
+test('「〇〇を覚えて」は words.txt に足し、Claude Code には渡さない', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'nova-words-'));
+  const wordsFile = path.join(dir, 'words.txt');
+  fs.writeFileSync(wordsFile, '# 説明\r\n');
+  const s = await start(t, { wordsFile });
+  const e = await s.events();
+  assert.equal((await s.post('/say', { text: 'ダイフクを覚えて' })).status, 200);
+  const said = await e.waitFor((x) => x.name === 'say');
+  assert.match(said.data.text, /「ダイフク」を覚えました/);
+  assert.ok(!e.ev.some((x) => x.name === 'state' && x.data.state === 'thinking'));
+  assert.equal(fs.readFileSync(wordsFile, 'utf8'), '# 説明\r\nダイフク\r\n');
+  await s.post('/say', { text: 'ダイフクを忘れて' });
+  await e.waitFor((x) => x.name === 'say' && /忘れました/.test(x.data.text));
+  assert.equal(fs.readFileSync(wordsFile, 'utf8'), '# 説明\r\n');
+});
+
+test('「△△じゃなくて〇〇」は覚えたうえで、Claude Code にも渡す', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'nova-words-'));
+  const wordsFile = path.join(dir, 'words.txt');
+  const s = await start(t, { wordsFile });
+  const e = await s.events();
+  await s.post('/say', { text: 'タイフクじゃなくてダイフク' });
+  await e.waitFor((x) => x.name === 'activity' && /ダイフク/.test(x.data.detail));
+  await e.waitFor((x) => x.name === 'say');
+  assert.match(fs.readFileSync(wordsFile, 'utf8'), /^ダイフク\r\n$/);
+  assert.ok(e.ev.some((x) => x.name === 'state' && x.data.state === 'thinking'));
 });

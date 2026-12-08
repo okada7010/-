@@ -7,6 +7,7 @@ import os from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { classify } from './classify.mjs';
 import { createConvLog, checkLogDir } from './convlog.mjs';
+import { findWordCommand, applyWordCommand } from './learnWords.mjs';
 
 const PUBLIC = fileURLToPath(new URL('../public/', import.meta.url));
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
@@ -16,7 +17,8 @@ const escAttr = (s) => String(s).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)
 
 // token は画面用、hookToken はフック用。分けておくと、承認されたコマンドが自分で確認に「はい」と答えられない。
 // saveLogDir：会話の記録の保存先を、設定ファイルに書き残す（起動側が渡す）
-export function createApp({ config, brain, token, hookToken, confirmTimeoutMs = 60000, saveSetting = () => {}, loadRules = () => undefined, whisper = null }) {
+export function createApp({ config, brain, token, hookToken, confirmTimeoutMs = 60000, saveSetting = () => {}, loadRules = () => undefined, whisper = null, wordsFile = null }) {
+  // wordsFile：聞き違えやすい言葉（words.txt）。言い直した言葉をここに覚える
   // whisper：PC の中の聞き取り（src/whisper.mjs）。無ければブラウザの聞き取りだけ
   // loadRules：この PC の Claude Code の許可設定を返す（道具を使うたびに読み直す）
   const clients = new Set();
@@ -118,6 +120,21 @@ export function createApp({ config, brain, token, hookToken, confirmTimeoutMs = 
     });
   }
 
+  // 「〇〇を覚えて」「△△じゃなくて〇〇」なら words.txt に覚える。NOVA だけで答えたら true
+  function learnWord(text) {
+    const c = wordsFile ? findWordCommand(text) : null;
+    if (!c) return false;
+    let msg;
+    try { msg = applyWordCommand(wordsFile, c); }
+    catch (e) { msg = `言葉を覚えられませんでした（${e.code ?? e.message}）。`; }
+    if (!c.only) { broadcast('activity', { label: '言葉', detail: msg }); return false; }
+    broadcast('user', { text });
+    record(convLog.user(text));
+    broadcast('say', { text: msg, isError: false, stopped: false });
+    record(convLog.bot(msg));
+    return true;
+  }
+
   const json = (res, code, body) => {
     res.writeHead(code, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' });
     res.end(JSON.stringify(body));
@@ -160,7 +177,9 @@ export function createApp({ config, brain, token, hookToken, confirmTimeoutMs = 
       const b = await readBody(req);
       if (typeof b.text !== 'string' || b.text.trim() === '') return json(res, 400, { error: '話す内容がありません' });
       if (current) return json(res, 409, { error: 'いま作業中です。終わるまで待つか、止めてください' });
-      say(b.text.trim().slice(0, 4000));
+      const text = b.text.trim().slice(0, 4000);
+      if (learnWord(text)) return json(res, 200, { ok: true });
+      say(text);
       json(res, 200, { ok: true });
     },
     async '/answer'(req, res) {
