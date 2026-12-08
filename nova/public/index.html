@@ -61,12 +61,12 @@
     </ul>
     <div class="meters">
       <label class="meter">モデル
-        <select id="model-pick" aria-label="使うモデル">
-          <option value="auto">自動（簡単は Sonnet・深いのは Opus）</option>
+        <select id="model-pick" aria-label="使うモデル" title="自動：簡単な頼みは Sonnet、深く考える頼みは Opus">
+          <option value="auto" title="簡単な頼みは Sonnet、深く考える頼みは Opus">自動</option>
           <option value="opus">Opus</option>
           <option value="sonnet">Sonnet</option>
           <option value="haiku">Haiku</option>
-          <option value="">Claude Code の既定</option>
+          <option value="" title="PC の Claude Code の既定">既定</option>
         </select>
       </label>
       <span id="model-running" class="model-chip" data-active="false" title="いま使っている（最後に使った）モデル"></span>
@@ -77,7 +77,7 @@
           <option value="high">高</option>
           <option value="xhigh">とても高</option>
           <option value="max">最大</option>
-          <option value="">Claude Code の既定</option>
+          <option value="" title="PC の Claude Code の既定">既定</option>
         </select>
       </label>
       <span id="usage" class="usage" title="Claude の使用量（プランの上限に対する割合）">使用量 —</span>

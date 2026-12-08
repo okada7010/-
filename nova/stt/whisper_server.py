@@ -116,7 +116,7 @@ class Handler(BaseHTTPRequestHandler):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--port", type=int, default=8766)
+    ap.add_argument("--port", type=int, default=0)
     ap.add_argument("--model", default="large-v3-turbo")
     ap.add_argument("--words", default="")
     a = ap.parse_args()
@@ -125,9 +125,23 @@ def main():
         sys.exit(2)
     Handler.words_file = a.words
     threading.Thread(target=load, args=(a.model,), daemon=True).start()
+    # --port 0 なら空いているポートを使い、NOVA に知らせる（前の Whisper が残っていてもぶつからない）
     srv = ThreadingHTTPServer(("127.0.0.1", a.port), Handler)
-    print(f"Whisper の聞き取りを起動しました（127.0.0.1:{a.port}、モデル {a.model} を読み込み中）", flush=True)
+    port = srv.server_address[1]
+    print(f"NOVA_STT_PORT {port}", flush=True)
+    print(f"Whisper の聞き取りを起動しました（127.0.0.1:{port}、モデル {a.model} を読み込み中）", flush=True)
+    # NOVA が終わったら（窓を閉じたときも）、一緒に終わる。NOVA とは標準入力でつながっている
+    threading.Thread(target=watch_parent, daemon=True).start()
     srv.serve_forever()
+
+
+def watch_parent():
+    try:
+        while sys.stdin.read(1024):
+            pass
+    except Exception:
+        pass
+    os._exit(0)
 
 
 if __name__ == "__main__":

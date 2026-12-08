@@ -244,3 +244,13 @@ dialog select, dialog .row input { border-radius: 10px; }
 .usage b[data-level="high"] { color: #ff7a7a; }
 .usage .ago { opacity: .7; }
 @media (prefers-reduced-motion: reduce) { .model-chip[data-active="true"] { animation: none; } }
+
+/* Ver2.8.1：モデル・深さ・使用量を大きく、見やすく */
+.meters { font-size: 15px; gap: 12px 22px; margin-top: 16px; letter-spacing: .04em; }
+.meter select { font-size: 15px; padding: 6px 14px; width: auto; min-width: 0; }
+.model-chip { font-size: 15px; padding: 5px 14px; }
+.usage { font-size: 15px; padding: 5px 14px; border: 1px solid var(--line); border-radius: 999px; background: var(--panel-2); }
+.usage b { font-size: 18px; }
+.usage .ago { font-size: 13px; }
+/* 画面の高さが低い PC では、顔を少し小さくして、下の表示が枠に収まるようにする */
+@media (max-height: 820px) { #face.slime-face { width: min(100%, 320px); } }

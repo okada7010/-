@@ -50,10 +50,25 @@ test('状態と文字起こし：Whisper のサーバーに合言葉つきで聞
     if (url.endsWith('/health')) return { ok: true, json: async () => ({ ready: true, model: 'small', device: 'cpu' }) };
     return { ok: true, status: 200, json: async () => ({ text: 'こんにちは' }) };
   };
-  const w = createWhisper({ python: 'py', spawn: () => fakeProc(), fetchImpl });
+  let proc;
+  const w = createWhisper({ python: 'py', spawn: () => (proc = fakeProc()), fetchImpl });
   assert.deepEqual(await w.status(), { state: 'off', error: null });
   w.start();
+  // ポートを知らせてくるまでは「読み込み中」
+  assert.equal((await w.status()).state, 'loading');
+  proc.stdout.emit('data', 'NOVA_STT_PORT 50123\nWhisper の聞き取りを起動しました\n');
   assert.deepEqual(await w.status(), { state: 'ready', model: 'small', device: 'cpu' });
+  assert.ok(seen.every((s) => s.url.startsWith('http://127.0.0.1:50123/')));
   assert.equal(await w.transcribe(Buffer.from('RIFF')), 'こんにちは');
   assert.ok(seen.every((s) => s.token === w.token));
+});
+
+test('前の Whisper が同じポートに残っていたら（合言葉が合わない）、そう知らせる', async () => {
+  let proc;
+  const fetchImpl = async () => ({ ok: false, status: 401, json: async () => ({ error: 'unauthorized' }) });
+  const w = createWhisper({ python: 'py', port: 8766, spawn: () => (proc = fakeProc()), fetchImpl });
+  w.start();
+  const st = await w.status();
+  assert.equal(st.state, 'error');
+  assert.match(st.error, /前の Whisper が残っています/);
 });

@@ -124,7 +124,7 @@ A を選んだのは依頼者。理由は、頼みたいのが「タスク」で
 
 ### Ver2.2 で足したこと（Whisper の聞き取り・緑のナイトポップ）
 
-- `stt/whisper_server.py`（faster-whisper、127.0.0.1 だけ、合言葉 `NOVA_STT_TOKEN`）を NOVA が起動する。`speechEngine`（browser／whisper）、`whisperModel`（既定 large-v3-turbo）、`whisperPort`（既定 8766）、`pythonCommand`（既定：Windows は py → python）
+- `stt/whisper_server.py`（faster-whisper、127.0.0.1 だけ、合言葉 `NOVA_STT_TOKEN`）を NOVA が起動する。`speechEngine`（browser／whisper）、`whisperModel`（既定 large-v3-turbo）、`whisperPort`（既定 0＝空いているポートを Whisper が選び、`NOVA_STT_PORT <番号>` の行で知らせる。Whisper は標準入力が閉じたら終わるので、NOVA の窓を閉じると一緒に終わる）、`pythonCommand`（既定：Windows は py → python）
 - 画面はマイクの音から話し始め・話し終わりを見つけ（周りの音の大きさを覚えて、その 3 倍を声とみなす。無音 1.3 秒で終わり、0.25 秒未満は捨てる）、話した部分だけを 16kHz の WAV にして `/stt` へ送る。サーバーが Whisper へ中継する
 - Whisper には `words.txt` の言葉を initial_prompt として渡す。無音で出がちな言葉（「ご視聴ありがとうございました」など）だけの短い結果は捨てる
 - Whisper が失敗したらブラウザの聞き取りに戻し、15 秒後にまた Whisper を試す

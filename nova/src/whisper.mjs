@@ -11,30 +11,40 @@ export function pythonCandidates(configured, platform = process.platform) {
   return platform === 'win32' ? ['py', 'python'] : ['python3', 'python'];
 }
 
-export function createWhisper({ python, port = 8766, model = 'large-v3-turbo', wordsFile = '', spawn = nodeSpawn, log = () => {}, fetchImpl = fetch }) {
+// port：0 なら空いているポートを Whisper が選んで知らせる（前の Whisper が残っていても、ぶつからない）
+export function createWhisper({ python, port = 0, model = 'large-v3-turbo', wordsFile = '', spawn = nodeSpawn, log = () => {}, fetchImpl = fetch }) {
   const token = crypto.randomBytes(24).toString('hex');
   let child = null;
   let started = false;
   let lastError = null; // 起動や読み込みの失敗
-  const base = `http://127.0.0.1:${port}`;
+  let livePort = port; // Whisper が知らせたポート（0 のうちは、まだ知らない）
+  const base = () => `http://127.0.0.1:${livePort}`;
   const headers = { 'x-nova-token': token };
 
   function start() {
     if (started) return;
     started = true;
     lastError = null;
+    livePort = port;
     const tries = pythonCandidates(python);
     const attempt = (i) => {
       if (i >= tries.length) { lastError = 'python が見つかりません'; started = false; return; }
       let p;
       try {
         p = spawn(tries[i], [WHISPER_SCRIPT, '--port', String(port), '--model', model, '--words', wordsFile],
-          { env: { ...process.env, NOVA_STT_TOKEN: token, PYTHONIOENCODING: 'utf-8', PYTHONUTF8: '1' }, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
+          { env: { ...process.env, NOVA_STT_TOKEN: token, PYTHONIOENCODING: 'utf-8', PYTHONUTF8: '1' }, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
+        // 標準入力は開けたままにする。NOVA が終わると閉じ、Whisper もそれを見て終わる
+        p.stdin?.on?.('error', () => {});
       } catch { return attempt(i + 1); }
       child = p;
       let errText = '';
       p.stdout.setEncoding('utf8'); p.stderr.setEncoding('utf8');
-      p.stdout.on('data', (d) => log(d.trim()));
+      p.stdout.on('data', (d) => {
+        for (const line of String(d).split(/\r?\n/)) {
+          const m = /^NOVA_STT_PORT (\d+)$/.exec(line.trim());
+          if (m) livePort = Number(m[1]); else if (line.trim()) log(line.trim());
+        }
+      });
       p.stderr.on('data', (d) => { errText = (errText + d).slice(-2000); });
       p.on('error', (e) => { if (child === p) child = null; if (e.code === 'ENOENT') attempt(i + 1); else { lastError = e.message; started = false; } });
       p.on('exit', (code) => {
@@ -50,8 +60,11 @@ export function createWhisper({ python, port = 8766, model = 'large-v3-turbo', w
 
   async function status() {
     if (!started && !child) return { state: lastError ? 'error' : 'off', error: lastError };
+    if (!livePort) return lastError ? { state: 'error', error: lastError } : { state: 'loading', model };
     try {
-      const r = await fetchImpl(`${base}/health`, { headers, signal: AbortSignal.timeout(1500) });
+      const r = await fetchImpl(`${base()}/health`, { headers, signal: AbortSignal.timeout(1500) });
+      // 合言葉が合わない：前に起動した Whisper が、同じポートに残っている
+      if (r.status === 401) return { state: 'error', error: `ポート ${livePort} に前の Whisper が残っています。PC を再起動するか、設定の whisperPort を 0 にしてください` };
       const j = await r.json();
       if (j.error) return { state: 'error', error: `モデルを読み込めませんでした：${j.error}` };
       return j.ready ? { state: 'ready', model: j.model, device: j.device } : { state: 'loading', model };
@@ -59,7 +72,8 @@ export function createWhisper({ python, port = 8766, model = 'large-v3-turbo', w
   }
 
   async function transcribe(wav) {
-    const r = await fetchImpl(`${base}/transcribe`, { method: 'POST', headers: { ...headers, 'content-type': 'audio/wav' }, body: wav, signal: AbortSignal.timeout(60000) });
+    if (!livePort) throw Object.assign(new Error('まだ準備中です'), { status: 503 });
+    const r = await fetchImpl(`${base()}/transcribe`, { method: 'POST', headers: { ...headers, 'content-type': 'audio/wav' }, body: wav, signal: AbortSignal.timeout(60000) });
     const j = await r.json().catch(() => ({}));
     if (!r.ok) throw Object.assign(new Error(j.error ?? `whisper ${r.status}`), { status: r.status });
     return String(j.text ?? '');

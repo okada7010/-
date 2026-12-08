@@ -32,7 +32,7 @@ export function loadConfig(dir) {
     confirmMode: user.confirmMode ?? readDefaults(dir).confirmMode ?? 'standard',
     speechEngine: user.speechEngine ?? readDefaults(dir).speechEngine ?? 'browser',
     whisperModel: user.whisperModel ?? 'large-v3-turbo',
-    whisperPort: user.whisperPort ?? 8766,
+    whisperPort: user.whisperPort ?? 0, // 0 は空いているポートを自動で選ぶ
     pythonCommand: user.pythonCommand ?? '',
     // 使うモデル（"opus" など）。空なら Claude Code の既定のモデル
     model: user.model ?? readDefaults(dir).model ?? '',
@@ -57,7 +57,7 @@ export function loadConfig(dir) {
   c.voicevoxUrl = vv.origin;
   if (!['browser', 'whisper'].includes(c.speechEngine)) throw new Error('config.local.json の speechEngine は "browser" か "whisper" にしてください');
   if (typeof c.whisperModel !== 'string' || !/^[A-Za-z0-9._\-/]+$/.test(c.whisperModel)) throw new Error('config.local.json の whisperModel は、small や large-v3-turbo のような名前にしてください');
-  if (!Number.isInteger(c.whisperPort) || c.whisperPort < 1 || c.whisperPort > 65535 || c.whisperPort === c.port) throw new Error('config.local.json の whisperPort は、port と違う 1〜65535 の数にしてください');
+  if (!Number.isInteger(c.whisperPort) || c.whisperPort < 0 || c.whisperPort > 65535 || c.whisperPort === c.port) throw new Error('config.local.json の whisperPort は、0（自動）か、port と違う 1〜65535 の数にしてください');
   if (typeof c.model !== 'string' || !/^[A-Za-z0-9._\-\[\]]*$/.test(c.model)) throw new Error('config.local.json の model は、opus のようなモデルの名前にしてください');
   if (!['', 'low', 'medium', 'high', 'xhigh', 'max'].includes(c.effort)) throw new Error('config.local.json の effort は low／medium／high／xhigh／max のどれかにしてください');
   if (!Number.isInteger(c.usageIntervalSec) || c.usageIntervalSec < 60) throw new Error('config.local.json の usageIntervalSec は 60 以上の整数にしてください');
