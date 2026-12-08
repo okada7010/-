@@ -121,3 +121,55 @@ dialog .row input { flex: 1; min-width: 0; }
 .hint[data-state="ok"] { color: var(--ok); opacity: 1; }
 .hint[data-state="err"] { color: var(--warn); opacity: 1; }
 dialog .row input { background: var(--bg); color: var(--ink); border: 1px solid var(--line); border-radius: 6px; padding: 6px; }
+
+/* ── 見た目（Ver2.2）：ナイトポップの形を、緑の色で。丸み・吹き出し・やわらかい光 ── */
+:root {
+  --bg: #061410; --panel: #0b211b; --panel-2: #113128; --line: #1d4a3d; --ink: #e6fff6; --sub: #8fc4b2;
+  --accent: #35d0c0; --ok: #4fd08a; --pop-a: #7af0c8; --pop-b: #35d0c0; --pop-c: #b8f56a;
+}
+body {
+  background:
+    radial-gradient(800px 520px at 50% 38%, rgba(53, 208, 160, .22) 0%, transparent 70%),
+    radial-gradient(620px 420px at 0% 100%, rgba(120, 230, 90, .14) 0%, transparent 70%),
+    radial-gradient(520px 380px at 100% 0%, rgba(53, 208, 192, .12) 0%, transparent 70%),
+    var(--bg);
+}
+.top { border-bottom: 1px solid rgba(122, 240, 200, .15); }
+h1 {
+  background: linear-gradient(90deg, var(--pop-c), var(--pop-a), var(--pop-b)); -webkit-background-clip: text; background-clip: text;
+  color: transparent; text-shadow: none; letter-spacing: .3em; font-size: 28px;
+  filter: drop-shadow(0 0 10px rgba(122, 240, 200, .35));
+}
+h2 { border-bottom: 0; letter-spacing: .2em; }
+h2::before { border-radius: 50%; width: 8px; height: 8px; box-shadow: 0 0 8px var(--state); }
+.panel {
+  border: 1px solid rgba(122, 240, 200, .28); border-radius: 24px;
+  background: rgba(11, 33, 27, .72); box-shadow: 0 0 30px rgba(53, 208, 160, .12), inset 0 1px 0 rgba(255, 255, 255, .04);
+}
+.panel::before, .panel::after { display: none; }
+button { border-radius: 999px; border-color: rgba(122, 240, 200, .3); background: var(--panel-2); }
+button:hover:not(:disabled) { border-color: var(--pop-a); box-shadow: 0 0 12px rgba(122, 240, 200, .25); }
+.mic {
+  background: linear-gradient(90deg, var(--pop-c), var(--pop-a) 55%, var(--pop-b)); border: 0; color: #05231a; font-weight: 700;
+  box-shadow: 0 0 24px rgba(122, 240, 200, .45);
+}
+#convo[aria-pressed="true"] { background: linear-gradient(90deg, var(--pop-c), var(--pop-a) 55%, var(--pop-b)); box-shadow: 0 0 26px rgba(122, 240, 200, .55); }
+#convo[aria-pressed="false"] { background: var(--panel-2); color: var(--ink); box-shadow: none; border: 1px solid rgba(122, 240, 200, .3); }
+.log li { border-left: 0; border-radius: 18px; padding: 9px 14px; max-width: 88%; width: fit-content; }
+.log li.me {
+  margin-left: auto; color: #05231a; border-bottom-right-radius: 4px;
+  background: linear-gradient(135deg, var(--pop-c), var(--pop-a) 60%, var(--pop-b));
+}
+.log li.me .who { color: #1f5c47; }
+.log li.bot { background: var(--panel-2); border-bottom-left-radius: 4px; box-shadow: inset 0 0 0 1px rgba(122, 240, 200, .14); }
+.log li.err { background: rgba(255, 93, 93, .12); box-shadow: inset 0 0 0 1px rgba(255, 93, 93, .4); }
+.type input { border-radius: 999px; padding: 8px 16px; background: rgba(6, 20, 16, .8); border-color: rgba(122, 240, 200, .25); }
+.read { border: 0; border-radius: 16px; background: rgba(17, 49, 40, .75); box-shadow: inset 0 0 0 1px rgba(122, 240, 200, .12); }
+.read.tr, .read.br { border-right: 0; }
+.read dd { color: var(--pop-a); font-family: inherit; }
+.confirm { border-radius: 18px; }
+.confirm .yes { background: var(--pop-a); color: #05231a; border: 0; font-weight: 700; }
+.activity li { border-bottom: 1px dashed rgba(122, 240, 200, .14); }
+.activity li .a-label { color: var(--pop-a); }
+dialog { border-radius: 20px; border-color: rgba(122, 240, 200, .3); background: #0b211b; }
+dialog select, dialog .row input { border-radius: 10px; }

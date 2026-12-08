@@ -12,10 +12,10 @@ const TOKEN = 'a'.repeat(48);
 const HOOK_TOKEN = 'h'.repeat(48);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-async function start(t, { script, confirmTimeoutMs = 60000, voicevoxUrl = 'http://127.0.0.1:1', saveLogDir, loadRules, confirmMode = 'standard' } = {}) {
+async function start(t, { script, confirmTimeoutMs = 60000, voicevoxUrl = 'http://127.0.0.1:1', saveLogDir, loadRules, confirmMode = 'standard', whisper } = {}) {
   const brain = createFakeBrain(script ? { script } : {});
   const config = { port: 0, workDir: '/work', extraDirs: [], claudeCommand: 'claude', speechRate: 1.1, voicevoxUrl, logDir: '', confirmMode };
-  const app = createApp({ config, brain, token: TOKEN, hookToken: HOOK_TOKEN, confirmTimeoutMs, saveSetting: (k, v) => { if (k === 'logDir') saveLogDir?.(v); }, loadRules });
+  const app = createApp({ config, brain, token: TOKEN, hookToken: HOOK_TOKEN, confirmTimeoutMs, saveSetting: (k, v) => { if (k === 'logDir') saveLogDir?.(v); }, loadRules, whisper });
   await new Promise((r) => app.server.listen(0, '127.0.0.1', r));
   const port = app.server.address().port;
   const base = `http://127.0.0.1:${port}`;
@@ -365,4 +365,21 @@ test('確認の多さを画面から変えられる。少なめにすると、�
   await sleep(50);
   assert.deepEqual(await (await a.post('/confirm-mode', { mode: 'less' })).json(), { ok: true, mode: 'less' });
   assert.equal((await (await a.hook({ tool_name: 'Bash', tool_input: { command: 'python x.py' } })).json()).decision, 'allow');
+});
+
+test('Whisper：/stt に WAV を送ると文字が返る。切り替えると起動する', async (t) => {
+  let started = 0; const got = [];
+  const whisper = { start: () => { started++; }, status: async () => ({ state: 'ready', model: 'small' }), transcribe: async (w) => { got.push(w.length); return '見積書を調べて'; } };
+  const a = await start(t, { whisper });
+  const wav = Buffer.concat([Buffer.from('RIFF'), Buffer.alloc(60)]);
+  const send = (body, tk = TOKEN) => fetch(`${a.base}/stt`, { method: 'POST', headers: { 'x-nova-token': tk, 'content-type': 'audio/wav' }, body });
+  assert.deepEqual(await (await send(wav)).json(), { text: '見積書を調べて' });
+  assert.equal((await send(Buffer.from('nope'))).status, 400);
+  assert.equal((await send(wav, 'bad')).status, 401);
+  assert.deepEqual(await (await a.post('/stt-engine', {})).json(), { ok: true, engine: 'browser', whisper: { state: 'ready', model: 'small' } });
+  assert.equal((await (await a.post('/stt-engine', { engine: 'whisper' })).json()).engine, 'whisper');
+  assert.equal(started, 1);
+  assert.equal((await a.post('/stt-engine', { engine: 'cloud' })).status, 400);
+  const b = await start(t);
+  assert.equal((await fetch(`${b.base}/stt`, { method: 'POST', headers: { 'x-nova-token': TOKEN }, body: wav })).status, 503);
 });

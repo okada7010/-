@@ -16,7 +16,8 @@ const escAttr = (s) => String(s).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)
 
 // token は画面用、hookToken はフック用。分けておくと、承認されたコマンドが自分で確認に「はい」と答えられない。
 // saveLogDir：会話の記録の保存先を、設定ファイルに書き残す（起動側が渡す）
-export function createApp({ config, brain, token, hookToken, confirmTimeoutMs = 60000, saveSetting = () => {}, loadRules = () => undefined }) {
+export function createApp({ config, brain, token, hookToken, confirmTimeoutMs = 60000, saveSetting = () => {}, loadRules = () => undefined, whisper = null }) {
+  // whisper：PC の中の聞き取り（src/whisper.mjs）。無ければブラウザの聞き取りだけ
   // loadRules：この PC の Claude Code の許可設定を返す（道具を使うたびに読み直す）
   const clients = new Set();
   const confirms = new Map(); // id → { info, finish(yes, why) }
@@ -212,6 +213,19 @@ export function createApp({ config, brain, token, hookToken, confirmTimeoutMs = 
         res.end(wav);
       } catch { json(res, 502, { error: 'VOICEVOX で読み上げられませんでした' }); }
     },
+    // 聞き取りの方法。engine が無ければ今の値と Whisper の状態を返す
+    async '/stt-engine'(req, res) {
+      const b = await readBody(req);
+      if (b.engine !== undefined) {
+        if (!['browser', 'whisper'].includes(b.engine)) return json(res, 400, { error: '聞き取りの方法の値が違います' });
+        if (b.engine === 'whisper' && !whisper) return json(res, 400, { error: 'Whisper を使えません' });
+        try { saveSetting('speechEngine', b.engine); } catch (e) { return json(res, 400, { error: `設定を保存できませんでした（${e.code ?? e.message}）` }); }
+        config.speechEngine = b.engine;
+        if (b.engine === 'whisper') whisper.start();
+      }
+      const st = whisper ? await whisper.status() : { state: 'off', error: null };
+      json(res, 200, { ok: true, engine: config.speechEngine ?? 'browser', whisper: st });
+    },
     // 確認の多さ。mode が無ければ今の値を返す。standard：これまでどおり／less：消す操作と外への書き込みだけ聞く
     async '/confirm-mode'(req, res) {
       const b = await readBody(req);
@@ -273,6 +287,21 @@ export function createApp({ config, brain, token, hookToken, confirmTimeoutMs = 
       for (const c of confirms.values()) send(res, 'confirm', c.info);
       const ping = setInterval(() => { try { res.write(': ping\n\n'); } catch { /* close で片づく */ } }, 20000);
       req.on('close', () => { clearInterval(ping); clients.delete(res); });
+      return;
+    }
+    if (p === '/stt') {
+      if (req.method !== 'POST') { res.writeHead(405); return res.end(); }
+      if (!tokenOk(req.headers['x-nova-token'])) { res.writeHead(401); return res.end('unauthorized'); }
+      if (!whisper) return json(res, 503, { error: 'Whisper を使えません' });
+      const chunks = []; let size = 0; let tooBig = false;
+      req.on('data', (d) => { size += d.length; if (size > 20 * 1024 * 1024) tooBig = true; else chunks.push(d); });
+      req.on('end', async () => {
+        if (tooBig) return json(res, 413, { error: '音声が長すぎます' });
+        const wav = Buffer.concat(chunks);
+        if (wav.length < 44 || wav.toString('latin1', 0, 4) !== 'RIFF') return json(res, 400, { error: 'WAV ではありません' });
+        try { json(res, 200, { text: await whisper.transcribe(wav) }); }
+        catch (e) { json(res, e.status === 503 ? 503 : 502, { error: `Whisper で文字にできませんでした：${e.message}` }); }
+      });
       return;
     }
     if (post[p]) {

@@ -30,6 +30,10 @@ export function loadConfig(dir) {
     logDir: user.logDir ?? readDefaults(dir).logDir ?? '',
     followClaudeSettings: user.followClaudeSettings ?? true,
     confirmMode: user.confirmMode ?? readDefaults(dir).confirmMode ?? 'standard',
+    speechEngine: user.speechEngine ?? readDefaults(dir).speechEngine ?? 'browser',
+    whisperModel: user.whisperModel ?? 'large-v3-turbo',
+    whisperPort: user.whisperPort ?? 8766,
+    pythonCommand: user.pythonCommand ?? '',
   };
   if (!Number.isInteger(c.port) || c.port < 1 || c.port > 65535) throw new Error('config.local.json の port は 1〜65535 の数にしてください');
   if (typeof c.workDir !== 'string' || !fs.existsSync(c.workDir) || !fs.statSync(c.workDir).isDirectory())
@@ -45,6 +49,10 @@ export function loadConfig(dir) {
   if (typeof c.voicevoxUrl !== 'string' || !vv || vv.protocol !== 'http:' || !['127.0.0.1', 'localhost'].includes(vv.hostname))
     throw new Error('config.local.json の voicevoxUrl は、http://127.0.0.1:50021 のように、この PC の中の場所にしてください');
   c.voicevoxUrl = vv.origin;
+  if (!['browser', 'whisper'].includes(c.speechEngine)) throw new Error('config.local.json の speechEngine は "browser" か "whisper" にしてください');
+  if (typeof c.whisperModel !== 'string' || !/^[A-Za-z0-9._\-/]+$/.test(c.whisperModel)) throw new Error('config.local.json の whisperModel は、small や large-v3-turbo のような名前にしてください');
+  if (!Number.isInteger(c.whisperPort) || c.whisperPort < 1 || c.whisperPort > 65535 || c.whisperPort === c.port) throw new Error('config.local.json の whisperPort は、port と違う 1〜65535 の数にしてください');
+  if (typeof c.pythonCommand !== 'string') throw new Error('config.local.json の pythonCommand は文字で書いてください');
   if (!['standard', 'less'].includes(c.confirmMode)) throw new Error('config.local.json の confirmMode は "standard" か "less" にしてください');
   if (typeof c.followClaudeSettings !== 'boolean') throw new Error('config.local.json の followClaudeSettings は true か false にしてください');
   const ld = checkLogDir(c.logDir);

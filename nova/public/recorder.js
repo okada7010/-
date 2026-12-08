@@ -1,0 +1,82 @@
+// Whisper 用の録音。マイクの音から話し始め・話し終わりを見つけ、話した部分だけを NOVA のサーバー（/stt）へ送る。
+import { createVad, rms, downsample, encodeWav } from './audio.js';
+
+export function createRecorder({ token }) {
+  let ctx = null;
+  let stream = null;
+  let active = null; // 録音中の処理（フレームを受け取る）
+  let cancel = null;
+  let floor = null; // 周りの音の大きさ（聞き取りをまたいで覚える）
+
+  async function ensure() {
+    if (stream && stream.active) return;
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 } });
+    } catch (e) {
+      throw new Error(e.name === 'NotAllowedError' || e.name === 'SecurityError' ? 'not-allowed' : 'audio-capture');
+    }
+    ctx ??= new (window.AudioContext || window.webkitAudioContext)();
+    // 画面に一度も触れていないと、ブラウザは音を止めたままにする。そのときは、クリックを待つよう知らせる
+    if (ctx.state === 'suspended') await Promise.race([ctx.resume(), new Promise((r) => setTimeout(r, 800))]);
+    if (ctx.state === 'suspended') throw new Error('not-allowed');
+    const src = ctx.createMediaStreamSource(stream);
+    const proc = ctx.createScriptProcessor(4096, 1, 1);
+    const mute = ctx.createGain(); mute.gain.value = 0; // 録音した音は鳴らさない
+    src.connect(proc); proc.connect(mute); mute.connect(ctx.destination);
+    proc.onaudioprocess = (e) => { active?.(e.inputBuffer.getChannelData(0)); };
+  }
+
+  async function toText(frames) {
+    const n = frames.reduce((s, f) => s + f.length, 0);
+    const all = new Float32Array(n);
+    let o = 0; for (const f of frames) { all.set(f, o); o += f.length; }
+    const wav = encodeWav(downsample(all, ctx.sampleRate));
+    let r;
+    try { r = await fetch('/stt', { method: 'POST', headers: { 'content-type': 'audio/wav', 'x-nova-token': token }, body: wav }); }
+    catch { throw new Error('stt-failed:NOVA のサーバーにつながりません'); }
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(`stt-failed:${j.error ?? r.status}`);
+    return String(j.text ?? '');
+  }
+
+  // 1 回聞き取る。話さないまま waitMs たつか、止められたら ''。onInterim には様子（{ pending: true }）が届く
+  function listen(onInterim = () => {}, { pauseMs = 1300, waitMs = 10000 } = {}) {
+    stop();
+    return new Promise((resolve, reject) => {
+      let done = false;
+      let wait = null;
+      const finish = (v, err) => { if (done) return; done = true; active = null; cancel = null; clearTimeout(wait); if (err) reject(err); else resolve(v); };
+      cancel = () => finish('');
+      ensure().then(() => {
+        if (done) return;
+        const frameMs = (4096 / ctx.sampleRate) * 1000;
+        let vad = createVad({ frameMs, pauseMs, floor });
+        let pre = []; let frames = [];
+        wait = setTimeout(() => { floor = vad.floor; finish(''); }, waitMs);
+        active = (data) => {
+          const f = Float32Array.from(data);
+          const ev = vad.push(rms(f));
+          if (ev === 'start') { clearTimeout(wait); frames = [...pre, f]; pre = []; onInterim('（聞き取っています…）', { pending: true }); return; }
+          if (vad.speaking) { frames.push(f); return; }
+          if (ev === 'short') { // 咳や物音。捨てて、また待つ
+            floor = vad.floor; frames = []; vad = createVad({ frameMs, pauseMs, floor });
+            onInterim('', { pending: true });
+            wait = setTimeout(() => { floor = vad.floor; finish(''); }, waitMs);
+            return;
+          }
+          if (ev === 'end') {
+            floor = vad.floor; active = null;
+            onInterim('（文字にしています…）', { pending: true });
+            toText(frames).then((t) => finish(t.trim()), (e) => finish('', e));
+            return;
+          }
+          pre.push(f); if (pre.length > 4) pre.shift(); // 話し始めの直前も少し残す（頭が切れないように）
+        };
+      }, (e) => finish('', e));
+    });
+  }
+
+  function stop() { cancel?.(); }
+
+  return { listen, stop, get listening() { return cancel !== null; } };
+}

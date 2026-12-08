@@ -1,4 +1,5 @@
-// 声の入力（聞き取り）と出力（読み上げ）。ブラウザ標準の機能だけを使う。
+// 声の入力（聞き取り）と出力（読み上げ）。聞き取りは、ブラウザの機能か、PC の中の Whisper（recorder.js）。
+import { createRecorder } from './recorder.js';
 
 // 読み上げ用に、記号や URL を取り除き、文ごとに分ける。
 export function toSpeakable(text) {
@@ -25,6 +26,9 @@ export function createSpeech({ rate = 1.1, pitch = 1, token = '' } = {}) {
   let rec = null;
   let speakRun = 0;
   let voiceName = '';
+  let engine = 'browser';
+  let onFallback = () => {};
+  const recorder = typeof navigator !== 'undefined' && navigator.mediaDevices ? createRecorder({ token }) : null;
 
   // VOICEVOX（この PC の中の読み上げエンジン）。動いていれば、声の一覧に加わる。名前は「vv:番号」
   let vvVoices = [];
@@ -58,6 +62,10 @@ export function createSpeech({ rate = 1.1, pitch = 1, token = '' } = {}) {
     supported,
     voices,
     setVoice(name) { voiceName = name; },
+    // 聞き取りの方法。Whisper で失敗したら、ブラウザの聞き取りに戻して fn で知らせる
+    setEngine(e) { engine = e === 'whisper' && recorder ? 'whisper' : 'browser'; },
+    get engine() { return engine; },
+    onEngineFallback(fn) { onFallback = fn; },
     vvVoices: () => vvVoices,
     async loadVvVoices() {
       try { const j = await (await vvPost('/voices', {})).json(); vvVoices = Array.isArray(j.voices) ? j.voices : []; } catch { vvVoices = []; }
@@ -69,7 +77,19 @@ export function createSpeech({ rate = 1.1, pitch = 1, token = '' } = {}) {
 
     // 1 回聞き取る。聞き取れなければ ''。onInterim には途中の文字が届く。
     // pauseMs：話し終わったとみなす、無音の長さ。文の途中の息つぎで切れないよう、少し長めに待つ。
-    listen(onInterim = () => {}, { pauseMs = 1300 } = {}) {
+    async listen(onInterim = () => {}, { pauseMs = 1300 } = {}) {
+      if (engine === 'whisper') {
+        this.stopListening();
+        try { return await recorder.listen(onInterim, { pauseMs }); } catch (e) {
+          if (!String(e.message).startsWith('stt-failed:')) throw e;
+          engine = 'browser';
+          onFallback(e.message.slice('stt-failed:'.length));
+          return '';
+        }
+      }
+      return this.listenBrowser(onInterim, { pauseMs });
+    },
+    listenBrowser(onInterim = () => {}, { pauseMs = 1300 } = {}) {
       if (!supported.listen) return Promise.reject(new Error('no-recognition'));
       this.stopListening();
       return new Promise((resolve, reject) => {
@@ -100,8 +120,8 @@ export function createSpeech({ rate = 1.1, pitch = 1, token = '' } = {}) {
         try { r.start(); } catch (e) { settle(reject, e); }
       });
     },
-    stopListening() { if (rec) { const r = rec; rec = null; try { r.abort(); } catch { /* すでに止まっている */ } } },
-    get listening() { return rec !== null; },
+    stopListening() { recorder?.stop(); if (rec) { const r = rec; rec = null; try { r.abort(); } catch { /* すでに止まっている */ } } },
+    get listening() { return rec !== null || !!recorder?.listening; },
 
     // 読み上げる。止められたら途中で終わる。
     async speak(text) {

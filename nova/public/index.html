@@ -68,6 +68,12 @@
 
 <dialog id="settings" aria-labelledby="set-h">
   <h2 id="set-h">設定</h2>
+  <label for="stt-engine">聞き取り</label>
+  <select id="stt-engine">
+    <option value="whisper">Whisper（この PC の中で文字にする。精度が高い）</option>
+    <option value="browser">ブラウザ（Google や Microsoft のサーバーで文字にする）</option>
+  </select>
+  <p class="hint" id="stt-note"></p>
   <label for="voice">読み上げの声</label>
   <select id="voice"></select>
   <label for="rate">話す速さ <output id="rate-out"></output></label>

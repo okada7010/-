@@ -1,0 +1,71 @@
+// Whisper の聞き取り（stt/whisper_server.py）を起動し、音声を渡して文字を受け取る。
+import crypto from 'node:crypto';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { spawn as nodeSpawn } from 'node:child_process';
+
+export const WHISPER_SCRIPT = fileURLToPath(new URL('../stt/whisper_server.py', import.meta.url));
+
+export function pythonCandidates(configured, platform = process.platform) {
+  if (configured) return [configured];
+  return platform === 'win32' ? ['py', 'python'] : ['python3', 'python'];
+}
+
+export function createWhisper({ python, port = 8766, model = 'large-v3-turbo', wordsFile = '', spawn = nodeSpawn, log = () => {}, fetchImpl = fetch }) {
+  const token = crypto.randomBytes(24).toString('hex');
+  let child = null;
+  let started = false;
+  let lastError = null; // 起動や読み込みの失敗
+  const base = `http://127.0.0.1:${port}`;
+  const headers = { 'x-nova-token': token };
+
+  function start() {
+    if (started) return;
+    started = true;
+    lastError = null;
+    const tries = pythonCandidates(python);
+    const attempt = (i) => {
+      if (i >= tries.length) { lastError = 'python が見つかりません'; started = false; return; }
+      let p;
+      try {
+        p = spawn(tries[i], [WHISPER_SCRIPT, '--port', String(port), '--model', model, '--words', wordsFile],
+          { env: { ...process.env, NOVA_STT_TOKEN: token, PYTHONIOENCODING: 'utf-8', PYTHONUTF8: '1' }, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
+      } catch { return attempt(i + 1); }
+      child = p;
+      let errText = '';
+      p.stdout.setEncoding('utf8'); p.stderr.setEncoding('utf8');
+      p.stdout.on('data', (d) => log(d.trim()));
+      p.stderr.on('data', (d) => { errText = (errText + d).slice(-2000); });
+      p.on('error', (e) => { if (child === p) child = null; if (e.code === 'ENOENT') attempt(i + 1); else { lastError = e.message; started = false; } });
+      p.on('exit', (code) => {
+        if (child !== p) return;
+        child = null; started = false;
+        if (/No module named ['"]?(faster_whisper|numpy)/.test(errText)) lastError = 'Whisper が入っていません。NOVA のフォルダの SETUP_WHISPER.bat を実行してください';
+        else lastError = `Whisper が止まりました（${code}）${errText ? '：' + errText.trim().split('\n').at(-1) : ''}`;
+        log(lastError);
+      });
+    };
+    attempt(0);
+  }
+
+  async function status() {
+    if (!started && !child) return { state: lastError ? 'error' : 'off', error: lastError };
+    try {
+      const r = await fetchImpl(`${base}/health`, { headers, signal: AbortSignal.timeout(1500) });
+      const j = await r.json();
+      if (j.error) return { state: 'error', error: `モデルを読み込めませんでした：${j.error}` };
+      return j.ready ? { state: 'ready', model: j.model, device: j.device } : { state: 'loading', model };
+    } catch { return lastError ? { state: 'error', error: lastError } : { state: 'loading', model }; }
+  }
+
+  async function transcribe(wav) {
+    const r = await fetchImpl(`${base}/transcribe`, { method: 'POST', headers: { ...headers, 'content-type': 'audio/wav' }, body: wav, signal: AbortSignal.timeout(60000) });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) throw Object.assign(new Error(j.error ?? `whisper ${r.status}`), { status: r.status });
+    return String(j.text ?? '');
+  }
+
+  function stop() { const p = child; child = null; started = false; try { p?.kill(); } catch { /* 止まっている */ } }
+
+  return { start, stop, status, transcribe, get token() { return token; } };
+}

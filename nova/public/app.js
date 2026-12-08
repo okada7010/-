@@ -144,7 +144,7 @@ async function hear({ quiet = false, pauseMs = 1300, onInterim = null } = {}) {
   lastHearError = '';
   listening = true; if (!quiet) $('heard').textContent = ''; render();
   try {
-    return await speech.listen((t) => { if (onInterim && onInterim(t) === false) return; $('heard').textContent = t; }, { pauseMs });
+    return await speech.listen((t, meta) => { if (onInterim && onInterim(t, meta) === false) return; $('heard').textContent = t; }, { pauseMs });
   } catch (e) {
     lastHearError = e.message || 'error';
     if (quiet) return '';
@@ -186,12 +186,15 @@ async function convoLoop() {
       const started = Date.now();
       let barged = false;
       // 話している途中に人の声が聞こえたら、すぐ読み上げを止める。自分の声なら画面にも出さない
-      const t = (await hear({ quiet: true, onInterim: (x) => {
+      let t = (await hear({ quiet: true, onInterim: (x, meta) => {
+        if (meta?.pending) return true; // Whisper の「聞き取っています」などの様子。割り込みの判断は文字になってから
         if (isEcho(x, spokenRecent())) return false;
         if (speaking && bargeOn() && x.trim().length >= 2) { barged = true; speech.stopSpeaking(); }
         return true;
       } })).trim();
       if (!prefs.convo) break;
+      // Whisper では途中の文字が無いので、文字になってから割り込みかどうかを決める
+      if (!barged && speaking && bargeOn() && t.length >= 2 && !isEcho(t, spokenRecent())) { barged = true; speech.stopSpeaking(); }
       if (lastHearError) {
         const active = navigator.userActivation ? navigator.userActivation.hasBeenActive : true;
         if (!active) { needClick = true; render(); break; } // まだ画面に触れていない。クリックを待つ
@@ -336,6 +339,42 @@ $('new').addEventListener('click', async () => {
   count.talk = 0; count.tool = 0; count.yes = 0; count.no = 0; renderGauges();
 });
 
+// ── 聞き取りの方法（Whisper か、ブラウザか）
+const STT_NOTE = {
+  ready: (w) => `Whisper で聞き取っています（${w.model}・${w.device === 'cuda' ? 'GPU' : 'CPU'}）。音声は PC の外へ出ません。`,
+  loading: () => 'Whisper を準備しています（初めてのときは、モデルのダウンロードに数分かかります）。その間はブラウザで聞き取ります。',
+  error: (w) => `Whisper を使えません：${w.error}。ブラウザで聞き取ります。`,
+  off: () => 'ブラウザで聞き取っています。',
+};
+let sttTimer = null;
+let sttErrorShown = '';
+async function sttCall(body = {}) {
+  try {
+    const r = await fetch('/stt-engine', { method: 'POST', headers: { 'content-type': 'application/json', 'x-nova-token': token }, body: JSON.stringify(body) });
+    return await r.json();
+  } catch { return null; }
+}
+// サーバーの設定と Whisper の状態に合わせて、聞き取りの方法を決める。準備中なら、できるまで見に行く
+async function syncStt(body) {
+  clearTimeout(sttTimer);
+  const j = await sttCall(body);
+  if (!j || !j.ok) { if (j?.error) addLog('err', 'お知らせ', j.error); return; }
+  $('stt-engine').value = j.engine;
+  const w = j.whisper ?? { state: 'off' };
+  const use = j.engine === 'whisper' && w.state === 'ready';
+  speech.setEngine(use ? 'whisper' : 'browser');
+  $('stt-note').textContent = j.engine === 'whisper' ? (STT_NOTE[w.state] ?? STT_NOTE.off)(w) : STT_NOTE.off();
+  if (j.engine === 'whisper' && w.state === 'error' && sttErrorShown !== w.error) { sttErrorShown = w.error; addLog('err', 'お知らせ', `Whisper を使えません：${w.error}。ブラウザで聞き取ります`); }
+  if (j.engine === 'whisper' && w.state === 'loading') sttTimer = setTimeout(() => syncStt(), 3000);
+  renderGauges();
+}
+speech.onEngineFallback((why) => {
+  addLog('err', 'お知らせ', `Whisper で文字にできませんでした（${why}）。しばらくブラウザで聞き取ります`);
+  sttTimer = setTimeout(() => syncStt(), 15000); // 少し待って、Whisper に戻れるか見る
+});
+$('stt-engine').addEventListener('change', () => syncStt({ engine: $('stt-engine').value }));
+syncStt();
+
 // ── 設定
 function fillVoices() {
   const sel = $('voice');
@@ -356,6 +395,7 @@ speech.onVoices(fillVoices);
 speech.loadVvVoices().then(fillVoices);
 $('open-settings').addEventListener('click', () => {
   fillVoices();
+  syncStt();
   speech.loadVvVoices().then(fillVoices); // VOICEVOX をあとから起動した場合も、ここで拾う
   $('rate').value = String(prefs.rate); $('rate-out').textContent = String(prefs.rate);
   $('speak-on').checked = prefs.speakOn;
