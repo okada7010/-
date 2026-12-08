@@ -1,6 +1,7 @@
 // 設定を読む。config.local.json が無ければ既定で動く。
 import fs from 'node:fs';
 import path from 'node:path';
+import { checkLogDir } from './convlog.mjs';
 
 export function loadConfig(dir) {
   const file = path.join(dir, 'config.local.json');
@@ -18,6 +19,7 @@ export function loadConfig(dir) {
     speechRate: user.speechRate ?? 1.1,
     allowedMcpTools: user.allowedMcpTools ?? [],
     voicevoxUrl: user.voicevoxUrl ?? 'http://127.0.0.1:50021',
+    logDir: user.logDir ?? '',
   };
   if (!Number.isInteger(c.port) || c.port < 1 || c.port > 65535) throw new Error('config.local.json の port は 1〜65535 の数にしてください');
   if (typeof c.workDir !== 'string' || !fs.existsSync(c.workDir) || !fs.statSync(c.workDir).isDirectory())
@@ -33,5 +35,8 @@ export function loadConfig(dir) {
   if (typeof c.voicevoxUrl !== 'string' || !vv || vv.protocol !== 'http:' || !['127.0.0.1', 'localhost'].includes(vv.hostname))
     throw new Error('config.local.json の voicevoxUrl は、http://127.0.0.1:50021 のように、この PC の中の場所にしてください');
   c.voicevoxUrl = vv.origin;
+  const ld = checkLogDir(c.logDir);
+  if (!ld.ok) throw new Error(`config.local.json の logDir：${ld.error}`);
+  c.logDir = ld.dir;
   return c;
 }

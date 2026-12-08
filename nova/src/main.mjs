@@ -43,7 +43,15 @@ if (!fake && isInside(config.workDir, [root], root)) {
 const brain = fake
   ? createFakeBrain()
   : createClaudeBrain({ command: config.claudeCommand, cwd: config.workDir, extraDirs: config.extraDirs, port: config.port, token: hookToken, wordsFile: path.join(root, 'words.txt') });
-const app = createApp({ config, brain, token, hookToken });
+// 画面で決めた「会話の記録」の保存先を、config.local.json に書き足す（ほかの設定はそのまま）
+function saveLogDir(dir) {
+  const file = path.join(root, 'config.local.json');
+  let cur = {};
+  if (fs.existsSync(file)) cur = JSON.parse(fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, ''));
+  cur.logDir = dir;
+  fs.writeFileSync(file, JSON.stringify(cur, null, 2));
+}
+const app = createApp({ config, brain, token, hookToken, saveLogDir: fake ? () => {} : saveLogDir });
 
 app.server.on('error', (e) => {
   if (e.code === 'EADDRINUSE') {
@@ -57,6 +65,7 @@ app.server.listen(config.port, '127.0.0.1', () => {
   console.log('NOVA を起動しました。ブラウザ（Chrome か Edge）で次を開いてください。');
   console.log(`  http://127.0.0.1:${config.port}/`);
   console.log(`作業フォルダ：${config.workDir}`);
+  console.log(config.logDir ? `会話の記録：${config.logDir}` : '会話の記録：保存しない（画面の「設定」で保存先を決められます）');
   if (fake) console.log('※ 試験用の頭脳で動いています（Claude Code は呼びません）');
   console.log('止めるときは、この窓で Ctrl+C を押してください。');
   selfTest();

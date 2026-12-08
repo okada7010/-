@@ -116,3 +116,8 @@ dialog select { background: var(--bg); border: 1px solid var(--line); border-rad
 }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
 .hint { margin: 6px 0 0; font-size: 12px; opacity: .7; line-height: 1.5; }
+dialog .row { display: flex; gap: 8px; }
+dialog .row input { flex: 1; min-width: 0; }
+.hint[data-state="ok"] { color: var(--ok); opacity: 1; }
+.hint[data-state="err"] { color: var(--warn); opacity: 1; }
+dialog .row input { background: var(--bg); color: var(--ink); border: 1px solid var(--line); border-radius: 6px; padding: 6px; }

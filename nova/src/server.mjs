@@ -5,6 +5,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { classify } from './classify.mjs';
+import { createConvLog, checkLogDir } from './convlog.mjs';
 
 const PUBLIC = fileURLToPath(new URL('../public/', import.meta.url));
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
@@ -13,7 +14,8 @@ const MAX_BODY = 1024 * 1024;
 const escAttr = (s) => String(s).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 
 // token は画面用、hookToken はフック用。分けておくと、承認されたコマンドが自分で確認に「はい」と答えられない。
-export function createApp({ config, brain, token, hookToken, confirmTimeoutMs = 60000 }) {
+// saveLogDir：会話の記録の保存先を、設定ファイルに書き残す（起動側が渡す）
+export function createApp({ config, brain, token, hookToken, confirmTimeoutMs = 60000, saveLogDir = () => {} }) {
   const clients = new Set();
   const confirms = new Map(); // id → { info, finish(yes, why) }
   let approvedHosts = new Set();
@@ -24,6 +26,13 @@ export function createApp({ config, brain, token, hookToken, confirmTimeoutMs = 
   const send = (res, name, data) => { try { res.write(`event: ${name}\ndata: ${JSON.stringify(data)}\n\n`); } catch { /* 切れた画面は close で外れる */ } };
   const broadcast = (name, data) => { for (const res of clients) send(res, name, data); };
   const setState = (s) => { if (state !== s) { state = s; broadcast('state', { state }); } };
+  // 会話の記録。書けなかったら、続けて失敗している間は 1 回だけ画面に知らせる
+  const convLog = createConvLog({ getDir: () => config.logDir });
+  let logFailing = false;
+  const record = (err) => {
+    if (err && !logFailing) broadcast('activity', { label: '記録', detail: `会話の記録を保存できませんでした：${err.code ?? err.message}` });
+    logFailing = !!err;
+  };
   const refreshState = () => { if (current) setState(confirms.size > 0 ? 'confirming' : 'working'); };
 
   function denyAllConfirms(why) {
@@ -51,6 +60,7 @@ export function createApp({ config, brain, token, hookToken, confirmTimeoutMs = 
         clearTimeout(timer);
         confirms.delete(id);
         if (yes && r.host) approvedHosts.add(r.host);
+        record(convLog.confirm(r.label, r.detail, yes));
         broadcast('confirm_done', { id, yes });
         if (yes) broadcast('activity', { label: r.label, detail: r.detail });
         refreshState();
@@ -72,6 +82,7 @@ export function createApp({ config, brain, token, hookToken, confirmTimeoutMs = 
     const mine = {};
     current = mine;
     broadcast('user', { text });
+    record(convLog.user(text));
     setState('thinking');
     mine.handle = brain.run({
       text, sessionId,
@@ -90,6 +101,7 @@ export function createApp({ config, brain, token, hookToken, confirmTimeoutMs = 
           let t = e.text || (e.isError ? 'うまくいきませんでした。' : 'おわりました。');
           if (e.isError) t += ' 続かないときは「新しい会話」を押してください。';
           broadcast('say', { text: t, isError: !!e.isError, stopped: !!e.stopped });
+          record(convLog.bot(t));
           setState('idle');
         }
       },
@@ -156,6 +168,7 @@ export function createApp({ config, brain, token, hookToken, confirmTimeoutMs = 
       stopWork();
       sessionId = null;
       approvedHosts = new Set();
+      record(convLog.newConversation());
       json(res, 200, { ok: true });
     },
     // VOICEVOX（この PC の中の読み上げエンジン）の声の一覧。動いていなければ空
@@ -189,6 +202,20 @@ export function createApp({ config, brain, token, hookToken, confirmTimeoutMs = 
         res.writeHead(200, { 'content-type': 'audio/wav', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' });
         res.end(wav);
       } catch { json(res, 502, { error: 'VOICEVOX で読み上げられませんでした' }); }
+    },
+    // 会話の記録の保存先。dir が無ければ今の値を返す。空にすると記録しない。フォルダが無ければ作る
+    async '/log-dir'(req, res) {
+      const b = await readBody(req);
+      if (b.dir === undefined) return json(res, 200, { ok: true, dir: config.logDir ?? '' });
+      const c = checkLogDir(b.dir);
+      if (!c.ok) return json(res, 400, { error: c.error });
+      try {
+        if (c.dir) fs.mkdirSync(c.dir, { recursive: true });
+        saveLogDir(c.dir);
+      } catch (e) { return json(res, 400, { error: `そのフォルダを使えません（${e.code ?? e.message}）` }); }
+      config.logDir = c.dir;
+      logFailing = false;
+      json(res, 200, { ok: true, dir: c.dir });
     },
     async '/hook'(req, res) {
       const b = await readBody(req);

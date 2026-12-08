@@ -12,10 +12,10 @@ const TOKEN = 'a'.repeat(48);
 const HOOK_TOKEN = 'h'.repeat(48);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-async function start(t, { script, confirmTimeoutMs = 60000, voicevoxUrl = 'http://127.0.0.1:1' } = {}) {
+async function start(t, { script, confirmTimeoutMs = 60000, voicevoxUrl = 'http://127.0.0.1:1', saveLogDir } = {}) {
   const brain = createFakeBrain(script ? { script } : {});
-  const config = { port: 0, workDir: '/work', extraDirs: [], claudeCommand: 'claude', speechRate: 1.1, voicevoxUrl };
-  const app = createApp({ config, brain, token: TOKEN, hookToken: HOOK_TOKEN, confirmTimeoutMs });
+  const config = { port: 0, workDir: '/work', extraDirs: [], claudeCommand: 'claude', speechRate: 1.1, voicevoxUrl, logDir: '' };
+  const app = createApp({ config, brain, token: TOKEN, hookToken: HOOK_TOKEN, confirmTimeoutMs, saveLogDir });
   await new Promise((r) => app.server.listen(0, '127.0.0.1', r));
   const port = app.server.address().port;
   const base = `http://127.0.0.1:${port}`;
@@ -312,4 +312,26 @@ test('VOICEVOX：読み上げの音を返す。速さと高さを渡す。合言
   assert.equal((await a.post('/tts', { text: 'あ', speaker: 3 }, { 'x-nova-token': 'bad' })).status, 401);
   const b = await start(t, { voicevoxUrl: 'http://127.0.0.1:1' });
   assert.equal((await b.post('/tts', { text: 'あ', speaker: 3 })).status, 502);
+});
+
+test('会話の記録：設定したフォルダに、日ごとの .md で残る。画面から保存先を変えられる', async (t) => {
+  const { logFilePath } = await import('../src/convlog.mjs');
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'nova-srv-log-'));
+  const saved = [];
+  const a = await start(t, { saveLogDir: (d) => saved.push(d) });
+  assert.deepEqual(await (await a.post('/log-dir', {})).json(), { ok: true, dir: '' });
+  assert.equal((await a.post('/log-dir', { dir: 'NOVA' })).status, 400);
+  const dir = path.join(base, 'ナレッジ', 'NOVA');
+  const r = await a.post('/log-dir', { dir: `"${dir}"` });
+  assert.deepEqual(await r.json(), { ok: true, dir });
+  assert.ok(fs.statSync(dir).isDirectory()); // フォルダを作る
+  assert.deepEqual(saved, [dir]);
+  const ev = await a.events();
+  await a.post('/say', { text: 'こんにちは' });
+  await ev.waitFor((e) => e.name === 'say');
+  const s = fs.readFileSync(logFilePath(dir, new Date()), 'utf8');
+  assert.match(s, /\*\*あなた\*\*.*こんにちは/);
+  assert.match(s, /\*\*NOVA\*\*/);
+  assert.equal((await a.post('/log-dir', { dir: '' })).status, 200);
+  assert.deepEqual(saved, [dir, '']);
 });

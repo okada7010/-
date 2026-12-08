@@ -365,6 +365,26 @@ $('open-settings').addEventListener('click', () => {
   $('settings').showModal();
 });
 $('close-settings').addEventListener('click', () => $('settings').close());
+// 会話の記録の保存先
+async function logDirCall(body) {
+  try {
+    const r = await fetch('/log-dir', { method: 'POST', headers: { 'content-type': 'application/json', 'x-nova-token': token }, body: JSON.stringify(body) });
+    return await r.json();
+  } catch { return { error: 'サーバーにつながりません' }; }
+}
+$('open-settings').addEventListener('click', async () => {
+  const j = await logDirCall({});
+  if (typeof j.dir === 'string') { $('log-dir').value = j.dir; $('log-note').dataset.state = ''; }
+});
+$('save-log-dir').addEventListener('click', async () => {
+  const j = await logDirCall({ dir: $('log-dir').value });
+  const note = $('log-note');
+  if (j.ok) {
+    $('log-dir').value = j.dir;
+    note.textContent = j.dir ? `保存先にしました：${j.dir}` : '会話を記録しないようにしました';
+  } else note.textContent = j.error ?? '保存先にできませんでした';
+  note.dataset.state = j.ok ? 'ok' : 'err';
+});
 $('voice').addEventListener('change', () => { prefs.voice = $('voice').value; speech.setVoice(prefs.voice); savePrefs(); });
 $('rate').addEventListener('input', () => {
   prefs.rate = Number($('rate').value); $('rate-out').textContent = String(prefs.rate); speech.setRate(prefs.rate); savePrefs();
