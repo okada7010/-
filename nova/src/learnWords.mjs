@@ -1,6 +1,7 @@
 // 言い直した言葉を words.txt に覚える。
 // 「〇〇を覚えて」「〇〇を忘れて」は NOVA だけで答え、Claude Code には渡さない。
-// 「△△じゃなくて〇〇」「違う、〇〇」は、〇〇を覚えたうえで、いつもどおり Claude Code に渡す。
+// 「△△じゃなくて〇〇」「違う、〇〇」は、いつもどおり Claude Code に渡し、同じ言葉の言い直しを数える。
+// 3 回目になったら、NOVA から「覚えますか」と聞く（数は word-counts.json に残す）。
 import fs from 'node:fs';
 import { parseWords } from './brain.mjs';
 
@@ -36,7 +37,8 @@ export function findWordCommand(text) {
   if (m && cleanWord(m[1])) {
     m = [m[0], m[2]];
     // 「三森じゃなくて三守のフォルダを調べて」のように文が続くときは、最初の助詞の前までを言葉とみる
-    const w = cleanWord(m[1]) ?? cleanWord(/^(.+?)(?:の|を|に|で|は|が|と|へ|から)/u.exec(m[1])?.[1]);
+    // 「ダイフクの資料」も「ダイフク」として数える（助詞の前を先に見る）
+    const w = cleanWord(/^(.+?)(?:の|を|に|で|は|が|と|へ|から)/u.exec(m[1])?.[1]) ?? cleanWord(m[1]);
     return w ? { action: 'add', word: w, only: false } : null;
   }
   m = /^(?:違う|ちがう|違います)(?:よ|って)?(?:[、,\s]*(?:違う|ちがう))*[、,\s]+(.+)$/u.exec(t);
@@ -75,4 +77,37 @@ export function applyWordCommand(file, c) {
   return removeWord(file, c.word) === 'removed'
     ? `「${c.word}」を忘れました。`
     : `「${c.word}」は、覚えている言葉にありません。`;
+}
+
+// 言い直しの回数を数える。{ counts: { 言葉: 回数 }, declined: [覚えないと答えた言葉] }
+export function createWordCounter({ countsFile, wordsFile, threshold = 3 }) {
+  function load() {
+    try {
+      const j = JSON.parse(fs.readFileSync(countsFile, 'utf8'));
+      return { counts: j.counts && typeof j.counts === 'object' ? j.counts : {}, declined: Array.isArray(j.declined) ? j.declined : [] };
+    } catch { return { counts: {}, declined: [] }; }
+  }
+  const save = (d) => fs.writeFileSync(countsFile, JSON.stringify(d, null, 2));
+  const known = (w) => { try { return parseWords(fs.readFileSync(wordsFile, 'utf8')).includes(w); } catch { return false; } };
+  return {
+    threshold,
+    // 言い直しを 1 回数える。戻り値：'ask'（聞くとき）／'counted'／'known'（もう覚えている）／'declined'（覚えないと答えた）
+    note(word) {
+      if (known(word)) return 'known';
+      const d = load();
+      if (d.declined.includes(word)) return 'declined';
+      d.counts[word] = (d.counts[word] ?? 0) + 1;
+      save(d);
+      return d.counts[word] >= threshold ? 'ask' : 'counted';
+    },
+    count(word) { return load().counts[word] ?? 0; },
+    // 覚えた・覚えないと決まったら、数を消す
+    settle(word, yes) {
+      const d = load();
+      delete d.counts[word];
+      if (!yes && !d.declined.includes(word)) d.declined.push(word);
+      if (yes) d.declined = d.declined.filter((w) => w !== word);
+      save(d);
+    },
+  };
 }

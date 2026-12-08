@@ -7,17 +7,18 @@ import os from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { classify } from './classify.mjs';
 import { createConvLog, checkLogDir } from './convlog.mjs';
-import { findWordCommand, applyWordCommand } from './learnWords.mjs';
+import { findWordCommand, applyWordCommand, addWord, createWordCounter } from './learnWords.mjs';
 
 const PUBLIC = fileURLToPath(new URL('../public/', import.meta.url));
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8' };
 const MAX_BODY = 1024 * 1024;
+const USER_NO = '利用者が「いいえ」と答えました';
 const escAttr = (s) => String(s).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 
 // token は画面用、hookToken はフック用。分けておくと、承認されたコマンドが自分で確認に「はい」と答えられない。
 // saveLogDir：会話の記録の保存先を、設定ファイルに書き残す（起動側が渡す）
-export function createApp({ config, brain, token, hookToken, confirmTimeoutMs = 60000, saveSetting = () => {}, loadRules = () => undefined, whisper = null, wordsFile = null }) {
+export function createApp({ config, brain, token, hookToken, confirmTimeoutMs = 60000, saveSetting = () => {}, loadRules = () => undefined, whisper = null, wordsFile = null, countsFile = null }) {
   // wordsFile：聞き違えやすい言葉（words.txt）。言い直した言葉をここに覚える
   // whisper：PC の中の聞き取り（src/whisper.mjs）。無ければブラウザの聞き取りだけ
   // loadRules：この PC の Claude Code の許可設定を返す（道具を使うたびに読み直す）
@@ -115,24 +116,68 @@ export function createApp({ config, brain, token, hookToken, confirmTimeoutMs = 
           broadcast('say', { text: t, isError: !!e.isError, stopped: !!e.stopped });
           record(convLog.bot(t));
           setState('idle');
+          askNextWord();
         }
       },
     });
   }
 
-  // 「〇〇を覚えて」「△△じゃなくて〇〇」なら words.txt に覚える。NOVA だけで答えたら true
+  // 言い直しの回数（words.txt の横の word-counts.json）。3 回目で「覚えますか」と聞く
+  const counter = wordsFile && countsFile ? createWordCounter({ countsFile, wordsFile }) : null;
+  const askWords = []; // 作業が終わったら聞く言葉
+
+  // 「〇〇を覚えて」なら words.txt に覚え、NOVA だけで答えて true。
+  // 「△△じゃなくて〇〇」なら回数を数え（3 回目は作業のあとで聞く）、false（頼みとして渡す）
   function learnWord(text) {
     const c = wordsFile ? findWordCommand(text) : null;
     if (!c) return false;
+    if (!c.only) {
+      if (!counter) return false;
+      try {
+        const r = counter.note(c.word);
+        if (r === 'ask' && !askWords.includes(c.word)) askWords.push(c.word);
+        if (r === 'ask' || r === 'counted') broadcast('activity', { label: '言葉', detail: `「${c.word}」の言い直し ${counter.count(c.word)} 回目` });
+      } catch { /* 数えられなくても頼みは続ける */ }
+      return false;
+    }
     let msg;
-    try { msg = applyWordCommand(wordsFile, c); }
+    try { msg = applyWordCommand(wordsFile, c); if (counter) counter.settle(c.word, c.action === 'add'); }
     catch (e) { msg = `言葉を覚えられませんでした（${e.code ?? e.message}）。`; }
-    if (!c.only) { broadcast('activity', { label: '言葉', detail: msg }); return false; }
     broadcast('user', { text });
     record(convLog.user(text));
     broadcast('say', { text: msg, isError: false, stopped: false });
     record(convLog.bot(msg));
     return true;
+  }
+
+  // 3 回言い直した言葉を「覚えますか」と聞く。答えが無い・止めたときは決めず、次の言い直しでまた聞く
+  function askNextWord() {
+    if (current || !counter || askWords.length === 0 || [...confirms.values()].some((c) => c.info.kind === 'word')) return;
+    const word = askWords.shift();
+    const id = crypto.randomBytes(8).toString('hex');
+    const info = { id, kind: 'word', label: '言葉を覚える', detail: `「${word}」を words.txt に覚えます`,
+      question: `「${word}」と ${counter.threshold} 回言い直されました。この言葉を覚えますか` };
+    const timer = setTimeout(() => finish(false, '時間切れ'), confirmTimeoutMs);
+    function finish(yes, why) {
+      if (!confirms.has(id)) return;
+      clearTimeout(timer);
+      confirms.delete(id);
+      broadcast('confirm_done', { id, yes });
+      const decided = yes || why === USER_NO;
+      let msg = null;
+      try {
+        if (yes) { addWord(wordsFile, word); msg = `「${word}」を覚えました。次から聞き取りやすくなります。`; }
+        else if (decided) msg = `わかりました。「${word}」は覚えません。`;
+        if (decided) counter.settle(word, yes);
+      } catch (e) { msg = `言葉を覚えられませんでした（${e.code ?? e.message}）。`; }
+      if (msg) { broadcast('say', { text: msg, isError: false, stopped: false }); record(convLog.bot(msg)); }
+      if (!current) setState('idle');
+      askNextWord();
+    }
+    confirms.set(id, { info, finish });
+    record(convLog.bot(info.question));
+    setState('confirming');
+    broadcast('confirm', info);
   }
 
   const json = (res, code, body) => {
@@ -187,7 +232,7 @@ export function createApp({ config, brain, token, hookToken, confirmTimeoutMs = 
       if (typeof b.id !== 'string' || typeof b.yes !== 'boolean') return json(res, 400, { error: '答えの形が違います' });
       const c = confirms.get(b.id);
       if (!c) return json(res, 404, { error: 'その確認は、もう終わっています' });
-      c.finish(b.yes, '利用者が「いいえ」と答えました');
+      c.finish(b.yes, USER_NO);
       json(res, 200, { ok: true });
     },
     async '/stop'(req, res) { await readBody(req); stopWork(); json(res, 200, { ok: true }); },

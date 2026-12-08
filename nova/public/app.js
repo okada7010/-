@@ -234,15 +234,19 @@ async function askByVoice(id) {
   const c = pending.get(id);
   if (!c || c.asked) return;
   c.asked = true;
-  const strict = prefs.convo;
-  const how = strict ? '実行するなら「実行して」、やめるなら「やめて」と言ってください' : '実行してよいですか';
-  await speakMain(c.info.detail.length > 80 ? `${c.info.label}。くわしい内容は画面を見てください。${how}` : `${c.info.label}。${c.info.detail}。${how}`);
+  // 言葉を覚えるかの質問は危なくないので、「はい」「いいえ」で答えられる
+  const soft = c.info.kind === 'word';
+  const strict = prefs.convo && !soft;
+  const how = strict ? '実行するなら「実行して」、やめるなら「やめて」と言ってください' : soft ? '「はい」か「いいえ」で答えてください' : '実行してよいですか';
+  if (soft) await speakMain(`${c.info.question}。${how}`);
+  else await speakMain(c.info.detail.length > 80 ? `${c.info.label}。くわしい内容は画面を見てください。${how}` : `${c.info.label}。${c.info.detail}。${how}`);
   if (!speech.supported.listen) return;
   // 会話モードでは、確認が終わる（答える・時間切れ）まで聞き続ける。聞き直しの声は 2 回まで。
   // 押して話すモードでは、2 回聞いて分からなければボタンを待つ。
   let reprompts = 0;
-  for (let i = 0; strict || i < 2; i++) {
-    if (!pending.has(id) || (strict && !prefs.convo)) return;
+  const keep = strict || (soft && prefs.convo);
+  for (let i = 0; keep || i < 2; i++) {
+    if (!pending.has(id) || (keep && !prefs.convo)) return;
     const started = Date.now();
     const heardText = await hear({ pauseMs: 700 }); // 答えは短いので、早めに締める
     if (!pending.has(id)) return;
@@ -250,7 +254,7 @@ async function askByVoice(id) {
     const a = parseAnswer(heardText, { strict });
     if (a) return answer(id, a === 'yes');
     if (heardText.trim() !== '' || !strict) {
-      if (reprompts++ < (strict ? 2 : 1)) await speakMain(strict ? '「実行して」か「やめて」で答えてください' : 'はい、か、いいえ、で答えてください');
+      if (reprompts++ < (keep ? 2 : 1)) await speakMain(strict ? '「実行して」か「やめて」で答えてください' : 'はい、か、いいえ、で答えてください');
     }
     if (Date.now() - started < 400) await sleep(600);
   }
@@ -259,7 +263,7 @@ async function askByVoice(id) {
 function showConfirm(info) {
   if (pending.has(info.id)) return;
   const el = document.createElement('div'); el.className = 'confirm';
-  const l = document.createElement('p'); l.className = 'c-label'; l.textContent = `${info.label}。実行してよいですか`;
+  const l = document.createElement('p'); l.className = 'c-label'; l.textContent = info.kind === 'word' ? info.question : `${info.label}。実行してよいですか`;
   const d = document.createElement('p'); d.className = 'c-detail'; d.textContent = info.detail;
   const bs = document.createElement('div'); bs.className = 'c-buttons';
   const y = document.createElement('button'); y.type = 'button'; y.className = 'yes'; y.textContent = 'はい';
@@ -288,14 +292,16 @@ on('state', (d) => {
   render();
 });
 on('user', (d) => { addLog('me', 'あなた', d.text); $('heard').textContent = ''; cue('承知しました。'); });
-on('activity', (d) => { if (d.label !== 'NOVA') count.tool++; addActivity(d.label, d.detail); renderGauges(); });
+on('activity', (d) => { if (d.label !== 'NOVA' && d.label !== '言葉') count.tool++; addActivity(d.label, d.detail); renderGauges(); });
 on('confirm', showConfirm);
 on('confirm_done', (d) => {
   const c = pending.get(d.id);
   if (!c) return;
   c.el.remove(); pending.delete(d.id);
-  if (d.yes) count.yes++; else count.no++;
-  addActivity(d.yes ? '「はい」と答えました' : '「いいえ」としました', c.info.label);
+  if (c.info.kind !== 'word') {
+    if (d.yes) count.yes++; else count.no++;
+    addActivity(d.yes ? '「はい」と答えました' : '「いいえ」としました', c.info.label);
+  }
   if (listening) speech.stopListening();
   render();
 });

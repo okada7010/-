@@ -4,3 +4,4 @@ words.txt
 defaults.local.json
 __pycache__/
 _backup/
+word-counts.json

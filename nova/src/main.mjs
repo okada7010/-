@@ -57,7 +57,7 @@ function saveSetting(key, value) {
 // PC の中の聞き取り（Whisper）。使う設定のときだけ起動する（画面から切り替えたときも起動する）
 const whisper = createWhisper({ python: config.pythonCommand, port: config.whisperPort, model: config.whisperModel, wordsFile: wordsPath, log: (m) => console.log(`[Whisper] ${m}`) });
 if (config.speechEngine === 'whisper') whisper.start();
-const app = createApp({ whisper, wordsFile: wordsPath, config, brain, token, hookToken, saveSetting: fake ? () => {} : saveSetting,
+const app = createApp({ whisper, wordsFile: wordsPath, countsFile: path.join(root, 'word-counts.json'), config, brain, token, hookToken, saveSetting: fake ? () => {} : saveSetting,
   // ふだんの Claude Code の許可設定に合わせる（config.local.json の followClaudeSettings を false にすると、NOVA だけの決まりで聞く）
   loadRules: config.followClaudeSettings ? () => loadClaudeRules({ home: os.homedir(), workDir: config.workDir }) : () => undefined });
 

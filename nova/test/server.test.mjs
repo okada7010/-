@@ -12,10 +12,10 @@ const TOKEN = 'a'.repeat(48);
 const HOOK_TOKEN = 'h'.repeat(48);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-async function start(t, { script, confirmTimeoutMs = 60000, voicevoxUrl = 'http://127.0.0.1:1', saveLogDir, loadRules, confirmMode = 'standard', whisper, wordsFile } = {}) {
+async function start(t, { script, confirmTimeoutMs = 60000, voicevoxUrl = 'http://127.0.0.1:1', saveLogDir, loadRules, confirmMode = 'standard', whisper, wordsFile, countsFile } = {}) {
   const brain = createFakeBrain(script ? { script } : {});
   const config = { port: 0, workDir: '/work', extraDirs: [], claudeCommand: 'claude', speechRate: 1.1, voicevoxUrl, logDir: '', confirmMode };
-  const app = createApp({ config, brain, token: TOKEN, hookToken: HOOK_TOKEN, confirmTimeoutMs, saveSetting: (k, v) => { if (k === 'logDir') saveLogDir?.(v); }, loadRules, whisper, wordsFile });
+  const app = createApp({ config, brain, token: TOKEN, hookToken: HOOK_TOKEN, confirmTimeoutMs, saveSetting: (k, v) => { if (k === 'logDir') saveLogDir?.(v); }, loadRules, whisper, wordsFile, countsFile });
   await new Promise((r) => app.server.listen(0, '127.0.0.1', r));
   const port = app.server.address().port;
   const base = `http://127.0.0.1:${port}`;
@@ -400,14 +400,47 @@ test('「〇〇を覚えて」は words.txt に足し、Claude Code には渡さ
   assert.equal(fs.readFileSync(wordsFile, 'utf8'), '# 説明\r\n');
 });
 
-test('「△△じゃなくて〇〇」は覚えたうえで、Claude Code にも渡す', async (t) => {
+test('同じ言い直しが 3 回目になったら「覚えますか」と聞き、「はい」で覚える', async (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'nova-words-'));
   const wordsFile = path.join(dir, 'words.txt');
-  const s = await start(t, { wordsFile });
+  const countsFile = path.join(dir, 'word-counts.json');
+  const s = await start(t, { wordsFile, countsFile });
   const e = await s.events();
+  const turn = async (text, n) => {
+    await s.post('/say', { text });
+    await e.waitFor(() => e.ev.filter((x) => x.name === 'say').length >= n);
+  };
+  await turn('タイフクじゃなくてダイフク', 1);
+  await turn('違う、ダイフク', 2);
+  assert.ok(!e.ev.some((x) => x.name === 'confirm'));
+  assert.equal(fs.existsSync(wordsFile), false);
+  await turn('タイフクじゃなくてダイフクの資料', 3);
+  const q = await e.waitFor((x) => x.name === 'confirm');
+  assert.equal(q.data.kind, 'word');
+  assert.match(q.data.question, /「ダイフク」と 3 回言い直されました/);
+  assert.equal((await s.post('/answer', { id: q.data.id, yes: true })).status, 200);
+  await e.waitFor((x) => x.name === 'say' && /覚えました/.test(x.data.text));
+  assert.equal(fs.readFileSync(wordsFile, 'utf8'), 'ダイフク\r\n');
+  assert.deepEqual(JSON.parse(fs.readFileSync(countsFile, 'utf8')).counts, {});
+});
+
+test('「いいえ」と答えた言葉は、もう聞かない', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'nova-words-'));
+  const wordsFile = path.join(dir, 'words.txt');
+  const countsFile = path.join(dir, 'word-counts.json');
+  const s = await start(t, { wordsFile, countsFile });
+  const e = await s.events();
+  for (let n = 1; n <= 3; n++) {
+    await s.post('/say', { text: 'タイフクじゃなくてダイフク' });
+    await e.waitFor(() => e.ev.filter((x) => x.name === 'say').length >= n);
+  }
+  const q = await e.waitFor((x) => x.name === 'confirm');
+  await s.post('/answer', { id: q.data.id, yes: false });
+  await e.waitFor((x) => x.name === 'say' && /覚えません/.test(x.data.text));
   await s.post('/say', { text: 'タイフクじゃなくてダイフク' });
-  await e.waitFor((x) => x.name === 'activity' && /ダイフク/.test(x.data.detail));
-  await e.waitFor((x) => x.name === 'say');
-  assert.match(fs.readFileSync(wordsFile, 'utf8'), /^ダイフク\r\n$/);
-  assert.ok(e.ev.some((x) => x.name === 'state' && x.data.state === 'thinking'));
+  await e.waitFor(() => e.ev.filter((x) => x.name === 'say').length >= 5);
+  await sleep(50);
+  assert.equal(e.ev.filter((x) => x.name === 'confirm').length, 1);
+  assert.equal(fs.existsSync(wordsFile), false);
+  assert.deepEqual(JSON.parse(fs.readFileSync(countsFile, 'utf8')).declined, ['ダイフク']);
 });
