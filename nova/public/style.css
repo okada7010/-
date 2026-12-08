@@ -173,3 +173,55 @@ button:hover:not(:disabled) { border-color: var(--pop-a); box-shadow: 0 0 12px r
 .activity li .a-label { color: var(--pop-a); }
 dialog { border-radius: 20px; border-color: rgba(122, 240, 200, .3); background: #0b211b; }
 dialog select, dialog .row input { border-radius: 10px; }
+
+/* ── 顔：まるいスライム（Ver2.3）。目と口はぼかして、体に透けて見えるように ── */
+#face.slime-face { position: relative; width: min(100%, 400px); aspect-ratio: 1; height: auto; }
+.s-ring { position: absolute; inset: 0; border: 2px dashed color-mix(in srgb, var(--state) 55%, transparent); border-radius: 50%; transition: border-color .4s; }
+.s-spark { position: absolute; font-size: 20px; color: var(--pop-a); opacity: .9; }
+.s-sp1 { top: 5%; left: 14%; } .s-sp2 { bottom: 12%; right: 10%; color: var(--pop-c); } .s-sp3 { top: 18%; right: 8%; font-size: 14px; }
+.s-shadow { position: absolute; left: 24%; right: 24%; bottom: 14%; height: 7%; border-radius: 50%; background: rgba(53, 208, 192, .28); filter: blur(6px); }
+.s-body {
+  position: absolute; left: 18%; right: 18%; bottom: 18%; height: 52%;
+  background: radial-gradient(circle at 38% 30%, #e6ffc9 0%, #9ef0a8 30%, #3ccfb0 70%, #1a9e86 100%);
+  border-radius: 50% 50% 46% 46% / 58% 58% 42% 42%;
+  box-shadow: 0 0 50px color-mix(in srgb, var(--state) 45%, transparent), inset 0 -14px 22px rgba(10, 90, 70, .35);
+  transform-origin: 50% 100%; transition: box-shadow .4s;
+  animation: s-wobble 3.2s ease-in-out infinite;
+}
+.s-gloss { position: absolute; left: 16%; top: 14%; width: 20%; height: 12%; border-radius: 50%; background: rgba(255, 255, 255, .75); transform: rotate(-25deg); }
+.s-gloss2 { position: absolute; left: 40%; top: 11%; width: 5%; height: 5%; border-radius: 50%; background: rgba(255, 255, 255, .7); }
+.s-eye { position: absolute; top: 42%; width: 7%; height: 11%; border-radius: 50%; background: rgba(8, 70, 55, .55); filter: blur(2.5px); transition: transform .3s; animation: s-blink 5s infinite; }
+.s-l { left: 30%; } .s-r { right: 30%; }
+.s-mouth { position: absolute; top: 52%; left: 50%; width: 10%; height: 5%; margin-left: -5%; border: 3px solid rgba(8, 70, 55, .45); border-top: 0; border-radius: 0 0 14px 14px; filter: blur(2px); transition: all .3s; }
+
+@keyframes s-wobble { 0%, 100% { transform: scale(1, 1); } 50% { transform: scale(1.03, .97); } }
+@keyframes s-bounce { 0%, 100% { transform: scale(1, 1) translateY(0); } 40% { transform: scale(.96, 1.05) translateY(-4%); } 70% { transform: scale(1.04, .96) translateY(0); } }
+@keyframes s-stretch { 0%, 100% { transform: scale(1, 1); } 30% { transform: scale(.92, 1.1); } 65% { transform: scale(1.08, .92); } }
+@keyframes s-shake { 0%, 100% { transform: translateX(0); } 25% { transform: translateX(-2%); } 75% { transform: translateX(2%); } }
+@keyframes s-blink { 0%, 94%, 100% { transform: scaleY(1); } 97% { transform: scaleY(.1); } }
+@keyframes s-talk { 0%, 100% { height: 3%; border-radius: 0 0 14px 14px; } 50% { height: 9%; border-radius: 50%; border-top: 3px solid rgba(8, 70, 55, .45); } }
+@keyframes s-spin { to { transform: rotate(360deg); } }
+
+/* 聞いている：目を大きく、ぴょこぴょこ */
+#face[data-state="listening"] .s-body { animation: s-bounce 1.6s ease-in-out infinite; }
+#face[data-state="listening"] .s-eye { transform: scale(1.2, 1.25); }
+/* 考えている：目を細め、ゆっくり伸び縮み。輪が回る */
+#face[data-state="thinking"] .s-body { animation: s-stretch 2.4s ease-in-out infinite; }
+#face[data-state="thinking"] .s-eye { transform: scaleY(.35); animation: none; }
+#face[data-state="thinking"] .s-ring { animation: s-spin 6s linear infinite; }
+/* 作業している：きびきび伸び縮み。輪が速く回る */
+#face[data-state="working"] .s-body { animation: s-stretch 1.2s ease-in-out infinite; }
+#face[data-state="working"] .s-ring { animation: s-spin 2.5s linear infinite; }
+/* 話している：口がぱくぱく */
+#face[data-state="speaking"] .s-body { animation: s-wobble 1s ease-in-out infinite; }
+#face[data-state="speaking"] .s-mouth { animation: s-talk .35s ease-in-out infinite; }
+/* 確認を待っている：困り顔で、ふるふる */
+#face[data-state="confirming"] .s-body { animation: s-shake .5s ease-in-out infinite; }
+#face[data-state="confirming"] .s-l { transform: rotate(-20deg) scaleY(.8); }
+#face[data-state="confirming"] .s-r { transform: rotate(20deg) scaleY(.8); }
+#face[data-state="confirming"] .s-mouth { border: 0; border-top: 3px solid rgba(8, 70, 55, .45); border-radius: 14px 14px 0 0; top: 55%; }
+
+@media (prefers-reduced-motion: reduce) {
+  #face .s-body, #face .s-eye, #face .s-mouth, #face .s-ring { animation: none !important; }
+}
+@media (max-width: 899px) { #face.slime-face { max-width: 320px; } }

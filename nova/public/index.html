@@ -33,7 +33,15 @@
     <div class="hud">
       <dl class="read tl"><dt>時刻</dt><dd id="clock">--:--:--</dd><dd id="date" class="small"></dd></dl>
       <dl class="read tr"><dt>この会話</dt><dd><span id="talk-count">0</span><span class="unit">往復</span></dd><dd id="elapsed" class="small">作業時間 00:00</dd></dl>
-      <canvas id="face" width="520" height="520" aria-hidden="true"></canvas>
+      <div id="face" class="slime-face" data-state="idle" aria-hidden="true">
+        <div class="s-ring"></div>
+        <span class="s-spark s-sp1">✦</span><span class="s-spark s-sp2">✦</span><span class="s-spark s-sp3">✧</span>
+        <div class="s-shadow"></div>
+        <div class="s-body">
+          <div class="s-gloss"></div><div class="s-gloss2"></div>
+          <div class="s-eye s-l"></div><div class="s-eye s-r"></div><div class="s-mouth"></div>
+        </div>
+      </div>
       <dl class="read bl"><dt>道具を使った回数</dt><dd><span id="tool-count">0</span><span class="unit">回</span></dd></dl>
       <dl class="read br"><dt>確認</dt><dd><span id="confirm-count">0</span><span class="unit">件</span></dd><dd id="confirm-split" class="small">はい 0 ／ いいえ 0</dd></dl>
     </div>
