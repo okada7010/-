@@ -18,6 +18,24 @@ export const VOICE_PROMPT = [
   '聞き取りの誤りで意味が通らない頼みごとは、推測で実行せず、短く聞き返してください。',
 ].join('\n');
 
+// よく使う言葉（words.txt）を、聞き違いを直す手がかりとして指示に足す。
+export function voicePrompt(words) {
+  if (!words || words.length === 0) return VOICE_PROMPT;
+  return `${VOICE_PROMPT}\n利用者がよく使う言葉：${words.join('、')}。音声の聞き取りで、これらに音が近い別の言葉になっていたら、これらの言葉として受け取ってください。`;
+}
+
+// words.txt の中身を、言葉の並びにする。
+export function parseWords(text) {
+  const seen = new Set();
+  for (const line of String(text ?? '').replace(/^\uFEFF/, '').split(/\r?\n/)) {
+    const w = line.trim().slice(0, 40);
+    if (w === '' || w.startsWith('#')) continue;
+    seen.add(w);
+    if (seen.size >= 200) break;
+  }
+  return [...seen];
+}
+
 // stream-json の 1 行を、使う出来事だけに直す。知らない行は無視する。
 export function parseStreamLine(line) {
   let j;
@@ -59,14 +77,17 @@ export function winCommandLine(command, args) {
   }).join(' ');
 }
 
-export function createClaudeBrain({ command = 'claude', cwd, extraDirs = [], port, token, spawn = childProcess.spawn, stopGraceMs = 3000 }) {
+export function createClaudeBrain({ command = 'claude', cwd, extraDirs = [], port, token, spawn = childProcess.spawn, stopGraceMs = 3000, wordsFile = null }) {
   let files = null;
   const prepare = () => {
-    if (files) return files;
+    // よく使う言葉は、書き足したらすぐ効くように、毎回読み直す
+    let words = [];
+    try { if (wordsFile) words = parseWords(fs.readFileSync(wordsFile, 'utf8')); } catch { /* 無ければ使わない */ }
+    if (files) { fs.writeFileSync(files.promptFile, voicePrompt(words)); return files; }
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'nova-'));
     files = { settingsFile: path.join(dir, 'settings.json'), promptFile: path.join(dir, 'voice.txt') };
     fs.writeFileSync(files.settingsFile, JSON.stringify(hookSettings(process.execPath, HOOK_PATH)));
-    fs.writeFileSync(files.promptFile, VOICE_PROMPT);
+    fs.writeFileSync(files.promptFile, voicePrompt(words));
     return files;
   };
   return {

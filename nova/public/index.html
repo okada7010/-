@@ -72,7 +72,12 @@
   <select id="voice"></select>
   <label for="rate">話す速さ <output id="rate-out"></output></label>
   <input id="rate" type="range" min="0.6" max="1.8" step="0.1">
+  <label for="pitch">声の高さ <output id="pitch-out"></output></label>
+  <input id="pitch" type="range" min="0.5" max="1.6" step="0.1">
+  <p class="hint" id="voice-hint"></p>
   <label class="check"><input id="speak-on" type="checkbox"> 返事を声で読み上げる</label>
+  <label class="check"><input id="cues" type="checkbox"> 声かけをする（「承知しました」「作業に入ります」など）</label>
+  <label class="check"><input id="barge" type="checkbox"> 割り込みを聞く（NOVA が話している途中でも、話しかければ止まって聞く）</label>
   <div class="notice">
     <h3>知っておくこと</h3>
     <p>声の入力は、ブラウザの会社（Google や Microsoft）のサーバーへ音声を送って文字にします。<strong>会話モードが「入」のあいだは、マイクが拾った音（周りの会話も）を送り続けます。</strong>打ち合わせ中や、客先の話をするときは「切」にしてください。</p>

@@ -21,3 +21,17 @@ export function isStopWord(text) {
   const s = norm(text);
   return s !== null && STOP.includes(s);
 }
+
+// 聞き取った言葉が、NOVA 自身の読み上げ（spoken）をマイクが拾ったものかどうか。
+// 2 文字ずつの並びが半分以上重なれば、自分の声とみなす。終わりが「止めて」などなら、人の声とみなす。
+const squeeze = (s) => String(s ?? '').replace(/[\s、。，．,.!?！？「」・]/g, '');
+export function isEcho(heard, spoken) {
+  const h = squeeze(heard);
+  const s = squeeze(spoken);
+  if (h.length < 2 || s.length < 2) return false;
+  for (let n = 2; n <= 6 && n <= h.length; n++) if (isStopWord(h.slice(-n))) return false;
+  if (s.includes(h)) return true;
+  let hit = 0;
+  for (let i = 0; i < h.length - 1; i++) if (s.includes(h.slice(i, i + 2))) hit++;
+  return hit / (h.length - 1) >= 0.5;
+}

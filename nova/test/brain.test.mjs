@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
-import { parseStreamLine, buildArgs, hookSettings, winCommandLine, createClaudeBrain, VOICE_PROMPT } from '../src/brain.mjs';
+import { parseStreamLine, buildArgs, hookSettings, winCommandLine, createClaudeBrain, VOICE_PROMPT, voicePrompt, parseWords } from '../src/brain.mjs';
 
 test('parseStreamLine', () => {
   assert.deepEqual(parseStreamLine('{"type":"system","subtype":"init","session_id":"s1"}'), [{ type: 'session', id: 's1' }]);
@@ -142,4 +142,19 @@ test('止めても close が来ないとき、時間で「止めました」を�
   h.stop();
   await new Promise((r) => setTimeout(r, 60));
   assert.equal(ev.length, 1); assert.equal(ev[0].stopped, true);
+});
+
+test('voicePrompt：よく使う言葉を、聞き違いの手がかりとして足す', () => {
+  assert.equal(voicePrompt([]), VOICE_PROMPT);
+  const p = voicePrompt(['スタッカークレーン', '日報']);
+  assert.ok(p.startsWith(VOICE_PROMPT));
+  assert.match(p, /スタッカークレーン、日報/);
+  assert.match(p, /聞き取り/);
+});
+
+test('parseWords：1 行に 1 つ。# の行と空行は飛ばす。多すぎる・長すぎるものは切る', () => {
+  assert.deepEqual(parseWords('﻿スタッカークレーン\r\n# メモ\n\n  日報  \n日報\n'), ['スタッカークレーン', '日報']);
+  assert.equal(parseWords(Array.from({ length: 500 }, (_, i) => `語${i}`).join('\n')).length, 200);
+  assert.equal(parseWords('あ'.repeat(100))[0].length, 40);
+  assert.deepEqual(parseWords(''), []);
 });

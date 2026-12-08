@@ -29,3 +29,15 @@ test('isStopWord：作業を止める言葉', () => {
   for (const s of ['止めないで', 'ストップウォッチを作って', '', null, 'それは中止になった件'])
     assert.equal(isStopWord(s), false, String(s));
 });
+
+test('isEcho：NOVA 自身の声を聞き取ったものは、割り込みにしない', async () => {
+  const { isEcho } = await import('../public/answer.js');
+  const spoken = '承知しました。作業に入ります。見積書のフォルダを調べました。';
+  assert.equal(isEcho('承知しました', spoken), true);
+  assert.equal(isEcho('見積書の フォルダを 調べました', spoken), true);
+  assert.equal(isEcho('ちょっと待って別の件', spoken), false);
+  assert.equal(isEcho('止めて', spoken), false);
+  assert.equal(isEcho('何か言った', ''), false);
+  // NOVA の声に続けて「止めて」と言ったら、割り込みとして扱う
+  assert.equal(isEcho('見積書のフォルダを調べました止めて', spoken), false);
+});

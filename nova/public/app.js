@@ -1,5 +1,5 @@
 // NOVA の画面。サーバーの出来事（SSE）を映し、声と文字のやりとりを受け持つ。
-import { parseAnswer, isStopWord } from './answer.js';
+import { parseAnswer, isStopWord, isEcho } from './answer.js';
 import { createFace } from './face.js';
 import { createSpeech } from './speech.js';
 
@@ -15,16 +15,18 @@ const STATUS = {
 function loadPrefs() {
   try { return JSON.parse(localStorage.getItem('nova-prefs')) ?? {}; } catch { return {}; }
 }
-const prefs = { voice: '', rate: defaultRate, speakOn: true, convo: true, ...loadPrefs() };
+const prefs = { voice: '', rate: defaultRate, speakOn: true, convo: true, cues: true, barge: true, pitch: 1, ...loadPrefs() };
 const savePrefs = () => { try { localStorage.setItem('nova-prefs', JSON.stringify(prefs)); } catch { /* 保存できなくても動く */ } };
 
 const face = createFace($('face'));
-const speech = createSpeech({ rate: prefs.rate });
+const speech = createSpeech({ rate: prefs.rate, pitch: prefs.pitch });
 speech.setVoice(prefs.voice);
 
 let serverState = 'idle';
 let listening = false;
 let speaking = false;
+let speakingCount = 0; // 読み上げが重なっても、最後の 1 つが終わるまで「話している」とする
+let lastCue = 0;
 const pending = new Map(); // 確認の id → { el, info, asked }
 let voiceQueue = Promise.resolve();
 let lastHearError = '';
@@ -102,20 +104,47 @@ async function post(path, body = {}) {
   }
 }
 
+// 割り込み：会話モードで、NOVA が話している途中でも聞く
+const bargeOn = () => prefs.convo && prefs.barge;
+const spokenLog = []; // 最近の読み上げ。マイクが拾った自分の声を見分けるのに使う
+const spokenRecent = () => spokenLog.filter((e) => Date.now() - e.end < 4000).map((e) => e.text).join('。');
+
 async function speak(text) {
   if (!prefs.speakOn || !speech.supported.speak) return;
-  speech.stopListening(); // NOVA 自身の声を聞き取らないように
-  speaking = true; render();
-  try { await speech.speak(text); } finally { speaking = false; render(); }
+  // 割り込みを聞くときは、話している間も聞き続ける（自分の声は isEcho で見分ける）。確認の間は聞かない
+  if (!(bargeOn() && pending.size === 0)) speech.stopListening();
+  const entry = { text, end: Infinity };
+  spokenLog.push(entry);
+  while (spokenLog.length > 6) spokenLog.shift();
+  speakingCount++; speaking = true; render();
+  try { await speech.speak(text); } finally { entry.end = Date.now(); speakingCount--; speaking = speakingCount > 0; render(); }
+}
+
+// 声かけ（「作業に入ります」など）。順に話す。返事や確認を話し始めたら、残りの声かけはやめる。
+let cueChain = Promise.resolve();
+let mainSpeaking = 0;
+function cue(text, { onlyWhileWorking = false } = {}) {
+  if (!prefs.cues) return;
+  lastCue = Date.now();
+  cueChain = cueChain.then(async () => {
+    if (!prefs.cues || mainSpeaking > 0 || pending.size > 0) return;
+    if (onlyWhileWorking && serverState !== 'working') return;
+    await speak(text);
+  }).catch(() => {});
+}
+// 返事と確認の読み上げ。声かけより優先する（speak は、前の読み上げを止めてから話す）。
+async function speakMain(text) {
+  mainSpeaking++;
+  try { await speak(text); } finally { mainSpeaking--; }
 }
 
 // quiet：会話モードの聞き取り。失敗しても会話の欄には出さず、lastHearError に入れる。
-async function hear({ quiet = false } = {}) {
+async function hear({ quiet = false, pauseMs = 1300, onInterim = null } = {}) {
   if (!quiet) speech.stopSpeaking();
   lastHearError = '';
   listening = true; if (!quiet) $('heard').textContent = ''; render();
   try {
-    return await speech.listen((t) => { $('heard').textContent = t; });
+    return await speech.listen((t) => { if (onInterim && onInterim(t) === false) return; $('heard').textContent = t; }, { pauseMs });
   } catch (e) {
     lastHearError = e.message || 'error';
     if (quiet) return '';
@@ -153,9 +182,15 @@ async function convoLoop() {
   try {
     while (prefs.convo && speech.supported.listen) {
       // 聞かないとき：NOVA が話している、確認を声で聞いている、考えている、サーバーにつながっていない
-      if (speaking || listening || pending.size > 0 || !connected || serverState === 'thinking' || serverState === 'confirming') { await sleep(200); continue; }
+      if ((speaking && !bargeOn()) || listening || pending.size > 0 || !connected || serverState === 'thinking' || serverState === 'confirming') { await sleep(200); continue; }
       const started = Date.now();
-      const t = (await hear({ quiet: true })).trim();
+      let barged = false;
+      // 話している途中に人の声が聞こえたら、すぐ読み上げを止める。自分の声なら画面にも出さない
+      const t = (await hear({ quiet: true, onInterim: (x) => {
+        if (isEcho(x, spokenRecent())) return false;
+        if (speaking && bargeOn() && x.trim().length >= 2) { barged = true; speech.stopSpeaking(); }
+        return true;
+      } })).trim();
       if (!prefs.convo) break;
       if (lastHearError) {
         const active = navigator.userActivation ? navigator.userActivation.hasBeenActive : true;
@@ -164,8 +199,10 @@ async function convoLoop() {
         addLog('err', 'お知らせ', `${HEAR_WHY[lastHearError] ?? '聞き取りを続けられませんでした'}。会話モードを切りました。文字で入力するか、「会話モード」を押し直してください`);
         break;
       }
-      if (t.length >= 2 && !speaking && pending.size === 0) {
-        if (serverState === 'idle') {
+      if (t.length >= 2 && (!speaking || barged) && pending.size === 0 && !isEcho(t, spokenRecent())) {
+        if (barged && isStopWord(t)) {
+          if (serverState === 'working') stopAll(); // 返事の読み上げを止めただけなら、何も送らない
+        } else if (serverState === 'idle') {
           if (await sendText(t)) { for (let i = 0; i < 10 && serverState === 'idle'; i++) await sleep(100); }
         } else if (serverState === 'working' && isStopWord(t)) {
           stopAll();
@@ -196,7 +233,7 @@ async function askByVoice(id) {
   c.asked = true;
   const strict = prefs.convo;
   const how = strict ? '実行するなら「実行して」、やめるなら「やめて」と言ってください' : '実行してよいですか';
-  await speak(c.info.detail.length > 80 ? `${c.info.label}。くわしい内容は画面を見てください。${how}` : `${c.info.label}。${c.info.detail}。${how}`);
+  await speakMain(c.info.detail.length > 80 ? `${c.info.label}。くわしい内容は画面を見てください。${how}` : `${c.info.label}。${c.info.detail}。${how}`);
   if (!speech.supported.listen) return;
   // 会話モードでは、確認が終わる（答える・時間切れ）まで聞き続ける。聞き直しの声は 2 回まで。
   // 押して話すモードでは、2 回聞いて分からなければボタンを待つ。
@@ -204,13 +241,13 @@ async function askByVoice(id) {
   for (let i = 0; strict || i < 2; i++) {
     if (!pending.has(id) || (strict && !prefs.convo)) return;
     const started = Date.now();
-    const heardText = await hear();
+    const heardText = await hear({ pauseMs: 700 }); // 答えは短いので、早めに締める
     if (!pending.has(id)) return;
     if (lastHearError) return; // 聞き取りが使えない。ボタンを待つ
     const a = parseAnswer(heardText, { strict });
     if (a) return answer(id, a === 'yes');
     if (heardText.trim() !== '' || !strict) {
-      if (reprompts++ < (strict ? 2 : 1)) await speak(strict ? '「実行して」か「やめて」で答えてください' : 'はい、か、いいえ、で答えてください');
+      if (reprompts++ < (strict ? 2 : 1)) await speakMain(strict ? '「実行して」か「やめて」で答えてください' : 'はい、か、いいえ、で答えてください');
     }
     if (Date.now() - started < 400) await sleep(600);
   }
@@ -241,12 +278,13 @@ es.onerror = () => { $('link').hidden = false; connected = false; renderGauges()
 const on = (name, fn) => es.addEventListener(name, (e) => fn(JSON.parse(e.data)));
 on('state', (d) => {
   if (d.state !== 'idle' && serverState === 'idle') workStart = Date.now();
+  if (d.state === 'working' && serverState === 'thinking') cue('作業に入ります。', { onlyWhileWorking: true });
   if (d.state === 'idle') workStart = 0;
   serverState = d.state;
   if (d.state === 'idle') { for (const c of pending.values()) c.el.remove(); pending.clear(); }
   render();
 });
-on('user', (d) => { addLog('me', 'あなた', d.text); $('heard').textContent = ''; });
+on('user', (d) => { addLog('me', 'あなた', d.text); $('heard').textContent = ''; cue('承知しました。'); });
 on('activity', (d) => { if (d.label !== 'NOVA') count.tool++; addActivity(d.label, d.detail); renderGauges(); });
 on('confirm', showConfirm);
 on('confirm_done', (d) => {
@@ -258,7 +296,7 @@ on('confirm_done', (d) => {
   if (listening) speech.stopListening();
   render();
 });
-on('say', (d) => { if (!d.isError && !d.stopped) count.talk++; addLog(d.isError ? 'err' : 'bot', 'NOVA', d.text); speak(d.text); });
+on('say', (d) => { if (!d.isError && !d.stopped) count.talk++; addLog(d.isError ? 'err' : 'bot', 'NOVA', d.text); speakMain(d.text); });
 
 // ── 操作
 $('mic').addEventListener('click', async () => {
@@ -303,6 +341,7 @@ function fillVoices() {
   const sel = $('voice');
   const list = speech.voices();
   sel.replaceChildren();
+  $('voice-hint').textContent = `いま選べる声：${list.length} 種類。声はブラウザと Windows が持っているものです。Edge で開くと、自然な声（Nanami、Keita など）が増えます。`;
   if (list.length === 0) {
     const o = document.createElement('option'); o.value = ''; o.textContent = '（日本語の声が見つかりません）'; sel.append(o);
     return;
@@ -317,6 +356,9 @@ $('open-settings').addEventListener('click', () => {
   fillVoices();
   $('rate').value = String(prefs.rate); $('rate-out').textContent = String(prefs.rate);
   $('speak-on').checked = prefs.speakOn;
+  $('cues').checked = prefs.cues;
+  $('barge').checked = prefs.barge;
+  $('pitch').value = String(prefs.pitch); $('pitch-out').textContent = String(prefs.pitch);
   $('settings').showModal();
 });
 $('close-settings').addEventListener('click', () => $('settings').close());
@@ -324,10 +366,17 @@ $('voice').addEventListener('change', () => { prefs.voice = $('voice').value; sp
 $('rate').addEventListener('input', () => {
   prefs.rate = Number($('rate').value); $('rate-out').textContent = String(prefs.rate); speech.setRate(prefs.rate); savePrefs();
 });
+$('cues').addEventListener('change', () => { prefs.cues = $('cues').checked; savePrefs(); });
+$('barge').addEventListener('change', () => { prefs.barge = $('barge').checked; savePrefs(); });
+$('pitch').addEventListener('input', () => {
+  prefs.pitch = Number($('pitch').value); $('pitch-out').textContent = String(prefs.pitch); speech.setPitch(prefs.pitch); savePrefs();
+});
 $('speak-on').addEventListener('change', () => { prefs.speakOn = $('speak-on').checked; if (!prefs.speakOn) speech.stopSpeaking(); savePrefs(); });
 $('test-voice').addEventListener('click', () => speak('こんにちは。NOVA です。この声でお話しします。'));
 
 if (!speech.supported.listen) $('mic-note').hidden = false;
 setInterval(renderGauges, 1000);
+// 作業が長いときは、ときどき様子を伝える
+setInterval(() => { if (serverState === 'working' && Date.now() - lastCue > 40000) cue('作業を続けています。', { onlyWhileWorking: true }); }, 5000);
 if (prefs.convo) convoLoop();
 render();

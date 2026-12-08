@@ -28,6 +28,11 @@ for (let waited = 0; ; waited += 3) {
   }
 }
 
+// よく使う言葉を書くファイル。無ければ、書き方の見本を作っておく
+const wordsPath = path.join(root, 'words.txt');
+if (!fs.existsSync(wordsPath)) {
+  try { fs.writeFileSync(wordsPath, '# NOVA が聞き違えやすい言葉を、1 行に 1 つ書きます（設備の名前、客先の名前、社内の言い方など）。\r\n# 書き足したら、次に話しかけたときから効きます。# で始まる行は読みません。\r\n'); } catch { /* 作れなくても動く */ }
+}
 const token = crypto.randomBytes(24).toString('hex');
 const hookToken = crypto.randomBytes(24).toString('hex');
 if (!fake && isInside(config.workDir, [root], root)) {
@@ -37,7 +42,7 @@ if (!fake && isInside(config.workDir, [root], root)) {
 }
 const brain = fake
   ? createFakeBrain()
-  : createClaudeBrain({ command: config.claudeCommand, cwd: config.workDir, extraDirs: config.extraDirs, port: config.port, token: hookToken });
+  : createClaudeBrain({ command: config.claudeCommand, cwd: config.workDir, extraDirs: config.extraDirs, port: config.port, token: hookToken, wordsFile: path.join(root, 'words.txt') });
 const app = createApp({ config, brain, token, hookToken });
 
 app.server.on('error', (e) => {

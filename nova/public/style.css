@@ -115,3 +115,4 @@ dialog select { background: var(--bg); border: 1px solid var(--line); border-rad
   #face { order: -1; flex-basis: 100%; max-width: 360px; }
 }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+.hint { margin: 6px 0 0; font-size: 12px; opacity: .7; line-height: 1.5; }
