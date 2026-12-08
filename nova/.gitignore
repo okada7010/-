@@ -3,3 +3,4 @@ node_modules/
 words.txt
 defaults.local.json
 __pycache__/
+_backup/
