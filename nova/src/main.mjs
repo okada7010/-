@@ -45,15 +45,15 @@ if (!fake && isInside(config.workDir, [root], root)) {
 const brain = fake
   ? createFakeBrain()
   : createClaudeBrain({ command: config.claudeCommand, cwd: config.workDir, extraDirs: config.extraDirs, port: config.port, token: hookToken, wordsFile: path.join(root, 'words.txt') });
-// 画面で決めた「会話の記録」の保存先を、config.local.json に書き足す（ほかの設定はそのまま）
-function saveLogDir(dir) {
+// 画面で決めた設定（会話の記録の保存先・確認の多さ）を、config.local.json に書き足す（ほかの設定はそのまま）
+function saveSetting(key, value) {
   const file = path.join(root, 'config.local.json');
   let cur = {};
   if (fs.existsSync(file)) cur = JSON.parse(fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, ''));
-  cur.logDir = dir;
+  cur[key] = value;
   fs.writeFileSync(file, JSON.stringify(cur, null, 2));
 }
-const app = createApp({ config, brain, token, hookToken, saveLogDir: fake ? () => {} : saveLogDir,
+const app = createApp({ config, brain, token, hookToken, saveSetting: fake ? () => {} : saveSetting,
   // ふだんの Claude Code の許可設定に合わせる（config.local.json の followClaudeSettings を false にすると、NOVA だけの決まりで聞く）
   loadRules: config.followClaudeSettings ? () => loadClaudeRules({ home: os.homedir(), workDir: config.workDir }) : () => undefined });
 

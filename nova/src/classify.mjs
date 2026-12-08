@@ -1,4 +1,5 @@
 import { matchRule } from './userRules.mjs';
+import { lessMode } from './lessMode.mjs';
 
 // 道具の分け方：そのまま通す（allow）か、利用者に確認する（ask）か。
 // 分からないものは必ず ask にする。
@@ -120,7 +121,9 @@ export function classify(toolName, toolInput, ctx) {
   const name = typeof toolName === 'string' ? toolName : '';
   const input = toolInput && typeof toolInput === 'object' ? toolInput : {};
   const res = (decision, label, detail, extra = {}) => ({ decision, label, detail: cut(detail), ...extra });
-  const base = baseClassify(name, input, ctx, res);
+  let base = baseClassify(name, input, ctx, res);
+  // 確認を少なくするモード：消す操作と、作業フォルダの外への書き込みだけ聞く
+  if (ctx.confirmMode === 'less' && base.decision === 'ask' && lessMode(name, input, ctx, { isInside, isProtected }) === 'allow') base = { ...base, decision: 'allow' };
   const rules = ctx.userRules;
   if (!rules) return base;
   // ふだんの Claude Code の設定に合わせる。禁止は許可より強い

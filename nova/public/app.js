@@ -376,6 +376,22 @@ $('open-settings').addEventListener('click', async () => {
   const j = await logDirCall({});
   if (typeof j.dir === 'string') { $('log-dir').value = j.dir; $('log-note').dataset.state = ''; }
 });
+// 確認の多さ（サーバーの設定。config.local.json に残る）
+async function confirmModeCall(body) {
+  try {
+    const r = await fetch('/confirm-mode', { method: 'POST', headers: { 'content-type': 'application/json', 'x-nova-token': token }, body: JSON.stringify(body) });
+    return await r.json();
+  } catch { return { error: 'サーバーにつながりません' }; }
+}
+$('open-settings').addEventListener('click', async () => {
+  const j = await confirmModeCall({});
+  if (j.mode) $('less-confirm').checked = j.mode === 'less';
+});
+$('less-confirm').addEventListener('change', async () => {
+  const want = $('less-confirm').checked ? 'less' : 'standard';
+  const j = await confirmModeCall({ mode: want });
+  if (!j.ok) { $('less-confirm').checked = !$('less-confirm').checked; addLog('err', 'お知らせ', j.error ?? '確認の多さを変えられませんでした'); }
+});
 $('save-log-dir').addEventListener('click', async () => {
   const j = await logDirCall({ dir: $('log-dir').value });
   const note = $('log-note');

@@ -1,6 +1,6 @@
 {
   "name": "nova",
-  "version": "1.9.0",
+  "version": "2.0.0",
   "private": true,
   "type": "module",
   "description": "音声アシスタント「NOVA」（声で Claude Code にタスクを頼む。PC の中だけで動く）",

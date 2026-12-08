@@ -104,6 +104,15 @@ NOVA との会話を、日ごとの .md ファイルに書き足して残せま�
 
 ## 確認する操作
 
+**確認を少なくするモード**：「設定」の「確認を少なくする」に印を付けると、聞くのは次のものだけになります（`config.local.json` の `"confirmMode": "less"` と同じです）。
+
+- 消す操作（`del`・`rm`・`Remove-Item`・`git clean` など、外のサービスの「削除」「ゴミ箱へ移動」）
+- 作業フォルダの外への書き込み（外のファイルへの保存、外へのコピー・移動、`git push`）
+- 外のサービスへの送信・共有・作成（メールの送信、Googleドライブのファイル作成・共有など）
+- NOVA 自身と Claude Code の設定ファイルを書き換えるもの
+
+それ以外（プログラムを動かす、作業フォルダの中のファイルを作る・直す、外のファイルやウェブを読む、外のサービスを調べる）は聞きません。**コマンドの中身から判断するので、見分けられない消し方もあります。** 大事なファイルはバックアップを取っておいてください。
+
 **ふだんの Claude Code の許可設定に合わせます。** この PC の Claude Code の設定ファイル（`%USERPROFILE%\.claude\settings.json`、作業フォルダの `.claude\settings.json`・`.claude\settings.local.json`）の `permissions` を読みます。
 
 - `allow` にあるもの（例：`Bash(npm run test:*)`、`mcp__Google_Drive`、`WebFetch(domain:example.com)`）は、NOVA でも聞かずに動かします

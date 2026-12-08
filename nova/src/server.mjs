@@ -16,7 +16,7 @@ const escAttr = (s) => String(s).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)
 
 // token は画面用、hookToken はフック用。分けておくと、承認されたコマンドが自分で確認に「はい」と答えられない。
 // saveLogDir：会話の記録の保存先を、設定ファイルに書き残す（起動側が渡す）
-export function createApp({ config, brain, token, hookToken, confirmTimeoutMs = 60000, saveLogDir = () => {}, loadRules = () => undefined }) {
+export function createApp({ config, brain, token, hookToken, confirmTimeoutMs = 60000, saveSetting = () => {}, loadRules = () => undefined }) {
   // loadRules：この PC の Claude Code の許可設定を返す（道具を使うたびに読み直す）
   const clients = new Set();
   const confirms = new Map(); // id → { info, finish(yes, why) }
@@ -49,7 +49,7 @@ export function createApp({ config, brain, token, hookToken, confirmTimeoutMs = 
     const r = classify(toolName, toolInput, {
       dirs: [config.workDir, ...config.extraDirs], cwd: config.workDir, approvedHosts,
       protectedDirs: [ROOT], allowedMcpTools: config.allowedMcpTools ?? [],
-      home: os.homedir(), userRules: safeRules(),
+      home: os.homedir(), userRules: safeRules(), confirmMode: config.confirmMode,
     });
     if (r.decision === 'deny') {
       broadcast('activity', { label: r.label, detail: r.detail });
@@ -212,6 +212,15 @@ export function createApp({ config, brain, token, hookToken, confirmTimeoutMs = 
         res.end(wav);
       } catch { json(res, 502, { error: 'VOICEVOX で読み上げられませんでした' }); }
     },
+    // 確認の多さ。mode が無ければ今の値を返す。standard：これまでどおり／less：消す操作と外への書き込みだけ聞く
+    async '/confirm-mode'(req, res) {
+      const b = await readBody(req);
+      if (b.mode === undefined) return json(res, 200, { ok: true, mode: config.confirmMode ?? 'standard' });
+      if (!['standard', 'less'].includes(b.mode)) return json(res, 400, { error: '確認の多さの値が違います' });
+      try { saveSetting('confirmMode', b.mode); } catch (e) { return json(res, 400, { error: `設定を保存できませんでした（${e.code ?? e.message}）` }); }
+      config.confirmMode = b.mode;
+      json(res, 200, { ok: true, mode: b.mode });
+    },
     // 会話の記録の保存先。dir が無ければ今の値を返す。空にすると記録しない。フォルダが無ければ作る
     async '/log-dir'(req, res) {
       const b = await readBody(req);
@@ -220,7 +229,7 @@ export function createApp({ config, brain, token, hookToken, confirmTimeoutMs = 
       if (!c.ok) return json(res, 400, { error: c.error });
       try {
         if (c.dir) fs.mkdirSync(c.dir, { recursive: true });
-        saveLogDir(c.dir);
+        saveSetting('logDir', c.dir);
       } catch (e) { return json(res, 400, { error: `そのフォルダを使えません（${e.code ?? e.message}）` }); }
       config.logDir = c.dir;
       logFailing = false;

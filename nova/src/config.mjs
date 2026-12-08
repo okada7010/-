@@ -29,6 +29,7 @@ export function loadConfig(dir) {
     voicevoxUrl: user.voicevoxUrl ?? 'http://127.0.0.1:50021',
     logDir: user.logDir ?? readDefaults(dir).logDir ?? '',
     followClaudeSettings: user.followClaudeSettings ?? true,
+    confirmMode: user.confirmMode ?? readDefaults(dir).confirmMode ?? 'standard',
   };
   if (!Number.isInteger(c.port) || c.port < 1 || c.port > 65535) throw new Error('config.local.json の port は 1〜65535 の数にしてください');
   if (typeof c.workDir !== 'string' || !fs.existsSync(c.workDir) || !fs.statSync(c.workDir).isDirectory())
@@ -44,6 +45,7 @@ export function loadConfig(dir) {
   if (typeof c.voicevoxUrl !== 'string' || !vv || vv.protocol !== 'http:' || !['127.0.0.1', 'localhost'].includes(vv.hostname))
     throw new Error('config.local.json の voicevoxUrl は、http://127.0.0.1:50021 のように、この PC の中の場所にしてください');
   c.voicevoxUrl = vv.origin;
+  if (!['standard', 'less'].includes(c.confirmMode)) throw new Error('config.local.json の confirmMode は "standard" か "less" にしてください');
   if (typeof c.followClaudeSettings !== 'boolean') throw new Error('config.local.json の followClaudeSettings は true か false にしてください');
   const ld = checkLogDir(c.logDir);
   if (!ld.ok) throw new Error(`config.local.json の logDir：${ld.error}`);

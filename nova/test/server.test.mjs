@@ -12,10 +12,10 @@ const TOKEN = 'a'.repeat(48);
 const HOOK_TOKEN = 'h'.repeat(48);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-async function start(t, { script, confirmTimeoutMs = 60000, voicevoxUrl = 'http://127.0.0.1:1', saveLogDir, loadRules } = {}) {
+async function start(t, { script, confirmTimeoutMs = 60000, voicevoxUrl = 'http://127.0.0.1:1', saveLogDir, loadRules, confirmMode = 'standard' } = {}) {
   const brain = createFakeBrain(script ? { script } : {});
-  const config = { port: 0, workDir: '/work', extraDirs: [], claudeCommand: 'claude', speechRate: 1.1, voicevoxUrl, logDir: '' };
-  const app = createApp({ config, brain, token: TOKEN, hookToken: HOOK_TOKEN, confirmTimeoutMs, saveLogDir, loadRules });
+  const config = { port: 0, workDir: '/work', extraDirs: [], claudeCommand: 'claude', speechRate: 1.1, voicevoxUrl, logDir: '', confirmMode };
+  const app = createApp({ config, brain, token: TOKEN, hookToken: HOOK_TOKEN, confirmTimeoutMs, saveSetting: (k, v) => { if (k === 'logDir') saveLogDir?.(v); }, loadRules });
   await new Promise((r) => app.server.listen(0, '127.0.0.1', r));
   const port = app.server.address().port;
   const base = `http://127.0.0.1:${port}`;
@@ -355,4 +355,14 @@ test('Claude Code の許可設定に合わせる：許可は聞かずに通し�
   assert.equal(d.decision, 'deny');
   assert.match(d.reason, /Claude Code の設定で禁止/);
   assert.equal(ev.ev.filter((e) => e.name === 'confirm').length, 0);
+});
+
+test('確認の多さを画面から変えられる。少なめにすると、ふつうのコマンドは聞かない', async (t) => {
+  const a = await start(t, { script: async () => { await new Promise(() => {}); } });
+  assert.deepEqual(await (await a.post('/confirm-mode', {})).json(), { ok: true, mode: 'standard' });
+  assert.equal((await a.post('/confirm-mode', { mode: 'zero' })).status, 400);
+  await a.post('/say', { text: 'x' });
+  await sleep(50);
+  assert.deepEqual(await (await a.post('/confirm-mode', { mode: 'less' })).json(), { ok: true, mode: 'less' });
+  assert.equal((await (await a.hook({ tool_name: 'Bash', tool_input: { command: 'python x.py' } })).json()).decision, 'allow');
 });
