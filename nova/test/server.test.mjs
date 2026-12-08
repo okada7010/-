@@ -91,7 +91,9 @@ test('話しかける → 返事。会話が続く。新しい会話', async (t)
   const say = await e.waitFor((x) => x.name === 'say');
   assert.deepEqual(say.data, { text: '（試験用の返事）こんにちは', isError: false, stopped: false });
   const names = e.ev.map((x) => x.name === 'state' ? `state:${x.data.state}` : x.name);
-  assert.deepEqual(names, ['state:idle', 'user', 'state:thinking', 'say', 'state:idle']);
+  assert.deepEqual(names, ['state:idle', 'user', 'state:thinking', 'model', 'say', 'model', 'state:idle']);
+  // 動いている間だけ、モデルが「動いている」になる
+  assert.deepEqual(e.ev.filter((x) => x.name === 'model').map((x) => x.data.active), [true, false]);
   assert.equal(e.ev[1].data.text, 'こんにちは');
   await s.post('/say', { text: '二回目' });
   await e.waitFor((x) => x.name === 'say' && x.data.text.includes('二回目'));
@@ -443,4 +445,32 @@ test('「いいえ」と答えた言葉は、もう聞かない', async (t) => {
   assert.equal(e.ev.filter((x) => x.name === 'confirm').length, 1);
   assert.equal(fs.existsSync(wordsFile), false);
   assert.deepEqual(JSON.parse(fs.readFileSync(countsFile, 'utf8')).declined, ['ダイフク']);
+});
+
+test('/model：今のモデルを返し、変えると保存して知らせる', async (t) => {
+  const saved = [];
+  const brain = createFakeBrain({});
+  const config = { port: 0, workDir: '/work', extraDirs: [], claudeCommand: 'claude', speechRate: 1.1, voicevoxUrl: 'http://127.0.0.1:1', logDir: '', model: 'opus' };
+  const app = createApp({ config, brain, token: TOKEN, hookToken: HOOK_TOKEN, saveSetting: (k, v) => saved.push([k, v]) });
+  await new Promise((r) => app.server.listen(0, '127.0.0.1', r));
+  t.after(() => app.close());
+  const post = (body) => fetch(`http://127.0.0.1:${app.server.address().port}/model`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-nova-token': TOKEN }, body: JSON.stringify(body) }).then(async (r) => ({ status: r.status, j: await r.json() }));
+  assert.deepEqual((await post({})).j, { ok: true, setting: 'opus', running: '', active: false, pick: null });
+  assert.equal((await post({ model: 'sonnet' })).status, 200);
+  assert.equal(config.model, 'sonnet');
+  assert.deepEqual(saved, [['model', 'sonnet']]);
+  assert.equal((await post({ model: 'bad name; rm' })).status, 400);
+});
+
+test('モデルが「自動」なら、頼みごとに選んだモデルを知らせる', async (t) => {
+  const s = await start(t);
+  s.app.decide; // 使わない
+  const e = await s.events();
+  await s.post('/model', { model: 'auto' });
+  await s.post('/say', { text: '搬送ラインの不具合の原因を調べて' });
+  const m = await e.waitFor((x) => x.name === 'model' && x.data.active);
+  assert.equal(m.data.pick.model, 'opus');
+  await e.waitFor((x) => x.name === 'say');
+  await s.post('/say', { text: 'フォルダを開いて' });
+  await e.waitFor((x) => x.name === 'model' && x.data.active && x.data.pick?.model === 'sonnet');
 });

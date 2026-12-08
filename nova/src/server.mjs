@@ -7,6 +7,8 @@ import os from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { classify } from './classify.mjs';
 import { createConvLog, checkLogDir } from './convlog.mjs';
+import { pickModel, resolveModel } from './modelPick.mjs';
+import { mergeLimits } from './usage.mjs';
 import { findWordCommand, applyWordCommand, addWord, createWordCounter } from './learnWords.mjs';
 
 const PUBLIC = fileURLToPath(new URL('../public/', import.meta.url));
@@ -18,7 +20,8 @@ const escAttr = (s) => String(s).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)
 
 // token は画面用、hookToken はフック用。分けておくと、承認されたコマンドが自分で確認に「はい」と答えられない。
 // saveLogDir：会話の記録の保存先を、設定ファイルに書き残す（起動側が渡す）
-export function createApp({ config, brain, token, hookToken, confirmTimeoutMs = 60000, saveSetting = () => {}, loadRules = () => undefined, whisper = null, wordsFile = null, countsFile = null }) {
+export function createApp({ config, brain, token, hookToken, confirmTimeoutMs = 60000, saveSetting = () => {}, loadRules = () => undefined, whisper = null, wordsFile = null, countsFile = null, usage = null }) {
+  // usage：使用量を数分おきに読む仕組み（src/usage.mjs）。無ければ作業中の知らせだけで表示する
   // wordsFile：聞き違えやすい言葉（words.txt）。言い直した言葉をここに覚える
   // whisper：PC の中の聞き取り（src/whisper.mjs）。無ければブラウザの聞き取りだけ
   // loadRules：この PC の Claude Code の許可設定を返す（道具を使うたびに読み直す）
@@ -28,6 +31,11 @@ export function createApp({ config, brain, token, hookToken, confirmTimeoutMs = 
   let sessionId = null;
   let current = null; // 動いている作業 { handle }
   let state = 'idle';
+  let runningModel = ''; // 最後に動いたときのモデル（Claude Code が知らせる）
+  let modelActive = false; // いまモデルが動いているか
+  let modelPick = null; // 自動のとき、この頼みに選んだモデル { model, why }
+  const modelInfo = () => ({ setting: config.model ?? '', running: runningModel, active: modelActive, pick: modelPick });
+  let usageInfo = { limits: [], at: null, error: null };
 
   const send = (res, name, data) => { try { res.write(`event: ${name}\ndata: ${JSON.stringify(data)}\n\n`); } catch { /* 切れた画面は close で外れる */ } };
   const broadcast = (name, data) => { for (const res of clients) send(res, name, data); };
@@ -97,11 +105,19 @@ export function createApp({ config, brain, token, hookToken, confirmTimeoutMs = 
     broadcast('user', { text });
     record(convLog.user(text));
     setState('thinking');
+    // どのモデルで動くかを、すぐ画面に出す（名前は Claude Code が知らせたら正しいものに替わる）
+    modelPick = config.model === 'auto' ? pickModel(text) : null;
+    if (modelPick) runningModel = '';
+    modelActive = true;
+    broadcast('model', modelInfo());
+    if (modelPick) broadcast('activity', { label: 'モデル', detail: `${modelPick.model === 'opus' ? 'Opus' : 'Sonnet'}（${modelPick.why}）` });
     mine.handle = brain.run({
       text, sessionId,
       onEvent(e) {
         if (current !== mine) return;
         if (e.type === 'session') { if (!mine.discard) sessionId = e.id; }
+        else if (e.type === 'model') { runningModel = e.model; broadcast('model', modelInfo()); }
+        else if (e.type === 'rate') { usageInfo = { ...usageInfo, limits: mergeLimits(usageInfo.limits, [e.limit]), at: new Date().toISOString(), error: null }; broadcast('usage', usageInfo); }
         else if (e.type === 'text') {
           // 途中の言葉だけを作業の様子に出す（最後の言葉は返事として出るので、重ねない）
           if (mine.lastText) broadcast('activity', { label: 'NOVA', detail: mine.lastText.slice(0, 200) });
@@ -115,6 +131,9 @@ export function createApp({ config, brain, token, hookToken, confirmTimeoutMs = 
           if (e.isError) t += ' 続かないときは「新しい会話」を押してください。';
           broadcast('say', { text: t, isError: !!e.isError, stopped: !!e.stopped });
           record(convLog.bot(t));
+          modelActive = false;
+          broadcast('model', modelInfo());
+          usage?.refresh();
           setState('idle');
           askNextWord();
         }
@@ -291,6 +310,27 @@ export function createApp({ config, brain, token, hookToken, confirmTimeoutMs = 
       json(res, 200, { ok: true, engine: config.speechEngine ?? 'browser', whisper: st });
     },
     // 確認の多さ。mode が無ければ今の値を返す。standard：これまでどおり／less：消す操作と外への書き込みだけ聞く
+    // 使うモデル。model が無ければ、今の設定と最後に動いたモデルを返す。空にすると Claude Code の既定
+    async '/model'(req, res) {
+      const b = await readBody(req);
+      if (b.model === undefined) return json(res, 200, { ok: true, ...modelInfo() });
+      if (typeof b.model !== 'string' || !/^[A-Za-z0-9._\-\[\]]{0,80}$/.test(b.model)) return json(res, 400, { error: 'モデルの名前が違います' });
+      try { saveSetting('model', b.model); } catch (e) { return json(res, 400, { error: `設定を保存できませんでした（${e.code ?? e.message}）` }); }
+      config.model = b.model;
+      broadcast('model', modelInfo());
+      json(res, 200, { ok: true, ...modelInfo() });
+    },
+    // 考える深さ。effort が無ければ今の値を返す
+    async '/effort'(req, res) {
+      const b = await readBody(req);
+      if (b.effort === undefined) return json(res, 200, { ok: true, effort: config.effort ?? '' });
+      if (!['', 'low', 'medium', 'high', 'xhigh', 'max'].includes(b.effort)) return json(res, 400, { error: '考える深さの値が違います' });
+      try { saveSetting('effort', b.effort); } catch (e) { return json(res, 400, { error: `設定を保存できませんでした（${e.code ?? e.message}）` }); }
+      config.effort = b.effort;
+      json(res, 200, { ok: true, effort: b.effort });
+    },
+    // 使用量（プランの上限に対する割合）。最後に読んだ値を返す
+    async '/usage'(req, res) { await readBody(req); json(res, 200, { ok: true, ...usageInfo }); },
     async '/confirm-mode'(req, res) {
       const b = await readBody(req);
       if (b.mode === undefined) return json(res, 200, { ok: true, mode: config.confirmMode ?? 'standard' });
@@ -380,7 +420,13 @@ export function createApp({ config, brain, token, hookToken, confirmTimeoutMs = 
   return {
     server,
     decide,
+    // 使用量を読んだ結果（src/usage.mjs から）。読めなかったときは、前の値を残して理由だけ足す
+    setUsage(u) {
+      usageInfo = u.limits ? { limits: mergeLimits(usageInfo.limits, u.limits), at: u.at, error: null } : { ...usageInfo, error: u.error };
+      broadcast('usage', usageInfo);
+    },
     close() {
+      usage?.stop();
       stopWork();
       for (const res of clients) res.end();
       server.close();

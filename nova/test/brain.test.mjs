@@ -165,3 +165,13 @@ test('parseWords：1 行に 1 つ。# の行と空行は飛ばす。多すぎる
   assert.equal(parseWords('あ'.repeat(100))[0].length, 40);
   assert.deepEqual(parseWords(''), []);
 });
+
+test('parseStreamLine：最初の行からモデルの名前も取る', () => {
+  const ev = parseStreamLine(JSON.stringify({ type: 'system', subtype: 'init', session_id: 's1', model: 'claude-example-1' }));
+  assert.deepEqual(ev, [{ type: 'session', id: 's1' }, { type: 'model', model: 'claude-example-1' }]);
+});
+
+test('buildArgs：effort があれば --effort を付ける', () => {
+  const a = buildArgs({ sessionId: null, settingsFile: '/t/s.json', promptFile: '/t/v.txt', extraDirs: [], effort: 'medium' });
+  assert.equal(a[a.indexOf('--effort') + 1], 'medium');
+});

@@ -59,6 +59,29 @@
       <li id="lamp-mic" data-on="false">マイク</li>
       <li id="lamp-voice" data-on="false">読み上げ</li>
     </ul>
+    <div class="meters">
+      <label class="meter">モデル
+        <select id="model-pick" aria-label="使うモデル">
+          <option value="auto">自動（簡単は Sonnet・深いのは Opus）</option>
+          <option value="opus">Opus</option>
+          <option value="sonnet">Sonnet</option>
+          <option value="haiku">Haiku</option>
+          <option value="">Claude Code の既定</option>
+        </select>
+      </label>
+      <span id="model-running" class="model-chip" data-active="false" title="いま使っている（最後に使った）モデル"></span>
+      <label class="meter">深さ
+        <select id="effort-pick" aria-label="考える深さ">
+          <option value="low">低</option>
+          <option value="medium">中</option>
+          <option value="high">高</option>
+          <option value="xhigh">とても高</option>
+          <option value="max">最大</option>
+          <option value="">Claude Code の既定</option>
+        </select>
+      </label>
+      <span id="usage" class="usage" title="Claude の使用量（プランの上限に対する割合）">使用量 —</span>
+    </div>
   </section>
 
   <section class="panel side">

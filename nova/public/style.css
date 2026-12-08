@@ -225,3 +225,22 @@ dialog select, dialog .row input { border-radius: 10px; }
   #face .s-body, #face .s-eye, #face .s-mouth, #face .s-ring { animation: none !important; }
 }
 @media (max-width: 899px) { #face.slime-face { max-width: 320px; } }
+
+/* ── モデルと使用量（Ver2.8）。下に小さく ── */
+.meters { display: flex; gap: 14px; justify-content: center; align-items: center; margin-top: 10px; font-size: 11px; letter-spacing: .08em; color: var(--sub); flex-wrap: wrap; }
+.meter { display: inline-flex; align-items: center; gap: 6px; }
+.meter select { font: inherit; color: var(--ink); background: var(--panel-2); border: 1px solid var(--line); border-radius: 999px; padding: 2px 8px; }
+.meter-sub { color: var(--pop-a); }
+
+/* いま動いているモデルは光らせる。終わったら落ち着いた色に戻す */
+.model-chip { padding: 2px 10px; border-radius: 999px; border: 1px solid var(--line); color: var(--sub); transition: all .3s; }
+.model-chip:empty { display: none; }
+.model-chip[data-active="true"] { color: #062019; background: linear-gradient(90deg, var(--pop-c), var(--pop-a)); border-color: transparent; box-shadow: 0 0 14px color-mix(in srgb, var(--pop-a) 60%, transparent); animation: chip-pulse 1.4s ease-in-out infinite; }
+.model-chip[data-active="true"]::before { content: "● "; }
+@keyframes chip-pulse { 50% { box-shadow: 0 0 4px color-mix(in srgb, var(--pop-a) 30%, transparent); } }
+.usage { color: var(--sub); }
+.usage b { color: var(--ink); font-weight: 600; }
+.usage b[data-level="warn"] { color: #ffd166; }
+.usage b[data-level="high"] { color: #ff7a7a; }
+.usage .ago { opacity: .7; }
+@media (prefers-reduced-motion: reduce) { .model-chip[data-active="true"] { animation: none; } }

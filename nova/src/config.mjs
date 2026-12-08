@@ -36,6 +36,10 @@ export function loadConfig(dir) {
     pythonCommand: user.pythonCommand ?? '',
     // 使うモデル（"opus" など）。空なら Claude Code の既定のモデル
     model: user.model ?? readDefaults(dir).model ?? '',
+    // 考える深さ（low／medium／high／xhigh／max）。空なら Claude Code の既定
+    effort: user.effort ?? readDefaults(dir).effort ?? 'medium',
+    // 使用量を読む間隔（秒）。読みすぎると上限の問い合わせ自体が止められるので、60 秒より短くしない
+    usageIntervalSec: user.usageIntervalSec ?? 180,
   };
   if (!Number.isInteger(c.port) || c.port < 1 || c.port > 65535) throw new Error('config.local.json の port は 1〜65535 の数にしてください');
   if (typeof c.workDir !== 'string' || !fs.existsSync(c.workDir) || !fs.statSync(c.workDir).isDirectory())
@@ -55,6 +59,8 @@ export function loadConfig(dir) {
   if (typeof c.whisperModel !== 'string' || !/^[A-Za-z0-9._\-/]+$/.test(c.whisperModel)) throw new Error('config.local.json の whisperModel は、small や large-v3-turbo のような名前にしてください');
   if (!Number.isInteger(c.whisperPort) || c.whisperPort < 1 || c.whisperPort > 65535 || c.whisperPort === c.port) throw new Error('config.local.json の whisperPort は、port と違う 1〜65535 の数にしてください');
   if (typeof c.model !== 'string' || !/^[A-Za-z0-9._\-\[\]]*$/.test(c.model)) throw new Error('config.local.json の model は、opus のようなモデルの名前にしてください');
+  if (!['', 'low', 'medium', 'high', 'xhigh', 'max'].includes(c.effort)) throw new Error('config.local.json の effort は low／medium／high／xhigh／max のどれかにしてください');
+  if (!Number.isInteger(c.usageIntervalSec) || c.usageIntervalSec < 60) throw new Error('config.local.json の usageIntervalSec は 60 以上の整数にしてください');
   if (typeof c.pythonCommand !== 'string') throw new Error('config.local.json の pythonCommand は文字で書いてください');
   if (!['standard', 'less'].includes(c.confirmMode)) throw new Error('config.local.json の confirmMode は "standard" か "less" にしてください');
   if (typeof c.followClaudeSettings !== 'boolean') throw new Error('config.local.json の followClaudeSettings は true か false にしてください');

@@ -158,6 +158,12 @@ A を選んだのは依頼者。理由は、頼みたいのが「タスク」で
 
 - 設定 `model`（config.local.json → defaults.local.json → 空）。空でなければ `claude -p` に `--model` を付ける。名前は英数字と `._-[]` だけ
 
+### Ver2.8 で足したこと（モデル・深さ・使用量の表示）
+
+- モデル：`/model` で読み書き。`auto` は `src/modelPick.mjs` が言葉と長さで opus／sonnet を決める。頼みの始めと終わりに `model` の知らせ（`active` true／false）を出し、Claude Code の init 行のモデル名で置き換える
+- 深さ：`effort`（既定 medium）を `--effort` で渡す。`/effort` で読み書き
+- 使用量：`src/usage.mjs` が `claude -p` に標準入力で `/usage` を渡す（ローカルの命令で、モデルの往復は 0）。`usage_report.rate_limits.limits` があれば使い、無ければ文字の「NN% used」を拾う。作業中の `rate_limit_event`（utilization 0〜1）でも更新する。間隔は `usageIntervalSec`（既定 180、60 以上）と頼みの終わり
+
 ## 5. 確認する操作
 
 Claude Code が道具を使おうとするたびに、サーバーに「使ってよいか」が届くようにする。Claude Code の設定で「許可済み」にしてある道具も、必ずサーバーを通す（許可済みのものは問い合わせが出ないので、道具を使う前に必ず呼ばれるフックを、起動のときに差し込む）。サーバーは次のように分ける。

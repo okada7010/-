@@ -3,6 +3,7 @@ import childProcess from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { parseRateLimitEvent } from './usage.mjs';
 import { StringDecoder } from 'node:string_decoder';
 import { fileURLToPath } from 'node:url';
 
@@ -41,11 +42,16 @@ export function parseStreamLine(line) {
   let j;
   try { j = JSON.parse(line); } catch { return []; }
   if (!j || typeof j !== 'object' || Array.isArray(j)) return [];
-  if (j.type === 'system' && j.subtype === 'init' && typeof j.session_id === 'string') return [{ type: 'session', id: j.session_id }];
+  if (j.type === 'system' && j.subtype === 'init' && typeof j.session_id === 'string') {
+    const out = [{ type: 'session', id: j.session_id }];
+    if (typeof j.model === 'string' && j.model) out.push({ type: 'model', model: j.model.slice(0, 80) });
+    return out;
+  }
   if (j.type === 'assistant' && Array.isArray(j.message?.content)) {
     return j.message.content.filter((c) => c?.type === 'text' && typeof c.text === 'string' && c.text !== '')
       .map((c) => ({ type: 'text', text: c.text }));
   }
+  if (j.type === 'rate_limit_event') { const r = parseRateLimitEvent(j); return r ? [{ type: 'rate', limit: r }] : []; }
   if (j.type === 'result') {
     return [{ type: 'done', text: typeof j.result === 'string' ? j.result : '', isError: j.is_error === true, sessionId: j.session_id ?? null }];
   }
@@ -54,11 +60,13 @@ export function parseStreamLine(line) {
 
 // 発話も設定の中身も、引数には入れない（発話は標準入力、設定と声向けの指示はファイルで渡す）。
 // こうしておくと、Windows の cmd を経由しても、発話の中の & や > が命令として読まれない。
-// model：使うモデル（空なら Claude Code の既定のモデル）
-export function buildArgs({ sessionId, settingsFile, promptFile, extraDirs, model = '' }) {
+// model：使うモデル（空なら Claude Code の既定のモデル）。頼むたびに読む関数でもよい
+// effort：考える深さ（low／medium／high／xhigh／max。空なら Claude Code の既定）
+export function buildArgs({ sessionId, settingsFile, promptFile, extraDirs, model = '', effort = '' }) {
   return [
     '-p', '--output-format', 'stream-json', '--verbose', '--permission-prompts', 'none',
     ...(model ? ['--model', model] : []),
+    ...(effort ? ['--effort', effort] : []),
     '--settings', settingsFile, '--append-system-prompt-file', promptFile,
     ...extraDirs.flatMap((d) => ['--add-dir', d]),
     ...(sessionId ? ['--resume', sessionId] : []),
@@ -79,7 +87,7 @@ export function winCommandLine(command, args) {
   }).join(' ');
 }
 
-export function createClaudeBrain({ command = 'claude', cwd, extraDirs = [], port, token, spawn = childProcess.spawn, stopGraceMs = 3000, wordsFile = null, model = '' }) {
+export function createClaudeBrain({ command = 'claude', cwd, extraDirs = [], port, token, spawn = childProcess.spawn, stopGraceMs = 3000, wordsFile = null, model = '', effort = '' }) {
   let files = null;
   const prepare = () => {
     // よく使う言葉は、書き足したらすぐ効くように、毎回読み直す
@@ -111,7 +119,7 @@ export function createClaudeBrain({ command = 'claude', cwd, extraDirs = [], por
         }
       };
       try {
-        const args = buildArgs({ sessionId, ...prepare(), extraDirs, model });
+        const args = buildArgs({ sessionId, ...prepare(), extraDirs, model: typeof model === 'function' ? model(text) : model, effort: typeof effort === 'function' ? effort() : effort });
         const env = { ...process.env, NOVA_PORT: String(port), NOVA_TOKEN: token };
         const opts = { cwd, env, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true };
         // Windows の .cmd は直接は起動できないので、cmd を経由する（shell:true は使わない）

@@ -292,7 +292,7 @@ on('state', (d) => {
   render();
 });
 on('user', (d) => { addLog('me', 'あなた', d.text); $('heard').textContent = ''; cue('承知しました。'); });
-on('activity', (d) => { if (d.label !== 'NOVA' && d.label !== '言葉') count.tool++; addActivity(d.label, d.detail); renderGauges(); });
+on('activity', (d) => { if (!['NOVA', '言葉', 'モデル', '深さ'].includes(d.label)) count.tool++; addActivity(d.label, d.detail); renderGauges(); });
 on('confirm', showConfirm);
 on('confirm_done', (d) => {
   const c = pending.get(d.id);
@@ -465,3 +465,73 @@ setInterval(renderGauges, 1000);
 setInterval(() => { if (serverState === 'working' && Date.now() - lastCue > 40000) cue('作業を続けています。', { onlyWhileWorking: true }); }, 5000);
 if (prefs.convo) convoLoop();
 render();
+
+// ── モデル：選ぶと次の頼みから使う。動いている間は、使っているモデルを光らせる
+function modelName(id) {
+  const m = /^claude-(opus|sonnet|haiku|fable)-(\d+)(?:-(\d+))?/.exec(id ?? '');
+  if (m) return `${m[1][0].toUpperCase()}${m[1].slice(1)} ${m[2]}${m[3] && m[3].length <= 2 ? '.' + m[3] : ''}`;
+  const a = /^(opus|sonnet|haiku|fable)$/.exec(id ?? '');
+  return a ? `${a[1][0].toUpperCase()}${a[1].slice(1)}` : (id ?? '');
+}
+function showModel(d) {
+  const pick = $('model-pick');
+  if (d.setting !== undefined) {
+    if (![...pick.options].some((o) => o.value === d.setting)) pick.add(new Option(d.setting, d.setting));
+    pick.value = d.setting;
+  }
+  const chip = $('model-running');
+  // 名前は Claude Code が知らせたもの。まだ届いていなければ、自動で選んだもの
+  const name = d.running ? modelName(d.running) : d.pick ? modelName(d.pick.model) : '';
+  chip.textContent = name;
+  chip.dataset.active = d.active ? 'true' : 'false';
+  chip.title = d.active ? `いま ${name} で動いています${d.pick ? `（${d.pick.why}）` : ''}` : `最後に使ったモデル：${name}`;
+}
+const postJson = async (url, body) => {
+  try {
+    const r = await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json', 'x-nova-token': token }, body: JSON.stringify(body) });
+    return await r.json();
+  } catch { return { ok: false }; }
+};
+postJson('/model', {}).then((j) => { if (j.ok) showModel(j); });
+$('model-pick').addEventListener('change', async () => {
+  const j = await postJson('/model', { model: $('model-pick').value });
+  if (j.ok) { showModel(j); addActivity('モデル', `次の頼みから ${$('model-pick').selectedOptions[0].textContent} を使います`); }
+  else addLog('err', 'お知らせ', j.error ?? 'モデルを変えられませんでした');
+});
+on('model', showModel);
+
+// ── 考える深さ
+postJson('/effort', {}).then((j) => { if (j.ok) $('effort-pick').value = j.effort; });
+$('effort-pick').addEventListener('change', async () => {
+  const j = await postJson('/effort', { effort: $('effort-pick').value });
+  if (j.ok) addActivity('深さ', `次の頼みから「${$('effort-pick').selectedOptions[0].textContent}」で考えます`);
+  else addLog('err', 'お知らせ', j.error ?? '考える深さを変えられませんでした');
+});
+
+// ── 使用量：読んだ値を出し、「何秒前に読んだか」を 1 秒ごとに進める
+let usageNow = { limits: [], at: null, error: null };
+function ago(iso) {
+  if (!iso) return '';
+  const s = Math.max(0, Math.round((Date.now() - Date.parse(iso)) / 1000));
+  return s < 60 ? `${s}秒前` : s < 3600 ? `${Math.floor(s / 60)}分前` : `${Math.floor(s / 3600)}時間前`;
+}
+function renderUsage() {
+  const el = $('usage');
+  el.replaceChildren('使用量 ');
+  const shown = usageNow.limits.filter((l) => l.label === '5時間' || l.label === '週');
+  const list = shown.length ? shown : usageNow.limits.slice(0, 2);
+  if (!list.length) { el.append('—'); el.title = usageNow.error ?? 'まだ読めていません'; return; }
+  list.forEach((l, i) => {
+    if (i) el.append('・');
+    const b = document.createElement('b');
+    b.textContent = `${l.label} ${Math.round(l.percent)}%`;
+    b.dataset.level = l.percent >= 90 ? 'high' : l.percent >= 70 ? 'warn' : 'ok';
+    el.append(b);
+  });
+  const a = document.createElement('span'); a.className = 'ago'; a.textContent = ` ${ago(usageNow.at)}`;
+  el.append(a);
+  el.title = usageNow.limits.map((l) => `${l.label} ${l.percent}%${l.resetsAt ? `（${new Date(l.resetsAt).toLocaleString('ja-JP', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })} に戻る）` : ''}`).join('\n') + (usageNow.error ? `\n${usageNow.error}` : '');
+}
+postJson('/usage', {}).then((j) => { if (j.ok) { usageNow = j; renderUsage(); } });
+on('usage', (d) => { usageNow = d; renderUsage(); });
+setInterval(renderUsage, 1000);

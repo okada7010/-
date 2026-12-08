@@ -11,6 +11,8 @@ import { HOOK_PATH } from './brain.mjs';
 import { createApp } from './server.mjs';
 import os from 'node:os';
 import { loadClaudeRules } from './userRules.mjs';
+import { resolveModel } from './modelPick.mjs';
+import { createUsageWatcher } from './usage.mjs';
 import { createWhisper } from './whisper.mjs';
 import { createClaudeBrain } from './brain.mjs';
 import { createFakeBrain } from './fakeBrain.mjs';
@@ -45,7 +47,7 @@ if (!fake && isInside(config.workDir, [root], root)) {
 }
 const brain = fake
   ? createFakeBrain()
-  : createClaudeBrain({ command: config.claudeCommand, cwd: config.workDir, extraDirs: config.extraDirs, port: config.port, token: hookToken, wordsFile: path.join(root, 'words.txt'), model: config.model });
+  : createClaudeBrain({ command: config.claudeCommand, cwd: config.workDir, extraDirs: config.extraDirs, port: config.port, token: hookToken, wordsFile: path.join(root, 'words.txt'), model: (text) => resolveModel(config.model, text), effort: () => config.effort });
 // 画面で決めた設定（会話の記録の保存先・確認の多さ）を、config.local.json に書き足す（ほかの設定はそのまま）
 function saveSetting(key, value) {
   const file = path.join(root, 'config.local.json');
@@ -57,7 +59,9 @@ function saveSetting(key, value) {
 // PC の中の聞き取り（Whisper）。使う設定のときだけ起動する（画面から切り替えたときも起動する）
 const whisper = createWhisper({ python: config.pythonCommand, port: config.whisperPort, model: config.whisperModel, wordsFile: wordsPath, log: (m) => console.log(`[Whisper] ${m}`) });
 if (config.speechEngine === 'whisper') whisper.start();
-const app = createApp({ whisper, wordsFile: wordsPath, countsFile: path.join(root, 'word-counts.json'), config, brain, token, hookToken, saveSetting: fake ? () => {} : saveSetting,
+// 使用量：数分おきに /usage を読む（偽の頭脳のときは読まない）
+const usage = fake ? null : createUsageWatcher({ command: config.claudeCommand, cwd: config.workDir, intervalMs: config.usageIntervalSec * 1000, onUpdate: (u) => app.setUsage(u) });
+const app = createApp({ usage, whisper, wordsFile: wordsPath, countsFile: path.join(root, 'word-counts.json'), config, brain, token, hookToken, saveSetting: fake ? () => {} : saveSetting,
   // ふだんの Claude Code の許可設定に合わせる（config.local.json の followClaudeSettings を false にすると、NOVA だけの決まりで聞く）
   loadRules: config.followClaudeSettings ? () => loadClaudeRules({ home: os.homedir(), workDir: config.workDir }) : () => undefined });
 
@@ -73,6 +77,7 @@ app.server.listen(config.port, '127.0.0.1', () => {
   console.log('NOVA を起動しました。ブラウザ（Chrome か Edge）で次を開いてください。');
   console.log(`  http://127.0.0.1:${config.port}/`);
   console.log(`作業フォルダ：${config.workDir}`);
+  usage?.start();
   console.log(config.speechEngine === 'whisper' ? `聞き取り：Whisper（${config.whisperModel}）。初めての起動では、モデルのダウンロードに時間がかかります` : '聞き取り：ブラウザ');
   console.log(config.logDir ? `会話の記録：${config.logDir}` : '会話の記録：保存しない（画面の「設定」で保存先を決められます）');
   if (fake) console.log('※ 試験用の頭脳で動いています（Claude Code は呼びません）');
