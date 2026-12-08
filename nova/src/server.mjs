@@ -3,6 +3,7 @@ import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import os from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { classify } from './classify.mjs';
 import { createConvLog, checkLogDir } from './convlog.mjs';
@@ -15,7 +16,8 @@ const escAttr = (s) => String(s).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)
 
 // token は画面用、hookToken はフック用。分けておくと、承認されたコマンドが自分で確認に「はい」と答えられない。
 // saveLogDir：会話の記録の保存先を、設定ファイルに書き残す（起動側が渡す）
-export function createApp({ config, brain, token, hookToken, confirmTimeoutMs = 60000, saveLogDir = () => {} }) {
+export function createApp({ config, brain, token, hookToken, confirmTimeoutMs = 60000, saveLogDir = () => {}, loadRules = () => undefined }) {
+  // loadRules：この PC の Claude Code の許可設定を返す（道具を使うたびに読み直す）
   const clients = new Set();
   const confirms = new Map(); // id → { info, finish(yes, why) }
   let approvedHosts = new Set();
@@ -35,6 +37,8 @@ export function createApp({ config, brain, token, hookToken, confirmTimeoutMs = 
   };
   const refreshState = () => { if (current) setState(confirms.size > 0 ? 'confirming' : 'working'); };
 
+  function safeRules() { try { return loadRules(); } catch { return undefined; } }
+
   function denyAllConfirms(why) {
     for (const c of [...confirms.values()]) c.finish(false, why);
   }
@@ -45,7 +49,12 @@ export function createApp({ config, brain, token, hookToken, confirmTimeoutMs = 
     const r = classify(toolName, toolInput, {
       dirs: [config.workDir, ...config.extraDirs], cwd: config.workDir, approvedHosts,
       protectedDirs: [ROOT], allowedMcpTools: config.allowedMcpTools ?? [],
+      home: os.homedir(), userRules: safeRules(),
     });
+    if (r.decision === 'deny') {
+      broadcast('activity', { label: r.label, detail: r.detail });
+      return Promise.resolve({ decision: 'deny', reason: `NOVA：${r.label}` });
+    }
     if (r.decision === 'allow') {
       broadcast('activity', { label: r.label, detail: r.detail });
       refreshState();

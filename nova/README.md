@@ -104,6 +104,17 @@ NOVA との会話を、日ごとの .md ファイルに書き足して残せま�
 
 ## 確認する操作
 
+**ふだんの Claude Code の許可設定に合わせます。** この PC の Claude Code の設定ファイル（`%USERPROFILE%\.claude\settings.json`、作業フォルダの `.claude\settings.json`・`.claude\settings.local.json`）の `permissions` を読みます。
+
+- `allow` にあるもの（例：`Bash(npm run test:*)`、`mcp__Google_Drive`、`WebFetch(domain:example.com)`）は、NOVA でも聞かずに動かします
+- `deny` にあるものは、聞かずに断ります
+- `defaultMode` が `bypassPermissions` なら、下の「守る場所」以外は聞きません
+- ただし、NOVA 自身のファイルと、Claude Code の設定ファイル（`.claude`・`CLAUDE.md` など）を書き換えるときは、設定にかかわらず聞きます
+- Claude Code で「今後は聞かない」を選んだものは、その設定ファイルに書かれるので、NOVA でも聞かなくなります
+- Cowork（デスクトップアプリ）の許可は別の仕組みなので、読めません
+- NOVA だけの決まりに戻すときは、`config.local.json` に `"followClaudeSettings": false` と書きます
+
+
 Claude Code が道具を使う前に、NOVA が必ず間に入ります。Claude Code の設定で許可済みの道具も、同じように扱います。
 
 | 分け方 | 例 | 扱い |

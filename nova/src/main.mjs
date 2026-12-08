@@ -9,6 +9,8 @@ import { isInside } from './classify.mjs';
 import { spawn } from 'node:child_process';
 import { HOOK_PATH } from './brain.mjs';
 import { createApp } from './server.mjs';
+import os from 'node:os';
+import { loadClaudeRules } from './userRules.mjs';
 import { createClaudeBrain } from './brain.mjs';
 import { createFakeBrain } from './fakeBrain.mjs';
 
@@ -51,7 +53,9 @@ function saveLogDir(dir) {
   cur.logDir = dir;
   fs.writeFileSync(file, JSON.stringify(cur, null, 2));
 }
-const app = createApp({ config, brain, token, hookToken, saveLogDir: fake ? () => {} : saveLogDir });
+const app = createApp({ config, brain, token, hookToken, saveLogDir: fake ? () => {} : saveLogDir,
+  // ふだんの Claude Code の許可設定に合わせる（config.local.json の followClaudeSettings を false にすると、NOVA だけの決まりで聞く）
+  loadRules: config.followClaudeSettings ? () => loadClaudeRules({ home: os.homedir(), workDir: config.workDir }) : () => undefined });
 
 app.server.on('error', (e) => {
   if (e.code === 'EADDRINUSE') {

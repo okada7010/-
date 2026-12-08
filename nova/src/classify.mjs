@@ -1,3 +1,5 @@
+import { matchRule } from './userRules.mjs';
+
 // 道具の分け方：そのまま通す（allow）か、利用者に確認する（ask）か。
 // 分からないものは必ず ask にする。
 
@@ -118,6 +120,21 @@ export function classify(toolName, toolInput, ctx) {
   const name = typeof toolName === 'string' ? toolName : '';
   const input = toolInput && typeof toolInput === 'object' ? toolInput : {};
   const res = (decision, label, detail, extra = {}) => ({ decision, label, detail: cut(detail), ...extra });
+  const base = baseClassify(name, input, ctx, res);
+  const rules = ctx.userRules;
+  if (!rules) return base;
+  // ふだんの Claude Code の設定に合わせる。禁止は許可より強い
+  const opt = { cwd: ctx.cwd, home: ctx.home ?? '', base: ctx.cwd };
+  const hit = (list, forDeny) => list.some((r) => { try { return matchRule(r.rule, name, input, { ...opt, base: r.base }, { forDeny }); } catch { return false; } });
+  if (hit(rules.deny, true)) return { ...base, decision: 'deny', label: `${base.label}（Claude Code の設定で禁止）` };
+  if (base.decision === 'allow') return base;
+  // NOVA の仕組みと、Claude Code の設定ファイルを書き換えるものは、許可の規則があっても聞く
+  if (WRITE_TOOLS.has(name) && isProtected(input.file_path ?? input.notebook_path, ctx)) return base;
+  if (rules.mode === 'bypassPermissions' || hit(rules.allow, false)) return { ...base, decision: 'allow', label: `${base.label}（Claude Code の設定で許可済み）` };
+  return base;
+}
+
+function baseClassify(name, input, ctx, res) {
 
   if (READ_TOOLS.has(name)) {
     const p = input.file_path ?? input.path ?? input.notebook_path ?? ctx.cwd;

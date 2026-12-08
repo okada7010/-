@@ -12,10 +12,10 @@ const TOKEN = 'a'.repeat(48);
 const HOOK_TOKEN = 'h'.repeat(48);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-async function start(t, { script, confirmTimeoutMs = 60000, voicevoxUrl = 'http://127.0.0.1:1', saveLogDir } = {}) {
+async function start(t, { script, confirmTimeoutMs = 60000, voicevoxUrl = 'http://127.0.0.1:1', saveLogDir, loadRules } = {}) {
   const brain = createFakeBrain(script ? { script } : {});
   const config = { port: 0, workDir: '/work', extraDirs: [], claudeCommand: 'claude', speechRate: 1.1, voicevoxUrl, logDir: '' };
-  const app = createApp({ config, brain, token: TOKEN, hookToken: HOOK_TOKEN, confirmTimeoutMs, saveLogDir });
+  const app = createApp({ config, brain, token: TOKEN, hookToken: HOOK_TOKEN, confirmTimeoutMs, saveLogDir, loadRules });
   await new Promise((r) => app.server.listen(0, '127.0.0.1', r));
   const port = app.server.address().port;
   const base = `http://127.0.0.1:${port}`;
@@ -341,4 +341,18 @@ test('会話の記録：設定したフォルダに、日ごとの .md で残る
   assert.match(s, /\*\*NOVA\*\*/);
   assert.equal((await a.post('/log-dir', { dir: '' })).status, 200);
   assert.deepEqual(saved, [dir, '']);
+});
+
+test('Claude Code の許可設定に合わせる：許可は聞かずに通し、禁止は聞かずに断る', async (t) => {
+  const rules = { allow: [{ rule: 'Bash(npm:*)', base: '/work' }], deny: [{ rule: 'Bash(rm:*)', base: '/work' }], mode: 'default' };
+  let gate;
+  const a = await start(t, { loadRules: () => rules, script: async () => { gate = true; await new Promise(() => {}); } });
+  const ev = await a.events();
+  await a.post('/say', { text: 'x' });
+  for (let i = 0; i < 100 && !gate; i++) await sleep(10);
+  assert.deepEqual(await (await a.hook({ tool_name: 'Bash', tool_input: { command: 'npm test' } })).json(), { decision: 'allow', reason: 'NOVA：確認のいらない操作です' });
+  const d = await (await a.hook({ tool_name: 'Bash', tool_input: { command: 'rm -rf x' } })).json();
+  assert.equal(d.decision, 'deny');
+  assert.match(d.reason, /Claude Code の設定で禁止/);
+  assert.equal(ev.ev.filter((e) => e.name === 'confirm').length, 0);
 });
