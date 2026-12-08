@@ -232,6 +232,13 @@ test('loadConfig', () => {
   const c2 = loadConfig(dir);
   assert.equal(c2.port, 9000); assert.equal(c2.workDir, dir); assert.equal(c2.speechRate, 1.1);
   assert.equal(loadConfig(dir).voicevoxUrl, 'http://127.0.0.1:50021');
+  // 配る zip に入れた defaults.local.json の logDir を、設定が無いときの既定にする
+  assert.equal(loadConfig(dir).logDir, '');
+  fs.writeFileSync(path.join(dir, 'defaults.local.json'), JSON.stringify({ logDir: '/v/NOVA' }));
+  assert.equal(loadConfig(dir).logDir, '/v/NOVA');
+  fs.writeFileSync(path.join(dir, 'config.local.json'), JSON.stringify({ workDir: dir, logDir: '' }));
+  assert.equal(loadConfig(dir).logDir, ''); // 画面で「記録しない」にしたら、そちらが勝つ
+  fs.rmSync(path.join(dir, 'defaults.local.json'));
   fs.writeFileSync(path.join(dir, 'config.local.json'), JSON.stringify({ workDir: dir, voicevoxUrl: 'http://example.com:50021' }));
   assert.throws(() => loadConfig(dir), /voicevoxUrl/);
   fs.writeFileSync(path.join(dir, 'config.local.json'), '{ こわれた');

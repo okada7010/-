@@ -3,6 +3,14 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { checkLogDir } from './convlog.mjs';
 
+// 配る人が用意する既定（defaults.local.json）。リポジトリには入れない。読めなければ無いものとする
+function readDefaults(dir) {
+  try {
+    const j = JSON.parse(fs.readFileSync(path.join(dir, 'defaults.local.json'), 'utf8').replace(/^\uFEFF/, ''));
+    return j && typeof j === 'object' && !Array.isArray(j) ? j : {};
+  } catch { return {}; }
+}
+
 export function loadConfig(dir) {
   const file = path.join(dir, 'config.local.json');
   let user = {};
@@ -19,7 +27,7 @@ export function loadConfig(dir) {
     speechRate: user.speechRate ?? 1.1,
     allowedMcpTools: user.allowedMcpTools ?? [],
     voicevoxUrl: user.voicevoxUrl ?? 'http://127.0.0.1:50021',
-    logDir: user.logDir ?? '',
+    logDir: user.logDir ?? readDefaults(dir).logDir ?? '',
   };
   if (!Number.isInteger(c.port) || c.port < 1 || c.port > 65535) throw new Error('config.local.json の port は 1〜65535 の数にしてください');
   if (typeof c.workDir !== 'string' || !fs.existsSync(c.workDir) || !fs.statSync(c.workDir).isDirectory())
