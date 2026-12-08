@@ -1,4 +1,4 @@
-// NOVA の顔：輪と波の形。状態で色と動きが変わる。
+// NOVA の顔：計器の輪と、まん中のアメーバ。状態で色と動きが変わる。
 const LOOK = {
   idle: { color: '#35d0c0', speed: 0.25, wave: 0.03, spin: 0.05 },
   listening: { color: '#4fd08a', speed: 1.6, wave: 0.10, spin: 0.1 },
@@ -7,6 +7,12 @@ const LOOK = {
   speaking: { color: '#5ab8ff', speed: 2.2, wave: 0.12, spin: 0.1 },
   confirming: { color: '#ff5d5d', speed: 0.6, wave: 0.03, spin: 0.0 },
 };
+
+// '#35d0c0' と透明度から 'rgba(...)' を作る
+function rgba(hex, a) {
+  const n = parseInt(hex.slice(1), 16);
+  return `rgba(${(n >> 16) & 255}, ${(n >> 8) & 255}, ${n & 255}, ${a})`;
+}
 
 export function createFace(canvas) {
   const ctx = canvas.getContext('2d');
@@ -56,21 +62,51 @@ export function createFace(canvas) {
       g.addColorStop(0, 'transparent'); g.addColorStop(0.82, 'transparent'); g.addColorStop(1, look.color);
       ctx.globalAlpha = 0.22; ctx.fillStyle = g; ctx.beginPath(); ctx.arc(cx, cy, R * 0.9, 0, Math.PI * 2); ctx.fill(); ctx.fillStyle = look.color;
     }
-    // 波の輪
-    ctx.globalAlpha = 0.9 * blink; ctx.lineWidth = 3;
-    ctx.beginPath();
-    for (let i = 0; i <= 180; i++) {
-      const a = (i / 180) * Math.PI * 2;
-      const k = Math.sin(a * 6 + t * look.speed * 3) * 0.6 + Math.sin(a * 11 - t * look.speed * 2) * 0.4;
-      const r = R * (0.72 + look.wave * k);
-      const x = cx + Math.cos(a) * r; const y = cy + Math.sin(a) * r;
-      if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+    // アメーバ：ゆっくり形を変える体（ゆらぐ輪郭・伸びる足・核・つぶつぶ）
+    const amp = 0.05 + look.wave * 0.9;
+    const sp = 0.4 + look.speed * 0.5;
+    // 体の半径。低い波を重ねて、ぐにゃっとした形にする。ときどき 1 本、足（突起）が伸びる
+    const foot = t * 0.23 * sp;
+    const footLen = 0.10 + 0.08 * Math.sin(t * 0.7 * sp);
+    const radius = (a, scale, ph) => {
+      let k = 1
+        + amp * 0.9 * Math.sin(a * 2 + t * 0.9 * sp + ph)
+        + amp * 0.6 * Math.sin(a * 3 - t * 1.3 * sp + 1.7 + ph)
+        + amp * 0.35 * Math.sin(a * 5 + t * 2.1 * sp + 0.4 + ph);
+      const d = Math.atan2(Math.sin(a - foot), Math.cos(a - foot));
+      k += footLen * Math.exp(-(d * d) / 0.12);
+      return R * scale * k;
+    };
+    const blobPath = (scale, ph, ox = 0, oy = 0) => {
+      ctx.beginPath();
+      for (let i = 0; i <= 120; i++) {
+        const a = (i / 120) * Math.PI * 2;
+        const r = radius(a, scale, ph);
+        const x = cx + ox + Math.cos(a) * r; const y = cy + oy + Math.sin(a) * r;
+        if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+      }
+      ctx.closePath();
+    };
+    // 体の中身（真ん中が濃く、ふちが薄い）
+    const g = ctx.createRadialGradient(cx, cy, R * 0.05, cx, cy, R * 0.9);
+    g.addColorStop(0, rgba(look.color, 0.42)); g.addColorStop(0.7, rgba(look.color, 0.16)); g.addColorStop(1, rgba(look.color, 0.05));
+    ctx.globalAlpha = blink; ctx.fillStyle = g; blobPath(0.72, 0); ctx.fill();
+    // 膜（外のふちと、内側のうすい膜）
+    ctx.strokeStyle = look.color; ctx.lineWidth = 3; ctx.globalAlpha = 0.9 * blink; blobPath(0.72, 0); ctx.stroke();
+    ctx.lineWidth = 1.5; ctx.globalAlpha = 0.3 * blink; blobPath(0.62, 0.8); ctx.stroke();
+    // つぶつぶ（体の中をただよう）
+    ctx.fillStyle = look.color;
+    for (let i = 0; i < 14; i++) {
+      const a = i * 2.4 + t * 0.15 * sp * (i % 2 ? 1 : -1);
+      const rr = R * (0.18 + 0.36 * ((i * 0.618) % 1)) * (1 + 0.08 * Math.sin(t * sp + i));
+      ctx.globalAlpha = (0.25 + 0.35 * ((i * 0.37) % 1)) * blink;
+      ctx.beginPath(); ctx.arc(cx + Math.cos(a) * rr, cy + Math.sin(a) * rr, R * (0.012 + 0.014 * ((i * 0.53) % 1)), 0, Math.PI * 2); ctx.fill();
     }
-    ctx.closePath(); ctx.stroke();
-    // 芯
+    // 核（少しずれて、ゆっくり動く。話すときはふくらむ）
     const pulse = 0.5 + 0.5 * Math.sin(t * look.speed * 2);
-    ctx.globalAlpha = 0.12 + 0.1 * pulse; ctx.beginPath(); ctx.arc(cx, cy, R * (0.42 + 0.05 * pulse), 0, Math.PI * 2); ctx.fill();
-    ctx.globalAlpha = 0.8 * blink; ctx.beginPath(); ctx.arc(cx, cy, R * 0.09, 0, Math.PI * 2); ctx.fill();
+    const nx = R * 0.08 * Math.sin(t * 0.5 * sp); const ny = R * 0.06 * Math.cos(t * 0.37 * sp);
+    ctx.globalAlpha = (0.35 + 0.15 * pulse) * blink; blobPath(0.2 + 0.03 * pulse, 2.1, nx, ny); ctx.fill();
+    ctx.globalAlpha = 0.85 * blink; ctx.beginPath(); ctx.arc(cx + nx, cy + ny, R * 0.07, 0, Math.PI * 2); ctx.fill();
     ctx.globalAlpha = 1;
   }
 
