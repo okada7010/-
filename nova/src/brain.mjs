@@ -54,9 +54,11 @@ export function parseStreamLine(line) {
 
 // 発話も設定の中身も、引数には入れない（発話は標準入力、設定と声向けの指示はファイルで渡す）。
 // こうしておくと、Windows の cmd を経由しても、発話の中の & や > が命令として読まれない。
-export function buildArgs({ sessionId, settingsFile, promptFile, extraDirs }) {
+// model：使うモデル（空なら Claude Code の既定のモデル）
+export function buildArgs({ sessionId, settingsFile, promptFile, extraDirs, model = '' }) {
   return [
     '-p', '--output-format', 'stream-json', '--verbose', '--permission-prompts', 'none',
+    ...(model ? ['--model', model] : []),
     '--settings', settingsFile, '--append-system-prompt-file', promptFile,
     ...extraDirs.flatMap((d) => ['--add-dir', d]),
     ...(sessionId ? ['--resume', sessionId] : []),
@@ -77,7 +79,7 @@ export function winCommandLine(command, args) {
   }).join(' ');
 }
 
-export function createClaudeBrain({ command = 'claude', cwd, extraDirs = [], port, token, spawn = childProcess.spawn, stopGraceMs = 3000, wordsFile = null }) {
+export function createClaudeBrain({ command = 'claude', cwd, extraDirs = [], port, token, spawn = childProcess.spawn, stopGraceMs = 3000, wordsFile = null, model = '' }) {
   let files = null;
   const prepare = () => {
     // よく使う言葉は、書き足したらすぐ効くように、毎回読み直す
@@ -109,7 +111,7 @@ export function createClaudeBrain({ command = 'claude', cwd, extraDirs = [], por
         }
       };
       try {
-        const args = buildArgs({ sessionId, ...prepare(), extraDirs });
+        const args = buildArgs({ sessionId, ...prepare(), extraDirs, model });
         const env = { ...process.env, NOVA_PORT: String(port), NOVA_TOKEN: token };
         const opts = { cwd, env, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true };
         // Windows の .cmd は直接は起動できないので、cmd を経由する（shell:true は使わない）

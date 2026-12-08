@@ -15,6 +15,13 @@ test('parseStreamLine', () => {
     assert.deepEqual(parseStreamLine(l), [], l);
 });
 
+test('buildArgs：model があれば --model を付け、無ければ付けない', () => {
+  const base = { sessionId: null, settingsFile: '/t/s.json', promptFile: '/t/v.txt', extraDirs: [] };
+  assert.ok(!buildArgs(base).includes('--model'));
+  const a = buildArgs({ ...base, model: 'opus' });
+  assert.equal(a[a.indexOf('--model') + 1], 'opus');
+});
+
 test('buildArgs：発話も設定の中身も、引数に入れない', () => {
   const a = buildArgs({ sessionId: null, settingsFile: '/t/settings.json', promptFile: '/t/voice.txt', extraDirs: ['/d1'] });
   assert.deepEqual(a, ['-p', '--output-format', 'stream-json', '--verbose', '--permission-prompts', 'none',
