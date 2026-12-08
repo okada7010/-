@@ -72,3 +72,14 @@ test('前の Whisper が同じポートに残っていたら（合言葉が合�
   assert.equal(st.state, 'error');
   assert.match(st.error, /前の Whisper が残っています/);
 });
+
+test('faster-whisper が入っていないときは、SETUP_WHISPER.bat を案内する', async () => {
+  let proc;
+  const fetchImpl = async () => ({ ok: true, status: 200, json: async () => ({ ready: false, error: "No module named 'faster_whisper'" }) });
+  const w = createWhisper({ python: 'py', spawn: () => (proc = fakeProc()), fetchImpl });
+  w.start();
+  proc.stdout.emit('data', 'NOVA_STT_PORT 50124\n');
+  const st = await w.status();
+  assert.equal(st.state, 'error');
+  assert.match(st.error, /SETUP_WHISPER\.bat/);
+});

@@ -4,6 +4,8 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawn as nodeSpawn } from 'node:child_process';
 
+const NOT_INSTALLED = 'Whisper がまだ入っていません。NOVA を閉じて、NOVA のフォルダの SETUP_WHISPER.bat を実行してから、もう一度起動してください';
+
 export const WHISPER_SCRIPT = fileURLToPath(new URL('../stt/whisper_server.py', import.meta.url));
 
 export function pythonCandidates(configured, platform = process.platform) {
@@ -50,7 +52,7 @@ export function createWhisper({ python, port = 0, model = 'large-v3-turbo', word
       p.on('exit', (code) => {
         if (child !== p) return;
         child = null; started = false;
-        if (/No module named ['"]?(faster_whisper|numpy)/.test(errText)) lastError = 'Whisper が入っていません。NOVA のフォルダの SETUP_WHISPER.bat を実行してください';
+        if (/No module named ['"]?(faster_whisper|numpy)/.test(errText)) lastError = NOT_INSTALLED;
         else lastError = `Whisper が止まりました（${code}）${errText ? '：' + errText.trim().split('\n').at(-1) : ''}`;
         log(lastError);
       });
@@ -66,7 +68,11 @@ export function createWhisper({ python, port = 0, model = 'large-v3-turbo', word
       // 合言葉が合わない：前に起動した Whisper が、同じポートに残っている
       if (r.status === 401) return { state: 'error', error: `ポート ${livePort} に前の Whisper が残っています。PC を再起動するか、設定の whisperPort を 0 にしてください` };
       const j = await r.json();
-      if (j.error) return { state: 'error', error: `モデルを読み込めませんでした：${j.error}` };
+      if (j.error) {
+        // faster-whisper が入っていない（SETUP_WHISPER.bat をまだ実行していない）
+        if (/No module named ['"]?(faster_whisper|ctranslate2|numpy)/.test(j.error)) return { state: 'error', error: NOT_INSTALLED };
+        return { state: 'error', error: `モデルを読み込めませんでした：${j.error}` };
+      }
       return j.ready ? { state: 'ready', model: j.model, device: j.device } : { state: 'loading', model };
     } catch { return lastError ? { state: 'error', error: lastError } : { state: 'loading', model }; }
   }
