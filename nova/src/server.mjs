@@ -158,6 +158,38 @@ export function createApp({ config, brain, token, hookToken, confirmTimeoutMs = 
       approvedHosts = new Set();
       json(res, 200, { ok: true });
     },
+    // VOICEVOX（この PC の中の読み上げエンジン）の声の一覧。動いていなければ空
+    async '/voices'(req, res) {
+      await readBody(req);
+      try {
+        const r = await fetch(`${config.voicevoxUrl}/speakers`, { signal: AbortSignal.timeout(2000) });
+        if (!r.ok) throw new Error('bad status');
+        const voices = [];
+        for (const sp of await r.json()) for (const st of sp.styles ?? []) {
+          if (Number.isInteger(st.id) && voices.length < 500) voices.push({ id: st.id, name: `${String(sp.name).slice(0, 40)}（${String(st.name).slice(0, 40)}）` });
+        }
+        json(res, 200, { ok: true, voices });
+      } catch { json(res, 200, { ok: true, voices: [] }); }
+    },
+    // VOICEVOX で 1 文を音にする
+    async '/tts'(req, res) {
+      const b = await readBody(req);
+      if (typeof b.text !== 'string' || b.text.trim() === '' || !Number.isInteger(b.speaker) || b.speaker < 0) return json(res, 400, { error: '読み上げの形が違います' });
+      const num = (v, d, lo, hi) => (typeof v === 'number' && Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : d);
+      try {
+        const sig = () => AbortSignal.timeout(20000);
+        const q = await fetch(`${config.voicevoxUrl}/audio_query?${new URLSearchParams({ text: b.text.slice(0, 300), speaker: String(b.speaker) })}`, { method: 'POST', signal: sig() });
+        if (!q.ok) throw new Error('query');
+        const query = await q.json();
+        query.speedScale = num(b.speed, 1, 0.5, 2);
+        query.pitchScale = (num(b.pitch, 1, 0.5, 1.6) - 1) * 0.15; // 画面の「高さ」1 が、VOICEVOX の 0
+        const s = await fetch(`${config.voicevoxUrl}/synthesis?speaker=${b.speaker}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(query), signal: sig() });
+        if (!s.ok) throw new Error('synthesis');
+        const wav = Buffer.from(await s.arrayBuffer());
+        res.writeHead(200, { 'content-type': 'audio/wav', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' });
+        res.end(wav);
+      } catch { json(res, 502, { error: 'VOICEVOX で読み上げられませんでした' }); }
+    },
     async '/hook'(req, res) {
       const b = await readBody(req);
       json(res, 200, await decide(b.tool_name, b.tool_input));

@@ -18,13 +18,36 @@ export function toSpeakable(text) {
   return out;
 }
 
-export function createSpeech({ rate = 1.1, pitch = 1 } = {}) {
+export function createSpeech({ rate = 1.1, pitch = 1, token = '' } = {}) {
   const Rec = window.SpeechRecognition || window.webkitSpeechRecognition;
   const synth = window.speechSynthesis;
   const supported = { listen: !!Rec, speak: !!synth && typeof window.SpeechSynthesisUtterance === 'function' };
   let rec = null;
   let speakRun = 0;
   let voiceName = '';
+
+  // VOICEVOX（この PC の中の読み上げエンジン）。動いていれば、声の一覧に加わる。名前は「vv:番号」
+  let vvVoices = [];
+  let ctx = null;
+  let source = null;
+  const vvPost = (path, body) => fetch(path, { method: 'POST', headers: { 'content-type': 'application/json', 'x-nova-token': token }, body: JSON.stringify(body) });
+  async function vvFetch(part, speaker) {
+    const r = await vvPost('/tts', { text: part, speaker, speed: rate, pitch });
+    if (!r.ok) throw new Error('tts');
+    ctx ??= new (window.AudioContext || window.webkitAudioContext)();
+    if (ctx.state === 'suspended') await ctx.resume();
+    return ctx.decodeAudioData(await r.arrayBuffer());
+  }
+  function vvPlay(buffer) {
+    return new Promise((resolve) => {
+      const s = ctx.createBufferSource();
+      source = s;
+      s.buffer = buffer; s.connect(ctx.destination);
+      s.onended = () => { if (source === s) source = null; resolve(); };
+      s.start();
+    });
+  }
+  const vvStop = () => { if (source) { const s = source; source = null; try { s.stop(); } catch { /* すでに止まっている */ } } };
 
   // 日本語の声。自然な声（Natural / Online）を先に並べる
   const natural = (v) => (/natural|online/i.test(v.name) ? 0 : 1);
@@ -35,6 +58,11 @@ export function createSpeech({ rate = 1.1, pitch = 1 } = {}) {
     supported,
     voices,
     setVoice(name) { voiceName = name; },
+    vvVoices: () => vvVoices,
+    async loadVvVoices() {
+      try { const j = await (await vvPost('/voices', {})).json(); vvVoices = Array.isArray(j.voices) ? j.voices : []; } catch { vvVoices = []; }
+      return vvVoices;
+    },
     setRate(r) { rate = r; },
     setPitch(p) { pitch = p; },
     onVoices(fn) { if (supported.speak) synth.addEventListener('voiceschanged', fn); },
@@ -79,8 +107,27 @@ export function createSpeech({ rate = 1.1, pitch = 1 } = {}) {
     async speak(text) {
       if (!supported.speak) return;
       const run = ++speakRun;
-      synth.cancel();
-      for (const part of toSpeakable(text)) {
+      synth.cancel(); vvStop();
+      const parts = toSpeakable(text);
+      const m = /^vv:(\d+)$/.exec(voiceName);
+      if (m && parts.length > 0) {
+        // 次の文の音を先に作っておき、文の間が空かないようにする。失敗したら、残りはブラウザの声で読む
+        try {
+          const speaker = Number(m[1]);
+          let next = vvFetch(parts[0], speaker);
+          while (parts.length > 0) {
+            const buffer = await next;
+            if (run !== speakRun) return;
+            parts.shift();
+            next = parts.length > 0 ? vvFetch(parts[0], speaker) : null;
+            next?.catch(() => {});
+            await vvPlay(buffer);
+            if (run !== speakRun) return;
+          }
+          return;
+        } catch { /* 下の、ブラウザの声に切り替える */ }
+      }
+      for (const part of parts) {
         if (run !== speakRun) return;
         await new Promise((resolve) => {
           const u = new SpeechSynthesisUtterance(part);
@@ -91,6 +138,6 @@ export function createSpeech({ rate = 1.1, pitch = 1 } = {}) {
         });
       }
     },
-    stopSpeaking() { speakRun++; if (supported.speak) synth.cancel(); },
+    stopSpeaking() { speakRun++; vvStop(); if (supported.speak) synth.cancel(); },
   };
 }

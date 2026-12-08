@@ -12,9 +12,9 @@ const TOKEN = 'a'.repeat(48);
 const HOOK_TOKEN = 'h'.repeat(48);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-async function start(t, { script, confirmTimeoutMs = 60000 } = {}) {
+async function start(t, { script, confirmTimeoutMs = 60000, voicevoxUrl = 'http://127.0.0.1:1' } = {}) {
   const brain = createFakeBrain(script ? { script } : {});
-  const config = { port: 0, workDir: '/work', extraDirs: [], claudeCommand: 'claude', speechRate: 1.1 };
+  const config = { port: 0, workDir: '/work', extraDirs: [], claudeCommand: 'claude', speechRate: 1.1, voicevoxUrl };
   const app = createApp({ config, brain, token: TOKEN, hookToken: HOOK_TOKEN, confirmTimeoutMs });
   await new Promise((r) => app.server.listen(0, '127.0.0.1', r));
   const port = app.server.address().port;
@@ -231,6 +231,9 @@ test('loadConfig', () => {
   fs.writeFileSync(path.join(dir, 'config.local.json'), JSON.stringify({ port: 9000, workDir: dir, extraDirs: [dir] }));
   const c2 = loadConfig(dir);
   assert.equal(c2.port, 9000); assert.equal(c2.workDir, dir); assert.equal(c2.speechRate, 1.1);
+  assert.equal(loadConfig(dir).voicevoxUrl, 'http://127.0.0.1:50021');
+  fs.writeFileSync(path.join(dir, 'config.local.json'), JSON.stringify({ workDir: dir, voicevoxUrl: 'http://example.com:50021' }));
+  assert.throws(() => loadConfig(dir), /voicevoxUrl/);
   fs.writeFileSync(path.join(dir, 'config.local.json'), '{ こわれた');
   assert.throws(() => loadConfig(dir), /config\.local\.json/);
   fs.writeFileSync(path.join(dir, 'config.local.json'), JSON.stringify({ port: 'abc' }));
@@ -261,4 +264,52 @@ test('作業中に「新しい会話」を押したら、古い会話の ID に�
   await s.post('/say', { text: '二' });
   await e.waitFor((x) => x.name === 'say' && x.data.text === 'ok');
   assert.equal(s.brain.calls[1].sessionId, null);
+});
+
+// ── VOICEVOX（PC の中で動く読み上げエンジン）への中継
+async function fakeVoicevox(t) {
+  const seen = [];
+  const s = http.createServer((req, res) => {
+    const u = new URL(req.url, 'http://x');
+    let body = '';
+    req.on('data', (d) => { body += d; });
+    req.on('end', () => {
+      seen.push({ path: u.pathname, q: Object.fromEntries(u.searchParams), body });
+      if (u.pathname === '/speakers') { res.writeHead(200, { 'content-type': 'application/json' }); return res.end(JSON.stringify([{ name: 'ずんだもん', styles: [{ name: 'ノーマル', id: 3 }, { name: 'あまあま', id: 1 }] }])); }
+      if (u.pathname === '/audio_query') { res.writeHead(200, { 'content-type': 'application/json' }); return res.end(JSON.stringify({ speedScale: 1, pitchScale: 0, kana: 'x' })); }
+      if (u.pathname === '/synthesis') { res.writeHead(200, { 'content-type': 'audio/wav' }); return res.end(Buffer.from('RIFFfake')); }
+      res.writeHead(404); res.end();
+    });
+  });
+  await new Promise((r) => s.listen(0, '127.0.0.1', r));
+  t.after(() => { s.close(); s.closeAllConnections?.(); });
+  return { url: `http://127.0.0.1:${s.address().port}`, seen };
+}
+
+test('VOICEVOX：声の一覧を返す。エンジンが動いていなければ空', async (t) => {
+  const vv = await fakeVoicevox(t);
+  const a = await start(t, { voicevoxUrl: vv.url });
+  const r = await a.post('/voices');
+  assert.deepEqual(await r.json(), { ok: true, voices: [{ id: 3, name: 'ずんだもん（ノーマル）' }, { id: 1, name: 'ずんだもん（あまあま）' }] });
+  const b = await start(t, { voicevoxUrl: 'http://127.0.0.1:1' });
+  assert.deepEqual(await (await b.post('/voices')).json(), { ok: true, voices: [] });
+});
+
+test('VOICEVOX：読み上げの音を返す。速さと高さを渡す。合言葉が要る', async (t) => {
+  const vv = await fakeVoicevox(t);
+  const a = await start(t, { voicevoxUrl: vv.url });
+  const r = await a.post('/tts', { text: 'こんにちは', speaker: 3, speed: 1.2, pitch: 1.2 });
+  assert.equal(r.status, 200);
+  assert.equal(r.headers.get('content-type'), 'audio/wav');
+  assert.equal(Buffer.from(await r.arrayBuffer()).toString(), 'RIFFfake');
+  const q = vv.seen.find((x) => x.path === '/audio_query');
+  assert.deepEqual(q.q, { text: 'こんにちは', speaker: '3' });
+  const s = JSON.parse(vv.seen.find((x) => x.path === '/synthesis').body);
+  assert.equal(s.speedScale, 1.2);
+  assert.ok(Math.abs(s.pitchScale - 0.03) < 1e-9);
+  assert.equal((await a.post('/tts', { text: '', speaker: 3 })).status, 400);
+  assert.equal((await a.post('/tts', { text: 'あ', speaker: 'x' })).status, 400);
+  assert.equal((await a.post('/tts', { text: 'あ', speaker: 3 }, { 'x-nova-token': 'bad' })).status, 401);
+  const b = await start(t, { voicevoxUrl: 'http://127.0.0.1:1' });
+  assert.equal((await b.post('/tts', { text: 'あ', speaker: 3 })).status, 502);
 });

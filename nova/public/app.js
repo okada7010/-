@@ -19,7 +19,7 @@ const prefs = { voice: '', rate: defaultRate, speakOn: true, convo: true, cues: 
 const savePrefs = () => { try { localStorage.setItem('nova-prefs', JSON.stringify(prefs)); } catch { /* 保存できなくても動く */ } };
 
 const face = createFace($('face'));
-const speech = createSpeech({ rate: prefs.rate, pitch: prefs.pitch });
+const speech = createSpeech({ rate: prefs.rate, pitch: prefs.pitch, token });
 speech.setVoice(prefs.voice);
 
 let serverState = 'idle';
@@ -339,21 +339,24 @@ $('new').addEventListener('click', async () => {
 // ── 設定
 function fillVoices() {
   const sel = $('voice');
-  const list = speech.voices();
+  const vv = speech.vvVoices().map((v) => ({ name: `vv:${v.id}`, label: `VOICEVOX：${v.name}` }));
+  const list = [...speech.voices().map((v) => ({ name: v.name, label: v.name })), ...vv];
   sel.replaceChildren();
-  $('voice-hint').textContent = `いま選べる声：${list.length} 種類。声はブラウザと Windows が持っているものです。Edge で開くと、自然な声（Nanami、Keita など）が増えます。`;
+  $('voice-hint').textContent = `いま選べる声：${list.length} 種類。声はブラウザと Windows が持っているものです。Edge で開くと、自然な声（Nanami、Keita など）が増えます。${vv.length > 0 ? 'VOICEVOX の声も使えます。' : 'VOICEVOX を起動しておくと、その声も選べます（起動したら、この設定を開き直します）。'}`;
   if (list.length === 0) {
     const o = document.createElement('option'); o.value = ''; o.textContent = '（日本語の声が見つかりません）'; sel.append(o);
     return;
   }
   for (const v of list) {
-    const o = document.createElement('option'); o.value = v.name; o.textContent = v.name; sel.append(o);
+    const o = document.createElement('option'); o.value = v.name; o.textContent = v.label; sel.append(o);
   }
   sel.value = list.some((v) => v.name === prefs.voice) ? prefs.voice : list[0].name;
 }
 speech.onVoices(fillVoices);
+speech.loadVvVoices().then(fillVoices);
 $('open-settings').addEventListener('click', () => {
   fillVoices();
+  speech.loadVvVoices().then(fillVoices); // VOICEVOX をあとから起動した場合も、ここで拾う
   $('rate').value = String(prefs.rate); $('rate-out').textContent = String(prefs.rate);
   $('speak-on').checked = prefs.speakOn;
   $('cues').checked = prefs.cues;

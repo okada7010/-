@@ -17,6 +17,7 @@ export function loadConfig(dir) {
     claudeCommand: user.claudeCommand ?? 'claude',
     speechRate: user.speechRate ?? 1.1,
     allowedMcpTools: user.allowedMcpTools ?? [],
+    voicevoxUrl: user.voicevoxUrl ?? 'http://127.0.0.1:50021',
   };
   if (!Number.isInteger(c.port) || c.port < 1 || c.port > 65535) throw new Error('config.local.json の port は 1〜65535 の数にしてください');
   if (typeof c.workDir !== 'string' || !fs.existsSync(c.workDir) || !fs.statSync(c.workDir).isDirectory())
@@ -26,5 +27,11 @@ export function loadConfig(dir) {
   if (typeof c.speechRate !== 'number' || !(c.speechRate >= 0.5 && c.speechRate <= 2)) throw new Error('config.local.json の speechRate は 0.5〜2 の数にしてください');
   if (!Array.isArray(c.allowedMcpTools) || c.allowedMcpTools.some((d) => typeof d !== 'string' || !d.startsWith('mcp__')))
     throw new Error('config.local.json の allowedMcpTools は、mcp__ で始まる道具の名前の並びにしてください');
+  // VOICEVOX は、この PC の中で動いているものだけを使う（読み上げる文を外へ送らない）
+  let vv = null;
+  try { vv = new URL(c.voicevoxUrl); } catch { /* 下で断る */ }
+  if (typeof c.voicevoxUrl !== 'string' || !vv || vv.protocol !== 'http:' || !['127.0.0.1', 'localhost'].includes(vv.hostname))
+    throw new Error('config.local.json の voicevoxUrl は、http://127.0.0.1:50021 のように、この PC の中の場所にしてください');
+  c.voicevoxUrl = vv.origin;
   return c;
 }
