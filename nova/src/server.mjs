@@ -10,6 +10,7 @@ import { createConvLog, checkLogDir } from './convlog.mjs';
 import { pickModel, resolveModel } from './modelPick.mjs';
 import { mergeLimits } from './usage.mjs';
 import { findWordCommand, applyWordCommand, addWord, createWordCounter } from './learnWords.mjs';
+import { isReportCommand, readTodayLog, reportPrompt, saveReport } from './report.mjs';
 
 const PUBLIC = fileURLToPath(new URL('../public/', import.meta.url));
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
@@ -20,7 +21,8 @@ const escAttr = (s) => String(s).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)
 
 // token は画面用、hookToken はフック用。分けておくと、承認されたコマンドが自分で確認に「はい」と答えられない。
 // saveLogDir：会話の記録の保存先を、設定ファイルに書き残す（起動側が渡す）
-export function createApp({ config, brain, token, hookToken, confirmTimeoutMs = 60000, saveSetting = () => {}, loadRules = () => undefined, whisper = null, wordsFile = null, countsFile = null, usage = null }) {
+export function createApp({ config, brain, token, hookToken, confirmTimeoutMs = 60000, saveSetting = () => {}, loadRules = () => undefined, whisper = null, wordsFile = null, countsFile = null, usage = null, startUpdate = null, now = () => new Date() }) {
+  // startUpdate：画面の「入れ替える」で UPDATE.bat を起こす（Windows だけ）。true を返したら NOVA を閉じる
   // usage：使用量を数分おきに読む仕組み（src/usage.mjs）。無ければ作業中の知らせだけで表示する
   // wordsFile：聞き違えやすい言葉（words.txt）。言い直した言葉をここに覚える
   // whisper：PC の中の聞き取り（src/whisper.mjs）。無ければブラウザの聞き取りだけ
@@ -36,6 +38,7 @@ export function createApp({ config, brain, token, hookToken, confirmTimeoutMs = 
   let modelPick = null; // 自動のとき、この頼みに選んだモデル { model, why }
   const modelInfo = () => ({ setting: config.model ?? '', running: runningModel, active: modelActive, pick: modelPick });
   let usageInfo = { limits: [], at: null, error: null };
+  let updateInfo = null; // 新しい版の知らせ { current, latest, notes, canUpdate }
 
   const send = (res, name, data) => { try { res.write(`event: ${name}\ndata: ${JSON.stringify(data)}\n\n`); } catch { /* 切れた画面は close で外れる */ } };
   const broadcast = (name, data) => { for (const res of clients) send(res, name, data); };
@@ -136,6 +139,51 @@ export function createApp({ config, brain, token, hookToken, confirmTimeoutMs = 
           usage?.refresh();
           setState('idle');
           askNextWord();
+        }
+      },
+    });
+  }
+
+  // 「終了」「日報を作って」：今日の会話の記録から日報を作り、記録と同じ月のフォルダに保存する
+  function makeReport(text) {
+    const d = now();
+    broadcast('user', { text });
+    record(convLog.user(text));
+    const reply = (msg, isError = false) => { broadcast('say', { text: msg, isError, stopped: false }); record(convLog.bot(msg)); };
+    if (!config.logDir) return reply('会話の記録の保存先が決まっていないので、日報を作れません。画面の「設定」で保存先を決めてください。');
+    const log = readTodayLog(config.logDir, d);
+    if (!log.trim()) return reply('今日の会話の記録がありません。');
+    const mine = { report: true };
+    const prompt = reportPrompt(log, d);
+    current = mine;
+    setState('thinking');
+    modelPick = config.model === 'auto' ? pickModel(prompt) : null;
+    if (modelPick) runningModel = '';
+    modelActive = true;
+    broadcast('model', modelInfo());
+    broadcast('activity', { label: '日報', detail: '今日の会話の記録から日報を作っています' });
+    mine.handle = brain.run({
+      text: prompt, sessionId: null,
+      onEvent(e) {
+        if (current !== mine) return;
+        if (e.type === 'model') { runningModel = e.model; broadcast('model', modelInfo()); }
+        else if (e.type === 'rate') { usageInfo = { ...usageInfo, limits: mergeLimits(usageInfo.limits, [e.limit]), at: new Date().toISOString(), error: null }; broadcast('usage', usageInfo); }
+        else if (e.type === 'done') {
+          current = null;
+          denyAllConfirms('作業が終わりました');
+          modelActive = false;
+          broadcast('model', modelInfo());
+          if (e.stopped) reply('日報づくりを止めました。', false);
+          else if (e.isError || !String(e.text ?? '').trim()) reply('日報を作れませんでした。もう一度「日報を作って」と言ってください。', true);
+          else {
+            try {
+              const p = saveReport(config.logDir, d, e.text);
+              broadcast('activity', { label: '日報', detail: p });
+              reply(`今日の日報を保存しました。${path.basename(p)} です。`);
+            } catch (err) { reply(`日報を保存できませんでした（${err.code ?? err.message}）。`, true); }
+          }
+          usage?.refresh();
+          setState('idle');
         }
       },
     });
@@ -243,6 +291,7 @@ export function createApp({ config, brain, token, hookToken, confirmTimeoutMs = 
       if (current) return json(res, 409, { error: 'いま作業中です。終わるまで待つか、止めてください' });
       const text = b.text.trim().slice(0, 4000);
       if (learnWord(text)) return json(res, 200, { ok: true });
+      if (isReportCommand(text)) { makeReport(text); return json(res, 200, { ok: true }); }
       say(text);
       json(res, 200, { ok: true });
     },
@@ -331,6 +380,17 @@ export function createApp({ config, brain, token, hookToken, confirmTimeoutMs = 
     },
     // 使用量（プランの上限に対する割合）。最後に読んだ値を返す
     async '/usage'(req, res) { await readBody(req); json(res, 200, { ok: true, ...usageInfo }); },
+    // 新しい版に入れ替える：UPDATE.bat を起こしてから、NOVA を閉じる（UPDATE.bat が新しい NOVA を開く）
+    async '/update-now'(req, res) {
+      await readBody(req);
+      if (!updateInfo?.canUpdate || !startUpdate) return json(res, 400, { error: 'この PC では、画面から入れ替えられません。UPDATE.bat を押してください' });
+      if (current) return json(res, 409, { error: 'いま作業中です。終わってから入れ替えてください' });
+      let ok = false;
+      try { ok = startUpdate() !== false; } catch { ok = false; }
+      if (!ok) return json(res, 500, { error: 'UPDATE.bat を起動できませんでした。NOVA を閉じて UPDATE.bat を押してください' });
+      json(res, 200, { ok: true });
+      broadcast('activity', { label: '更新', detail: `${updateInfo.latest} に入れ替えます。NOVA をいったん閉じます` });
+    },
     async '/confirm-mode'(req, res) {
       const b = await readBody(req);
       if (b.mode === undefined) return json(res, 200, { ok: true, mode: config.confirmMode ?? 'standard' });
@@ -389,6 +449,7 @@ export function createApp({ config, brain, token, hookToken, confirmTimeoutMs = 
       clients.add(res);
       send(res, 'state', { state });
       for (const c of confirms.values()) send(res, 'confirm', c.info);
+      if (updateInfo) send(res, 'update', updateInfo);
       const ping = setInterval(() => { try { res.write(': ping\n\n'); } catch { /* close で片づく */ } }, 20000);
       req.on('close', () => { clearInterval(ping); clients.delete(res); });
       return;
@@ -424,6 +485,13 @@ export function createApp({ config, brain, token, hookToken, confirmTimeoutMs = 
     setUsage(u) {
       usageInfo = u.limits ? { limits: mergeLimits(usageInfo.limits, u.limits), at: u.at, error: null } : { ...usageInfo, error: u.error };
       broadcast('usage', usageInfo);
+    },
+    // 新しい版の知らせ（src/update.mjs の checkUpdate の結果）。null なら知らせを消す
+    setUpdate(u) {
+      const next = u ? { current: u.current, latest: u.latest, notes: u.notes ?? '', canUpdate: !!(startUpdate && u.canUpdate !== false) } : null;
+      if (JSON.stringify(next) === JSON.stringify(updateInfo)) return;
+      updateInfo = next;
+      broadcast('update', updateInfo ?? { latest: null });
     },
     close() {
       usage?.stop();

@@ -254,3 +254,10 @@ dialog select, dialog .row input { border-radius: 10px; }
 .usage .ago { font-size: 13px; }
 /* 画面の高さが低い PC では、顔を少し小さくして、下の表示が枠に収まるようにする */
 @media (max-height: 820px) { #face.slime-face { width: min(100%, 320px); } }
+
+/* 新しい版の知らせ */
+.update-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin: 0 16px 8px; padding: 8px 14px; border: 1px solid var(--accent, #4fd1c5); border-radius: 8px; background: rgba(79, 209, 197, 0.08); font-size: 15px; }
+.update-bar[hidden] { display: none; }
+.update-bar button { font-size: 15px; padding: 4px 14px; }
+.update-notes summary { cursor: pointer; opacity: 0.85; }
+.update-notes pre { margin: 6px 0 0; max-height: 200px; overflow: auto; white-space: pre-wrap; font-size: 13px; }

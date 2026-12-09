@@ -10,7 +10,7 @@ rem The whole script is one block, so cmd reads it at once. It is safe even if t
     exit /b 1
   )
   chcp 65001 >nul
-  node src\update.mjs
+  node src\update.mjs %1
   if errorlevel 3 (
     pause
     exit /b 1

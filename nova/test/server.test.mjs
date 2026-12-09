@@ -12,10 +12,10 @@ const TOKEN = 'a'.repeat(48);
 const HOOK_TOKEN = 'h'.repeat(48);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-async function start(t, { script, confirmTimeoutMs = 60000, voicevoxUrl = 'http://127.0.0.1:1', saveLogDir, loadRules, confirmMode = 'standard', whisper, wordsFile, countsFile } = {}) {
+async function start(t, { script, confirmTimeoutMs = 60000, voicevoxUrl = 'http://127.0.0.1:1', saveLogDir, loadRules, confirmMode = 'standard', whisper, wordsFile, countsFile, logDir = '', startUpdate = null } = {}) {
   const brain = createFakeBrain(script ? { script } : {});
-  const config = { port: 0, workDir: '/work', extraDirs: [], claudeCommand: 'claude', speechRate: 1.1, voicevoxUrl, logDir: '', confirmMode };
-  const app = createApp({ config, brain, token: TOKEN, hookToken: HOOK_TOKEN, confirmTimeoutMs, saveSetting: (k, v) => { if (k === 'logDir') saveLogDir?.(v); }, loadRules, whisper, wordsFile, countsFile });
+  const config = { port: 0, workDir: '/work', extraDirs: [], claudeCommand: 'claude', speechRate: 1.1, voicevoxUrl, logDir, confirmMode };
+  const app = createApp({ config, brain, token: TOKEN, hookToken: HOOK_TOKEN, confirmTimeoutMs, saveSetting: (k, v) => { if (k === 'logDir') saveLogDir?.(v); }, loadRules, whisper, wordsFile, countsFile, startUpdate });
   await new Promise((r) => app.server.listen(0, '127.0.0.1', r));
   const port = app.server.address().port;
   const base = `http://127.0.0.1:${port}`;
@@ -473,4 +473,57 @@ test('モデルが「自動」なら、頼みごとに選んだモデルを知�
   await e.waitFor((x) => x.name === 'say');
   await s.post('/say', { text: 'フォルダを開いて' });
   await e.waitFor((x) => x.name === 'model' && x.data.active && x.data.pick?.model === 'sonnet');
+});
+
+test('「終了」で今日の会話から日報を作り、記録と同じ月のフォルダに保存する（上書きしない）', async (t) => {
+  const { logFilePath } = await import('../src/convlog.mjs');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'nova-report-'));
+  const script = async (text) => (text.includes('日報を書いてください') ? '# 【ナレッジ】NOVA日報\n## 背景\n- 試験' : `（返事）${text}`);
+  const a = await start(t, { script, logDir: dir });
+  const ev = await a.events();
+  await a.post('/say', { text: 'コンベヤの資料を調べた' });
+  await ev.waitFor((e) => e.name === 'say');
+  await a.post('/say', { text: '終了' });
+  const said = await ev.waitFor((e) => e.name === 'say' && /日報を保存しました/.test(e.data.text));
+  assert.match(said.data.text, /NOVA日報_\d{4}年\d{2}月\d{2}日\.md/);
+  const call = a.brain.calls.at(-1);
+  assert.equal(call.sessionId, null); // 会話の続きにしない
+  assert.match(call.text, /コンベヤの資料を調べた/); // 今日の記録を渡す
+  const folder = path.dirname(logFilePath(dir, new Date()));
+  const reports = () => fs.readdirSync(folder).filter((f) => f.includes('NOVA日報')).sort();
+  assert.equal(reports().length, 1);
+  assert.match(fs.readFileSync(path.join(folder, reports()[0]), 'utf8'), /## 背景/);
+  await a.post('/say', { text: '日報を作って' });
+  await ev.waitFor((e) => e.name === 'say' && /_v2\.md/.test(e.data.text));
+  assert.equal(reports().length, 2);
+});
+
+test('記録の保存先が無ければ、日報は作らずに知らせる', async (t) => {
+  const a = await start(t);
+  const ev = await a.events();
+  await a.post('/say', { text: '終了' });
+  await ev.waitFor((e) => e.name === 'say' && /保存先が決まっていない/.test(e.data.text));
+  assert.equal(a.brain.calls.length, 0);
+});
+
+test('新しい版の知らせ：画面に送り、「入れ替える」で UPDATE.bat を起こす', async (t) => {
+  let started = 0;
+  const a = await start(t, { startUpdate: () => { started++; return true; } });
+  const ev = await a.events();
+  a.app.setUpdate({ current: '2.8.2', latest: '2.9.0', notes: '## 2.9.0' });
+  const u = await ev.waitFor((e) => e.name === 'update');
+  assert.deepEqual(u.data, { current: '2.8.2', latest: '2.9.0', notes: '## 2.9.0', canUpdate: true });
+  const late = await a.events(); // あとから開いた画面にも送る
+  await late.waitFor((e) => e.name === 'update' && e.data.latest === '2.9.0');
+  assert.equal((await a.post('/update-now', {})).status, 200);
+  assert.equal(started, 1);
+});
+
+test('入れ替えの仕組みが無い PC では、画面から入れ替えない', async (t) => {
+  const a = await start(t);
+  const ev = await a.events();
+  a.app.setUpdate({ current: '2.8.2', latest: '2.9.0', notes: '' });
+  const u = await ev.waitFor((e) => e.name === 'update');
+  assert.equal(u.data.canUpdate, false);
+  assert.equal((await a.post('/update-now', {})).status, 400);
 });

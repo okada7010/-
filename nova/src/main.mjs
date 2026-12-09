@@ -14,6 +14,7 @@ import { loadClaudeRules } from './userRules.mjs';
 import { resolveModel } from './modelPick.mjs';
 import { createUsageWatcher } from './usage.mjs';
 import { createWhisper } from './whisper.mjs';
+import { checkUpdate } from './update.mjs';
 import { createClaudeBrain } from './brain.mjs';
 import { createFakeBrain } from './fakeBrain.mjs';
 
@@ -61,7 +62,17 @@ const whisper = createWhisper({ python: config.pythonCommand, port: config.whisp
 if (config.speechEngine === 'whisper') whisper.start();
 // 使用量：数分おきに /usage を読む（偽の頭脳のときは読まない）
 const usage = fake ? null : createUsageWatcher({ command: config.claudeCommand, cwd: config.workDir, intervalMs: config.usageIntervalSec * 1000, onUpdate: (u) => app.setUsage(u) });
-const app = createApp({ usage, whisper, wordsFile: wordsPath, countsFile: path.join(root, 'word-counts.json'), config, brain, token, hookToken, saveSetting: fake ? () => {} : saveSetting,
+// 画面の「入れ替える」：UPDATE.bat を別の窓で起こす（NOVA が閉じるのを待ってから入れ替え、新しい NOVA を開く）
+function startUpdate() {
+  const line = `"start "NOVA update" /d "${root}" "${path.join(root, 'UPDATE.bat')}" --wait"`;
+  const p = spawn('cmd.exe', ['/d', '/s', '/c', line], { detached: true, stdio: 'ignore', windowsHide: true, windowsVerbatimArguments: true });
+  p.on('error', () => {});
+  p.unref();
+  // 返事が画面に届いてから閉じる。10 は「入れ替えのために閉じた」（NOVA.bat が止まらずに閉じる）
+  setTimeout(() => { whisper.stop(); app.close(); process.exit(10); }, 800);
+  return true;
+}
+const app = createApp({ startUpdate: process.platform === 'win32' && !fake ? startUpdate : null, usage, whisper, wordsFile: wordsPath, countsFile: path.join(root, 'word-counts.json'), config, brain, token, hookToken, saveSetting: fake ? () => {} : saveSetting,
   // ふだんの Claude Code の許可設定に合わせる（config.local.json の followClaudeSettings を false にすると、NOVA だけの決まりで聞く）
   loadRules: config.followClaudeSettings ? () => loadClaudeRules({ home: os.homedir(), workDir: config.workDir }) : () => undefined });
 
@@ -78,6 +89,10 @@ app.server.listen(config.port, '127.0.0.1', () => {
   console.log(`  http://127.0.0.1:${config.port}/`);
   console.log(`作業フォルダ：${config.workDir}`);
   usage?.start();
+  // 新しい版が置き場所に来ていないか、起動のときと 30 分おきに見る
+  const lookUpdate = () => { try { app.setUpdate(checkUpdate({ appDir: root })); } catch { /* 見られなくても動く */ } };
+  lookUpdate();
+  setInterval(lookUpdate, 30 * 60 * 1000).unref();
   console.log(config.speechEngine === 'whisper' ? `聞き取り：Whisper（${config.whisperModel}）。初めての起動では、モデルのダウンロードに時間がかかります` : '聞き取り：ブラウザ');
   console.log(config.logDir ? `会話の記録：${config.logDir}` : '会話の記録：保存しない（画面の「設定」で保存先を決められます）');
   if (fake) console.log('※ 試験用の頭脳で動いています（Claude Code は呼びません）');

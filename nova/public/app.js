@@ -292,7 +292,7 @@ on('state', (d) => {
   render();
 });
 on('user', (d) => { addLog('me', 'あなた', d.text); $('heard').textContent = ''; cue('承知しました。'); });
-on('activity', (d) => { if (!['NOVA', '言葉', 'モデル', '深さ'].includes(d.label)) count.tool++; addActivity(d.label, d.detail); renderGauges(); });
+on('activity', (d) => { if (!['NOVA', '言葉', 'モデル', '深さ', '日報', '更新'].includes(d.label)) count.tool++; addActivity(d.label, d.detail); renderGauges(); });
 on('confirm', showConfirm);
 on('confirm_done', (d) => {
   const c = pending.get(d.id);
@@ -499,6 +499,38 @@ $('model-pick').addEventListener('change', async () => {
   else addLog('err', 'お知らせ', j.error ?? 'モデルを変えられませんでした');
 });
 on('model', showModel);
+
+// 新しい版の知らせ。「入れ替える」で NOVA が閉じ、UPDATE.bat が入れ替えて新しい NOVA を開く
+let updating = false;
+on('update', (d) => {
+  if (updating) return;
+  $('update-bar').hidden = !d.latest;
+  if (!d.latest) return;
+  $('update-text').textContent = d.canUpdate
+    ? `新しい版 ${d.latest} があります（今は ${d.current}）。`
+    : `新しい版 ${d.latest} があります（今は ${d.current}）。NOVA を閉じて UPDATE.bat を押すと入れ替わります。`;
+  $('update-notes').textContent = d.notes || '';
+  $('update-now').hidden = !d.canUpdate;
+});
+$('update-now').addEventListener('click', async () => {
+  const j = await postJson('/update-now', {});
+  if (!j.ok) { addLog('err', 'お知らせ', j.error ?? '入れ替えを始められませんでした'); return; }
+  updating = true;
+  $('update-now').hidden = true;
+  $('update-text').textContent = '入れ替えています。終わると、この画面が自動で読み込み直されます（1 分ほど）…';
+  // NOVA がいったん止まり、新しい NOVA が立ち上がったら読み込み直す（合言葉が変わるため）
+  let wentDown = false;
+  const started = Date.now();
+  const poll = async () => {
+    try {
+      const r = await fetch('/', { method: 'HEAD', cache: 'no-store' });
+      if (r.ok && wentDown) { location.reload(); return; }
+    } catch { wentDown = true; }
+    if (Date.now() - started > 180000) { $('update-text').textContent = '入れ替えに時間がかかっています。黒い窓を確かめてから、このページを読み込み直してください。'; return; }
+    setTimeout(poll, 2000);
+  };
+  setTimeout(poll, 1500);
+});
 
 // ── 考える深さ
 postJson('/effort', {}).then((j) => { if (j.ok) $('effort-pick').value = j.effort; });

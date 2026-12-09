@@ -68,6 +68,24 @@ export function newerHistory(text, current) {
   return out.join('\n').trim();
 }
 
+// 更新履歴.md の一番上の版（"## 2.9.0（…）"）。無ければ null
+export function latestInHistory(text) {
+  const m = /^##\s+(\d+(?:\.\d+)*)/m.exec(String(text ?? ''));
+  return m ? m[1] : null;
+}
+
+// 置き場所の 更新履歴.md を見て、今より新しい版があるかを調べる（NOVA の起動中に使う。zip は開かない）
+// 戻り値：{ current, latest, notes } か null（新しい版が無い・置き場所が無い）
+export function checkUpdate({ appDir, updateDir = readUpdateDir(appDir) }) {
+  if (!updateDir) return null;
+  let text;
+  try { text = fs.readFileSync(path.join(updateDir, '更新履歴.md'), 'utf8'); } catch { return null; }
+  const latest = latestInHistory(text);
+  const current = readVersion(appDir);
+  if (!latest || compareVersion(parseVersion(latest), parseVersion(current)) <= 0) return null;
+  return { current, latest, notes: newerHistory(text, current).slice(0, 4000) };
+}
+
 // NOVA が動いているか（ポートに繋がるか）
 export function isRunning(port, host = '127.0.0.1') {
   return new Promise((resolve) => {
@@ -153,7 +171,9 @@ function stamp(d) {
 }
 
 // 戻り値：0＝入れ替えた／2＝もう最新／1＝できなかった／3＝NOVA が動いている
-export async function runUpdate({ appDir, updateDir = readUpdateDir(appDir), extract = defaultExtract, log = console.log, now = new Date(), running = () => isRunning(readPort(appDir)) } = {}) {
+// waitMs：NOVA の画面の「入れ替える」から呼ばれたとき、NOVA が閉じるのをこの時間まで待つ
+export async function runUpdate({ appDir, updateDir = readUpdateDir(appDir), extract = defaultExtract, log = console.log, now = new Date(), running = () => isRunning(readPort(appDir)), waitMs = 0, sleep = (ms) => new Promise((r) => setTimeout(r, ms)) } = {}) {
+  for (let t = 0; t < waitMs && await running(); t += 500) await sleep(500);
   if (await running()) { log('NOVA が動いています。NOVA の黒い窓を閉じてから、もう一度 UPDATE.bat を押してください。'); return 3; }
   if (!updateDir) { log('新しい版の置き場所（updateDir）が決まっていません。config.local.json に "updateDir" を書いてください。'); return 1; }
   if (!fs.existsSync(updateDir)) { log(`置き場所が見つかりません：${updateDir}`); return 1; }
@@ -195,5 +215,7 @@ export async function runUpdate({ appDir, updateDir = readUpdateDir(appDir), ext
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  process.exitCode = await runUpdate({ appDir: path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..') });
+  const waitMs = process.argv.includes('--wait') ? 20000 : 0;
+  if (waitMs) console.log('NOVA が閉じるのを待っています…');
+  process.exitCode = await runUpdate({ appDir: path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..'), waitMs });
 }

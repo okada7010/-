@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { findLatestZip, compareVersion, parseVersion, newerHistory, planCopy, runUpdate, readUpdateDir } from '../src/update.mjs';
+import { findLatestZip, compareVersion, parseVersion, newerHistory, planCopy, runUpdate, readUpdateDir, checkUpdate, latestInHistory } from '../src/update.mjs';
 
 function tmp() { return fs.mkdtempSync(path.join(os.tmpdir(), 'nova-up-test-')); }
 function write(dir, rel, text) { fs.mkdirSync(path.dirname(path.join(dir, rel)), { recursive: true }); fs.writeFileSync(path.join(dir, rel), text); }
@@ -84,4 +84,31 @@ test('NOVA が動いているときは入れ替えない', async () => {
 
 test('置き場所が無いときは止まる', async () => {
   assert.equal(await runUpdate({ appDir: tmp(), updateDir: '', log: () => {}, running: async () => false }), 1);
+});
+
+test('NOVA が閉じるのを待ってから入れ替える（画面の「入れ替える」から）', async () => {
+  const app = tmp(), up = tmp();
+  write(app, 'package.json', JSON.stringify({ version: '2.3.0' }));
+  const extract = fakeZip(up, '2.4.0', { 'a.js': 'new' });
+  let n = 0;
+  const code = await runUpdate({ appDir: app, updateDir: up, extract, log: () => {}, running: async () => ++n < 4, waitMs: 20000, sleep: async () => {} });
+  assert.equal(code, 0);
+  assert.equal(fs.readFileSync(path.join(app, 'a.js'), 'utf8'), 'new');
+});
+
+test('置き場所の 更新履歴.md で、新しい版が来ているかを見る', () => {
+  assert.equal(latestInHistory('# 履歴\n\n## 2.9.0（今日）\n- a\n## 2.8.2\n'), '2.9.0');
+  assert.equal(latestInHistory('なし'), null);
+  const app = tmp(), up = tmp();
+  write(app, 'package.json', JSON.stringify({ version: '2.8.2' }));
+  assert.equal(checkUpdate({ appDir: app, updateDir: up }), null); // 更新履歴が無い
+  write(up, '更新履歴.md', '# 履歴\n\n## 2.9.0（今日）\n\n- 日報\n\n## 2.8.2\n\n- 前\n');
+  const u = checkUpdate({ appDir: app, updateDir: up });
+  assert.equal(u.current, '2.8.2');
+  assert.equal(u.latest, '2.9.0');
+  assert.match(u.notes, /日報/);
+  assert.doesNotMatch(u.notes, /- 前/);
+  write(app, 'package.json', JSON.stringify({ version: '2.9.0' }));
+  assert.equal(checkUpdate({ appDir: app, updateDir: up }), null);
+  assert.equal(checkUpdate({ appDir: app, updateDir: '' }), null);
 });
