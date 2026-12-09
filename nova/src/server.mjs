@@ -10,6 +10,7 @@ import { createConvLog, checkLogDir } from './convlog.mjs';
 import { pickModel, resolveModel } from './modelPick.mjs';
 import { mergeLimits } from './usage.mjs';
 import { findWordCommand, applyWordCommand, addWord, createWordCounter } from './learnWords.mjs';
+import { dayKey, findLastReport, greeting } from './morning.mjs';
 import { isReportCommand, readTodayLog, reportPrompt, saveReport } from './report.mjs';
 
 const PUBLIC = fileURLToPath(new URL('../public/', import.meta.url));
@@ -21,7 +22,8 @@ const escAttr = (s) => String(s).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)
 
 // token は画面用、hookToken はフック用。分けておくと、承認されたコマンドが自分で確認に「はい」と答えられない。
 // saveLogDir：会話の記録の保存先を、設定ファイルに書き残す（起動側が渡す）
-export function createApp({ config, brain, token, hookToken, confirmTimeoutMs = 60000, saveSetting = () => {}, loadRules = () => undefined, whisper = null, wordsFile = null, countsFile = null, usage = null, startUpdate = null, now = () => new Date() }) {
+export function createApp({ config, brain, token, hookToken, confirmTimeoutMs = 60000, saveSetting = () => {}, loadRules = () => undefined, whisper = null, wordsFile = null, countsFile = null, usage = null, startUpdate = null, now = () => new Date(), stateStore = null }) {
+  // stateStore：前の会話の ID と、朝のあいさつをした日を覚える（src/state.mjs）。無ければ覚えない
   // startUpdate：画面の「入れ替える」で UPDATE.bat を起こす（Windows だけ）。true を返したら NOVA を閉じる
   // usage：使用量を数分おきに読む仕組み（src/usage.mjs）。無ければ作業中の知らせだけで表示する
   // wordsFile：聞き違えやすい言葉（words.txt）。言い直した言葉をここに覚える
@@ -30,7 +32,9 @@ export function createApp({ config, brain, token, hookToken, confirmTimeoutMs = 
   const clients = new Set();
   const confirms = new Map(); // id → { info, finish(yes, why) }
   let approvedHosts = new Set();
-  let sessionId = null;
+  let sessionId = stateStore?.get().sessionId ?? null; // 前に閉じたときの会話から続ける
+  let restored = !!sessionId; // 前の会話を読み込んだまま、まだ話していない
+  const keepSession = () => stateStore?.set({ sessionId });
   let current = null; // 動いている作業 { handle }
   let state = 'idle';
   let runningModel = ''; // 最後に動いたときのモデル（Claude Code が知らせる）
@@ -108,7 +112,7 @@ export function createApp({ config, brain, token, hookToken, confirmTimeoutMs = 
   }
 
   function say(text) {
-    const mine = {};
+    const mine = { fromRestored: restored };
     current = mine;
     broadcast('user', { text });
     record(convLog.user(text));
@@ -133,10 +137,15 @@ export function createApp({ config, brain, token, hookToken, confirmTimeoutMs = 
         }
         else if (e.type === 'done') {
           if (e.sessionId && !mine.discard) sessionId = e.sessionId;
+          // 前の会話を読み込めなかったら（消えた・別の PC など）、次は新しい会話で始める
+          const lost = mine.fromRestored && e.isError && !e.stopped && !mine.discard;
+          if (lost) sessionId = null;
+          if (!mine.discard) { restored = false; keepSession(); }
           current = null;
           denyAllConfirms('作業が終わりました');
           let t = e.text || (e.isError ? 'うまくいきませんでした。' : 'おわりました。');
-          if (e.isError) t += ' 続かないときは「新しい会話」を押してください。';
+          if (lost) t += ' 前の会話の続きを読み込めなかったので、次は新しい会話で始めます。もう一度話してください。';
+          else if (e.isError) t += ' 続かないときは「新しい会話」を押してください。';
           broadcast('say', { text: t, isError: !!e.isError, stopped: !!e.stopped });
           record(convLog.bot(t));
           modelActive = false;
@@ -147,6 +156,23 @@ export function createApp({ config, brain, token, hookToken, confirmTimeoutMs = 
         }
       },
     });
+  }
+
+  // その日はじめて画面を開いたら、あいさつと前回の日報の「次のアクション」を伝える（1 日 1 回）
+  // morningPrompt があれば、続けてそれを Claude Code に頼む（例：今日の予定をカレンダーで調べて）
+  function maybeGreet() {
+    if (!stateStore || config.morningGreeting === false || current || state !== 'idle') return;
+    const d = now();
+    const key = dayKey(d);
+    if (stateStore.get().greetedDay === key) return;
+    stateStore.set({ greetedDay: key });
+    const text = greeting(d, findLastReport(config.logDir, d));
+    setTimeout(() => {
+      if (current) return;
+      broadcast('say', { text, isError: false, stopped: false, greeting: true });
+      record(convLog.bot(text));
+      if (config.morningPrompt) say(config.morningPrompt);
+    }, 1500);
   }
 
   // 「終了」「日報を作って」：今日の会話の記録から日報を作り、記録と同じ月のフォルダに保存する
@@ -311,6 +337,8 @@ export function createApp({ config, brain, token, hookToken, confirmTimeoutMs = 
       if (current) current.discard = true;
       stopWork();
       sessionId = null;
+      restored = false;
+      keepSession();
       approvedHosts = new Set();
       record(convLog.newConversation());
       json(res, 200, { ok: true });
@@ -452,6 +480,8 @@ export function createApp({ config, brain, token, hookToken, confirmTimeoutMs = 
       send(res, 'state', { state });
       for (const c of confirms.values()) send(res, 'confirm', c.info);
       if (updateInfo) send(res, 'update', updateInfo);
+      if (restored && !current) send(res, 'activity', { label: '会話', detail: '前の会話の続きから話せます（切り替えるときは「新しい会話」）' });
+      maybeGreet();
       const ping = setInterval(() => { try { res.write(': ping\n\n'); } catch { /* close で片づく */ } }, 20000);
       req.on('close', () => { clearInterval(ping); clients.delete(res); });
       return;

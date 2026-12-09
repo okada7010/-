@@ -5,3 +5,4 @@ defaults.local.json
 __pycache__/
 _backup/
 word-counts.json
+nova-state.json

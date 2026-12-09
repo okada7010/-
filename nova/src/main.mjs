@@ -15,6 +15,7 @@ import { resolveModel } from './modelPick.mjs';
 import { createUsageWatcher } from './usage.mjs';
 import { createWhisper } from './whisper.mjs';
 import { checkUpdate } from './update.mjs';
+import { createStateStore } from './state.mjs';
 import { createClaudeBrain } from './brain.mjs';
 import { createFakeBrain } from './fakeBrain.mjs';
 
@@ -80,7 +81,8 @@ function startUpdate() {
   setTimeout(() => { whisper.stop(); app.close(); brain.cleanup?.(); process.exit(10); }, 800);
   return true;
 }
-const app = createApp({ startUpdate: process.platform === 'win32' && !fake ? startUpdate : null, usage, whisper, wordsFile: wordsPath, countsFile: path.join(root, 'word-counts.json'), config, brain, token, hookToken, saveSetting: fake ? () => {} : saveSetting,
+const stateStore = fake ? null : createStateStore(path.join(root, 'nova-state.json'));
+const app = createApp({ stateStore, startUpdate: process.platform === 'win32' && !fake ? startUpdate : null, usage, whisper, wordsFile: wordsPath, countsFile: path.join(root, 'word-counts.json'), config, brain, token, hookToken, saveSetting: fake ? () => {} : saveSetting,
   // ふだんの Claude Code の許可設定に合わせる（config.local.json の followClaudeSettings を false にすると、NOVA だけの決まりで聞く）
   loadRules: config.followClaudeSettings ? () => loadClaudeRules({ home: os.homedir(), workDir: config.workDir }) : () => undefined });
 

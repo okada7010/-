@@ -306,7 +306,7 @@ on('confirm_done', (d) => {
   if (listening) speech.stopListening();
   render();
 });
-on('say', (d) => { if (!d.isError && !d.stopped) count.talk++; addLog(d.isError ? 'err' : 'bot', 'NOVA', d.text); speakMain(d.text); });
+on('say', (d) => { if (!d.isError && !d.stopped && !d.greeting) count.talk++; addLog(d.isError ? 'err' : 'bot', 'NOVA', d.text); speakMain(d.text); });
 
 // ── 操作
 $('mic').addEventListener('click', async () => {

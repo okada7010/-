@@ -12,10 +12,10 @@ const TOKEN = 'a'.repeat(48);
 const HOOK_TOKEN = 'h'.repeat(48);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-async function start(t, { script, confirmTimeoutMs = 60000, voicevoxUrl = 'http://127.0.0.1:1', saveLogDir, loadRules, confirmMode = 'standard', whisper, wordsFile, countsFile, logDir = '', startUpdate = null } = {}) {
+async function start(t, { script, confirmTimeoutMs = 60000, voicevoxUrl = 'http://127.0.0.1:1', saveLogDir, loadRules, confirmMode = 'standard', whisper, wordsFile, countsFile, logDir = '', startUpdate = null, stateStore = null, now, morningPrompt = '' } = {}) {
   const brain = createFakeBrain(script ? { script } : {});
-  const config = { port: 0, workDir: '/work', extraDirs: [], claudeCommand: 'claude', speechRate: 1.1, voicevoxUrl, logDir, confirmMode };
-  const app = createApp({ config, brain, token: TOKEN, hookToken: HOOK_TOKEN, confirmTimeoutMs, saveSetting: (k, v) => { if (k === 'logDir') saveLogDir?.(v); }, loadRules, whisper, wordsFile, countsFile, startUpdate });
+  const config = { port: 0, workDir: '/work', extraDirs: [], claudeCommand: 'claude', speechRate: 1.1, voicevoxUrl, logDir, confirmMode, morningPrompt };
+  const app = createApp({ config, brain, token: TOKEN, hookToken: HOOK_TOKEN, confirmTimeoutMs, saveSetting: (k, v) => { if (k === 'logDir') saveLogDir?.(v); }, loadRules, whisper, wordsFile, countsFile, startUpdate, stateStore, ...(now ? { now } : {}) });
   await new Promise((r) => app.server.listen(0, '127.0.0.1', r));
   const port = app.server.address().port;
   const base = `http://127.0.0.1:${port}`;
@@ -543,4 +543,51 @@ test('覚える言葉の確認中に「止める」を押したら、待機に�
   await e.waitFor((x) => x.name === 'confirm_done' && x.data.yes === false);
   await e.waitFor((x) => x.name === 'state' && x.data.state === 'idle');
   assert.equal(fs.existsSync(wordsFile), false);
+});
+
+const memStore = (init = {}) => { let d = { ...init }; return { get: () => ({ ...d }), set: (p) => { d = { ...d, ...p }; } }; };
+
+test('前の会話の続き：保存した会話の ID で始め、「新しい会話」で消す', async (t) => {
+  const store = memStore({ sessionId: 'old-1', greetedDay: '2099-01-01' });
+  const a = await start(t, { stateStore: store, now: () => new Date(2099, 0, 1, 9) });
+  const ev = await a.events();
+  await ev.waitFor((e) => e.name === 'activity' && e.data.label === '会話');
+  await a.post('/say', { text: 'つづき' });
+  await ev.waitFor((e) => e.name === 'say');
+  assert.equal(a.brain.calls[0].sessionId, 'old-1');
+  assert.equal(store.get().sessionId, 'old-1');
+  await a.post('/new', {});
+  assert.equal(store.get().sessionId, null);
+});
+
+test('前の会話を読み込めなかったら、次は新しい会話で始める', async (t) => {
+  const store = memStore({ sessionId: 'gone', greetedDay: '2099-01-01' });
+  const script = async () => { throw new Error('No conversation found'); };
+  const a = await start(t, { script, stateStore: store, now: () => new Date(2099, 0, 1, 9) });
+  const ev = await a.events();
+  await a.post('/say', { text: 'つづき' });
+  const said = await ev.waitFor((e) => e.name === 'say');
+  assert.match(said.data.text, /新しい会話で始めます/);
+  assert.equal(store.get().sessionId, null);
+});
+
+test('朝のあいさつ：その日はじめて画面を開いたときだけ。前回の日報の次のアクションを読む', async (t) => {
+  const { logFilePath } = await import('../src/convlog.mjs');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'nova-am-'));
+  const prev = path.join(path.dirname(logFilePath(dir, new Date(2026, 11, 8))), '【ナレッジ】NOVA日報_2026年12月08日.md');
+  fs.mkdirSync(path.dirname(prev), { recursive: true });
+  fs.writeFileSync(prev, '# 日報\n## 課題\n- 別\n## 次のアクション\n- 見積を出す\n- 図面を直す\n');
+  const store = memStore();
+  const a = await start(t, { logDir: dir, stateStore: store, now: () => new Date(2026, 11, 9, 8, 30), morningPrompt: '今日の予定を教えて' });
+  const ev = await a.events();
+  const g = await ev.waitFor((e) => e.name === 'say' && e.data.greeting, 4000);
+  assert.match(g.data.text, /^おはようございます。12月9日、水曜日です。/);
+  assert.match(g.data.text, /12月8日の日報の次のアクションは、見積を出す。図面を直す。です/);
+  assert.doesNotMatch(g.data.text, /別/);
+  assert.equal(store.get().greetedDay, '2026-12-09');
+  await ev.waitFor((e) => e.name === 'user' && e.data.text === '今日の予定を教えて');
+  await ev.waitFor((e) => e.name === 'say' && !e.data.greeting);
+  const again = await a.events();
+  await sleep(1800);
+  assert.equal(again.ev.filter((e) => e.name === 'say' && e.data.greeting).length, 0); // 2 回目は言わない
 });
