@@ -10,9 +10,10 @@ from openpyxl.utils import column_index_from_string
 from openpyxl.utils.units import pixels_to_EMU
 from PIL import Image as PILImage, ImageOps
 from streamlit_paste_button import paste_image_button
-from datetime import date
+from datetime import date, datetime
 import io
 import os
+import re
 import shutil
 import subprocess
 import tempfile
@@ -31,23 +32,57 @@ st.set_page_config(page_title="車両点検チェックシート", page_icon="�
 st.title("🚗 車両点検チェックシート")
 
 # =====================================================================
-# 車両マスタ（車両管理台帳より。★台帳が更新されたらここも更新してください）
-#   納入：台帳の「購入日」／発煙筒：台帳の車両備品「発煙筒 有効期限」
+# 車両マスタ（vehicles.xlsx の「車両マスタ」シートから読み込む）
+#   列：車両名／ナンバー／納入日／発煙筒期限／テンプレート／使用（× で非表示）
+#   元データ：車両管理台帳.xlsx。台帳が更新されたら vehicles.xlsx を直してください。
 # =====================================================================
-VEHICLES = {
-    "ハイエース　1号": {"ナンバー": "習志野 400 て 6162", "納入": date(2025, 9, 26),
-                      "発煙筒": "2027年8月", "テンプレート": "tenken_hiace1.xlsx"},
-    "ハイエース　2号": {"ナンバー": "習志野 400 て 6163", "納入": date(2025, 9, 26),
-                      "発煙筒": "2027年8月", "テンプレート": "tenken_hiace2.xlsx"},
-    "プロボックス": {"ナンバー": "習志野 400 て 6911", "納入": date(2026, 5, 22),
-                   "発煙筒": "2029年12月", "テンプレート": "tenken_probox.xlsx"},
-    "Labo号（フィット）": {"ナンバー": "習志野 502 て 58", "納入": date(2021, 12, 24),
-                       "発煙筒": "2027年8月", "テンプレート": "tenken_labo.xlsx"},
-    "キャラバン": {"ナンバー": "習志野 400 て 4494", "納入": date(2024, 12, 1),
-                 "発煙筒": "2027年8月", "テンプレート": "tenken_caravan.xlsx"},
-    "バネット": {"ナンバー": "習志野 400 て 5427", "納入": date(2025, 1, 1),
-               "発煙筒": "", "テンプレート": "tenken_vanette.xlsx"},
-}
+VEHICLES_FILE = "vehicles.xlsx"
+
+
+def _to_date(v):
+    """納入日の値を date にする（日付セル、または 2025/9/26・2025-09-26・2025年9月26日 などの文字）"""
+    if isinstance(v, datetime):
+        return v.date()
+    if isinstance(v, date):
+        return v
+    if v is None:
+        return None
+    nums = [int(n) for n in re.findall(r"\d+", str(v))]
+    if len(nums) >= 2 and nums[0] > 1900:
+        return date(nums[0], nums[1], nums[2] if len(nums) >= 3 else 1)
+    return None
+
+
+@st.cache_data
+def load_vehicles(path, mtime):
+    """車両マスタを読み込む。戻り値：({車両名: 情報}, [エラーメッセージ])"""
+    wb = openpyxl.load_workbook(path, data_only=True)
+    ws = wb["車両マスタ"] if "車両マスタ" in wb.sheetnames else wb.worksheets[0]
+    header = [str(c.value).strip() if c.value is not None else "" for c in ws[1]]
+    col = {name: i for i, name in enumerate(header)}
+    vehicles, errors = {}, []
+    for r, row in enumerate(ws.iter_rows(min_row=2, values_only=True), start=2):
+        get = lambda k: row[col[k]] if k in col and col[k] < len(row) else None
+        name = str(get("車両名") or "").strip()
+        if not name:
+            continue
+        if str(get("使用") or "").strip() in ("×", "x", "X", "✕"):
+            continue
+        nonyu = _to_date(get("納入日"))
+        template = str(get("テンプレート") or "").strip()
+        if nonyu is None:
+            errors.append(f"{r}行目「{name}」：納入日が読めません")
+            continue
+        if not template or not os.path.exists(os.path.join(TEMPLATE_DIR, template)):
+            errors.append(f"{r}行目「{name}」：テンプレート「{template}」が templates にありません")
+            continue
+        vehicles[name] = {
+            "ナンバー": str(get("ナンバー") or "").strip(),
+            "納入": nonyu,
+            "発煙筒": str(get("発煙筒期限") or "").strip(),
+            "テンプレート": template,
+        }
+    return vehicles, errors
 
 # =====================================================================
 # 点検項目（テンプレートの行番号と対応。結果は O 列に書き込む）
@@ -145,6 +180,16 @@ def clear_all():
 # 基本情報
 # ---------------------------------------------------------------------
 st.subheader("① 基本情報")
+try:
+    VEHICLES, vehicle_errors = load_vehicles(VEHICLES_FILE, os.path.getmtime(VEHICLES_FILE))
+except Exception as e:  # ファイルがない・壊れている
+    st.error(f"車両マスタ（{VEHICLES_FILE}）を読み込めません：{e}")
+    st.stop()
+for msg in vehicle_errors:
+    st.warning(f"車両マスタ：{msg}")
+if not VEHICLES:
+    st.error(f"車両マスタ（{VEHICLES_FILE}）に使用できる車両がありません。")
+    st.stop()
 vehicle = st.selectbox("車両名称", list(VEHICLES.keys()))
 vinfo = VEHICLES[vehicle]
 today = date.today()
