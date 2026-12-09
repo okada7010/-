@@ -346,6 +346,13 @@ $('new').addEventListener('click', async () => {
   count.talk = 0; count.tool = 0; count.yes = 0; count.no = 0; renderGauges();
 });
 
+const postJson = async (url, body) => {
+  try {
+    const r = await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json', 'x-nova-token': token }, body: JSON.stringify(body) });
+    return await r.json();
+  } catch { return { ok: false }; }
+};
+
 // ── 聞き取りの方法（Whisper か、ブラウザか）
 const STT_NOTE = {
   ready: (w) => `Whisper で聞き取っています（${w.model}・${w.device === 'cuda' ? 'GPU' : 'CPU'}）。音声は PC の外へ出ません。`,
@@ -373,8 +380,66 @@ async function syncStt(body) {
   $('stt-note').textContent = j.engine === 'whisper' ? (STT_NOTE[w.state] ?? STT_NOTE.off)(w) : STT_NOTE.off();
   if (j.engine === 'whisper' && w.state === 'error' && sttErrorShown !== w.error) { sttErrorShown = w.error; addLog('err', 'お知らせ', `Whisper を使えません：${w.error}。ブラウザで聞き取ります`); }
   if (j.engine === 'whisper' && w.state === 'loading') sttTimer = setTimeout(() => syncStt(), 3000);
+  showVoice(w, use);
   renderGauges();
 }
+
+// ── 自分の声だけに反応する（Whisper のとき）
+let voiceOn = false;
+let voiceWarned = false;
+function showVoice(w, usingWhisper) {
+  const sp = w?.speaker;
+  const ready = usingWhisper && sp?.available;
+  $('voice-only').checked = voiceOn;
+  $('voice-enroll').disabled = !ready;
+  $('voice-forget').disabled = !ready || !sp?.enrolled;
+  let note;
+  if (!usingWhisper) note = '聞き取りが Whisper のときだけ使えます。ブラウザの聞き取りでは、だれの声にも反応します。';
+  else if (!sp) note = 'Whisper を準備しています。';
+  else if (!sp.available) note = sp.error ? `声の聞き分けを使えません：${sp.error}（SETUP_WHISPER.bat をもう一度実行してください）` : '声の聞き分けを準備しています（初めてのときは、約 40MB のダウンロードがあります）。';
+  else if (!sp.enrolled) note = 'まだ声が登録されていません。「声を登録する」を押して、10 秒ほどふつうに話してください。';
+  else note = voiceOn ? '登録した声だけに反応します。ほかの人の声は聞き流します（「はい」など短い返事は聞き分けずに通します）。' : '声は登録済みです。チェックを入れると、登録した声だけに反応します。';
+  $('voice-note').textContent = note;
+  // 「自分の声だけ」にしているのに、Whisper が使えずブラウザで聞いているときは、一度だけ知らせる
+  if (voiceOn && !usingWhisper && !voiceWarned && w?.state !== 'loading') { voiceWarned = true; addLog('err', 'お知らせ', 'いまはブラウザで聞き取っているので、「自分の声だけ」は効いていません。だれの声にも反応します'); }
+  if (usingWhisper) voiceWarned = false;
+  if (usingWhisper && sp && !sp.available && !sp.error) { clearTimeout(sttTimer); sttTimer = setTimeout(() => syncStt(), 3000); }
+}
+postJson('/voice-only', {}).then((j) => { if (j.ok) { voiceOn = j.on; $('voice-only').checked = voiceOn; } });
+$('voice-only').addEventListener('change', async () => {
+  const j = await postJson('/voice-only', { on: $('voice-only').checked });
+  if (j.ok) voiceOn = j.on; else addLog('err', 'お知らせ', j.error ?? '切り替えられませんでした');
+  syncStt();
+});
+$('voice-enroll').addEventListener('click', async () => {
+  if (!speech.canCapture()) return;
+  const wasConvo = prefs.convo;
+  prefs.convo = false; speech.releaseMic(); render();
+  $('voice-enroll').disabled = true;
+  try {
+    $('voice-note').textContent = '録音します。ふだんの声で、今日の作業などを 10 秒ほど話してください…';
+    const wav = await speech.capture(10000, (left) => { $('voice-note').textContent = `録音中…あと ${left} 秒（ふだんの声で話し続けてください）`; });
+    if (!wav) return;
+    $('voice-note').textContent = '登録しています…';
+    const r = await fetch('/voice-enroll', { method: 'POST', headers: { 'content-type': 'audio/wav', 'x-nova-token': token }, body: wav });
+    const j = await r.json().catch(() => ({}));
+    if (r.ok) addActivity('声', `声を登録しました（声の部分 ${j.seconds ?? '?'} 秒）`);
+    else addLog('err', 'お知らせ', j.error ?? '声を登録できませんでした');
+  } catch (e) {
+    addLog('err', 'お知らせ', `録音できませんでした（${e.message}）`);
+  } finally {
+    speech.releaseMic();
+    prefs.convo = wasConvo; render();
+    if (wasConvo) convoLoop();
+    syncStt();
+  }
+});
+$('voice-forget').addEventListener('click', async () => {
+  const j = await postJson('/voice-forget', {});
+  if (j.ok) addActivity('声', '登録した声を消しました'); else addLog('err', 'お知らせ', j.error ?? '消せませんでした');
+  syncStt();
+});
+speech.onRejected(() => { $('heard').textContent = '（登録した声と違うので、聞き流しました）'; });
 speech.onEngineFallback((why) => {
   addLog('err', 'お知らせ', `Whisper で文字にできませんでした（${why}）。しばらくブラウザで聞き取ります`);
   sttTimer = setTimeout(() => syncStt(), 15000); // 少し待って、Whisper に戻れるか見る
@@ -487,12 +552,6 @@ function showModel(d) {
   chip.dataset.active = d.active ? 'true' : 'false';
   chip.title = d.active ? `いま ${name} で動いています${d.pick ? `（${d.pick.why}）` : ''}` : `最後に使ったモデル：${name}`;
 }
-const postJson = async (url, body) => {
-  try {
-    const r = await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json', 'x-nova-token': token }, body: JSON.stringify(body) });
-    return await r.json();
-  } catch { return { ok: false }; }
-};
 postJson('/model', {}).then((j) => { if (j.ok) showModel(j); });
 $('model-pick').addEventListener('change', async () => {
   const j = await postJson('/model', { model: $('model-pick').value });

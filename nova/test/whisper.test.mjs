@@ -57,9 +57,11 @@ test('状態と文字起こし：Whisper のサーバーに合言葉つきで聞
   // ポートを知らせてくるまでは「読み込み中」
   assert.equal((await w.status()).state, 'loading');
   proc.stdout.emit('data', 'NOVA_STT_PORT 50123\nWhisper の聞き取りを起動しました\n');
-  assert.deepEqual(await w.status(), { state: 'ready', model: 'small', device: 'cpu' });
+  assert.deepEqual(await w.status(), { state: 'ready', model: 'small', device: 'cpu', speaker: null });
   assert.ok(seen.every((s) => s.url.startsWith('http://127.0.0.1:50123/')));
-  assert.equal(await w.transcribe(Buffer.from('RIFF')), 'こんにちは');
+  assert.deepEqual(await w.transcribe(Buffer.from('RIFF')), { text: 'こんにちは', rejected: false, score: null });
+  await w.transcribe(Buffer.from('RIFF'), { voiceOnly: true });
+  assert.ok(seen.at(-1).url.endsWith('/transcribe?speaker=1'));
   assert.ok(seen.every((s) => s.token === w.token));
 });
 

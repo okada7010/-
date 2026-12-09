@@ -375,7 +375,7 @@ test('Whisper：/stt に WAV を送ると文字が返る。切り替えると起
   const a = await start(t, { whisper });
   const wav = Buffer.concat([Buffer.from('RIFF'), Buffer.alloc(60)]);
   const send = (body, tk = TOKEN) => fetch(`${a.base}/stt`, { method: 'POST', headers: { 'x-nova-token': tk, 'content-type': 'audio/wav' }, body });
-  assert.deepEqual(await (await send(wav)).json(), { text: '見積書を調べて' });
+  assert.deepEqual(await (await send(wav)).json(), { text: '見積書を調べて', rejected: false });
   assert.equal((await send(Buffer.from('nope'))).status, 400);
   assert.equal((await send(wav, 'bad')).status, 401);
   assert.deepEqual(await (await a.post('/stt-engine', {})).json(), { ok: true, engine: 'browser', whisper: { state: 'ready', model: 'small' } });
@@ -590,4 +590,30 @@ test('朝のあいさつ：その日はじめて画面を開いたときだけ�
   const again = await a.events();
   await sleep(1800);
   assert.equal(again.ev.filter((e) => e.name === 'say' && e.data.greeting).length, 0); // 2 回目は言わない
+});
+
+test('自分の声だけ：切り替えを保存し、/stt に伝える。違う声は文字にせず知らせる', async (t) => {
+  const seen = []; let enrolled = 0; let forgot = 0;
+  const whisper = {
+    start() {}, status: async () => ({ state: 'ready', model: 'small' }),
+    transcribe: async (w, o) => { seen.push(o.voiceOnly); return o.voiceOnly ? { text: '', rejected: true, score: 0.12 } : { text: 'こんにちは', rejected: false, score: null }; },
+    enroll: async () => { enrolled++; return { ok: true, seconds: 6.2 }; },
+    forget: async () => { forgot++; return { ok: true }; },
+  };
+  const a = await start(t, { whisper });
+  const ev = await a.events();
+  const wav = Buffer.concat([Buffer.from('RIFF'), Buffer.alloc(60)]);
+  const send = (p) => fetch(`${a.base}${p}`, { method: 'POST', headers: { 'x-nova-token': TOKEN, 'content-type': 'audio/wav' }, body: wav });
+  assert.deepEqual(await (await a.post('/voice-only', {})).json(), { ok: true, on: false });
+  assert.deepEqual(await (await send('/stt')).json(), { text: 'こんにちは', rejected: false });
+  assert.deepEqual(await (await a.post('/voice-only', { on: true })).json(), { ok: true, on: true });
+  assert.deepEqual(await (await send('/stt')).json(), { text: '', rejected: true });
+  await ev.waitFor((e) => e.name === 'activity' && /聞き流しました/.test(e.data.detail));
+  assert.deepEqual(seen, [false, true]);
+  assert.equal((await a.post('/voice-only', { on: 'yes' })).status, 400);
+  assert.deepEqual(await (await send('/voice-enroll')).json(), { ok: true, seconds: 6.2 });
+  assert.equal(enrolled, 1);
+  assert.equal((await a.post('/voice-forget', {})).status, 200);
+  assert.equal(forgot, 1);
+  assert.equal((await fetch(`${a.base}/voice-enroll`, { method: 'POST', headers: { 'x-nova-token': 'bad' }, body: wav })).status, 401);
 });

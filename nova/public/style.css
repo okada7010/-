@@ -261,3 +261,9 @@ dialog select, dialog .row input { border-radius: 10px; }
 .update-bar button { font-size: 15px; padding: 4px 14px; }
 .update-notes summary { cursor: pointer; opacity: 0.85; }
 .update-notes pre { margin: 6px 0 0; max-height: 200px; overflow: auto; white-space: pre-wrap; font-size: 13px; }
+
+/* 自分の声だけ */
+.voice-only { border: 1px solid rgba(255, 255, 255, 0.15); border-radius: 8px; padding: 8px 12px; margin: 10px 0; }
+.voice-only legend { padding: 0 6px; }
+.voice-only .check { display: flex; align-items: center; gap: 8px; }
+.voice-only .row { display: flex; gap: 8px; margin: 8px 0 4px; flex-wrap: wrap; }

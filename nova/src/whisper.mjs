@@ -14,7 +14,7 @@ export function pythonCandidates(configured, platform = process.platform) {
 }
 
 // port：0 なら空いているポートを Whisper が選んで知らせる（前の Whisper が残っていても、ぶつからない）
-export function createWhisper({ python, port = 0, model = 'large-v3-turbo', wordsFile = '', spawn = nodeSpawn, log = () => {}, fetchImpl = fetch }) {
+export function createWhisper({ python, port = 0, model = 'large-v3-turbo', wordsFile = '', voiceFile = '', voiceThreshold = 0.5, spawn = nodeSpawn, log = () => {}, fetchImpl = fetch }) {
   const token = crypto.randomBytes(24).toString('hex');
   let child = null;
   let started = false;
@@ -33,7 +33,7 @@ export function createWhisper({ python, port = 0, model = 'large-v3-turbo', word
       if (i >= tries.length) { lastError = 'python が見つかりません'; started = false; return; }
       let p;
       try {
-        p = spawn(tries[i], [WHISPER_SCRIPT, '--port', String(port), '--model', model, '--words', wordsFile],
+        p = spawn(tries[i], [WHISPER_SCRIPT, '--port', String(port), '--model', model, '--words', wordsFile, ...(voiceFile ? ['--voice-file', voiceFile] : []), '--speaker-threshold', String(voiceThreshold)],
           { env: { ...process.env, NOVA_STT_TOKEN: token, PYTHONIOENCODING: 'utf-8', PYTHONUTF8: '1' }, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
         // 標準入力は開けたままにする。NOVA が終わると閉じ、Whisper もそれを見て終わる
         p.stdin?.on?.('error', () => {});
@@ -73,19 +73,29 @@ export function createWhisper({ python, port = 0, model = 'large-v3-turbo', word
         if (/No module named ['"]?(faster_whisper|ctranslate2|numpy)/.test(j.error)) return { state: 'error', error: NOT_INSTALLED };
         return { state: 'error', error: `モデルを読み込めませんでした：${j.error}` };
       }
-      return j.ready ? { state: 'ready', model: j.model, device: j.device } : { state: 'loading', model };
+      const speaker = j.speaker ? { available: !!j.speaker.available, enrolled: !!j.speaker.enrolled, error: j.speaker.error ?? null } : null;
+      return j.ready ? { state: 'ready', model: j.model, device: j.device, speaker } : { state: 'loading', model, speaker };
     } catch { return lastError ? { state: 'error', error: lastError } : { state: 'loading', model }; }
   }
 
-  async function transcribe(wav) {
+  async function call(p, body, ms = 60000) {
     if (!livePort) throw Object.assign(new Error('まだ準備中です'), { status: 503 });
-    const r = await fetchImpl(`${base()}/transcribe`, { method: 'POST', headers: { ...headers, 'content-type': 'audio/wav' }, body: wav, signal: AbortSignal.timeout(60000) });
+    const r = await fetchImpl(`${base()}${p}`, { method: 'POST', headers: { ...headers, 'content-type': 'audio/wav' }, body, signal: AbortSignal.timeout(ms) });
     const j = await r.json().catch(() => ({}));
     if (!r.ok) throw Object.assign(new Error(j.error ?? `whisper ${r.status}`), { status: r.status });
-    return String(j.text ?? '');
+    return j;
   }
+
+  // voiceOnly：登録した声と比べ、ほかの人の声なら文字にしない（{ text: '', rejected: true }）
+  async function transcribe(wav, { voiceOnly = false } = {}) {
+    const j = await call(`/transcribe${voiceOnly ? '?speaker=1' : ''}`, wav);
+    return { text: String(j.text ?? ''), rejected: j.rejected === true, score: typeof j.score === 'number' ? j.score : null };
+  }
+  // 自分の声を登録する（10 秒ほどの WAV）／消す
+  const enroll = async (wav) => call('/enroll', wav);
+  const forget = async () => call('/forget', Buffer.alloc(0), 5000);
 
   function stop() { const p = child; child = null; started = false; try { p?.kill(); } catch { /* 止まっている */ } }
 
-  return { start, stop, status, transcribe, get token() { return token; } };
+  return { start, stop, status, transcribe, enroll, forget, get token() { return token; } };
 }

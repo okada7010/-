@@ -177,6 +177,14 @@ A を選んだのは依頼者。理由は、頼みたいのが「タスク」で
 - 前の会話：起動時に保存した `sessionId` で `--resume` する。最初の頼みが失敗したら ID を捨て、次は新しい会話。「新しい会話」でも捨てる
 - 朝のあいさつ（`src/morning.mjs`）：画面がつながったとき、待機中で、その日まだなら、時間に合うあいさつと日付、前回の日報（今日より前の一番新しい `【ナレッジ】NOVA日報_….md`、同じ日なら _v の大きい方）の「## 次のアクション」を 3 つまで読む。Claude Code は呼ばない。`morningPrompt` があれば続けて頼みとして渡す。`morningGreeting: false` で止める
 
+### Ver2.11 で足したこと（自分の声だけに反応する）
+
+- `stt/whisper_server.py`：sherpa-onnx の話者埋め込み（3D-Speaker ERes2Net、16kHz、`stt/models/speaker.onnx` に初回だけダウンロード）で声の特徴を出す。`/enroll`（無音を除いて 4 秒以上の声。`voice-profile.json` に正規化したベクトルを保存）・`/forget`・`/transcribe?speaker=1`（登録した声との cosine が `--speaker-threshold` 未満なら文字にせず `rejected`。1 秒未満の声は聞き分けずに通す）
+- 合成音声 3 人での確かめ：同じ人 0.78、別の人 0.10〜0.15。既定のしきい値は 0.5（`voiceThreshold`、0.2〜0.9）
+- Node：`/voice-enroll`（WAV）・`/voice-only`（入切を config.local.json に保存）・`/voice-forget`。`/stt` は `voiceOnly` のとき聞き分けを頼み、はじいたら作業の様子に出す
+- 画面：設定に「自分の声だけ」の欄。録音は recorder の `capture(10000)`。Whisper が使えずブラウザで聞いているときは効かないので、そのことを一度だけ知らせる
+- `voice-profile.json` は update の KEEP、`stt/models/` と一緒に git に入れない
+
 ## 5. 確認する操作
 
 Claude Code が道具を使おうとするたびに、サーバーに「使ってよいか」が届くようにする。Claude Code の設定で「許可済み」にしてある道具も、必ずサーバーを通す（許可済みのものは問い合わせが出ないので、道具を使う前に必ず呼ばれるフックを、起動のときに差し込む）。サーバーは次のように分ける。

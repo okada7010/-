@@ -110,6 +110,15 @@
     <option value="browser">ブラウザ（Google や Microsoft のサーバーで文字にする）</option>
   </select>
   <p class="hint" id="stt-note"></p>
+  <fieldset class="voice-only">
+    <legend>自分の声だけに反応する（Whisper のとき）</legend>
+    <label class="check"><input id="voice-only" type="checkbox"> 登録した声だけに反応する</label>
+    <div class="row">
+      <button id="voice-enroll" type="button">声を登録する（10 秒）</button>
+      <button id="voice-forget" type="button">登録を消す</button>
+    </div>
+    <p class="hint" id="voice-note"></p>
+  </fieldset>
   <label for="voice">読み上げの声</label>
   <select id="voice"></select>
   <label for="rate">話す速さ <output id="rate-out"></output></label>

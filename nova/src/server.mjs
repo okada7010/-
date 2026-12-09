@@ -388,6 +388,24 @@ export function createApp({ config, brain, token, hookToken, confirmTimeoutMs = 
       const st = whisper ? await whisper.status() : { state: 'off', error: null };
       json(res, 200, { ok: true, engine: config.speechEngine ?? 'browser', whisper: st });
     },
+    // 自分の声だけに反応する（Whisper のとき）。on が無ければ今の値を返す
+    async '/voice-only'(req, res) {
+      const b = await readBody(req);
+      if (b.on !== undefined) {
+        if (typeof b.on !== 'boolean') return json(res, 400, { error: '値が違います' });
+        try { saveSetting('voiceOnly', b.on); } catch (e) { return json(res, 400, { error: `設定を保存できませんでした（${e.code ?? e.message}）` }); }
+        config.voiceOnly = b.on;
+        broadcast('activity', { label: '声', detail: b.on ? '登録した声だけに反応します' : 'だれの声にも反応します' });
+      }
+      json(res, 200, { ok: true, on: !!config.voiceOnly });
+    },
+    // 登録した声を消す
+    async '/voice-forget'(req, res) {
+      await readBody(req);
+      if (!whisper) return json(res, 503, { error: 'Whisper を使えません' });
+      try { await whisper.forget(); json(res, 200, { ok: true }); }
+      catch (e) { json(res, 502, { error: `消せませんでした：${e.message}` }); }
+    },
     // 確認の多さ。mode が無ければ今の値を返す。standard：これまでどおり／less：消す操作と外への書き込みだけ聞く
     // 使うモデル。model が無ければ、今の設定と最後に動いたモデルを返す。空にすると Claude Code の既定
     async '/model'(req, res) {
@@ -486,7 +504,8 @@ export function createApp({ config, brain, token, hookToken, confirmTimeoutMs = 
       req.on('close', () => { clearInterval(ping); clients.delete(res); });
       return;
     }
-    if (p === '/stt') {
+    // 音声（WAV）を受ける：/stt は文字にする、/voice-enroll は自分の声を登録する
+    if (p === '/stt' || p === '/voice-enroll') {
       if (req.method !== 'POST') { res.writeHead(405); return res.end(); }
       if (!tokenOk(req.headers['x-nova-token'])) { res.writeHead(401); return res.end('unauthorized'); }
       if (!whisper) return json(res, 503, { error: 'Whisper を使えません' });
@@ -496,8 +515,17 @@ export function createApp({ config, brain, token, hookToken, confirmTimeoutMs = 
         if (tooBig) return json(res, 413, { error: '音声が長すぎます' });
         const wav = Buffer.concat(chunks);
         if (wav.length < 44 || wav.toString('latin1', 0, 4) !== 'RIFF') return json(res, 400, { error: 'WAV ではありません' });
-        try { json(res, 200, { text: await whisper.transcribe(wav) }); }
-        catch (e) { json(res, e.status === 503 ? 503 : 502, { error: `Whisper で文字にできませんでした：${e.message}` }); }
+        if (p === '/voice-enroll') {
+          try { const j = await whisper.enroll(wav); json(res, 200, { ok: true, seconds: j.seconds ?? null }); }
+          catch (e) { json(res, e.status === 400 || e.status === 503 ? e.status : 502, { error: `声を登録できませんでした：${e.message}` }); }
+          return;
+        }
+        try {
+          const r = await whisper.transcribe(wav, { voiceOnly: !!config.voiceOnly });
+          const out = typeof r === 'string' ? { text: r } : r;
+          if (out.rejected) broadcast('activity', { label: '声', detail: `登録した声と違うので聞き流しました（似ている度合い ${out.score}）` });
+          json(res, 200, { text: out.text ?? '', rejected: !!out.rejected });
+        } catch (e) { json(res, e.status === 503 ? 503 : 502, { error: `Whisper で文字にできませんでした：${e.message}` }); }
       });
       return;
     }

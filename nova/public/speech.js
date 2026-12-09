@@ -28,7 +28,8 @@ export function createSpeech({ rate = 1.1, pitch = 1, token = '' } = {}) {
   let voiceName = '';
   let engine = 'browser';
   let onFallback = () => {};
-  const recorder = typeof navigator !== 'undefined' && navigator.mediaDevices ? createRecorder({ token }) : null;
+  const recorder = typeof navigator !== 'undefined' && navigator.mediaDevices ? createRecorder({ token, onRejected: () => onRejected() }) : null;
+  let onRejected = () => {};
 
   // VOICEVOX（この PC の中の読み上げエンジン）。動いていれば、声の一覧に加わる。名前は「vv:番号」
   let vvVoices = [];
@@ -69,6 +70,11 @@ export function createSpeech({ rate = 1.1, pitch = 1, token = '' } = {}) {
     },
     get engine() { return engine; },
     releaseMic() { this.stopListening(); recorder?.release(); },
+    // 自分の声の登録用に、ms のあいだ録音して WAV を返す（Whisper の録音を使う）
+    canCapture: () => !!recorder,
+    capture(ms, onTick) { this.stopListening(); return recorder.capture(ms, onTick); },
+    // 登録した声と違うので聞き流したとき
+    onRejected(fn) { onRejected = fn; },
     onEngineFallback(fn) { onFallback = fn; },
     vvVoices: () => vvVoices,
     async loadVvVoices() {

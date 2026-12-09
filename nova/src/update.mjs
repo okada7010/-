@@ -10,7 +10,7 @@ import net from 'node:net';
 import { fileURLToPath } from 'node:url';
 
 // 利用者が書き換えるファイル。新しい版に入っていても、今のものを残す
-export const KEEP = new Set(['config.local.json', 'words.txt', 'word-counts.json', 'nova-state.json']);
+export const KEEP = new Set(['config.local.json', 'words.txt', 'word-counts.json', 'nova-state.json', 'voice-profile.json']);
 const SKIP_DIRS = new Set(['_backup', 'node_modules', '.git', '__pycache__']);
 
 // "NOVA_Ver2_3.zip" → [2, 3]。合わなければ null

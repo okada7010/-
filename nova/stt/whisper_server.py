@@ -8,7 +8,9 @@ import os
 import re
 import sys
 import threading
+import urllib.request
 import wave
+from urllib.parse import parse_qs, urlparse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import numpy as np
@@ -19,9 +21,91 @@ MAX_BODY = 20 * 1024 * 1024
 # ※「はい」は確認への返事で使うため、ここでは消さず画面側（会話モードの通常待機時）で弾く
 HALLUCINATIONS = re.compile(r"^(ご視聴ありがとうございました|ご清聴ありがとうございました|ありがとうございました|お疲れ様でした|字幕.*|チャンネル登録.*|おやすみなさい|うん|えー|あの)[。．、！!？?\s]*$")
 
-state = {"ready": False, "error": None, "model": None, "device": None}
+state = {"ready": False, "error": None, "model": None, "device": None,
+         "speaker": {"available": False, "enrolled": False, "error": None}}
 lock = threading.Lock()
 model = None
+
+# ── 声の聞き分け（自分の声だけに反応する）。sherpa-onnx の話者埋め込みで、登録した声と比べる
+SPEAKER_MODEL_URL = "https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-recongition-models/3dspeaker_speech_eres2net_base_sv_zh-cn_3dspeaker_16k.onnx"
+SHORT_SEC = 1.0  # これより短い声（「はい」など）は聞き分けが当てにならないので、はじかない
+spk_lock = threading.Lock()
+extractor = None
+voice_ref = None  # 登録した声の特徴（正規化したベクトル）
+opts = {"voice_file": "", "model_dir": "", "threshold": 0.5}
+
+
+def fetch_speaker_model(model_dir):
+    path = os.path.join(model_dir, "speaker.onnx")
+    if os.path.exists(path) and os.path.getsize(path) > 1_000_000:
+        return path
+    os.makedirs(model_dir, exist_ok=True)
+    tmp = path + ".part"
+    print("声の聞き分けのモデルをダウンロードしています（約 40MB、初めてのときだけ）…", flush=True)
+    with urllib.request.urlopen(SPEAKER_MODEL_URL, timeout=120) as r, open(tmp, "wb") as f:
+        while True:
+            b = r.read(1 << 20)
+            if not b:
+                break
+            f.write(b)
+    os.replace(tmp, path)
+    return path
+
+
+def unit(v):
+    v = np.asarray(v, dtype=np.float32)
+    n = float(np.linalg.norm(v))
+    return v / n if n > 0 else v
+
+
+def load_voice():
+    global voice_ref
+    voice_ref = None
+    try:
+        with open(opts["voice_file"], encoding="utf-8") as f:
+            voice_ref = unit(json.load(f)["embedding"])
+    except (OSError, ValueError, KeyError, TypeError):
+        pass
+    state["speaker"]["enrolled"] = voice_ref is not None
+
+
+def load_speaker():
+    global extractor
+    sp = state["speaker"]
+    try:
+        import sherpa_onnx
+        path = fetch_speaker_model(opts["model_dir"])
+        cfg = sherpa_onnx.SpeakerEmbeddingExtractorConfig(model=path, num_threads=1, provider="cpu")
+        extractor = sherpa_onnx.SpeakerEmbeddingExtractor(cfg)
+        load_voice()
+        sp.update(available=True, error=None)
+        print("声の聞き分けの準備ができました" + ("（声を登録済み）" if sp["enrolled"] else "（声はまだ登録されていません）"), flush=True)
+    except Exception as e:  # 無くても聞き取りは動く
+        sp.update(available=False, error=str(e))
+
+
+def embed(audio):
+    with spk_lock:
+        st = extractor.create_stream()
+        st.accept_waveform(sample_rate=16000, waveform=audio)
+        st.input_finished()
+        return unit(extractor.compute(st))
+
+
+def voice_score(audio):
+    return float(np.dot(embed(audio), voice_ref))
+
+
+def speech_part(audio):
+    # 声の聞き分けには、無音のところを除いた部分を使う（20ms ごとの大きさで判断）
+    hop = 320
+    n = len(audio) // hop
+    if n == 0:
+        return audio
+    frames = audio[: n * hop].reshape(n, hop)
+    rms = np.sqrt((frames ** 2).mean(axis=1))
+    keep = rms > max(0.01, float(np.percentile(rms, 30)) * 1.5)
+    return frames[keep].reshape(-1) if keep.any() else audio
 
 
 def load(name):
@@ -96,19 +180,54 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_json(401, {"error": "unauthorized"})
         self.send_json(200, state)
 
+    def read_audio(self):
+        n = int(self.headers.get("content-length") or 0)
+        if n <= 0 or n > MAX_BODY:
+            raise OverflowError("音声が大きすぎます")
+        return wav_to_float(self.rfile.read(n))
+
     def do_POST(self):
-        if self.path != "/transcribe":
+        url = urlparse(self.path)
+        if url.path not in ("/transcribe", "/enroll", "/forget"):
             return self.send_json(404, {"error": "not found"})
         if not self.authorized():
             return self.send_json(401, {"error": "unauthorized"})
-        if not state["ready"]:
-            return self.send_json(503, {"error": "まだ準備中です"})
-        n = int(self.headers.get("content-length") or 0)
-        if n <= 0 or n > MAX_BODY:
-            return self.send_json(413, {"error": "音声が大きすぎます"})
         try:
-            audio = wav_to_float(self.rfile.read(n))
-            self.send_json(200, {"text": transcribe(audio, read_words(self.words_file))})
+            if url.path == "/forget":
+                try:
+                    os.remove(opts["voice_file"])
+                except OSError:
+                    pass
+                load_voice()
+                return self.send_json(200, {"ok": True})
+            if url.path == "/enroll":
+                if extractor is None:
+                    return self.send_json(503, {"error": state["speaker"]["error"] or "声の聞き分けはまだ準備中です"})
+                voice = speech_part(self.read_audio())
+                sec = len(voice) / 16000
+                if sec < 4:
+                    return self.send_json(400, {"error": f"声が短すぎます（{sec:.1f} 秒）。もう少し長く話してください"})
+                emb = embed(voice)
+                tmp = opts["voice_file"] + ".tmp"
+                with open(tmp, "w", encoding="utf-8") as f:
+                    json.dump({"embedding": [float(x) for x in emb], "seconds": round(sec, 1)}, f)
+                os.replace(tmp, opts["voice_file"])
+                load_voice()
+                return self.send_json(200, {"ok": True, "seconds": round(sec, 1)})
+            if not state["ready"]:
+                return self.send_json(503, {"error": "まだ準備中です"})
+            audio = self.read_audio()
+            only = parse_qs(url.query).get("speaker") == ["1"]
+            score = None
+            if only and extractor is not None and voice_ref is not None:
+                voice = speech_part(audio)
+                if len(voice) >= 16000 * SHORT_SEC:
+                    score = round(voice_score(voice), 3)
+                    if score < opts["threshold"]:
+                        return self.send_json(200, {"text": "", "rejected": True, "score": score})
+            self.send_json(200, {"text": transcribe(audio, read_words(self.words_file)), "score": score})
+        except OverflowError as e:
+            self.send_json(413, {"error": str(e)})
         except ValueError as e:
             self.send_json(400, {"error": str(e)})
         except Exception as e:
@@ -120,12 +239,18 @@ def main():
     ap.add_argument("--port", type=int, default=0)
     ap.add_argument("--model", default="large-v3-turbo")
     ap.add_argument("--words", default="")
+    ap.add_argument("--voice-file", default="")
+    ap.add_argument("--speaker-threshold", type=float, default=0.5)
     a = ap.parse_args()
+    here = os.path.dirname(os.path.abspath(__file__))
+    opts.update(voice_file=a.voice_file or os.path.join(here, "..", "voice-profile.json"),
+                model_dir=os.path.join(here, "models"), threshold=a.speaker_threshold)
     if not TOKEN:
         print("NOVA_STT_TOKEN がありません。NOVA から起動してください。", file=sys.stderr)
         sys.exit(2)
     Handler.words_file = a.words
     threading.Thread(target=load, args=(a.model,), daemon=True).start()
+    threading.Thread(target=load_speaker, daemon=True).start()
     # --port 0 なら空いているポートを使い、NOVA に知らせる（前の Whisper が残っていてもぶつからない）
     srv = ThreadingHTTPServer(("127.0.0.1", a.port), Handler)
     port = srv.server_address[1]

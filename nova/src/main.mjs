@@ -67,7 +67,7 @@ function saveSetting(key, value) {
   }
 }
 // PC の中の聞き取り（Whisper）。使う設定のときだけ起動する（画面から切り替えたときも起動する）
-const whisper = createWhisper({ python: config.pythonCommand, port: config.whisperPort, model: config.whisperModel, wordsFile: wordsPath, log: (m) => console.log(`[Whisper] ${m}`) });
+const whisper = createWhisper({ python: config.pythonCommand, port: config.whisperPort, model: config.whisperModel, wordsFile: wordsPath, voiceFile: path.join(root, 'voice-profile.json'), voiceThreshold: config.voiceThreshold, log: (m) => console.log(`[Whisper] ${m}`) });
 if (config.speechEngine === 'whisper') whisper.start();
 // 使用量：数分おきに /usage を読む（偽の頭脳のときは読まない）
 const usage = fake ? null : createUsageWatcher({ command: config.claudeCommand, cwd: config.workDir, intervalMs: config.usageIntervalSec * 1000, onUpdate: (u) => app.setUsage(u) });

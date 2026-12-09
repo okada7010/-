@@ -1,7 +1,7 @@
 // Whisper 用の録音。マイクの音から話し始め・話し終わりを見つけ、話した部分だけを NOVA のサーバー（/stt）へ送る。
 import { createVad, rms, downsample, encodeWav } from './audio.js';
 
-export function createRecorder({ token }) {
+export function createRecorder({ token, onRejected = () => {} }) {
   let ctx = null;
   let stream = null;
   let nodes = null; // { src, proc, mute }
@@ -38,6 +38,7 @@ export function createRecorder({ token }) {
     catch { throw new Error('stt-failed:NOVA のサーバーにつながりません'); }
     const j = await r.json().catch(() => ({}));
     if (!r.ok) throw new Error(`stt-failed:${j.error ?? r.status}`);
+    if (j.rejected) onRejected();
     return String(j.text ?? '');
   }
 
@@ -78,6 +79,30 @@ export function createRecorder({ token }) {
     });
   }
 
+  // 決まった時間だけ録音して、WAV（16kHz）を返す（自分の声の登録に使う）。onTick には残りの秒数が届く
+  async function capture(ms, onTick = () => {}) {
+    stop();
+    await ensure();
+    return new Promise((resolve) => {
+      const frames = [];
+      const started = Date.now();
+      let last = -1;
+      const finish = () => { active = null; cancel = null; resolve(encodeWav(downsample(concat(frames), ctx.sampleRate))); };
+      cancel = () => { active = null; cancel = null; resolve(null); };
+      active = (data) => {
+        frames.push(Float32Array.from(data));
+        const left = Math.ceil((ms - (Date.now() - started)) / 1000);
+        if (left !== last) { last = left; onTick(Math.max(0, left)); }
+        if (Date.now() - started >= ms) finish();
+      };
+    });
+  }
+  function concat(frames) {
+    const all = new Float32Array(frames.reduce((s, f) => s + f.length, 0));
+    let o = 0; for (const f of frames) { all.set(f, o); o += f.length; }
+    return all;
+  }
+
   function stop() { cancel?.(); }
 
   // マイクを完全に手放す（会話モードを「切」にしたとき、ブラウザの録音中表示を消すため）
@@ -94,5 +119,5 @@ export function createRecorder({ token }) {
     }
   }
 
-  return { listen, stop, release, get listening() { return cancel !== null; } };
+  return { listen, capture, stop, release, get listening() { return cancel !== null; } };
 }
