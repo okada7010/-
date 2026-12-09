@@ -13,8 +13,10 @@ const LIGHT = ['開いて', '読んで', '教えて', '何時', '何日', '今�
 
 // あいさつ・ひとことの雑談（いちばん速い Haiku で答える）
 const CHAT = ['ありがとう', 'こんにちは', 'こんばんは', 'おはよう', 'おつかれ', 'お疲れ', 'よろしく', '何時', '何日', '何曜日', 'ただいま', 'おやすみ', '元気'];
+// あいさつの言葉が無ければ、短くても Haiku にしない（Haiku は調べずに「ありません」と答えがちなため）
 // 道具（ファイル・フォルダ・ほかのサービス）を使いそうな言葉。これがあれば Haiku にしない
-const TASK = ['ファイル', 'フォルダ', '開いて', '探して', '読んで', '見せて', '保存', '送って', 'メール', '予定', 'カレンダー', 'ドライブ', '図面', '写真', '調べて', '検索', '直して', '消して', '移して', 'コピー'];
+const TASK = ['ファイル', 'フォルダ', '開いて', '探して', '読んで', '見せて', '保存', '送って', 'メール', '予定', 'カレンダー', 'ドライブ', '図面', '写真', '調べて', '検索', '直して', '消して', '移して', 'コピー',
+  'タスク', 'やること', 'ToDo', 'TODO', 'todo', '進捗', '案件', 'メモ', '日報', '記録', '履歴', '確認', 'ナレッジ', '天気', 'ニュース'];
 
 export function pickModel(text) {
   const t = String(text ?? '');
@@ -24,7 +26,6 @@ export function pickModel(text) {
   const task = TASK.find((w) => t.includes(w));
   const chat = CHAT.find((w) => t.includes(w));
   if (!task && chat && t.length <= 30) return { model: 'haiku', why: `「${chat}」のひとこと` };
-  if (!task && t.length <= 12) return { model: 'haiku', why: '短いひとこと' };
   const light = LIGHT.find((w) => t.includes(w));
   return { model: 'sonnet', why: light ? `「${light}」の簡単な頼み` : '短い頼み' };
 }

@@ -25,3 +25,11 @@ test('あいさつ・ひとことは Haiku。道具を使いそうな頼みは H
   assert.equal(pickModel('昨日の現場の写真を見せて').model, 'sonnet');
   assert.equal(pickModel('おはよう、見積を比較して').model, 'opus');
 });
+
+test('短くても、タスクや予定など調べる頼みは Haiku にしない', () => {
+  for (const t of ['今日のタスク', '今日のタスクは？', 'やること教えて', '明日の予定', 'ToDo は？', '進捗どう？', '今日の案件', 'メモ見て', '日報ある？']) {
+    assert.equal(pickModel(t).model, 'sonnet', t);
+  }
+  // あいさつの言葉が無い短い頼みも Sonnet（調べずに「ありません」と答えるのを防ぐ）
+  assert.equal(pickModel('天気は？').model, 'sonnet');
+});
