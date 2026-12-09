@@ -83,9 +83,19 @@ export function mergeLimits(cur, add) {
 }
 
 // /usage を数分おきに読む
+function killTree(child) {
+  if (!child) return;
+  try {
+    if (process.platform === 'win32' && child.pid) {
+      childProcess.spawn('taskkill', ['/pid', String(child.pid), '/T', '/F'], { windowsHide: true, stdio: 'ignore' }).on('error', () => { try { child.kill(); } catch { /* もう終わった */ } });
+    } else child.kill();
+  } catch { /* もう終わった */ }
+}
+
 export function createUsageWatcher({ command = 'claude', cwd, intervalMs = 180000, spawn = childProcess.spawn, onUpdate = () => {}, timeoutMs = 60000 }) {
   let timer = null;
   let running = false;
+  let activeChild = null;
   function readOnce() {
     if (running) return;
     running = true;
@@ -96,16 +106,18 @@ export function createUsageWatcher({ command = 'claude', cwd, intervalMs = 18000
     const finish = (limits, error) => {
       if (!running) return;
       running = false;
+      if (activeChild === child) activeChild = null;
       clearTimeout(kill);
       onUpdate({ limits, error, at: new Date().toISOString() });
     };
-    const kill = setTimeout(() => { try { child?.kill(); } catch { /* もう終わった */ } finish(null, '使用量の読み取りが時間内に終わりませんでした'); }, timeoutMs);
+    const kill = setTimeout(() => { killTree(child); finish(null, '使用量の読み取りが時間内に終わりませんでした'); }, timeoutMs);
     try {
       const args = ['-p', '--output-format', 'stream-json', '--verbose'];
       const opts = { cwd, stdio: ['pipe', 'pipe', 'ignore'], windowsHide: true };
       child = /\.(cmd|bat)$/i.test(command)
         ? spawn(process.env.ComSpec || 'cmd.exe', ['/d', '/s', '/c', `"${winCommandLine(command, args)}"`], { ...opts, windowsVerbatimArguments: true })
         : spawn(command, args, opts);
+      activeChild = child;
       child.stdin.on('error', () => {});
       child.stdin.end('/usage');
     } catch (e) { finish(null, String(e?.message ?? e)); return; }
@@ -124,6 +136,6 @@ export function createUsageWatcher({ command = 'claude', cwd, intervalMs = 18000
   return {
     start() { if (!timer) { readOnce(); timer = setInterval(readOnce, intervalMs); } },
     refresh: readOnce,
-    stop() { clearInterval(timer); timer = null; },
+    stop() { clearInterval(timer); timer = null; killTree(activeChild); activeChild = null; },
   };
 }

@@ -97,7 +97,12 @@ export function createApp({ config, brain, token, hookToken, confirmTimeoutMs = 
   }
   brain.setAsk?.(decide);
 
+  // 言い直しの回数（words.txt の横の word-counts.json）。3 回目で「覚えますか」と聞く
+  const counter = wordsFile && countsFile ? createWordCounter({ countsFile, wordsFile }) : null;
+  const askWords = []; // 作業が終わったら聞く言葉
+
   function stopWork() {
+    askWords.length = 0;
     denyAllConfirms('利用者が止めました');
     current?.handle.stop();
   }
@@ -188,10 +193,6 @@ export function createApp({ config, brain, token, hookToken, confirmTimeoutMs = 
       },
     });
   }
-
-  // 言い直しの回数（words.txt の横の word-counts.json）。3 回目で「覚えますか」と聞く
-  const counter = wordsFile && countsFile ? createWordCounter({ countsFile, wordsFile }) : null;
-  const askWords = []; // 作業が終わったら聞く言葉
 
   // 「〇〇を覚えて」なら words.txt に覚え、NOVA だけで答えて true。
   // 「△△じゃなくて〇〇」なら回数を数え（3 回目は作業のあとで聞く）、false（頼みとして渡す）
@@ -289,6 +290,7 @@ export function createApp({ config, brain, token, hookToken, confirmTimeoutMs = 
       const b = await readBody(req);
       if (typeof b.text !== 'string' || b.text.trim() === '') return json(res, 400, { error: '話す内容がありません' });
       if (current) return json(res, 409, { error: 'いま作業中です。終わるまで待つか、止めてください' });
+      if (confirms.size > 0) { askWords.length = 0; denyAllConfirms('次の話に進みました'); }
       const text = b.text.trim().slice(0, 4000);
       if (learnWord(text)) return json(res, 200, { ok: true });
       if (isReportCommand(text)) { makeReport(text); return json(res, 200, { ok: true }); }

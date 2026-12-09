@@ -39,6 +39,9 @@ test('Read・Edit の規則：場所で決める。Edit は書く道具全部に
   // Windows の道（大文字小文字・区切りの違いは同じとみなす）
   assert.equal(matchRule('Edit(//C:/Users/me/仕事/**)', 'Write', { file_path: 'c:\\users\\ME\\仕事\\a.xlsx' }, { cwd: 'C:\\x', home: 'C:\\Users\\me', base: 'C:\\x' }), true);
   assert.equal(matchRule('Edit(//c/Users/me/仕事/**)', 'Write', { file_path: 'C:\\Users\\me\\仕事\\a.xlsx' }, { cwd: 'C:\\x', home: 'C:\\Users\\me', base: 'C:\\x' }), true);
+  // .. が多くてもドライブ文字は消えない
+  assert.equal(matchRule('Edit(//C:/b)', 'Write', { file_path: 'C:\\a\\..\\..\\..\\b' }, { cwd: 'C:\\x', home: 'C:\\Users\\me', base: 'C:\\x' }), true);
+  assert.equal(matchRule('Edit(//D:/b)', 'Write', { file_path: 'C:\\a\\..\\..\\..\\b' }, { cwd: 'C:\\x', home: 'C:\\Users\\me', base: 'C:\\x' }), false);
 });
 
 test('WebFetch・MCP・そのほかの道具の規則', () => {
@@ -85,6 +88,10 @@ test('classify：Claude Code の設定に合わせる', () => {
   // 「確認しない」モード（bypassPermissions）なら、守る場所以外は聞かない
   assert.equal(classify('Bash', { command: 'python x.py' }, ctx(R([], [], 'bypassPermissions'))).decision, 'allow');
   assert.equal(classify('Write', { file_path: '/nova/x' }, ctx(R([], [], 'bypassPermissions'))).decision, 'ask');
+  // Bash / PowerShell 経由でも、NOVA 自身や Claude Code の設定に触れる操作は許可より優先して聞く
+  assert.equal(classify('Bash', { command: 'cat /nova/src/hook.mjs' }, ctx(R(['Bash'], [], 'default'))).decision, 'ask');
+  assert.equal(classify('Bash', { command: 'echo x >> /w/CLAUDE.md' }, ctx(R([], [], 'bypassPermissions'))).decision, 'ask');
+  assert.equal(classify('PowerShell', { command: 'Set-Content .claude\\settings.json x' }, ctx(R([], [], 'bypassPermissions'))).decision, 'ask');
   // acceptEdits は、作業フォルダの中の書き込みだけ聞かない（NOVA は元からそう）。外は聞く
   assert.equal(classify('Write', { file_path: '/w/a.txt' }, ctx(R([], [], 'acceptEdits'))).decision, 'allow');
   assert.equal(classify('Write', { file_path: '/other/a.txt' }, ctx(R([], [], 'acceptEdits'))).decision, 'ask');

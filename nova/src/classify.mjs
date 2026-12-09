@@ -1,5 +1,5 @@
 import { matchRule } from './userRules.mjs';
-import { lessMode } from './lessMode.mjs';
+import { lessMode, touchesProtected } from './lessMode.mjs';
 
 // 道具の分け方：そのまま通す（allow）か、利用者に確認する（ask）か。
 // 分からないものは必ず ask にする。
@@ -133,6 +133,7 @@ export function classify(toolName, toolInput, ctx) {
   if (base.decision === 'allow') return base;
   // NOVA の仕組みと、Claude Code の設定ファイルを書き換えるものは、許可の規則があっても聞く
   if (WRITE_TOOLS.has(name) && isProtected(input.file_path ?? input.notebook_path, ctx)) return base;
+  if ((name === 'Bash' || name === 'PowerShell') && touchesProtected(input.command, ctx, isInside)) return base;
   if (rules.mode === 'bypassPermissions' || hit(rules.allow, false)) return { ...base, decision: 'allow', label: `${base.label}（Claude Code の設定で許可済み）` };
   return base;
 }

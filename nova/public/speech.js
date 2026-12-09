@@ -63,8 +63,12 @@ export function createSpeech({ rate = 1.1, pitch = 1, token = '' } = {}) {
     voices,
     setVoice(name) { voiceName = name; },
     // 聞き取りの方法。Whisper で失敗したら、ブラウザの聞き取りに戻して fn で知らせる
-    setEngine(e) { engine = e === 'whisper' && recorder ? 'whisper' : 'browser'; },
+    setEngine(e) {
+      engine = e === 'whisper' && recorder ? 'whisper' : 'browser';
+      if (engine !== 'whisper') recorder?.release();
+    },
     get engine() { return engine; },
+    releaseMic() { this.stopListening(); recorder?.release(); },
     onEngineFallback(fn) { onFallback = fn; },
     vvVoices: () => vvVoices,
     async loadVvVoices() {

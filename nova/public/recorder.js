@@ -4,6 +4,7 @@ import { createVad, rms, downsample, encodeWav } from './audio.js';
 export function createRecorder({ token }) {
   let ctx = null;
   let stream = null;
+  let nodes = null; // { src, proc, mute }
   let active = null; // 録音中の処理（フレームを受け取る）
   let cancel = null;
   let floor = null; // 周りの音の大きさ（聞き取りをまたいで覚える）
@@ -18,12 +19,13 @@ export function createRecorder({ token }) {
     ctx ??= new (window.AudioContext || window.webkitAudioContext)();
     // 画面に一度も触れていないと、ブラウザは音を止めたままにする。そのときは、クリックを待つよう知らせる
     if (ctx.state === 'suspended') await Promise.race([ctx.resume(), new Promise((r) => setTimeout(r, 800))]);
-    if (ctx.state === 'suspended') throw new Error('not-allowed');
+    if (ctx.state === 'suspended') { release(); throw new Error('not-allowed'); }
     const src = ctx.createMediaStreamSource(stream);
     const proc = ctx.createScriptProcessor(4096, 1, 1);
     const mute = ctx.createGain(); mute.gain.value = 0; // 録音した音は鳴らさない
     src.connect(proc); proc.connect(mute); mute.connect(ctx.destination);
     proc.onaudioprocess = (e) => { active?.(e.inputBuffer.getChannelData(0)); };
+    nodes = { src, proc, mute };
   }
 
   async function toText(frames) {
@@ -78,5 +80,19 @@ export function createRecorder({ token }) {
 
   function stop() { cancel?.(); }
 
-  return { listen, stop, get listening() { return cancel !== null; } };
+  // マイクを完全に手放す（会話モードを「切」にしたとき、ブラウザの録音中表示を消すため）
+  function release() {
+    stop();
+    if (nodes) {
+      nodes.proc.onaudioprocess = null;
+      try { nodes.src.disconnect(); nodes.proc.disconnect(); nodes.mute.disconnect(); } catch { /* 無視 */ }
+      nodes = null;
+    }
+    if (stream) {
+      for (const t of stream.getTracks()) { try { t.stop(); } catch { /* 無視 */ } }
+      stream = null;
+    }
+  }
+
+  return { listen, stop, release, get listening() { return cancel !== null; } };
 }

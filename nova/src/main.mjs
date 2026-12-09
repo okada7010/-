@@ -50,12 +50,20 @@ const brain = fake
   ? createFakeBrain()
   : createClaudeBrain({ command: config.claudeCommand, cwd: config.workDir, extraDirs: config.extraDirs, port: config.port, token: hookToken, wordsFile: path.join(root, 'words.txt'), model: (text) => resolveModel(config.model, text), effort: () => config.effort });
 // 画面で決めた設定（会話の記録の保存先・確認の多さ）を、config.local.json に書き足す（ほかの設定はそのまま）
+// Google ドライブ同期中と衝突してファイルが壊れないよう、一時ファイルに書いてから差し替える
 function saveSetting(key, value) {
   const file = path.join(root, 'config.local.json');
   let cur = {};
   if (fs.existsSync(file)) cur = JSON.parse(fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, ''));
   cur[key] = value;
-  fs.writeFileSync(file, JSON.stringify(cur, null, 2));
+  const tmp = path.join(root, `.config.local.${process.pid}.${crypto.randomBytes(4).toString('hex')}.tmp`);
+  try {
+    fs.writeFileSync(tmp, JSON.stringify(cur, null, 2));
+    fs.renameSync(tmp, file);
+  } catch (e) {
+    try { fs.rmSync(tmp, { force: true }); } catch { /* 無視 */ }
+    throw e;
+  }
 }
 // PC の中の聞き取り（Whisper）。使う設定のときだけ起動する（画面から切り替えたときも起動する）
 const whisper = createWhisper({ python: config.pythonCommand, port: config.whisperPort, model: config.whisperModel, wordsFile: wordsPath, log: (m) => console.log(`[Whisper] ${m}`) });
@@ -69,7 +77,7 @@ function startUpdate() {
   p.on('error', () => {});
   p.unref();
   // 返事が画面に届いてから閉じる。10 は「入れ替えのために閉じた」（NOVA.bat が止まらずに閉じる）
-  setTimeout(() => { whisper.stop(); app.close(); process.exit(10); }, 800);
+  setTimeout(() => { whisper.stop(); app.close(); brain.cleanup?.(); process.exit(10); }, 800);
   return true;
 }
 const app = createApp({ startUpdate: process.platform === 'win32' && !fake ? startUpdate : null, usage, whisper, wordsFile: wordsPath, countsFile: path.join(root, 'word-counts.json'), config, brain, token, hookToken, saveSetting: fake ? () => {} : saveSetting,
@@ -111,5 +119,5 @@ function selfTest() {
   p.on('close', () => { if (!out.includes('作業中ではありません')) bad(); });
   p.stdin.end(JSON.stringify({ tool_name: 'SelfTest', tool_input: {} }));
 }
-for (const sig of ['SIGINT', 'SIGTERM']) process.on(sig, () => { whisper.stop(); app.close(); process.exit(0); });
-process.on('exit', () => whisper.stop());
+for (const sig of ['SIGINT', 'SIGTERM']) process.on(sig, () => { whisper.stop(); app.close(); brain.cleanup?.(); process.exit(0); });
+process.on('exit', () => { whisper.stop(); brain.cleanup?.(); });

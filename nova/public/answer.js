@@ -4,6 +4,8 @@ const YES_STRICT = ['実行して', '実行してください', 'はい実行し
 const YES = [...YES_STRICT, 'はい', 'はいお願いします', 'お願い', 'お願いします'];
 const NO = ['いいえ', 'やめて', 'やめてください', 'キャンセル', 'だめ', 'ダメ', '中止'];
 const STOP = ['止めて', 'とめて', '止めてください', 'とめてください', 'ストップ', 'やめて', 'やめてください', '中止', '中止して'];
+// 会話モードの通常待機中に単独で拾っても頼みごととして送らない相槌（確認の返事「はい」とは分けて扱う）
+const FILLER = ['はい', 'はいっ', 'うん', 'えー', 'えっと', 'あの', 'あのー'];
 
 const norm = (text) => (typeof text === 'string' ? text.replace(/[\s、。！？!?.，,]/g, '').toLowerCase() : null);
 
@@ -20,6 +22,12 @@ export function parseAnswer(text, { strict = false } = {}) {
 export function isStopWord(text) {
   const s = norm(text);
   return s !== null && STOP.includes(s);
+}
+
+// 単独の相槌か（通常待機中の誤送信を防ぐ）。
+export function isFiller(text) {
+  const s = norm(text);
+  return s !== null && FILLER.includes(s);
 }
 
 // 聞き取った言葉が、NOVA 自身の読み上げ（spoken）をマイクが拾ったものかどうか。

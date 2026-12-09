@@ -95,12 +95,18 @@ export function createClaudeBrain({ command = 'claude', cwd, extraDirs = [], por
     try { if (wordsFile) words = parseWords(fs.readFileSync(wordsFile, 'utf8')); } catch { /* 無ければ使わない */ }
     if (files) { fs.writeFileSync(files.promptFile, voicePrompt(words)); return files; }
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'nova-'));
-    files = { settingsFile: path.join(dir, 'settings.json'), promptFile: path.join(dir, 'voice.txt') };
+    files = { dir, settingsFile: path.join(dir, 'settings.json'), promptFile: path.join(dir, 'voice.txt') };
     fs.writeFileSync(files.settingsFile, JSON.stringify(hookSettings(process.execPath, HOOK_PATH)));
     fs.writeFileSync(files.promptFile, voicePrompt(words));
     return files;
   };
   return {
+    cleanup() {
+      if (!files?.dir) return;
+      const d = files.dir;
+      files = null;
+      try { fs.rmSync(d, { recursive: true, force: true }); } catch { /* 消せなくても終了は続ける */ }
+    },
     run({ text, sessionId, onEvent }) {
       let doneSent = false;
       let stopped = false;

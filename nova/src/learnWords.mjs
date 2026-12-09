@@ -87,7 +87,16 @@ export function createWordCounter({ countsFile, wordsFile, threshold = 3 }) {
       return { counts: j.counts && typeof j.counts === 'object' ? j.counts : {}, declined: Array.isArray(j.declined) ? j.declined : [] };
     } catch { return { counts: {}, declined: [] }; }
   }
-  const save = (d) => fs.writeFileSync(countsFile, JSON.stringify(d, null, 2));
+  const save = (d) => {
+    const tmp = `${countsFile}.${process.pid}.${Math.random().toString(36).slice(2, 8)}.tmp`;
+    try {
+      fs.writeFileSync(tmp, JSON.stringify(d, null, 2));
+      fs.renameSync(tmp, countsFile);
+    } catch (e) {
+      try { fs.rmSync(tmp, { force: true }); } catch { /* 無視 */ }
+      throw e;
+    }
+  };
   const known = (w) => { try { return parseWords(fs.readFileSync(wordsFile, 'utf8')).includes(w); } catch { return false; } };
   return {
     threshold,

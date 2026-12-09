@@ -1,5 +1,5 @@
 // NOVA の画面。サーバーの出来事（SSE）を映し、声と文字のやりとりを受け持つ。
-import { parseAnswer, isStopWord, isEcho } from './answer.js';
+import { parseAnswer, isStopWord, isEcho, isFiller } from './answer.js';
 import { createFace } from './face.js';
 import { createSpeech } from './speech.js';
 
@@ -105,7 +105,8 @@ async function post(path, body = {}) {
 }
 
 // 割り込み：会話モードで、NOVA が話している途中でも聞く
-const bargeOn = () => prefs.convo && prefs.barge;
+// ※Whisper は発話終了＋推論後に文字になるため、読み上げ中は自分の声で録音ループになりやすく割り込みを止める
+const bargeOn = () => prefs.convo && prefs.barge && speech.engine !== 'whisper';
 const spokenLog = []; // 最近の読み上げ。マイクが拾った自分の声を見分けるのに使う
 const spokenRecent = () => spokenLog.filter((e) => Date.now() - e.end < 4000).map((e) => e.text).join('。');
 
@@ -198,11 +199,11 @@ async function convoLoop() {
       if (lastHearError) {
         const active = navigator.userActivation ? navigator.userActivation.hasBeenActive : true;
         if (!active) { needClick = true; render(); break; } // まだ画面に触れていない。クリックを待つ
-        prefs.convo = false; savePrefs();
+        prefs.convo = false; savePrefs(); speech.releaseMic();
         addLog('err', 'お知らせ', `${HEAR_WHY[lastHearError] ?? '聞き取りを続けられませんでした'}。会話モードを切りました。文字で入力するか、「会話モード」を押し直してください`);
         break;
       }
-      if (t.length >= 2 && (!speaking || barged) && pending.size === 0 && !isEcho(t, spokenRecent())) {
+      if (t.length >= 2 && (!speaking || barged) && pending.size === 0 && !isEcho(t, spokenRecent()) && !isFiller(t)) {
         if (barged && isStopWord(t)) {
           if (serverState === 'working') stopAll(); // 返事の読み上げを止めただけなら、何も送らない
         } else if (serverState === 'idle') {
@@ -324,7 +325,7 @@ $('stop').addEventListener('click', stopAll);
 $('convo').addEventListener('click', () => {
   prefs.convo = !prefs.convo; savePrefs();
   needClick = false;
-  if (prefs.convo) convoLoop(); else { speech.stopListening(); $('heard').textContent = ''; }
+  if (prefs.convo) convoLoop(); else { speech.releaseMic(); $('heard').textContent = ''; }
   render();
 });
 // ブラウザは、画面に一度触れるまで声の入出力を止めていることがある。最初のクリックで会話を始める

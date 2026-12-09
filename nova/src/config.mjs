@@ -15,7 +15,7 @@ export function loadConfig(dir) {
   const file = path.join(dir, 'config.local.json');
   let user = {};
   if (fs.existsSync(file)) {
-    try { user = JSON.parse(fs.readFileSync(file, 'utf8').replace(/^﻿/, '')); }
+    try { user = JSON.parse(fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, '')); }
     catch (e) { throw new Error(`config.local.json を読めません（JSON の書き方を確かめてください）：${e.message}`); }
     if (!user || typeof user !== 'object' || Array.isArray(user)) throw new Error('config.local.json の中身は { } の形にしてください');
   }

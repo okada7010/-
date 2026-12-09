@@ -16,7 +16,8 @@ import numpy as np
 TOKEN = os.environ.get("NOVA_STT_TOKEN", "")
 MAX_BODY = 20 * 1024 * 1024
 # 無音や雑音のときに Whisper が出しがちな言葉。これだけなら「聞こえなかった」とする
-HALLUCINATIONS = re.compile(r"^(ご視聴ありがとうございました|ご清聴ありがとうございました|ありがとうございました|お疲れ様でした|字幕.*|チャンネル登録.*|おやすみなさい|はい|うん|えー|あの)[。．、！!？?\s]*$")
+# ※「はい」は確認への返事で使うため、ここでは消さず画面側（会話モードの通常待機時）で弾く
+HALLUCINATIONS = re.compile(r"^(ご視聴ありがとうございました|ご清聴ありがとうございました|ありがとうございました|お疲れ様でした|字幕.*|チャンネル登録.*|おやすみなさい|うん|えー|あの)[。．、！!？?\s]*$")
 
 state = {"ready": False, "error": None, "model": None, "device": None}
 lock = threading.Lock()

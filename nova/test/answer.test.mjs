@@ -41,3 +41,9 @@ test('isEcho：NOVA 自身の声を聞き取ったものは、割り込みにし
   // NOVA の声に続けて「止めて」と言ったら、割り込みとして扱う
   assert.equal(isEcho('見積書のフォルダを調べました止めて', spoken), false);
 });
+
+test('isFiller：通常待機中の単独の相槌だけを弾く', async () => {
+  const { isFiller } = await import('../public/answer.js');
+  for (const s of ['はい', 'はい。', 'うん', 'えー', 'あの']) assert.equal(isFiller(s), true, s);
+  for (const s of ['はい、調べて', '実行して', 'ダイフクを覚えて', '終了', null]) assert.equal(isFiller(s), false, String(s));
+});

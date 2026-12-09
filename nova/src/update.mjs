@@ -48,7 +48,7 @@ export function findLatestZip(names) {
 export function readUpdateDir(appDir) {
   for (const f of ['config.local.json', 'defaults.local.json']) {
     try {
-      const j = JSON.parse(fs.readFileSync(path.join(appDir, f), 'utf8').replace(/^﻿/, ''));
+      const j = JSON.parse(fs.readFileSync(path.join(appDir, f), 'utf8').replace(/^\uFEFF/, ''));
       if (j && typeof j.updateDir === 'string' && j.updateDir) return j.updateDir;
     } catch { /* 無ければ次へ */ }
   }

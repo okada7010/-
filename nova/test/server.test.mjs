@@ -527,3 +527,20 @@ test('入れ替えの仕組みが無い PC では、画面から入れ替えな�
   assert.equal(u.data.canUpdate, false);
   assert.equal((await a.post('/update-now', {})).status, 400);
 });
+
+test('覚える言葉の確認中に「止める」を押したら、待機に戻る', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'nova-words-stop-'));
+  const wordsFile = path.join(dir, 'words.txt');
+  const countsFile = path.join(dir, 'word-counts.json');
+  const s = await start(t, { wordsFile, countsFile });
+  const e = await s.events();
+  for (let n = 1; n <= 3; n++) {
+    await s.post('/say', { text: 'タイフクじゃなくてダイフク' });
+    await e.waitFor(() => e.ev.filter((x) => x.name === 'say').length >= n);
+  }
+  await e.waitFor((x) => x.name === 'confirm' && x.data.kind === 'word');
+  assert.equal((await s.post('/stop', {})).status, 200);
+  await e.waitFor((x) => x.name === 'confirm_done' && x.data.yes === false);
+  await e.waitFor((x) => x.name === 'state' && x.data.state === 'idle');
+  assert.equal(fs.existsSync(wordsFile), false);
+});

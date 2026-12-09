@@ -37,7 +37,7 @@ function norm(p, cwd) {
   const segs = [];
   for (const seg of s.split('/')) {
     if (seg === '' || seg === '.') continue;
-    if (seg === '..') { segs.pop(); continue; }
+    if (seg === '..') { if (segs.length > (win ? 1 : 0)) segs.pop(); continue; }
     segs.push(seg);
   }
   const r = (win ? '' : '/') + segs.join('/');
