@@ -1,4 +1,6 @@
-// 頭脳：PC に入っている Claude Code（claude -p）を、発話 1 回ごとに子プロセスで動かす。
+// 頭脳：PC に入っている Claude Code（claude -p）を動かす。
+// ふだんは起動しっぱなしにして（--input-format stream-json）、頼みを 1 行ずつ送る。起動の待ちが頼むたびに無くなる。
+// 日報のような別の頼みは、これまでどおり 1 回ごとに起動する（oneShot）。
 import childProcess from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -48,8 +50,14 @@ export function parseStreamLine(line) {
     return out;
   }
   if (j.type === 'assistant' && Array.isArray(j.message?.content)) {
+    if (j.parent_tool_use_id) return []; // 下請け（サブエージェント）の言葉は、返事にしない
     return j.message.content.filter((c) => c?.type === 'text' && typeof c.text === 'string' && c.text !== '')
       .map((c) => ({ type: 'text', text: c.text }));
+  }
+  // 返事を書き終えた印（道具を使わずに終わった）。このあと Claude Code は後片付け（要約など）をするので、
+  // 終わりの知らせ（result）を待たずに、ここで返事を出す
+  if (j.type === 'stream_event' && !j.parent_tool_use_id && j.event?.type === 'message_delta' && j.event.delta?.stop_reason === 'end_turn') {
+    return [{ type: 'end_turn' }];
   }
   if (j.type === 'rate_limit_event') { const r = parseRateLimitEvent(j); return r ? [{ type: 'rate', limit: r }] : []; }
   if (j.type === 'result') {
@@ -62,9 +70,11 @@ export function parseStreamLine(line) {
 // こうしておくと、Windows の cmd を経由しても、発話の中の & や > が命令として読まれない。
 // model：使うモデル（空なら Claude Code の既定のモデル）。頼むたびに読む関数でもよい
 // effort：考える深さ（low／medium／high／xhigh／max。空なら Claude Code の既定）
-export function buildArgs({ sessionId, settingsFile, promptFile, extraDirs, model = '', effort = '' }) {
+// live：起動しっぱなしにする（頼みは標準入力に 1 行ずつ JSON で送る）
+export function buildArgs({ sessionId, settingsFile, promptFile, extraDirs, model = '', effort = '', live = false }) {
   return [
     '-p', '--output-format', 'stream-json', '--verbose', '--permission-prompts', 'none',
+    ...(live ? ['--input-format', 'stream-json', '--include-partial-messages'] : []),
     ...(model ? ['--model', model] : []),
     ...(effort ? ['--effort', effort] : []),
     '--settings', settingsFile, '--append-system-prompt-file', promptFile,
@@ -87,27 +97,150 @@ export function winCommandLine(command, args) {
   }).join(' ');
 }
 
-export function createClaudeBrain({ command = 'claude', cwd, extraDirs = [], port, token, spawn = childProcess.spawn, stopGraceMs = 3000, wordsFile = null, model = '', effort = '' }) {
+// 起動しっぱなしの Claude Code に送る 1 行
+export const userLine = (text) => `${JSON.stringify({ type: 'user', message: { role: 'user', content: text } })}\n`;
+export const controlLine = (id, request) => `${JSON.stringify({ type: 'control_request', request_id: id, request })}\n`;
+
+export function createClaudeBrain({ command = 'claude', cwd, extraDirs = [], port, token, spawn = childProcess.spawn, stopGraceMs = 3000, wordsFile = null, model = '', effort = '', keepAlive = true }) {
   let files = null;
+  let wordsNow = ''; // いまの声向けの指示（言葉が変わったら、起動しっぱなしの Claude Code を起動し直す）
   const prepare = () => {
     // よく使う言葉は、書き足したらすぐ効くように、毎回読み直す
     let words = [];
     try { if (wordsFile) words = parseWords(fs.readFileSync(wordsFile, 'utf8')); } catch { /* 無ければ使わない */ }
-    if (files) { fs.writeFileSync(files.promptFile, voicePrompt(words)); return files; }
+    wordsNow = voicePrompt(words);
+    if (files) { fs.writeFileSync(files.promptFile, wordsNow); return files; }
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'nova-'));
     files = { dir, settingsFile: path.join(dir, 'settings.json'), promptFile: path.join(dir, 'voice.txt') };
     fs.writeFileSync(files.settingsFile, JSON.stringify(hookSettings(process.execPath, HOOK_PATH)));
     fs.writeFileSync(files.promptFile, voicePrompt(words));
     return files;
   };
+  const startChild = (args) => {
+    const env = { ...process.env, NOVA_PORT: String(port), NOVA_TOKEN: token };
+    const opts = { cwd, env, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true };
+    // Windows の .cmd は直接は起動できないので、cmd を経由する（shell:true は使わない）
+    return /\.(cmd|bat)$/i.test(command)
+      ? spawn(process.env.ComSpec || 'cmd.exe', ['/d', '/s', '/c', `"${winCommandLine(command, args)}"`], { ...opts, windowsVerbatimArguments: true })
+      : spawn(command, args, opts);
+  };
+  const killChild = (child) => {
+    try {
+      // Windows では、cmd の先で動いている claude まで止める
+      if (process.platform === 'win32' && child.pid) childProcess.spawn('taskkill', ['/pid', String(child.pid), '/T', '/F'], { windowsHide: true, stdio: 'ignore' }).on('error', () => child.kill());
+      else child.kill();
+    } catch { /* すでに終わっている */ }
+  };
+  const pick = (v, text) => (typeof v === 'function' ? v(text) : v) ?? '';
+
+  // ── 起動しっぱなしの Claude Code
+  let live = null; // { child, key, model, sessionId, turns, queue: [turn], dead }
+  let reqN = 0;
+  function closeLive() {
+    const l = live; live = null;
+    if (!l) return;
+    l.dead = true;
+    try { l.child.stdin.end(); } catch { /* 無視 */ }
+    killChild(l.child);
+  }
+  function openLive(sessionId, key, firstModel) {
+    const args = buildArgs({ sessionId, ...prepare(), extraDirs, model: firstModel, effort: key.effort, live: true });
+    const l = { key, model: firstModel, sessionId: sessionId ?? null, turns: 0, queue: [], dead: false, buf: '', errText: '' };
+    l.child = startChild(args);
+    const out = new StringDecoder('utf8');
+    const err = new StringDecoder('utf8');
+    l.child.stdin.on('error', () => { /* 落ちたときは close で伝える */ });
+    const onLine = (line) => {
+      const t = l.queue[0];
+      for (const e of parseStreamLine(line)) {
+        if (e.type === 'session') l.sessionId = e.id;
+        if (!t) continue;
+        if (e.type === 'done') { l.queue.shift(); t.finish(e); } else t.event(e);
+      }
+    };
+    l.child.stdout.on('data', (d) => {
+      l.buf += out.write(d);
+      let i;
+      while ((i = l.buf.indexOf('\n')) >= 0) { onLine(l.buf.slice(0, i)); l.buf = l.buf.slice(i + 1); }
+    });
+    l.child.stderr.on('data', (d) => { if (l.errText.length < 2000) l.errText += err.write(d); });
+    const gone = (why) => {
+      if (live === l) live = null;
+      l.dead = true;
+      for (const t of l.queue.splice(0)) t.lost(why);
+    };
+    l.child.on('error', (e) => gone(e?.code === 'ENOENT' ? 'Claude Code が見つかりません。インストールとログインを確かめてください。' : String(e?.message ?? e)));
+    l.child.on('close', (code) => {
+      if (l.buf.trim()) onLine(l.buf);
+      const tail = l.errText.trim().split('\n').slice(-3).join(' ').slice(0, 300);
+      gone(code === 0 ? '返事がないまま終わりました。' : `終了コード ${code}。${tail}`);
+    });
+    return l;
+  }
+
+  function runLive({ text, sessionId, onEvent }) {
+    const emit = (e) => { try { onEvent(e); } catch { /* 画面側の失敗で頭脳を落とさない */ } };
+    let doneSent = false;
+    let stopped = false;
+    let lastText = '';
+    const done = (e) => { if (doneSent) return; doneSent = true; emit({ type: 'done', sessionId: null, ...e }); };
+    const turn = {
+      event(e) {
+        if (doneSent) return;
+        if (e.type === 'text') lastText = e.text;
+        if (e.type === 'end_turn') { if (lastText && !stopped) emit({ type: 'final', text: lastText, sessionId: live?.sessionId ?? null }); return; }
+        emit(e);
+      },
+      finish(e) { if (stopped) done({ text: '止めました。', isError: false, stopped: true, sessionId: e.sessionId }); else done(e); },
+      lost(why) { if (stopped) done({ text: '止めました。', isError: false, stopped: true }); else done({ text: `Claude Code を動かせませんでした。${why}`, isError: true }); },
+    };
+    let l;
+    try {
+      const want = pick(model, text);
+      prepare();
+      const key = { effort: pick(effort), prompt: wordsNow, model: want === '' ? '' : '*' };
+      const same = live && !live.dead && live.key.effort === key.effort && live.key.prompt === key.prompt && live.key.model === key.model
+        && (live.sessionId === (sessionId ?? null) || (!sessionId && live.turns === 0 && !live.sessionId));
+      if (!same) { closeLive(); live = openLive(sessionId, key, want); }
+      l = live;
+      if (want && l.model !== want) { l.child.stdin.write(controlLine(`m${++reqN}`, { subtype: 'set_model', model: want })); l.model = want; }
+      l.turns += 1;
+      l.queue.push(turn);
+      l.child.stdin.write(userLine(text));
+    } catch (e) {
+      done({ text: `Claude Code を動かせませんでした。${String(e?.message ?? e)}`, isError: true });
+      return { stop() {} };
+    }
+    return {
+      stop() {
+        if (stopped || doneSent) return;
+        stopped = true;
+        try { l.child.stdin.write(controlLine(`i${++reqN}`, { subtype: 'interrupt' })); } catch { /* 下で片づける */ }
+        // 止まった知らせが来なければ、起動し直す（次の頼みは、会話の続きから始める）
+        setTimeout(() => {
+          if (doneSent) return;
+          if (live === l) closeLive();
+          done({ text: '止めました。', isError: false, stopped: true });
+        }, stopGraceMs).unref?.();
+      },
+    };
+  }
+
   return {
+    // 前の会話を先に読み込んでおく（最初の頼みを速くする）
+    warm(sessionId = null) {
+      if (!keepAlive || (live && !live.dead)) return;
+      try { prepare(); live = openLive(sessionId, { effort: pick(effort), prompt: wordsNow, model: pick(model, '') === '' ? '' : '*' }, ''); } catch { live = null; }
+    },
     cleanup() {
+      closeLive();
       if (!files?.dir) return;
       const d = files.dir;
       files = null;
       try { fs.rmSync(d, { recursive: true, force: true }); } catch { /* 消せなくても終了は続ける */ }
     },
-    run({ text, sessionId, onEvent }) {
+    run({ text, sessionId, onEvent, oneShot = false }) {
+      if (keepAlive && !oneShot) return runLive({ text, sessionId, onEvent });
       let doneSent = false;
       let stopped = false;
       let child = null;

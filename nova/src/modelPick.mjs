@@ -1,4 +1,4 @@
-// モデルの「自動」：頼みの内容から、Sonnet（簡単）か Opus（深く考える）かを決める。
+// モデルの「自動」：頼みの内容から、Haiku（あいさつ・ひとこと）か Sonnet（ふつう）か Opus（深く考える）かを決める。
 // 別のモデルに問い合わせず、言葉と長さだけで決める（決めるために使用量を使わない）。
 
 // 深く考える頼みに出やすい言葉
@@ -11,11 +11,20 @@ const DEEP = [
 // 簡単な頼みに出やすい言い方（これだけなら Sonnet）
 const LIGHT = ['開いて', '読んで', '教えて', '何時', '何日', '今日', '探して', '見せて', 'ありがとう', 'こんにちは', 'おはよう'];
 
+// あいさつ・ひとことの雑談（いちばん速い Haiku で答える）
+const CHAT = ['ありがとう', 'こんにちは', 'こんばんは', 'おはよう', 'おつかれ', 'お疲れ', 'よろしく', '何時', '何日', '何曜日', 'ただいま', 'おやすみ', '元気'];
+// 道具（ファイル・フォルダ・ほかのサービス）を使いそうな言葉。これがあれば Haiku にしない
+const TASK = ['ファイル', 'フォルダ', '開いて', '探して', '読んで', '見せて', '保存', '送って', 'メール', '予定', 'カレンダー', 'ドライブ', '図面', '写真', '調べて', '検索', '直して', '消して', '移して', 'コピー'];
+
 export function pickModel(text) {
   const t = String(text ?? '');
   const deep = DEEP.find((w) => t.includes(w));
   if (deep) return { model: 'opus', why: `「${deep}」があるので、深く考える頼み` };
   if (t.length > 80) return { model: 'opus', why: '長い頼み' };
+  const task = TASK.find((w) => t.includes(w));
+  const chat = CHAT.find((w) => t.includes(w));
+  if (!task && chat && t.length <= 30) return { model: 'haiku', why: `「${chat}」のひとこと` };
+  if (!task && t.length <= 12) return { model: 'haiku', why: '短いひとこと' };
   const light = LIGHT.find((w) => t.includes(w));
   return { model: 'sonnet', why: light ? `「${light}」の簡単な頼み` : '短い頼み' };
 }

@@ -46,6 +46,8 @@ export function loadConfig(dir) {
     morningPrompt: user.morningPrompt ?? readDefaults(dir).morningPrompt ?? '',
     // 自分の声だけに反応する（Whisper のとき）。voiceThreshold は「同じ人」とみなす似ている度合い（0.2〜0.9）
     voiceOnly: user.voiceOnly ?? false,
+    // Claude Code を起動しっぱなしにして、返事を速くする（うまく動かないときは false で、頼むたびに起動する）
+    keepClaudeRunning: user.keepClaudeRunning ?? true,
     voiceThreshold: user.voiceThreshold ?? 0.5,
   };
   if (!Number.isInteger(c.port) || c.port < 1 || c.port > 65535) throw new Error('config.local.json の port は 1〜65535 の数にしてください');
@@ -68,6 +70,7 @@ export function loadConfig(dir) {
   if (typeof c.model !== 'string' || !/^[A-Za-z0-9._\-\[\]]*$/.test(c.model)) throw new Error('config.local.json の model は、opus のようなモデルの名前にしてください');
   if (!['', 'low', 'medium', 'high', 'xhigh', 'max'].includes(c.effort)) throw new Error('config.local.json の effort は low／medium／high／xhigh／max のどれかにしてください');
   if (!Number.isInteger(c.usageIntervalSec) || c.usageIntervalSec < 60) throw new Error('config.local.json の usageIntervalSec は 60 以上の整数にしてください');
+  if (typeof c.keepClaudeRunning !== 'boolean') throw new Error('config.local.json の keepClaudeRunning は true か false にしてください');
   if (typeof c.voiceOnly !== 'boolean') throw new Error('config.local.json の voiceOnly は true か false にしてください');
   if (typeof c.voiceThreshold !== 'number' || !(c.voiceThreshold >= 0.2 && c.voiceThreshold <= 0.9)) throw new Error('config.local.json の voiceThreshold は 0.2〜0.9 の数にしてください');
   if (typeof c.morningGreeting !== 'boolean') throw new Error('config.local.json の morningGreeting は true か false にしてください');

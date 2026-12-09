@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
-import { parseStreamLine, buildArgs, hookSettings, winCommandLine, createClaudeBrain, VOICE_PROMPT, voicePrompt, parseWords } from '../src/brain.mjs';
+import { userLine, controlLine, parseStreamLine, buildArgs, hookSettings, winCommandLine, createClaudeBrain, VOICE_PROMPT, voicePrompt, parseWords } from '../src/brain.mjs';
 
 test('parseStreamLine', () => {
   assert.deepEqual(parseStreamLine('{"type":"system","subtype":"init","session_id":"s1"}'), [{ type: 'session', id: 's1' }]);
@@ -63,7 +63,7 @@ const run = (brain, text = 'x', sessionId = null) => new Promise((resolve) => {
   const h = brain.run({ text, sessionId, onEvent: (e) => { ev.push(e); } });
   setTimeout(() => resolve({ ev, h }), 30);
 });
-const mk = (spawn) => createClaudeBrain({ cwd: '/w', extraDirs: [], port: 1234, token: 'tok', spawn });
+const mk = (spawn) => createClaudeBrain({ cwd: '/w', extraDirs: [], port: 1234, token: 'tok', spawn, keepAlive: false });
 
 test('正常：done は 1 回、env と stdin', async () => {
   const f = fakeSpawn((p) => {
@@ -145,7 +145,7 @@ test('止めても close が来ないとき、時間で「止めました」を�
   const calls = [];
   const spawn = (cmd, args, opts) => { const p = new EventEmitter(); p.stdout = new EventEmitter(); p.stderr = new EventEmitter(); p.stdin = { on() {}, end() {} }; p.kill = () => {}; calls.push(p); return p; };
   const ev = [];
-  const h = createClaudeBrain({ cwd: '/w', extraDirs: [], port: 1, token: 't', spawn, stopGraceMs: 20 }).run({ text: 'x', sessionId: null, onEvent: (e) => ev.push(e) });
+  const h = createClaudeBrain({ cwd: '/w', extraDirs: [], port: 1, token: 't', spawn, stopGraceMs: 20, keepAlive: false }).run({ text: 'x', sessionId: null, onEvent: (e) => ev.push(e) });
   h.stop();
   await new Promise((r) => setTimeout(r, 60));
   assert.equal(ev.length, 1); assert.equal(ev[0].stopped, true);
@@ -174,4 +174,124 @@ test('parseStreamLine：最初の行からモデルの名前も取る', () => {
 test('buildArgs：effort があれば --effort を付ける', () => {
   const a = buildArgs({ sessionId: null, settingsFile: '/t/s.json', promptFile: '/t/v.txt', extraDirs: [], effort: 'medium' });
   assert.equal(a[a.indexOf('--effort') + 1], 'medium');
+});
+
+// ── 起動しっぱなしの Claude Code
+function liveSpawn() {
+  const procs = [];
+  const spawn = (cmd, args, opts) => {
+    const p = new EventEmitter();
+    p.args = args;
+    p.stdout = new EventEmitter(); p.stderr = new EventEmitter();
+    p.lines = [];
+    p.stdin = { on() {}, write(t) { p.lines.push(...String(t).trim().split('\n').map((x) => JSON.parse(x))); }, end() { p.ended = true; } };
+    p.kill = () => { p.killed = true; queueMicrotask(() => p.emit('close', null)); };
+    p.say = (...objs) => p.stdout.emit('data', Buffer.from(objs.map((o) => JSON.stringify(o)).join('\n') + '\n'));
+    procs.push(p);
+    return p;
+  };
+  return { spawn, procs };
+}
+const tick = (ms = 5) => new Promise((r) => setTimeout(r, ms));
+const endTurn = { type: 'stream_event', event: { type: 'message_delta', delta: { stop_reason: 'end_turn' } } };
+const said = (t, sid = 's1') => [{ type: 'system', subtype: 'init', session_id: sid, model: 'claude-x' }, { type: 'assistant', message: { content: [{ type: 'text', text: t }] } }, endTurn];
+const result = (t, sid = 's1') => ({ type: 'result', result: t, is_error: false, session_id: sid });
+
+test('起動しっぱなし：1 回だけ起動し、頼みは 1 行ずつ送る。返事は後片付けを待たずに final で出す', async () => {
+  const f = liveSpawn();
+  const models = ['sonnet', 'haiku'];
+  const b = createClaudeBrain({ cwd: '/w', extraDirs: [], port: 1, token: 't', spawn: f.spawn, model: () => models.shift() ?? 'haiku', effort: () => 'medium' });
+  const ev1 = [];
+  b.run({ text: 'こんにちは', sessionId: null, onEvent: (e) => ev1.push(e) });
+  assert.equal(f.procs.length, 1);
+  const p = f.procs[0];
+  assert.ok(p.args.includes('--input-format') && p.args.includes('--include-partial-messages'));
+  assert.deepEqual(p.lines.at(-1), { type: 'user', message: { role: 'user', content: 'こんにちは' } });
+  p.say(...said('どうも'));
+  await tick();
+  assert.deepEqual(ev1.map((e) => e.type), ['session', 'model', 'text', 'final']);
+  assert.equal(ev1.at(-1).text, 'どうも');
+  p.say(result('どうも'));
+  await tick();
+  assert.equal(ev1.at(-1).type, 'done');
+  // 2 回目：同じ会話なら起動し直さない。モデルが変われば set_model を送る
+  const ev2 = [];
+  b.run({ text: 'つぎ', sessionId: 's1', onEvent: (e) => ev2.push(e) });
+  assert.equal(f.procs.length, 1);
+  assert.deepEqual(p.lines.at(-2), { type: 'control_request', request_id: p.lines.at(-2).request_id, request: { subtype: 'set_model', model: 'haiku' } });
+  assert.equal(p.lines.at(-1).message.content, 'つぎ');
+  p.say(...said('はい'), result('はい'));
+  await tick();
+  assert.deepEqual(ev2.filter((e) => e.type === 'final').map((e) => e.text), ['はい']);
+  // 別の会話（新しい会話）なら、起動し直す
+  b.run({ text: 'あたらしく', sessionId: null, onEvent: () => {} });
+  assert.equal(f.procs.length, 2);
+  assert.ok(p.killed);
+  b.cleanup();
+});
+
+test('起動しっぱなし：前の会話を先に読み込み（warm）、その会話の頼みでそのまま使う', async () => {
+  const f = liveSpawn();
+  const b = createClaudeBrain({ cwd: '/w', extraDirs: [], port: 1, token: 't', spawn: f.spawn, model: '', effort: '' });
+  b.warm('old');
+  assert.equal(f.procs.length, 1);
+  const a = f.procs[0].args;
+  assert.equal(a[a.indexOf('--resume') + 1], 'old');
+  b.run({ text: 'つづき', sessionId: 'old', onEvent: () => {} });
+  assert.equal(f.procs.length, 1);
+  b.cleanup();
+});
+
+test('起動しっぱなし：止めると interrupt を送り、終わりの知らせで「止めました」。来なければ起動し直す', async () => {
+  const f = liveSpawn();
+  const b = createClaudeBrain({ cwd: '/w', extraDirs: [], port: 1, token: 't', spawn: f.spawn, stopGraceMs: 20 });
+  const ev = [];
+  const h = b.run({ text: 'ながい', sessionId: null, onEvent: (e) => ev.push(e) });
+  const p = f.procs[0];
+  h.stop();
+  assert.equal(p.lines.at(-1).request.subtype, 'interrupt');
+  p.say(result('とちゅう'));
+  await tick();
+  assert.deepEqual(ev.map((e) => [e.type, e.stopped]), [['done', true]]);
+  const ev2 = [];
+  const h2 = b.run({ text: 'また', sessionId: null, onEvent: (e) => ev2.push(e) });
+  h2.stop();
+  await tick(60);
+  assert.equal(ev2.length, 1); assert.equal(ev2[0].stopped, true);
+  assert.ok(p.killed); // 知らせが来ないので、起動し直す
+  b.cleanup();
+});
+
+test('起動しっぱなし：途中で落ちたら、その頼みは失敗として終わり、次は起動し直す', async () => {
+  const f = liveSpawn();
+  const b = createClaudeBrain({ cwd: '/w', extraDirs: [], port: 1, token: 't', spawn: f.spawn });
+  const ev = [];
+  b.run({ text: 'x', sessionId: null, onEvent: (e) => ev.push(e) });
+  f.procs[0].stderr.emit('data', Buffer.from('boom'));
+  f.procs[0].emit('close', 1);
+  await tick();
+  assert.equal(ev.at(-1).type, 'done'); assert.equal(ev.at(-1).isError, true);
+  b.run({ text: 'y', sessionId: null, onEvent: () => {} });
+  assert.equal(f.procs.length, 2);
+  b.cleanup();
+});
+
+test('日報など 1 回だけの頼み（oneShot）は、起動しっぱなしの Claude Code を使わない', async () => {
+  const f = liveSpawn();
+  const b = createClaudeBrain({ cwd: '/w', extraDirs: [], port: 1, token: 't', spawn: f.spawn });
+  b.warm(null);
+  b.run({ text: '日報', sessionId: null, oneShot: true, onEvent: () => {} });
+  assert.equal(f.procs.length, 2);
+  assert.ok(!f.procs[1].args.includes('--input-format'));
+  assert.ok(!f.procs[0].killed);
+  b.cleanup();
+});
+
+test('stream-json：返事を書き終えた印。下請けの言葉は返事にしない', () => {
+  assert.deepEqual(parseStreamLine(JSON.stringify(endTurn)), [{ type: 'end_turn' }]);
+  assert.deepEqual(parseStreamLine(JSON.stringify({ ...endTurn, parent_tool_use_id: 't1' })), []);
+  assert.deepEqual(parseStreamLine(JSON.stringify({ type: 'stream_event', event: { type: 'message_delta', delta: { stop_reason: 'tool_use' } } })), []);
+  assert.deepEqual(parseStreamLine(JSON.stringify({ type: 'assistant', parent_tool_use_id: 't1', message: { content: [{ type: 'text', text: 'x' }] } })), []);
+  assert.equal(userLine('a"b'), '{"type":"user","message":{"role":"user","content":"a\\"b"}}\n');
+  assert.equal(JSON.parse(controlLine('r1', { subtype: 'interrupt' })).request.subtype, 'interrupt');
 });

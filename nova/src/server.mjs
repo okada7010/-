@@ -18,6 +18,7 @@ const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8' };
 const MAX_BODY = 1024 * 1024;
 const USER_NO = '利用者が「いいえ」と答えました';
+const MODEL_NAME = { opus: 'Opus', sonnet: 'Sonnet', haiku: 'Haiku' };
 const escAttr = (s) => String(s).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 
 // token は画面用、hookToken はフック用。分けておくと、承認されたコマンドが自分で確認に「はい」と答えられない。
@@ -100,6 +101,8 @@ export function createApp({ config, brain, token, hookToken, confirmTimeoutMs = 
     });
   }
   brain.setAsk?.(decide);
+  // 最初の頼みを速くするため、Claude Code を先に起動して前の会話を読み込んでおく
+  brain.warm?.(sessionId);
 
   // 言い直しの回数（words.txt の横の word-counts.json）。3 回目で「覚えますか」と聞く
   const counter = wordsFile && countsFile ? createWordCounter({ countsFile, wordsFile }) : null;
@@ -122,7 +125,7 @@ export function createApp({ config, brain, token, hookToken, confirmTimeoutMs = 
     if (modelPick) runningModel = '';
     modelActive = true;
     broadcast('model', modelInfo());
-    if (modelPick) broadcast('activity', { label: 'モデル', detail: `${modelPick.model === 'opus' ? 'Opus' : 'Sonnet'}（${modelPick.why}）` });
+    if (modelPick) broadcast('activity', { label: 'モデル', detail: `${MODEL_NAME[modelPick.model] ?? modelPick.model}（${modelPick.why}）` });
     mine.handle = brain.run({
       text, sessionId,
       onEvent(e) {
@@ -135,7 +138,8 @@ export function createApp({ config, brain, token, hookToken, confirmTimeoutMs = 
           if (mine.lastText) broadcast('activity', { label: 'NOVA', detail: mine.lastText.slice(0, 200) });
           mine.lastText = e.text;
         }
-        else if (e.type === 'done') {
+        // final：返事を書き終えた（Claude Code の後片付けを待たずに返事を出す）。そのあとの done は、ここに来ない
+        else if (e.type === 'done' || e.type === 'final') {
           if (e.sessionId && !mine.discard) sessionId = e.sessionId;
           // 前の会話を読み込めなかったら（消えた・別の PC など）、次は新しい会話で始める
           const lost = mine.fromRestored && e.isError && !e.stopped && !mine.discard;
@@ -194,7 +198,7 @@ export function createApp({ config, brain, token, hookToken, confirmTimeoutMs = 
     broadcast('model', modelInfo());
     broadcast('activity', { label: '日報', detail: '今日の会話の記録から日報を作っています' });
     mine.handle = brain.run({
-      text: prompt, sessionId: null,
+      text: prompt, sessionId: null, oneShot: true, // 日報は今の会話とは別に、1 回だけ起動して作る
       onEvent(e) {
         if (current !== mine) return;
         if (e.type === 'model') { runningModel = e.model; broadcast('model', modelInfo()); }
@@ -339,6 +343,7 @@ export function createApp({ config, brain, token, hookToken, confirmTimeoutMs = 
       sessionId = null;
       restored = false;
       keepSession();
+      brain.warm?.(null); // 次の会話の Claude Code を先に起動しておく
       approvedHosts = new Set();
       record(convLog.newConversation());
       json(res, 200, { ok: true });

@@ -617,3 +617,22 @@ test('自分の声だけ：切り替えを保存し、/stt に伝える。違う
   assert.equal(forgot, 1);
   assert.equal((await fetch(`${a.base}/voice-enroll`, { method: 'POST', headers: { 'x-nova-token': 'bad' }, body: wav })).status, 401);
 });
+
+test('返事を書き終えた知らせ（final）で、すぐ返事を出して待機に戻る。あとの done は重ねない', async (t) => {
+  const handlers = [];
+  const brain = { calls: [], run({ text, sessionId, onEvent }) { this.calls.push({ text, sessionId }); handlers.push(onEvent); return { stop() {} }; } };
+  const config = { port: 0, workDir: '/work', extraDirs: [], claudeCommand: 'claude', speechRate: 1.1, voicevoxUrl: 'http://127.0.0.1:1', logDir: '', confirmMode: 'standard' };
+  const app = createApp({ config, brain, token: TOKEN, hookToken: HOOK_TOKEN });
+  await new Promise((r) => app.server.listen(0, '127.0.0.1', r));
+  t.after(() => app.close());
+  const base = `http://127.0.0.1:${app.server.address().port}`;
+  const post = (p, b) => fetch(base + p, { method: 'POST', headers: { 'content-type': 'application/json', 'x-nova-token': TOKEN }, body: JSON.stringify(b) });
+  assert.equal((await post('/say', { text: 'こんにちは' })).status, 200);
+  handlers[0]({ type: 'session', id: 's1' });
+  handlers[0]({ type: 'final', text: 'どうも', sessionId: 's1' });
+  // 後片付け中でも、次の頼みを受ける
+  assert.equal((await post('/say', { text: 'つぎ' })).status, 200);
+  assert.equal(brain.calls[1].sessionId, 's1');
+  handlers[0]({ type: 'done', text: 'どうも', isError: false, sessionId: 's1' }); // 前の頼みの終わり：無視される
+  assert.equal((await post('/say', { text: 'さらに' })).status, 409); // 2 つ目はまだ作業中
+});
