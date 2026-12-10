@@ -636,3 +636,31 @@ test('返事を書き終えた知らせ（final）で、すぐ返事を出して
   handlers[0]({ type: 'done', text: 'どうも', isError: false, sessionId: 's1' }); // 前の頼みの終わり：無視される
   assert.equal((await post('/say', { text: 'さらに' })).status, 409); // 2 つ目はまだ作業中
 });
+
+test('もう動いている NOVA を見分けられる（版を答える）', async (t) => {
+  const s = await start(t);
+  const r = await fetch(`${s.base}/nova-info`);
+  assert.equal(r.status, 200);
+  const j = await r.json();
+  assert.equal(j.nova, true);
+  assert.equal(typeof j.version, 'string');
+});
+
+test('別の NOVA から閉じるよう頼まれたら閉じる（合図の見出しが要る）', async (t) => {
+  let quit = 0;
+  const brain = createFakeBrain({});
+  const config = { port: 0, workDir: '/work', extraDirs: [], claudeCommand: 'claude', speechRate: 1.1, voicevoxUrl: 'http://127.0.0.1:1', logDir: '', confirmMode: 'standard', morningPrompt: '' };
+  const app = createApp({ config, brain, token: TOKEN, hookToken: HOOK_TOKEN, version: '9.9.9', onQuit: () => { quit++; } });
+  await new Promise((r) => app.server.listen(0, '127.0.0.1', r));
+  t.after(() => app.close());
+  const base = `http://127.0.0.1:${app.server.address().port}`;
+  assert.equal((await (await fetch(`${base}/nova-info`)).json()).version, '9.9.9');
+  assert.equal((await fetch(`${base}/quit`, { method: 'POST' })).status, 403);
+  assert.equal((await fetch(`${base}/quit`, { method: 'GET', headers: { 'x-nova-quit': '1' } })).status, 405);
+  assert.equal(quit, 0);
+  assert.equal((await fetch(`${base}/quit`, { method: 'POST', headers: { 'x-nova-quit': '1' } })).status, 200);
+  await sleep(20);
+  assert.equal(quit, 1);
+  // ブラウザのほかのページからは頼めない
+  assert.equal((await fetch(`${base}/quit`, { method: 'POST', headers: { 'x-nova-quit': '1', origin: 'http://evil.example.com' } })).status, 403);
+});

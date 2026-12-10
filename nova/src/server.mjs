@@ -23,7 +23,7 @@ const escAttr = (s) => String(s).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)
 
 // token は画面用、hookToken はフック用。分けておくと、承認されたコマンドが自分で確認に「はい」と答えられない。
 // saveLogDir：会話の記録の保存先を、設定ファイルに書き残す（起動側が渡す）
-export function createApp({ config, brain, token, hookToken, confirmTimeoutMs = 60000, saveSetting = () => {}, loadRules = () => undefined, whisper = null, wordsFile = null, countsFile = null, usage = null, startUpdate = null, now = () => new Date(), stateStore = null }) {
+export function createApp({ config, brain, token, hookToken, confirmTimeoutMs = 60000, saveSetting = () => {}, loadRules = () => undefined, whisper = null, wordsFile = null, countsFile = null, usage = null, startUpdate = null, now = () => new Date(), stateStore = null, version = '', onQuit = null }) {
   // stateStore：前の会話の ID と、朝のあいさつをした日を覚える（src/state.mjs）。無ければ覚えない
   // startUpdate：画面の「入れ替える」で UPDATE.bat を起こす（Windows だけ）。true を返したら NOVA を閉じる
   // usage：使用量を数分おきに読む仕組み（src/usage.mjs）。無ければ作業中の知らせだけで表示する
@@ -101,8 +101,6 @@ export function createApp({ config, brain, token, hookToken, confirmTimeoutMs = 
     });
   }
   brain.setAsk?.(decide);
-  // 最初の頼みを速くするため、Claude Code を先に起動して前の会話を読み込んでおく
-  brain.warm?.(sessionId);
 
   // 言い直しの回数（words.txt の横の word-counts.json）。3 回目で「覚えますか」と聞く
   const counter = wordsFile && countsFile ? createWordCounter({ countsFile, wordsFile }) : null;
@@ -482,6 +480,19 @@ export function createApp({ config, brain, token, hookToken, confirmTimeoutMs = 
     try { url = new URL(req.url, `http://${req.headers.host}`); } catch { res.writeHead(400); return res.end(); }
     const p = url.pathname;
 
+    // 2 つ目の NOVA を開いたとき、もう動いている NOVA かを見分ける（秘密は返さない）
+    if (p === '/nova-info') {
+      if (req.method !== 'GET') { res.writeHead(405); return res.end(); }
+      return json(res, 200, { nova: true, version });
+    }
+    // 新しく開いた NOVA から「閉じて」と頼まれたら閉じる。ブラウザのページからは送れない見出しを要る
+    if (p === '/quit') {
+      if (req.method !== 'POST') { res.writeHead(405); return res.end(); }
+      if (req.headers['x-nova-quit'] !== '1' || !onQuit) { res.writeHead(403); return res.end('forbidden'); }
+      json(res, 200, { ok: true });
+      setTimeout(() => onQuit(), 0);
+      return;
+    }
     if (p === '/' || files.has(p)) {
       if (req.method !== 'GET' && req.method !== 'HEAD') { res.writeHead(405); return res.end(); }
       const name = p === '/' ? 'index.html' : files.get(p);
@@ -558,6 +569,8 @@ export function createApp({ config, brain, token, hookToken, confirmTimeoutMs = 
       updateInfo = next;
       broadcast('update', updateInfo ?? { latest: null });
     },
+    // 最初の頼みを速くするため、Claude Code を先に起動して前の会話を読み込んでおく（ポートが取れてから呼ぶ）
+    warm() { brain.warm?.(sessionId); },
     close() {
       usage?.stop();
       stopWork();

@@ -13,7 +13,7 @@ rem The whole script is one block, so cmd reads it at once. It is safe even if U
   chcp 65001 >nul
   set NOVA_OPEN=1
   node src\main.mjs
-  rem 10 = NOVA closed itself to update. UPDATE.bat opens a new NOVA.
+  rem 10 = NOVA closed itself to update (UPDATE.bat opens a new NOVA). 11 = another NOVA took over.
   if errorlevel 10 exit /b 0
   pause
   exit /b 0

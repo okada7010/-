@@ -16,6 +16,8 @@ import { createUsageWatcher } from './usage.mjs';
 import { createWhisper } from './whisper.mjs';
 import { checkUpdate } from './update.mjs';
 import { createStateStore } from './state.mjs';
+import { whoIsOnPort, askToQuit } from './already.mjs';
+import net from 'node:net';
 import { createClaudeBrain } from './brain.mjs';
 import { createFakeBrain } from './fakeBrain.mjs';
 
@@ -68,7 +70,6 @@ function saveSetting(key, value) {
 }
 // PC の中の聞き取り（Whisper）。使う設定のときだけ起動する（画面から切り替えたときも起動する）
 const whisper = createWhisper({ python: config.pythonCommand, port: config.whisperPort, model: config.whisperModel, wordsFile: wordsPath, voiceFile: path.join(root, 'voice-profile.json'), voiceThreshold: config.voiceThreshold, log: (m) => console.log(`[Whisper] ${m}`) });
-if (config.speechEngine === 'whisper') whisper.start();
 // 使用量：数分おきに /usage を読む（偽の頭脳のときは読まない）
 const usage = fake ? null : createUsageWatcher({ command: config.claudeCommand, cwd: config.workDir, intervalMs: config.usageIntervalSec * 1000, onUpdate: (u) => app.setUsage(u) });
 // 画面の「入れ替える」：UPDATE.bat を別の窓で起こす（NOVA が閉じるのを待ってから入れ替え、新しい NOVA を開く）
@@ -82,23 +83,53 @@ function startUpdate() {
   return true;
 }
 const stateStore = fake ? null : createStateStore(path.join(root, 'nova-state.json'));
-const app = createApp({ stateStore, startUpdate: process.platform === 'win32' && !fake ? startUpdate : null, usage, whisper, wordsFile: wordsPath, countsFile: path.join(root, 'word-counts.json'), config, brain, token, hookToken, saveSetting: fake ? () => {} : saveSetting,
+const version = (() => { try { return JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8')).version ?? ''; } catch { return ''; } })();
+// 新しく開いた NOVA から「閉じて」と頼まれたとき。11 は NOVA.bat が止まらずに閉じる
+const quitForNewer = () => { console.log('新しく開いた NOVA に代わります。この窓は閉じます。'); whisper.stop(); app.close(); brain.cleanup?.(); setTimeout(() => process.exit(11), 100); };
+const app = createApp({ version, onQuit: quitForNewer, stateStore, startUpdate: process.platform === 'win32' && !fake ? startUpdate : null, usage, whisper, wordsFile: wordsPath, countsFile: path.join(root, 'word-counts.json'), config, brain, token, hookToken, saveSetting: fake ? () => {} : saveSetting,
   // ふだんの Claude Code の許可設定に合わせる（config.local.json の followClaudeSettings を false にすると、NOVA だけの決まりで聞く）
   loadRules: config.followClaudeSettings ? () => loadClaudeRules({ home: os.homedir(), workDir: config.workDir }) : () => undefined });
 
-app.server.on('error', (e) => {
-  if (e.code === 'EADDRINUSE') {
-    console.error(`ポート ${config.port} は、ほかで使われています。NOVA がすでに動いていないか確かめるか、config.local.json の port を変えてください。`);
-  } else {
+const openPage = () => { if (process.env.NOVA_OPEN === '1' && process.platform === 'win32') spawn('cmd', ['/c', 'start', '', `http://127.0.0.1:${config.port}/`], { stdio: 'ignore', windowsHide: true }).on('error', () => {}); };
+const portFree = () => new Promise((r) => { const t = net.createServer(); t.once('error', () => r(false)); t.listen(config.port, '127.0.0.1', () => t.close(() => r(true))); });
+let triedReplace = false;
+app.server.on('error', async (e) => {
+  if (e.code !== 'EADDRINUSE') {
     console.error(`サーバーを起動できませんでした：${e.message}`);
+    return process.exit(1);
   }
+  // ポートを使っているのが NOVA なら、開き直しか入れ替えで済ませる
+  const who = triedReplace ? { kind: 'other' } : await whoIsOnPort(config.port);
+  if (who.kind === 'nova' && who.version === version) {
+    console.log('NOVA はもう動いています。その画面を開きます（この窓は閉じます）。');
+    openPage();
+    return setTimeout(() => process.exit(11), 300);
+  }
+  if (who.kind === 'nova') {
+    console.log(`前の NOVA（${who.version || '版不明'}）が動いています。閉じてもらって、この版（${version}）に代わります…`);
+    triedReplace = true;
+    if (await askToQuit(config.port, { isFree: portFree })) return listen();
+  }
+  if (who.kind === 'old-nova') {
+    console.error('前の NOVA（古い版）がまだ動いています。前の黒い窓を閉じてから、もう一度 NOVA.bat を開いてください。');
+    console.error('黒い窓が見当たらないときは、PC を再起動するか、タスクマネージャーで「Node.js JavaScript Runtime」を終了してください。');
+    return process.exit(1);
+  }
+  console.error(`ポート ${config.port} は、ほかで使われています。NOVA がすでに動いていないか確かめるか、config.local.json の port を変えてください。`);
   process.exit(1);
 });
-app.server.listen(config.port, '127.0.0.1', () => {
+// 起動できたときの処理は 1 回だけ（取り直しで listen を 2 回呼んでも重ならない）
+app.server.once('listening', onListening);
+const listen = () => app.server.listen(config.port, '127.0.0.1');
+listen();
+function onListening() {
   console.log('NOVA を起動しました。ブラウザ（Chrome か Edge）で次を開いてください。');
   console.log(`  http://127.0.0.1:${config.port}/`);
   console.log(`作業フォルダ：${config.workDir}`);
   usage?.start();
+  // ポートが取れてから（2 つ目の NOVA が重ねて起動しないように）
+  if (config.speechEngine === 'whisper') whisper.start();
+  app.warm();
   // 新しい版が置き場所に来ていないか、起動のときと 30 分おきに見る
   const lookUpdate = () => { try { app.setUpdate(checkUpdate({ appDir: root })); } catch { /* 見られなくても動く */ } };
   lookUpdate();
@@ -108,8 +139,8 @@ app.server.listen(config.port, '127.0.0.1', () => {
   if (fake) console.log('※ 試験用の頭脳で動いています（Claude Code は呼びません）');
   console.log('止めるときは、この窓で Ctrl+C を押してください。');
   selfTest();
-  if (process.env.NOVA_OPEN === '1' && process.platform === 'win32') spawn('cmd', ['/c', 'start', '', `http://127.0.0.1:${config.port}/`], { stdio: 'ignore', windowsHide: true }).on('error', () => {});
-});
+  openPage();
+}
 
 // フックがサーバーに届くかを、起動のときに 1 回確かめる。届かないなら、確認の仕組みが働かないので止める。
 function selfTest() {
