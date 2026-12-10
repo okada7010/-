@@ -4,6 +4,8 @@ import { createRecorder } from './recorder.js';
 // 読み上げ用に、記号や URL を取り除き、文ごとに分ける。
 export function toSpeakable(text) {
   const s = String(text ?? '')
+    // 調べた出典の一覧（Sources: のあと）は画面で見てもらい、読み上げない
+    .replace(/(^|\n)\s*(Sources|出典|参考)\s*[:：][\s\S]*$/, '')
     .replace(/```[\s\S]*?```/g, '（コードは画面を見てください）')
     .replace(/https?:\/\/\S+/g, '（リンク）')
     .replace(/[#*`|_>~]/g, ' ')

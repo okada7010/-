@@ -51,7 +51,7 @@ if (!fake && isInside(config.workDir, [root], root)) {
 }
 const brain = fake
   ? createFakeBrain()
-  : createClaudeBrain({ command: config.claudeCommand, cwd: config.workDir, extraDirs: config.extraDirs, port: config.port, token: hookToken, wordsFile: path.join(root, 'words.txt'), model: (text) => resolveModel(config.model, text), effort: () => config.effort, keepAlive: config.keepClaudeRunning });
+  : createClaudeBrain({ command: config.claudeCommand, cwd: config.workDir, extraDirs: config.extraDirs, port: config.port, token: hookToken, wordsFile: path.join(root, 'words.txt'), model: (text) => resolveModel(config.model, text), effort: () => config.effort, keepAlive: config.keepClaudeRunning, weatherArea: () => config.weatherArea });
 // 画面で決めた設定（会話の記録の保存先・確認の多さ）を、config.local.json に書き足す（ほかの設定はそのまま）
 // Google ドライブ同期中と衝突してファイルが壊れないよう、一時ファイルに書いてから差し替える
 function saveSetting(key, value) {

@@ -44,6 +44,8 @@ export function loadConfig(dir) {
     morningGreeting: user.morningGreeting ?? readDefaults(dir).morningGreeting ?? true,
     // あいさつのあとに Claude Code へ頼むこと（例：「今日の予定をカレンダーで確かめて、短く教えて」）。空なら頼まない
     morningPrompt: user.morningPrompt ?? readDefaults(dir).morningPrompt ?? '',
+    // 天気で地域を言わなかったときの地域（例：東京都、大阪府）。空なら Claude Code が聞き返す
+    weatherArea: user.weatherArea ?? readDefaults(dir).weatherArea ?? '',
     // 自分の声だけに反応する（Whisper のとき）。voiceThreshold は「同じ人」とみなす似ている度合い（0.2〜0.9）
     voiceOnly: user.voiceOnly ?? false,
     // Claude Code を起動しっぱなしにして、返事を速くする（うまく動かないときは false で、頼むたびに起動する）
@@ -74,6 +76,7 @@ export function loadConfig(dir) {
   if (typeof c.voiceOnly !== 'boolean') throw new Error('config.local.json の voiceOnly は true か false にしてください');
   if (typeof c.voiceThreshold !== 'number' || !(c.voiceThreshold >= 0.2 && c.voiceThreshold <= 0.9)) throw new Error('config.local.json の voiceThreshold は 0.2〜0.9 の数にしてください');
   if (typeof c.morningGreeting !== 'boolean') throw new Error('config.local.json の morningGreeting は true か false にしてください');
+  if (typeof c.weatherArea !== 'string' || c.weatherArea.length > 40) throw new Error('config.local.json の weatherArea は 40 文字までの地域名で書いてください（例：東京都）');
   if (typeof c.morningPrompt !== 'string' || c.morningPrompt.length > 1000) throw new Error('config.local.json の morningPrompt は 1000 文字までの文字で書いてください');
   if (typeof c.pythonCommand !== 'string') throw new Error('config.local.json の pythonCommand は文字で書いてください');
   if (!['standard', 'less'].includes(c.confirmMode)) throw new Error('config.local.json の confirmMode は "standard" か "less" にしてください');

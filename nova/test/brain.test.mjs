@@ -295,3 +295,10 @@ test('stream-json：返事を書き終えた印。下請けの言葉は返事に
   assert.equal(userLine('a"b'), '{"type":"user","message":{"role":"user","content":"a\\"b"}}\n');
   assert.equal(JSON.parse(controlLine('r1', { subtype: 'interrupt' })).request.subtype, 'interrupt');
 });
+
+test('voicePrompt：天気は気象庁の予報データで答える。地域の決まりがあれば足す', () => {
+  const p = voicePrompt([], { weatherArea: '' });
+  assert.match(p, /www\.jma\.go\.jp\/bosai\/forecast\/data\/forecast\//);
+  assert.doesNotMatch(p, /地域の指定がなければ/);
+  assert.match(voicePrompt([], { weatherArea: '大阪府' }), /地域の指定がなければ「大阪府」/);
+});

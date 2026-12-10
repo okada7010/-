@@ -12,3 +12,11 @@ test('読み上げ用の文：記号と URL を取り、文で分ける', () => 
   assert.equal(long.length, 3);
   assert.ok(long.every((p) => p.length <= 120));
 });
+
+test('調べた出典（Sources: の一覧）は読み上げない', () => {
+  const t = '今日のニュースです。大雨に注意してください。\n\nSources:\n- [NHK ニュース](https://www3.nhk.or.jp/news/a.html)\n- [別の記事](https://example.com/b)';
+  assert.deepEqual(toSpeakable(t), ['今日のニュースです。', '大雨に注意してください。']);
+  assert.deepEqual(toSpeakable('晴れです。\n出典：\n- 気象庁'), ['晴れです。']);
+  // 文の途中の「Sources」は消さない
+  assert.deepEqual(toSpeakable('Sources という言葉です。'), ['Sources という言葉です。']);
+});

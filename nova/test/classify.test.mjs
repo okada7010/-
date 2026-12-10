@@ -141,3 +141,8 @@ test('動きを変えるファイルと、NOVA自身への書き込みは確認'
   assert.equal(d('Read', { file_path: '/work/CLAUDE.md' }), 'allow');
   assert.equal(d('Write', { file_path: '/work/メモ/claude.md.txt' }), 'allow');
 });
+
+test('WebFetch：気象庁の予報データは確認なしで読む', () => {
+  assert.equal(d('WebFetch', { url: 'https://www.jma.go.jp/bosai/forecast/data/forecast/130000.json' }), 'allow');
+  assert.equal(d('WebFetch', { url: 'https://www.jma.go.jp.evil.example/x' }), 'ask');
+});

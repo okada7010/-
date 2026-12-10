@@ -19,12 +19,15 @@ export const VOICE_PROMPT = [
   '道具の使用が断られたときは、利用者が「いいえ」と答えたか、確認できなかったということです。別の道具や別のやり方で同じことをしようとせず、断られたことをそのまま伝えてください。',
   'ファイルを探す、読む、中身を検索するときは、コマンドではなく専用の道具（Read、Glob、Grep）を使ってください。コマンドの実行は、ほとんどの場合、利用者への確認が要るので、必要なときだけにします。',
   '聞き取りの誤りで意味が通らない頼みごとは、推測で実行せず、短く聞き返してください。',
+  '天気や気温を聞かれたら、ウェブ検索ではなく、気象庁の予報データを WebFetch で読んで答えてください。予報は https://www.jma.go.jp/bosai/forecast/data/forecast/地域コード.json（例：東京都は 130000）、地域コードは https://www.jma.go.jp/bosai/common/const/area.json の offices で調べられます。',
+  'ウェブで調べたときも、出典の一覧は付けず、要点だけを話し言葉で答えてください。',
 ].join('\n');
 
 // よく使う言葉（words.txt）を、聞き違いを直す手がかりとして指示に足す。
-export function voicePrompt(words) {
-  if (!words || words.length === 0) return VOICE_PROMPT;
-  return `${VOICE_PROMPT}\n利用者がよく使う言葉：${words.join('、')}。音声の聞き取りで、これらに音が近い別の言葉になっていたら、これらの言葉として受け取ってください。`;
+export function voicePrompt(words, { weatherArea = '' } = {}) {
+  const area = weatherArea ? `\n天気で地域の指定がなければ「${weatherArea}」の予報を答えてください。` : '';
+  if (!words || words.length === 0) return VOICE_PROMPT + area;
+  return `${VOICE_PROMPT}${area}\n利用者がよく使う言葉：${words.join('、')}。音声の聞き取りで、これらに音が近い別の言葉になっていたら、これらの言葉として受け取ってください。`;
 }
 
 // words.txt の中身を、言葉の並びにする。
@@ -101,19 +104,19 @@ export function winCommandLine(command, args) {
 export const userLine = (text) => `${JSON.stringify({ type: 'user', message: { role: 'user', content: text } })}\n`;
 export const controlLine = (id, request) => `${JSON.stringify({ type: 'control_request', request_id: id, request })}\n`;
 
-export function createClaudeBrain({ command = 'claude', cwd, extraDirs = [], port, token, spawn = childProcess.spawn, stopGraceMs = 3000, wordsFile = null, model = '', effort = '', keepAlive = true }) {
+export function createClaudeBrain({ command = 'claude', cwd, extraDirs = [], port, token, spawn = childProcess.spawn, stopGraceMs = 3000, wordsFile = null, model = '', effort = '', keepAlive = true, weatherArea = '' }) {
   let files = null;
   let wordsNow = ''; // いまの声向けの指示（言葉が変わったら、起動しっぱなしの Claude Code を起動し直す）
   const prepare = () => {
     // よく使う言葉は、書き足したらすぐ効くように、毎回読み直す
     let words = [];
     try { if (wordsFile) words = parseWords(fs.readFileSync(wordsFile, 'utf8')); } catch { /* 無ければ使わない */ }
-    wordsNow = voicePrompt(words);
+    wordsNow = voicePrompt(words, { weatherArea: typeof weatherArea === 'function' ? weatherArea() : weatherArea });
     if (files) { fs.writeFileSync(files.promptFile, wordsNow); return files; }
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'nova-'));
     files = { dir, settingsFile: path.join(dir, 'settings.json'), promptFile: path.join(dir, 'voice.txt') };
     fs.writeFileSync(files.settingsFile, JSON.stringify(hookSettings(process.execPath, HOOK_PATH)));
-    fs.writeFileSync(files.promptFile, voicePrompt(words));
+    fs.writeFileSync(files.promptFile, wordsNow);
     return files;
   };
   const startChild = (args) => {

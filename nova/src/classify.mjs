@@ -117,6 +117,8 @@ function mcpAllowed(name, list) {
   return (list ?? []).some((pat) => (pat.endsWith('__*') ? name.startsWith(pat.slice(0, -1)) && name.length > pat.length - 1 : pat === name));
 }
 
+const TRUSTED_HOSTS = new Set(['www.jma.go.jp']);
+
 export function classify(toolName, toolInput, ctx) {
   const name = typeof toolName === 'string' ? toolName : '';
   const input = toolInput && typeof toolInput === 'object' ? toolInput : {};
@@ -159,7 +161,9 @@ function baseClassify(name, input, ctx, res) {
       if (u.protocol === 'http:' || u.protocol === 'https:') host = u.hostname.toLowerCase();
     } catch { /* 壊れた URL は確認へ */ }
     if (!host) return res('ask', 'ウェブのページを開く', input.url ?? '（URL が分かりません）');
-    return res(ctx.approvedHosts.has(host) ? 'allow' : 'ask', 'ウェブのページを開く', input.url, { host });
+    // 気象庁の予報データ（天気を答えるのに使う。読むだけの公開データ）は確認なしで読む
+    const trusted = TRUSTED_HOSTS.has(host);
+    return res(trusted || ctx.approvedHosts.has(host) ? 'allow' : 'ask', 'ウェブのページを開く', input.url, { host });
   }
   if (name === 'Bash' || name === 'PowerShell') {
     const c = input.command;
