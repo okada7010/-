@@ -14,7 +14,7 @@ export function pythonCandidates(configured, platform = process.platform) {
 }
 
 // port：0 なら空いているポートを Whisper が選んで知らせる（前の Whisper が残っていても、ぶつからない）
-export function createWhisper({ python, port = 0, model = 'large-v3-turbo', wordsFile = '', voiceFile = '', voiceThreshold = 0.5, spawn = nodeSpawn, log = () => {}, fetchImpl = fetch }) {
+export function createWhisper({ python, port = 0, model = 'large-v3-turbo', wordsFile = '', wordsFiles = null, voiceFile = '', voiceThreshold = 0.5, spawn = nodeSpawn, log = () => {}, fetchImpl = fetch }) {
   const token = crypto.randomBytes(24).toString('hex');
   let child = null;
   let started = false;
@@ -33,7 +33,7 @@ export function createWhisper({ python, port = 0, model = 'large-v3-turbo', word
       if (i >= tries.length) { lastError = 'python が見つかりません'; started = false; return; }
       let p;
       try {
-        p = spawn(tries[i], [WHISPER_SCRIPT, '--port', String(port), '--model', model, '--words', wordsFile, ...(voiceFile ? ['--voice-file', voiceFile] : []), '--speaker-threshold', String(voiceThreshold)],
+        p = spawn(tries[i], [WHISPER_SCRIPT, '--port', String(port), '--model', model, ...(wordsFiles ?? [wordsFile]).filter(Boolean).flatMap((f) => ['--words', f]), ...(voiceFile ? ['--voice-file', voiceFile] : []), '--speaker-threshold', String(voiceThreshold)],
           { env: { ...process.env, NOVA_STT_TOKEN: token, PYTHONIOENCODING: 'utf-8', PYTHONUTF8: '1' }, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
         // 標準入力は開けたままにする。NOVA が終わると閉じ、Whisper もそれを見て終わる
         p.stdin?.on?.('error', () => {});

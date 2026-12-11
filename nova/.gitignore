@@ -8,3 +8,5 @@ word-counts.json
 nova-state.json
 voice-profile.json
 stt/models/
+about-me.txt
+my-words.txt

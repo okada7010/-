@@ -24,10 +24,31 @@ export const VOICE_PROMPT = [
 ].join('\n');
 
 // よく使う言葉（words.txt）を、聞き違いを直す手がかりとして指示に足す。
-export function voicePrompt(words, { weatherArea = '' } = {}) {
+export function voicePrompt(words, { weatherArea = '', about = '' } = {}) {
   const area = weatherArea ? `\n天気で地域の指定がなければ「${weatherArea}」の予報を答えてください。` : '';
-  if (!words || words.length === 0) return VOICE_PROMPT + area;
-  return `${VOICE_PROMPT}${area}\n利用者がよく使う言葉：${words.join('、')}。音声の聞き取りで、これらに音が近い別の言葉になっていたら、これらの言葉として受け取ってください。`;
+  // 利用者が自分用に書いた設定（about-me.txt）。上の決まり（確認・安全）より優先しない
+  const me = about ? `\n利用者について（利用者が書いた設定）：\n${about}` : '';
+  if (!words || words.length === 0) return VOICE_PROMPT + area + me;
+  return `${VOICE_PROMPT}${area}${me}\n利用者がよく使う言葉：${words.join('、')}。音声の聞き取りで、これらに音が近い別の言葉になっていたら、これらの言葉として受け取ってください。`;
+}
+
+// いくつかの言葉のファイル（配られた my-words.txt と、自分の words.txt）を合わせる。重なりは 1 つにする
+export function loadWords(files) {
+  const all = [];
+  for (const f of files ?? []) {
+    if (!f) continue;
+    try { all.push(...parseWords(fs.readFileSync(f, 'utf8'))); } catch { /* 無ければ飛ばす */ }
+  }
+  return [...new Set(all)].slice(0, 200);
+}
+
+// 自分用の指示（about-me.txt）。# で始まる行は読まない。長すぎる分は切る
+export function readAbout(file) {
+  if (!file) return '';
+  try {
+    return fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, '').split(/\r?\n/)
+      .filter((l) => !l.trim().startsWith('#')).join('\n').trim().slice(0, 4000);
+  } catch { return ''; }
 }
 
 // words.txt の中身を、言葉の並びにする。
@@ -104,14 +125,13 @@ export function winCommandLine(command, args) {
 export const userLine = (text) => `${JSON.stringify({ type: 'user', message: { role: 'user', content: text } })}\n`;
 export const controlLine = (id, request) => `${JSON.stringify({ type: 'control_request', request_id: id, request })}\n`;
 
-export function createClaudeBrain({ command = 'claude', cwd, extraDirs = [], port, token, spawn = childProcess.spawn, stopGraceMs = 3000, wordsFile = null, model = '', effort = '', keepAlive = true, weatherArea = '' }) {
+export function createClaudeBrain({ command = 'claude', cwd, extraDirs = [], port, token, spawn = childProcess.spawn, stopGraceMs = 3000, wordsFile = null, model = '', effort = '', keepAlive = true, weatherArea = '', wordsFiles = null, aboutFile = null }) {
   let files = null;
   let wordsNow = ''; // いまの声向けの指示（言葉が変わったら、起動しっぱなしの Claude Code を起動し直す）
   const prepare = () => {
     // よく使う言葉は、書き足したらすぐ効くように、毎回読み直す
-    let words = [];
-    try { if (wordsFile) words = parseWords(fs.readFileSync(wordsFile, 'utf8')); } catch { /* 無ければ使わない */ }
-    wordsNow = voicePrompt(words, { weatherArea: typeof weatherArea === 'function' ? weatherArea() : weatherArea });
+    const words = loadWords(wordsFiles ?? [wordsFile]);
+    wordsNow = voicePrompt(words, { weatherArea: typeof weatherArea === 'function' ? weatherArea() : weatherArea, about: readAbout(aboutFile) });
     if (files) { fs.writeFileSync(files.promptFile, wordsNow); return files; }
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'nova-'));
     files = { dir, settingsFile: path.join(dir, 'settings.json'), promptFile: path.join(dir, 'voice.txt') };

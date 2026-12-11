@@ -39,6 +39,8 @@ for (let waited = 0; ; waited += 3) {
 
 // よく使う言葉を書くファイル。無ければ、書き方の見本を作っておく
 const wordsPath = path.join(root, 'words.txt');
+// 配られた自分用の言葉（my-words.txt。更新で入れ替わる）と、自分で書き足す言葉（words.txt。更新でも残す）
+const personalWords = [path.join(root, 'my-words.txt'), wordsPath];
 if (!fs.existsSync(wordsPath)) {
   try { fs.writeFileSync(wordsPath, '# NOVA が聞き違えやすい言葉を、1 行に 1 つ書きます（設備の名前、客先の名前、社内の言い方など）。\r\n# 書き足したら、次に話しかけたときから効きます。# で始まる行は読みません。\r\n'); } catch { /* 作れなくても動く */ }
 }
@@ -51,7 +53,7 @@ if (!fake && isInside(config.workDir, [root], root)) {
 }
 const brain = fake
   ? createFakeBrain()
-  : createClaudeBrain({ command: config.claudeCommand, cwd: config.workDir, extraDirs: config.extraDirs, port: config.port, token: hookToken, wordsFile: path.join(root, 'words.txt'), model: (text) => resolveModel(config.model, text), effort: () => config.effort, keepAlive: config.keepClaudeRunning, weatherArea: () => config.weatherArea });
+  : createClaudeBrain({ command: config.claudeCommand, cwd: config.workDir, extraDirs: config.extraDirs, port: config.port, token: hookToken, wordsFile: path.join(root, 'words.txt'), wordsFiles: personalWords, aboutFile: path.join(root, 'about-me.txt'), model: (text) => resolveModel(config.model, text), effort: () => config.effort, keepAlive: config.keepClaudeRunning, weatherArea: () => config.weatherArea });
 // 画面で決めた設定（会話の記録の保存先・確認の多さ）を、config.local.json に書き足す（ほかの設定はそのまま）
 // Google ドライブ同期中と衝突してファイルが壊れないよう、一時ファイルに書いてから差し替える
 function saveSetting(key, value) {
@@ -69,7 +71,7 @@ function saveSetting(key, value) {
   }
 }
 // PC の中の聞き取り（Whisper）。使う設定のときだけ起動する（画面から切り替えたときも起動する）
-const whisper = createWhisper({ python: config.pythonCommand, port: config.whisperPort, model: config.whisperModel, wordsFile: wordsPath, voiceFile: path.join(root, 'voice-profile.json'), voiceThreshold: config.voiceThreshold, log: (m) => console.log(`[Whisper] ${m}`) });
+const whisper = createWhisper({ python: config.pythonCommand, port: config.whisperPort, model: config.whisperModel, wordsFile: wordsPath, wordsFiles: [wordsPath, personalWords[0]], voiceFile: path.join(root, 'voice-profile.json'), voiceThreshold: config.voiceThreshold, log: (m) => console.log(`[Whisper] ${m}`) });
 // 使用量：数分おきに /usage を読む（偽の頭脳のときは読まない）
 const usage = fake ? null : createUsageWatcher({ command: config.claudeCommand, cwd: config.workDir, intervalMs: config.usageIntervalSec * 1000, onUpdate: (u) => app.setUsage(u) });
 // 画面の「入れ替える」：UPDATE.bat を別の窓で起こす（NOVA が閉じるのを待ってから入れ替え、新しい NOVA を開く）

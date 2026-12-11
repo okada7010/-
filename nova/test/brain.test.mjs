@@ -1,6 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { userLine, controlLine, parseStreamLine, buildArgs, hookSettings, winCommandLine, createClaudeBrain, VOICE_PROMPT, voicePrompt, parseWords } from '../src/brain.mjs';
 
 test('parseStreamLine', () => {
@@ -301,4 +304,19 @@ test('voicePrompt：天気は気象庁の予報データで答える。地域の
   assert.match(p, /www\.jma\.go\.jp\/bosai\/forecast\/data\/forecast\//);
   assert.doesNotMatch(p, /地域の指定がなければ/);
   assert.match(voicePrompt([], { weatherArea: '大阪府' }), /地域の指定がなければ「大阪府」/);
+});
+
+test('自分用の設定：言葉は配られたものと自分のものを合わせ（重なりは 1 つ）、about-me は指示に足す', async () => {
+  const { loadWords, readAbout } = await import('../src/brain.mjs');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'nova-personal-'));
+  fs.writeFileSync(path.join(dir, 'my-words.txt'), '# 配布\nスタッカークレーン\n原価積算\n');
+  fs.writeFileSync(path.join(dir, 'words.txt'), '原価積算\n自分の言葉\n');
+  assert.deepEqual(loadWords([path.join(dir, 'my-words.txt'), path.join(dir, 'words.txt'), path.join(dir, 'none.txt')]), ['スタッカークレーン', '原価積算', '自分の言葉']);
+  fs.writeFileSync(path.join(dir, 'about-me.txt'), '﻿# メモ\n利用者は保守の担当です。\n');
+  assert.equal(readAbout(path.join(dir, 'about-me.txt')), '利用者は保守の担当です。');
+  assert.equal(readAbout(path.join(dir, 'none.txt')), '');
+  assert.equal(readAbout(null), '');
+  const p = voicePrompt(['原価積算'], { about: '利用者は保守の担当です。' });
+  assert.match(p, /利用者について（利用者が書いた設定）：\n利用者は保守の担当です。/);
+  assert.match(p, /原価積算/);
 });

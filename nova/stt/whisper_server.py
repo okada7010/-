@@ -115,7 +115,9 @@ def load(name):
         import ctranslate2
         cuda = ctranslate2.get_cuda_device_count() > 0
         device, compute = ("cuda", "float16") if cuda else ("cpu", "int8")
-        model = WhisperModel(name, device=device, compute_type=compute)
+        # CPU では使う芯の数を増やす（既定は 4）。多すぎると遅くなるので 8 まで
+        threads = max(4, min(8, os.cpu_count() or 4))
+        model = WhisperModel(name, device=device, compute_type=compute, cpu_threads=threads)
         state.update(ready=True, model=name, device=device)
         print(f"Whisper の準備ができました（{name}・{device}）", flush=True)
     except Exception as e:  # 読み込めなければ、NOVA はブラウザの聞き取りに戻る
@@ -123,14 +125,23 @@ def load(name):
         print(f"Whisper を読み込めませんでした：{e}", file=sys.stderr, flush=True)
 
 
-def read_words(path):
-    if not path:
-        return []
-    try:
-        with open(path, encoding="utf-8-sig") as f:
-            return [w.strip() for w in f if w.strip() and not w.strip().startswith("#")][:200]
-    except OSError:
-        return []
+PROMPT_CHARS = 160
+
+
+def read_words(paths):
+    # 配られた言葉（my-words.txt）と自分の言葉（words.txt）を合わせる。重なりは 1 つにする
+    if isinstance(paths, str):
+        paths = [paths]
+    out = []
+    for path in paths or []:
+        if not path:
+            continue
+        try:
+            with open(path, encoding="utf-8-sig") as f:
+                out += [w.strip() for w in f if w.strip() and not w.strip().startswith("#")]
+        except OSError:
+            pass
+    return list(dict.fromkeys(out))[:200]
 
 
 def wav_to_float(data):
@@ -144,11 +155,19 @@ def wav_to_float(data):
 def transcribe(audio, words):
     prompt = None
     if words:
-        prompt = "次の言葉が出てきます。" + "、".join(words) + "。"
+        # Whisper が手がかりにできるのは 220 トークンほど。前から順に、収まる分だけ使う
+        picked, size = [], 0
+        for w in words:
+            if size + len(w) + 1 > PROMPT_CHARS:
+                break
+            picked.append(w)
+            size += len(w) + 1
+        prompt = "次の言葉が出てきます。" + "、".join(picked) + "。"
     with lock:
         segments, _ = model.transcribe(
             audio, language="ja", beam_size=5, vad_filter=True,
             condition_on_previous_text=False, initial_prompt=prompt,
+            without_timestamps=True,  # 時刻の印を作らない分、少し速い
         )
         text = "".join(s.text for s in segments if s.no_speech_prob < 0.6).strip()
     if HALLUCINATIONS.match(text) and len(audio) < 16000 * 2:
@@ -238,7 +257,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--port", type=int, default=0)
     ap.add_argument("--model", default="large-v3-turbo")
-    ap.add_argument("--words", default="")
+    ap.add_argument("--words", action="append", default=[])
     ap.add_argument("--voice-file", default="")
     ap.add_argument("--speaker-threshold", type=float, default=0.5)
     a = ap.parse_args()

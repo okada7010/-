@@ -140,7 +140,8 @@ async function speakMain(text) {
 }
 
 // quiet：会話モードの聞き取り。失敗しても会話の欄には出さず、lastHearError に入れる。
-async function hear({ quiet = false, pauseMs = 1300, onInterim = null } = {}) {
+// pauseMs：話し終わったとみなす無音の長さ（2.14 で 1.3 秒から 0.9 秒に短くした）
+async function hear({ quiet = false, pauseMs = 900, onInterim = null } = {}) {
   if (!quiet) speech.stopSpeaking();
   lastHearError = '';
   listening = true; if (!quiet) $('heard').textContent = ''; render();

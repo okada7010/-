@@ -85,3 +85,13 @@ test('faster-whisper が入っていないときは、SETUP_WHISPER.bat を案�
   assert.equal(st.state, 'error');
   assert.match(st.error, /SETUP_WHISPER\.bat/);
 });
+
+test('起動：言葉の一覧は、配られた言葉（my-words.txt）と自分の言葉（words.txt）の両方を渡す', async () => {
+  const calls = [];
+  const w = createWhisper({ python: 'py', wordsFiles: ['/a/my-words.txt', '/a/words.txt'], spawn: (cmd, args) => { calls.push(args); return fakeProc(); } });
+  w.start();
+  await new Promise((r) => setTimeout(r, 10));
+  const a = calls[0];
+  const idx = a.map((x, i) => (x === '--words' ? i : -1)).filter((i) => i >= 0);
+  assert.deepEqual(idx.map((i) => a[i + 1]), ['/a/my-words.txt', '/a/words.txt']);
+});
