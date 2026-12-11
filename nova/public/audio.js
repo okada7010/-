@@ -1,0 +1,67 @@
+// 録音した音の下ごしらえ（話し始め・話し終わりの判定、16kHz への変換、WAV にする）。ブラウザと node の両方で動く。
+
+export function rms(frame) {
+  let s = 0;
+  for (let i = 0; i < frame.length; i++) s += frame[i] * frame[i];
+  return Math.sqrt(s / (frame.length || 1));
+}
+
+// 声が始まった・終わったを決める。frameMs ごとの音の大きさ（rms）を順に渡す。
+// 周りの音の大きさ（floor）を覚えておき、それより十分大きい音を声とみなす。
+// floor：前の聞き取りで覚えた周りの音の大きさ。無ければ、最初の calibrateFrames フレームで測る
+export function createVad({ frameMs, pauseMs = 1300, startFrames = 2, minSpeechMs = 250, maxSpeechMs = 30000, minLevel = 0.012, floor: initFloor = null, calibrateFrames = 4 }) {
+  let floor = initFloor ?? 0;
+  let calib = initFloor == null ? calibrateFrames : 0;
+  let run = 0; // 声らしい音が続いたフレームの数
+  let speaking = false;
+  let speechMs = 0;
+  let quietMs = 0;
+  return {
+    get speaking() { return speaking; },
+    get floor() { return floor; },
+    // 'start'（話し始め）・'end'（話し終わり）・'short'（短すぎて捨てる）・null を返す
+    push(level) {
+      if (calib > 0) { floor += Math.min(level, 0.2) / calibrateFrames; calib--; return null; }
+      const th = Math.max(minLevel, floor * 3);
+      if (!speaking) {
+        if (level > th) { run++; } else { run = 0; floor = floor * 0.95 + Math.min(level, 0.2) * 0.05; }
+        if (run >= startFrames) { speaking = true; speechMs = run * frameMs; quietMs = 0; return 'start'; }
+        return null;
+      }
+      speechMs += frameMs;
+      if (level < th * 0.7) quietMs += frameMs; else quietMs = 0;
+      if (quietMs >= pauseMs || speechMs >= maxSpeechMs) {
+        speaking = false; run = 0;
+        return speechMs - quietMs >= minSpeechMs ? 'end' : 'short';
+      }
+      return null;
+    },
+  };
+}
+
+// 区間ごとの平均で 16kHz にする（折り返しの雑音を抑える）
+export function downsample(input, fromRate, toRate = 16000) {
+  if (fromRate === toRate) return Float32Array.from(input);
+  const ratio = fromRate / toRate;
+  const out = new Float32Array(Math.floor(input.length / ratio));
+  for (let i = 0; i < out.length; i++) {
+    const a = Math.floor(i * ratio); const b = Math.min(input.length, Math.floor((i + 1) * ratio));
+    let s = 0; for (let j = a; j < b; j++) s += input[j];
+    out[i] = s / Math.max(1, b - a);
+  }
+  return out;
+}
+
+export function encodeWav(samples, rate = 16000) {
+  const buf = new ArrayBuffer(44 + samples.length * 2);
+  const v = new DataView(buf);
+  const str = (o, s) => { for (let i = 0; i < s.length; i++) v.setUint8(o + i, s.charCodeAt(i)); };
+  str(0, 'RIFF'); v.setUint32(4, 36 + samples.length * 2, true); str(8, 'WAVE'); str(12, 'fmt ');
+  v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true); v.setUint32(24, rate, true);
+  v.setUint32(28, rate * 2, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true); str(36, 'data'); v.setUint32(40, samples.length * 2, true);
+  for (let i = 0; i < samples.length; i++) {
+    const x = Math.max(-1, Math.min(1, samples[i]));
+    v.setInt16(44 + i * 2, x < 0 ? x * 0x8000 : x * 0x7fff, true);
+  }
+  return new Uint8Array(buf);
+}

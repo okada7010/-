@@ -1,0 +1,12 @@
+{
+  "name": "nova",
+  "version": "2.14.0",
+  "private": true,
+  "type": "module",
+  "description": "音声アシスタント「NOVA」（声で Claude Code にタスクを頼む。PC の中だけで動く）",
+  "scripts": {
+    "start": "node src/main.mjs",
+    "test": "node --test"
+  },
+  "engines": { "node": ">=22" }
+}

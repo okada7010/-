@@ -1,0 +1,147 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="nova-token" content="__NOVA_TOKEN__">
+<meta name="nova-rate" content="__NOVA_RATE__">
+<title>NOVA</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body data-state="idle">
+<header class="top">
+  <div class="brand"><h1>NOVA</h1><p class="sub">音声タスク端末</p></div>
+  <p id="link" class="link" role="status" hidden>サーバーにつながっていません。NOVA を起動し直したときは、このページを読み込み直してください</p>
+  <div class="top-actions">
+    <button id="new" type="button">新しい会話</button>
+    <button id="open-settings" type="button">設定</button>
+  </div>
+</header>
+<div id="update-bar" class="update-bar" role="status" hidden>
+  <span id="update-text"></span>
+  <button id="update-now" type="button" hidden>入れ替える</button>
+  <details class="update-notes"><summary>変わったところ</summary><pre id="update-notes"></pre></details>
+</div>
+
+<main class="grid">
+  <section class="panel talk" aria-labelledby="talk-h">
+    <h2 id="talk-h">会話</h2>
+    <ol id="log" class="log" aria-live="polite"></ol>
+    <form id="form" class="type">
+      <label class="sr" for="text">文字で入力</label>
+      <input id="text" type="text" autocomplete="off" placeholder="文字で入力（Enter で送る）" maxlength="4000">
+      <button type="submit">送る</button>
+    </form>
+  </section>
+
+  <section class="panel core" aria-label="NOVA">
+    <div class="hud">
+      <dl class="read tl"><dt>時刻</dt><dd id="clock">--:--:--</dd><dd id="date" class="small"></dd></dl>
+      <dl class="read tr"><dt>この会話</dt><dd><span id="talk-count">0</span><span class="unit">往復</span></dd><dd id="elapsed" class="small">作業時間 00:00</dd></dl>
+      <div id="face" class="slime-face" data-state="idle" aria-hidden="true">
+        <div class="s-ring"></div>
+        <span class="s-spark s-sp1">✦</span><span class="s-spark s-sp2">✦</span><span class="s-spark s-sp3">✧</span>
+        <div class="s-shadow"></div>
+        <div class="s-body">
+          <div class="s-gloss"></div><div class="s-gloss2"></div>
+          <div class="s-eye s-l"></div><div class="s-eye s-r"></div><div class="s-mouth"></div>
+        </div>
+      </div>
+      <dl class="read bl"><dt>道具を使った回数</dt><dd><span id="tool-count">0</span><span class="unit">回</span></dd></dl>
+      <dl class="read br"><dt>確認</dt><dd><span id="confirm-count">0</span><span class="unit">件</span></dd><dd id="confirm-split" class="small">はい 0 ／ いいえ 0</dd></dl>
+    </div>
+    <p id="status" class="status" role="status">待機しています</p>
+    <p id="heard" class="heard" aria-live="polite"></p>
+    <div class="controls">
+      <button id="convo" type="button" class="mic" aria-pressed="true">会話モード：入</button>
+      <button id="mic" type="button" class="mic" hidden>押して話す</button>
+      <button id="stop" type="button" class="stop">止める</button>
+    </div>
+    <p id="convo-note" class="note" hidden>画面のどこかをクリックすると、会話を始めます。</p>
+    <p id="mic-note" class="note" hidden>このブラウザでは声の入力が使えません。文字で入力してください。</p>
+    <ul class="lamps" aria-label="つながりの状態">
+      <li id="lamp-server" data-on="false">サーバー</li>
+      <li id="lamp-mic" data-on="false">マイク</li>
+      <li id="lamp-voice" data-on="false">読み上げ</li>
+    </ul>
+    <div class="meters">
+      <label class="meter">モデル
+        <select id="model-pick" aria-label="使うモデル" title="自動：簡単な頼みは Sonnet、深く考える頼みは Opus">
+          <option value="auto" title="簡単な頼みは Sonnet、深く考える頼みは Opus">自動</option>
+          <option value="opus">Opus</option>
+          <option value="sonnet">Sonnet</option>
+          <option value="haiku">Haiku</option>
+          <option value="" title="PC の Claude Code の既定">既定</option>
+        </select>
+      </label>
+      <span id="model-running" class="model-chip" data-active="false" title="いま使っている（最後に使った）モデル"></span>
+      <label class="meter">深さ
+        <select id="effort-pick" aria-label="考える深さ">
+          <option value="low">低</option>
+          <option value="medium">中</option>
+          <option value="high">高</option>
+          <option value="xhigh">とても高</option>
+          <option value="max">最大</option>
+          <option value="" title="PC の Claude Code の既定">既定</option>
+        </select>
+      </label>
+      <span id="usage" class="usage" title="Claude の使用量（プランの上限に対する割合）">使用量 —</span>
+    </div>
+  </section>
+
+  <section class="panel side">
+    <div class="confirm-area">
+      <h2>確認</h2>
+      <p id="no-confirm" class="empty">確認することはありません</p>
+      <div id="confirms"></div>
+    </div>
+    <div class="activity-area">
+      <h2>作業の様子</h2>
+      <ol id="activity" class="activity"></ol>
+    </div>
+  </section>
+</main>
+
+<dialog id="settings" aria-labelledby="set-h">
+  <h2 id="set-h">設定</h2>
+  <label for="stt-engine">聞き取り</label>
+  <select id="stt-engine">
+    <option value="whisper">Whisper（この PC の中で文字にする。精度が高い）</option>
+    <option value="browser">ブラウザ（Google や Microsoft のサーバーで文字にする）</option>
+  </select>
+  <p class="hint" id="stt-note"></p>
+  <fieldset class="voice-only">
+    <legend>自分の声だけに反応する（Whisper のとき）</legend>
+    <label class="check"><input id="voice-only" type="checkbox"> 登録した声だけに反応する</label>
+    <div class="row">
+      <button id="voice-enroll" type="button">声を登録する（10 秒）</button>
+      <button id="voice-forget" type="button">登録を消す</button>
+    </div>
+    <p class="hint" id="voice-note"></p>
+  </fieldset>
+  <label for="voice">読み上げの声</label>
+  <select id="voice"></select>
+  <label for="rate">話す速さ <output id="rate-out"></output></label>
+  <input id="rate" type="range" min="0.6" max="1.8" step="0.1">
+  <label for="pitch">声の高さ <output id="pitch-out"></output></label>
+  <input id="pitch" type="range" min="0.5" max="1.6" step="0.1">
+  <p class="hint" id="voice-hint"></p>
+  <label class="check"><input id="speak-on" type="checkbox"> 返事を声で読み上げる</label>
+  <label class="check"><input id="cues" type="checkbox"> 声かけをする（「承知しました」「作業に入ります」など）</label>
+  <label class="check"><input id="barge" type="checkbox"> 割り込みを聞く（NOVA が話している途中でも、話しかければ止まって聞く）</label>
+  <label class="check"><input id="less-confirm" type="checkbox"> 確認を少なくする（消す操作と、作業フォルダの外への書き込み・外のサービスへの送信だけ聞く）</label>
+  <label for="log-dir">会話の記録を保存するフォルダ</label>
+  <div class="row"><input id="log-dir" type="text" placeholder="例：G:\マイドライブ\ナレッジ\NOVA" autocomplete="off"><button id="save-log-dir" type="button">保存先にする</button></div>
+  <p class="hint" id="log-note">日ごとに「月のフォルダ\【ナレッジ】NOVA会話_日付.md」へ書き足します。フォルダが無ければ作ります。空にして「保存先にする」を押すと、記録しません。客先名なども、話したとおりに残ります。</p>
+  <div class="notice">
+    <h3>知っておくこと</h3>
+    <p>声の入力は、ブラウザの会社（Google や Microsoft）のサーバーへ音声を送って文字にします。<strong>会話モードが「入」のあいだは、マイクが拾った音（周りの会話も）を送り続けます。</strong>打ち合わせ中や、客先の話をするときは「切」にしてください。</p>
+    <p>会話モードでは、聞こえた言葉がそのまま頼みごとになります。そのため、確認への答えは「実行して」とはっきり言ったときだけ「はい」とみなします（「はい」だけでは実行しません）。作業中に「止めて」と言うと止まります。</p>
+    <p>頭脳は、この PC の Claude Code です。利用の上限は、ふだんの Claude Code と共有します。</p>
+  </div>
+  <div class="dialog-actions"><button id="test-voice" type="button">声を試す</button><button id="close-settings" type="button">閉じる</button></div>
+</dialog>
+
+<script type="module" src="app.js"></script>
+</body>
+</html>

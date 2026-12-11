@@ -1,0 +1,8 @@
+{
+  "port": 8765,
+  "workDir": "C:\\仕事用フォルダ",
+  "extraDirs": [],
+  "claudeCommand": "claude",
+  "speechRate": 1.1,
+  "allowedMcpTools": []
+}
