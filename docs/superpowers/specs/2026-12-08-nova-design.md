@@ -246,7 +246,7 @@ Jarvis AI Assistant（MIT、Mac 用の音声入力）から、次の 3 つの考
 
 4 つのリポジトリを読んだ（open-jarvis/OpenJarvis〔Apache-2.0。openjarvis と同じもの〕、voixa/jarvis-build-guide、microsoft/JARVIS〔HuggingGPT〕）。コードは写していない。
 
-- **呼びかけで動く**（ガイドのウェイクワード）：public/wake.js。会話モードで聞こえた言葉の頭に名前（ノバ・のば・ノヴァ・ノーバ・NOVA。前に「ねえ」などが付いてもよい）があれば、名前を除いて頼みにする。名前だけなら「はい」。返事のあと 30 秒（lastTalkAt から）は名前なしでも受ける。専用の重いライブラリは使わず、今の聞き取りの文字で判定する。止める言葉と割り込みは、名前なしでも効く。設定の「呼びかけで動く」（既定は切。ブラウザに覚える）
+- **呼びかけで動く**（ガイドのウェイクワード。**2.17.1 で取りやめた**：利用者が使わないため）：public/wake.js。会話モードで聞こえた言葉の頭に名前（ノバ・のば・ノヴァ・ノーバ・NOVA。前に「ねえ」などが付いてもよい）があれば、名前を除いて頼みにする。名前だけなら「はい」。返事のあと 30 秒（lastTalkAt から）は名前なしでも受ける。専用の重いライブラリは使わず、今の聞き取りの文字で判定する。止める言葉と割り込みは、名前なしでも効く。設定の「呼びかけで動く」（既定は切。ブラウザに覚える）
 - **くり返し止め**（OpenJarvis の loop guard）：src/loopGuard.mjs。フックで、1 つの頼みの中で同じ道具・同じ中身（項目の順番は問わない）が 5 回を超えたら断り、理由で「やり方を変えるか、利用者に伝えて」と返す。様子を見る道具（BashOutput など）は数えない
 - **朝のまとめ**（OpenJarvis の morning digest）：今ある morningPrompt を使う。配布の個人設定（defaults.local.json、zip だけ）に、タスク一覧から 3 件だけ読む頼みを入れた
 - 取り入れなかったもの：HuggingGPT の「計画 → モデル選び → 実行」（Claude Code が自分でやる）、OpenJarvis の手元の小さな LLM（Claude Code を頭脳にする方針のため）、ガイドの `CLAUDE_CODE_DISABLE_AUTO_MEMORY`（NOVA は Claude Code を動かし続けるので起動の重さは効かない。メモリーを使えなくなる）
