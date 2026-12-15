@@ -16,8 +16,10 @@ export function createVad({ frameMs, pauseMs = 1300, startFrames = 2, minSpeechM
   let speaking = false;
   let speechMs = 0;
   let quietMs = 0;
+  let quiet = false; // 話している途中の、いまのフレームが静かか（息つぎ）
   return {
     get speaking() { return speaking; },
+    get quiet() { return quiet; },
     get floor() { return floor; },
     // 'start'（話し始め）・'end'（話し終わり）・'short'（短すぎて捨てる）・null を返す
     push(level) {
@@ -29,13 +31,35 @@ export function createVad({ frameMs, pauseMs = 1300, startFrames = 2, minSpeechM
         return null;
       }
       speechMs += frameMs;
-      if (level < th * 0.7) quietMs += frameMs; else quietMs = 0;
+      quiet = level < th * 0.7;
+      if (quiet) quietMs += frameMs; else quietMs = 0;
       if (quietMs >= pauseMs || speechMs >= maxSpeechMs) {
         speaking = false; run = 0;
         return speechMs - quietMs >= minSpeechMs ? 'end' : 'short';
       }
       return null;
     },
+  };
+}
+
+// 話している途中で、息つぎごとに区切る（区切った分は話し終わる前に文字にしておき、待ち時間を短くする）
+// push(フレーム, 静かか) は、区切れたらそこまでのフレームの配列を返す。rest() は残りを返す
+// minChunkMs より短いうちは切らない。gapMs 続けて静かなら切る。maxChunkMs を超えたら、間がなくても切る
+export function createChunker({ frameMs, minChunkMs = 2000, gapMs = 300, maxChunkMs = 12000 }) {
+  let frames = [];
+  let gap = 0;
+  return {
+    push(frame, quiet) {
+      frames.push(frame);
+      gap = quiet ? gap + frameMs : 0;
+      const len = frames.length * frameMs;
+      if ((len >= minChunkMs && gap >= gapMs) || len >= maxChunkMs) {
+        const out = frames; frames = []; gap = 0;
+        return out;
+      }
+      return null;
+    },
+    rest() { const out = frames; frames = []; gap = 0; return out; },
   };
 }
 

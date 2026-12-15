@@ -87,8 +87,14 @@ export function createWhisper({ python, port = 0, model = 'large-v3-turbo', word
   }
 
   // voiceOnly：登録した声と比べ、ほかの人の声なら文字にしない（{ text: '', rejected: true }）
-  async function transcribe(wav, { voiceOnly = false } = {}) {
-    const j = await call(`/transcribe${voiceOnly ? '?speaker=1' : ''}`, wav);
+  // prev：話の途中で区切ったとき、直前に文字にした言葉（続きの手がかり）。part：区切った一部
+  async function transcribe(wav, { voiceOnly = false, prev = '', part = false } = {}) {
+    const q = new URLSearchParams();
+    if (voiceOnly) q.set('speaker', '1');
+    if (prev) q.set('prev', String(prev).slice(-200));
+    if (part) q.set('part', '1');
+    const qs = q.toString();
+    const j = await call(`/transcribe${qs ? `?${qs}` : ''}`, wav);
     return { text: String(j.text ?? ''), rejected: j.rejected === true, score: typeof j.score === 'number' ? j.score : null };
   }
   // 自分の声を登録する（10 秒ほどの WAV）／消す

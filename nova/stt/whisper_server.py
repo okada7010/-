@@ -152,7 +152,7 @@ def wav_to_float(data):
     return pcm.astype(np.float32) / 32768.0
 
 
-def transcribe(audio, words):
+def transcribe(audio, words, prev="", part=False):
     prompt = None
     if words:
         # Whisper が手がかりにできるのは 220 トークンほど。前から順に、収まる分だけ使う
@@ -163,6 +163,9 @@ def transcribe(audio, words):
             picked.append(w)
             size += len(w) + 1
         prompt = "次の言葉が出てきます。" + "、".join(picked) + "。"
+    if prev:
+        # 話の途中で区切ったとき、直前に文字にした言葉を続きの手がかりにする
+        prompt = (prompt or "") + prev[-60:]
     with lock:
         segments, _ = model.transcribe(
             audio, language="ja", beam_size=5, vad_filter=True,
@@ -170,7 +173,8 @@ def transcribe(audio, words):
             without_timestamps=True,  # 時刻の印を作らない分、少し速い
         )
         text = "".join(s.text for s in segments if s.no_speech_prob < 0.6).strip()
-    if HALLUCINATIONS.match(text) and len(audio) < 16000 * 2:
+    # 区切った一部（part）は短く、決まり文句の聞き違いが出やすいので、長さによらず捨てる
+    if HALLUCINATIONS.match(text) and (part or len(audio) < 16000 * 2):
         return ""
     return text
 
@@ -236,7 +240,10 @@ class Handler(BaseHTTPRequestHandler):
             if not state["ready"]:
                 return self.send_json(503, {"error": "まだ準備中です"})
             audio = self.read_audio()
-            only = parse_qs(url.query).get("speaker") == ["1"]
+            query = parse_qs(url.query)
+            only = query.get("speaker") == ["1"]
+            prev = (query.get("prev") or [""])[0][:200]
+            part = query.get("part") == ["1"]
             score = None
             if only and extractor is not None and voice_ref is not None:
                 voice = speech_part(audio)
@@ -244,7 +251,7 @@ class Handler(BaseHTTPRequestHandler):
                     score = round(voice_score(voice), 3)
                     if score < opts["threshold"]:
                         return self.send_json(200, {"text": "", "rejected": True, "score": score})
-            self.send_json(200, {"text": transcribe(audio, read_words(self.words_file)), "score": score})
+            self.send_json(200, {"text": transcribe(audio, read_words(self.words_file), prev, part), "score": score})
         except OverflowError as e:
             self.send_json(413, {"error": str(e)})
         except ValueError as e:

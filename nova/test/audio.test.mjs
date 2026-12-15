@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { createVad, downsample, encodeWav, rms } from '../public/audio.js';
+import { createVad, createChunker, downsample, encodeWav, rms } from '../public/audio.js';
 
 test('createVad：静かな所から声が始まり、黙ったら終わる', () => {
   const v = createVad({ frameMs: 100, pauseMs: 500 });
@@ -38,4 +38,37 @@ test('downsample と encodeWav：16kHz・モノラル・16bit の WAV になる'
   assert.equal(v.getUint16(22, true), 1);
   assert.equal(w.length, 44 + 32000);
   assert.ok(Math.abs(rms([0.5, -0.5]) - 0.5) < 1e-9);
+});
+
+test('createVad：話している途中の小さな間（quiet）が分かる', () => {
+  const v = createVad({ frameMs: 100, pauseMs: 900, floor: 0.01 });
+  v.push(0.2); v.push(0.2);
+  assert.equal(v.speaking, true);
+  assert.equal(v.quiet, false);
+  v.push(0.001);
+  assert.equal(v.quiet, true);
+});
+
+test('createChunker：2 秒以上話して息つぎがあれば、そこまでを先に渡す', () => {
+  const c = createChunker({ frameMs: 100, minChunkMs: 2000, gapMs: 300, maxChunkMs: 10000 });
+  const out = [];
+  for (let i = 0; i < 25; i++) { const r = c.push(i, false); if (r) out.push(r); }
+  assert.equal(out.length, 0); // 間がないので、まだ切らない
+  for (let i = 25; i < 28; i++) { const r = c.push(i, true); if (r) out.push(r); }
+  assert.equal(out.length, 1);
+  assert.deepEqual(out[0], Array.from({ length: 28 }, (_, i) => i));
+  c.push(28, false); c.push(29, true);
+  assert.deepEqual(c.rest(), [28, 29]);
+  assert.deepEqual(c.rest(), []);
+});
+
+test('createChunker：短いうちの息つぎでは切らない。長く続けば区切る', () => {
+  const c = createChunker({ frameMs: 100, minChunkMs: 2000, gapMs: 300, maxChunkMs: 3000 });
+  const out = [];
+  for (let i = 0; i < 5; i++) c.push(i, false);
+  for (let i = 5; i < 8; i++) { const r = c.push(i, true); if (r) out.push(r); }
+  assert.equal(out.length, 0);
+  for (let i = 8; i < 30; i++) { const r = c.push(i, false); if (r) out.push(r); }
+  assert.equal(out.length, 1);
+  assert.equal(out[0].length, 30);
 });

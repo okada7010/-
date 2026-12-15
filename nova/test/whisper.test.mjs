@@ -62,6 +62,10 @@ test('状態と文字起こし：Whisper のサーバーに合言葉つきで聞
   assert.deepEqual(await w.transcribe(Buffer.from('RIFF')), { text: 'こんにちは', rejected: false, score: null });
   await w.transcribe(Buffer.from('RIFF'), { voiceOnly: true });
   assert.ok(seen.at(-1).url.endsWith('/transcribe?speaker=1'));
+  await w.transcribe(Buffer.from('RIFF'), { part: true });
+  assert.ok(seen.at(-1).url.endsWith('/transcribe?part=1'));
+  await w.transcribe(Buffer.from('RIFF'), { prev: '見積書を' });
+  assert.ok(seen.at(-1).url.endsWith(`/transcribe?prev=${encodeURIComponent('見積書を')}`));
   assert.ok(seen.every((s) => s.token === w.token));
 });
 

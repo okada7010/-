@@ -370,12 +370,15 @@ test('確認の多さを画面から変えられる。少なめにすると、�
 });
 
 test('Whisper：/stt に WAV を送ると文字が返る。切り替えると起動する', async (t) => {
-  let started = 0; const got = [];
-  const whisper = { start: () => { started++; }, status: async () => ({ state: 'ready', model: 'small' }), transcribe: async (w) => { got.push(w.length); return '見積書を調べて'; } };
+  let started = 0; const got = []; const prevs = [];
+  const whisper = { start: () => { started++; }, status: async () => ({ state: 'ready', model: 'small' }), transcribe: async (w, o) => { got.push(w.length); prevs.push(o.prev ?? ''); return '見積書を調べて'; } };
   const a = await start(t, { whisper });
   const wav = Buffer.concat([Buffer.from('RIFF'), Buffer.alloc(60)]);
   const send = (body, tk = TOKEN) => fetch(`${a.base}/stt`, { method: 'POST', headers: { 'x-nova-token': tk, 'content-type': 'audio/wav' }, body });
   assert.deepEqual(await (await send(wav)).json(), { text: '見積書を調べて', rejected: false });
+  // 話の途中で区切ったときは、直前の言葉を手がかりに渡す
+  await fetch(`${a.base}/stt`, { method: 'POST', headers: { 'x-nova-token': TOKEN, 'content-type': 'audio/wav', 'x-nova-prev': encodeURIComponent('見積書を') }, body: wav });
+  assert.deepEqual(prevs, ['', '見積書を']);
   assert.equal((await send(Buffer.from('nope'))).status, 400);
   assert.equal((await send(wav, 'bad')).status, 401);
   assert.deepEqual(await (await a.post('/stt-engine', {})).json(), { ok: true, engine: 'browser', whisper: { state: 'ready', model: 'small' } });

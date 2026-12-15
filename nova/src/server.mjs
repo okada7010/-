@@ -555,7 +555,9 @@ export function createApp({ config, brain, token, hookToken, confirmTimeoutMs = 
           return;
         }
         try {
-          const r = await whisper.transcribe(wav, { voiceOnly: !!config.voiceOnly });
+          let prev = '';
+          try { prev = decodeURIComponent(String(req.headers['x-nova-prev'] ?? '')).slice(-200); } catch { prev = ''; }
+          const r = await whisper.transcribe(wav, { voiceOnly: !!config.voiceOnly, ...(prev ? { prev } : {}), ...(req.headers['x-nova-part'] === '1' ? { part: true } : {}) });
           const out = typeof r === 'string' ? { text: r } : r;
           if (out.rejected) broadcast('activity', { label: '声', detail: `登録した声と違うので聞き流しました（似ている度合い ${out.score}）` });
           json(res, 200, { text: out.text ?? '', rejected: !!out.rejected });
