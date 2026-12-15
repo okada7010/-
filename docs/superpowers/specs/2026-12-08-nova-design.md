@@ -218,6 +218,12 @@ A を選んだのは依頼者。理由は、頼みたいのが「タスク」で
 - 話し終わりの無音の待ち：1.3 秒 → 0.9 秒（答えの「はい／いいえ」は 0.7 秒のまま）
 - Whisper：`without_timestamps=True`、`cpu_threads` を 4〜8。CPU で測ると large-v3-turbo は 4.4 秒の音声に 4.5 秒、探索幅 5→1 ではほぼ変わらず、medium 3.4 秒・small 1.6 秒。利用者の選択で turbo のまま
 
+### Ver2.14.1 で変えたこと（ログイン切れ）
+
+- Claude Code の返事が認証エラー（`Failed to authenticate`、`Please run /login`、`OAuth token has expired`、`Invalid API key` など）のとき、英語の文を読まずに日本語で `claude auth login` を案内する
+- 会話の ID は消さない（会話が無くなったのではないため）。動き続けている Claude Code は閉じ、次の頼みで新しいログイン情報を使って起動し直す
+- Windows では `cmd /k claude auth login` の窓を開く。何度も開かないよう、10 分に 1 回まで
+
 ## 5. 確認する操作
 
 Claude Code が道具を使おうとするたびに、サーバーに「使ってよいか」が届くようにする。Claude Code の設定で「許可済み」にしてある道具も、必ずサーバーを通す（許可済みのものは問い合わせが出ないので、道具を使う前に必ず呼ばれるフックを、起動のときに差し込む）。サーバーは次のように分ける。

@@ -52,6 +52,12 @@ export function readAbout(file) {
 }
 
 // words.txt の中身を、言葉の並びにする。
+// Claude Code のログイン切れ・認証エラーか
+export function isAuthError(text) {
+  if (!text) return false;
+  return /Failed to authenticate|claude auth login|Please run \/login|OAuth token (has )?expired|Invalid API key|authentication_error|not logged in|reached its time limit/i.test(String(text));
+}
+
 export function parseWords(text) {
   const seen = new Set();
   for (const line of String(text ?? '').replace(/^\uFEFF/, '').split(/\r?\n/)) {
@@ -214,7 +220,7 @@ export function createClaudeBrain({ command = 'claude', cwd, extraDirs = [], por
         if (e.type === 'end_turn') { if (lastText && !stopped) emit({ type: 'final', text: lastText, sessionId: live?.sessionId ?? null }); return; }
         emit(e);
       },
-      finish(e) { if (stopped) done({ text: '止めました。', isError: false, stopped: true, sessionId: e.sessionId }); else done(e); },
+      finish(e) { if (e.isError && isAuthError(e.text)) setTimeout(closeLive, 0); if (stopped) done({ text: '止めました。', isError: false, stopped: true, sessionId: e.sessionId }); else done(e); },
       lost(why) { if (stopped) done({ text: '止めました。', isError: false, stopped: true }); else done({ text: `Claude Code を動かせませんでした。${why}`, isError: true }); },
     };
     let l;
@@ -255,6 +261,8 @@ export function createClaudeBrain({ command = 'claude', cwd, extraDirs = [], por
       if (!keepAlive || (live && !live.dead)) return;
       try { prepare(); live = openLive(sessionId, { effort: pick(effort), prompt: wordsNow, model: pick(model, '') === '' ? '' : '*' }, ''); } catch { live = null; }
     },
+    // 動いている Claude Code を閉じる（ログインし直したあと、次の頼みで新しく起動する）
+    reset() { closeLive(); },
     cleanup() {
       closeLive();
       if (!files?.dir) return;

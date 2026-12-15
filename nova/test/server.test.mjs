@@ -12,10 +12,10 @@ const TOKEN = 'a'.repeat(48);
 const HOOK_TOKEN = 'h'.repeat(48);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-async function start(t, { script, confirmTimeoutMs = 60000, voicevoxUrl = 'http://127.0.0.1:1', saveLogDir, loadRules, confirmMode = 'standard', whisper, wordsFile, countsFile, logDir = '', startUpdate = null, stateStore = null, now, morningPrompt = '' } = {}) {
+async function start(t, { script, confirmTimeoutMs = 60000, voicevoxUrl = 'http://127.0.0.1:1', saveLogDir, loadRules, confirmMode = 'standard', whisper, wordsFile, countsFile, logDir = '', startUpdate = null, stateStore = null, now, morningPrompt = '', startLogin = null } = {}) {
   const brain = createFakeBrain(script ? { script } : {});
   const config = { port: 0, workDir: '/work', extraDirs: [], claudeCommand: 'claude', speechRate: 1.1, voicevoxUrl, logDir, confirmMode, morningPrompt };
-  const app = createApp({ config, brain, token: TOKEN, hookToken: HOOK_TOKEN, confirmTimeoutMs, saveSetting: (k, v) => { if (k === 'logDir') saveLogDir?.(v); }, loadRules, whisper, wordsFile, countsFile, startUpdate, stateStore, ...(now ? { now } : {}) });
+  const app = createApp({ config, brain, token: TOKEN, hookToken: HOOK_TOKEN, confirmTimeoutMs, saveSetting: (k, v) => { if (k === 'logDir') saveLogDir?.(v); }, loadRules, whisper, wordsFile, countsFile, startUpdate, stateStore, startLogin, ...(now ? { now } : {}) });
   await new Promise((r) => app.server.listen(0, '127.0.0.1', r));
   const port = app.server.address().port;
   const base = `http://127.0.0.1:${port}`;
@@ -663,4 +663,25 @@ test('別の NOVA から閉じるよう頼まれたら閉じる（合図の見�
   assert.equal(quit, 1);
   // ブラウザのほかのページからは頼めない
   assert.equal((await fetch(`${base}/quit`, { method: 'POST', headers: { 'x-nova-quit': '1', origin: 'http://evil.example.com' } })).status, 403);
+});
+
+test('Claude Code のログインが切れたら、日本語で直し方を伝え、ログインの窓を 1 回だけ開く。会話は消さない', async (t) => {
+  const store = memStore({ sessionId: 'keep-1', greetedDay: '2099-01-01' });
+  const script = async () => { throw new Error('Failed to authenticate: this login reached its time limit and cannot be renewed. Run `claude auth login` to sign in again'); };
+  let logins = 0;
+  const a = await start(t, { script, stateStore: store, now: () => new Date(2099, 0, 1, 9), startLogin: () => { logins++; return true; } });
+  let resets = 0;
+  a.brain.reset = () => { resets++; };
+  const ev = await a.events();
+  await a.post('/say', { text: '今日のタスク' });
+  const said = await ev.waitFor((e) => e.name === 'say');
+  assert.match(said.data.text, /ログインが切れています/);
+  assert.match(said.data.text, /claude auth login/);
+  assert.doesNotMatch(said.data.text, /Failed to authenticate/);
+  assert.equal(store.get().sessionId, 'keep-1');
+  assert.equal(logins, 1);
+  assert.equal(resets, 1);
+  await a.post('/say', { text: 'もう一度' });
+  await ev.waitFor(() => ev.ev.filter((x) => x.name === 'say').length >= 2);
+  assert.equal(logins, 1);
 });

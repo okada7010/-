@@ -84,11 +84,20 @@ function startUpdate() {
   setTimeout(() => { whisper.stop(); app.close(); brain.cleanup?.(); process.exit(10); }, 800);
   return true;
 }
+// Claude Code のログインが切れたとき、ログインの窓を開く（Windows だけ）。窓の中で claude auth login が動く
+function startLogin() {
+  const cmd = String(config.claudeCommand || 'claude').replace(/"/g, '');
+  const line = `"start "Claude Code login" cmd /k ""${cmd}" auth login""`;
+  const p = spawn('cmd.exe', ['/d', '/s', '/c', line], { detached: true, stdio: 'ignore', windowsHide: true, windowsVerbatimArguments: true });
+  p.on('error', () => {});
+  p.unref();
+  return true;
+}
 const stateStore = fake ? null : createStateStore(path.join(root, 'nova-state.json'));
 const version = (() => { try { return JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8')).version ?? ''; } catch { return ''; } })();
 // 新しく開いた NOVA から「閉じて」と頼まれたとき。11 は NOVA.bat が止まらずに閉じる
 const quitForNewer = () => { console.log('新しく開いた NOVA に代わります。この窓は閉じます。'); whisper.stop(); app.close(); brain.cleanup?.(); setTimeout(() => process.exit(11), 100); };
-const app = createApp({ version, onQuit: quitForNewer, stateStore, startUpdate: process.platform === 'win32' && !fake ? startUpdate : null, usage, whisper, wordsFile: wordsPath, countsFile: path.join(root, 'word-counts.json'), config, brain, token, hookToken, saveSetting: fake ? () => {} : saveSetting,
+const app = createApp({ version, onQuit: quitForNewer, stateStore, startUpdate: process.platform === 'win32' && !fake ? startUpdate : null, startLogin: process.platform === 'win32' && !fake ? startLogin : null, usage, whisper, wordsFile: wordsPath, countsFile: path.join(root, 'word-counts.json'), config, brain, token, hookToken, saveSetting: fake ? () => {} : saveSetting,
   // ふだんの Claude Code の許可設定に合わせる（config.local.json の followClaudeSettings を false にすると、NOVA だけの決まりで聞く）
   loadRules: config.followClaudeSettings ? () => loadClaudeRules({ home: os.homedir(), workDir: config.workDir }) : () => undefined });
 

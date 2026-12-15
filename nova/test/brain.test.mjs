@@ -320,3 +320,12 @@ test('自分用の設定：言葉は配られたものと自分のものを合�
   assert.match(p, /利用者について（利用者が書いた設定）：\n利用者は保守の担当です。/);
   assert.match(p, /原価積算/);
 });
+
+test('isAuthError：ログイン切れの知らせを見分ける', async () => {
+  const { isAuthError } = await import('../src/brain.mjs');
+  assert.equal(isAuthError('Failed to authenticate: this login reached its time limit'), true);
+  assert.equal(isAuthError('Invalid API key · Please run /login'), true);
+  assert.equal(isAuthError('OAuth token has expired. Please obtain a new token or refresh your existing token.'), true);
+  assert.equal(isAuthError('今日のタスクは3件です'), false);
+  assert.equal(isAuthError(''), false);
+});

@@ -6,6 +6,7 @@ import crypto from 'node:crypto';
 import os from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { classify } from './classify.mjs';
+import { isAuthError } from './brain.mjs';
 import { createConvLog, checkLogDir } from './convlog.mjs';
 import { pickModel, resolveModel } from './modelPick.mjs';
 import { mergeLimits } from './usage.mjs';
@@ -23,13 +24,27 @@ const escAttr = (s) => String(s).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)
 
 // token は画面用、hookToken はフック用。分けておくと、承認されたコマンドが自分で確認に「はい」と答えられない。
 // saveLogDir：会話の記録の保存先を、設定ファイルに書き残す（起動側が渡す）
-export function createApp({ config, brain, token, hookToken, confirmTimeoutMs = 60000, saveSetting = () => {}, loadRules = () => undefined, whisper = null, wordsFile = null, countsFile = null, usage = null, startUpdate = null, now = () => new Date(), stateStore = null, version = '', onQuit = null }) {
+export function createApp({ config, brain, token, hookToken, confirmTimeoutMs = 60000, saveSetting = () => {}, loadRules = () => undefined, whisper = null, wordsFile = null, countsFile = null, usage = null, startUpdate = null, now = () => new Date(), stateStore = null, version = '', onQuit = null, startLogin = null, loginEveryMs = 10 * 60 * 1000 }) {
   // stateStore：前の会話の ID と、朝のあいさつをした日を覚える（src/state.mjs）。無ければ覚えない
   // startUpdate：画面の「入れ替える」で UPDATE.bat を起こす（Windows だけ）。true を返したら NOVA を閉じる
   // usage：使用量を数分おきに読む仕組み（src/usage.mjs）。無ければ作業中の知らせだけで表示する
   // wordsFile：聞き違えやすい言葉（words.txt）。言い直した言葉をここに覚える
   // whisper：PC の中の聞き取り（src/whisper.mjs）。無ければブラウザの聞き取りだけ
   // loadRules：この PC の Claude Code の許可設定を返す（道具を使うたびに読み直す）
+  // ログイン切れのとき：直し方を伝え、ログインの窓を開く（何度も開かないよう、しばらくは 1 回だけ）
+  let lastLoginAt = -Infinity;
+  function loginMessage() {
+    try { brain.reset?.(); } catch { /* 閉じられなくても返事は出す */ }
+    let opened = false;
+    const at = Date.now();
+    if (startLogin && at - lastLoginAt >= loginEveryMs) {
+      lastLoginAt = at;
+      try { opened = startLogin() !== false; } catch { opened = false; }
+    }
+    return opened
+      ? 'Claude Code のログインが切れています。ログインの窓を開いたので、そこで claude auth login を進めてブラウザーでログインし直してから、もう一度話しかけてください。'
+      : 'Claude Code のログインが切れています。コマンドプロンプトで claude auth login を実行してログインし直してから、もう一度話しかけてください。';
+  }
   const clients = new Set();
   const confirms = new Map(); // id → { info, finish(yes, why) }
   let approvedHosts = new Set();
@@ -140,13 +155,16 @@ export function createApp({ config, brain, token, hookToken, confirmTimeoutMs = 
         else if (e.type === 'done' || e.type === 'final') {
           if (e.sessionId && !mine.discard) sessionId = e.sessionId;
           // 前の会話を読み込めなかったら（消えた・別の PC など）、次は新しい会話で始める
-          const lost = mine.fromRestored && e.isError && !e.stopped && !mine.discard;
+          // Claude Code のログイン切れは、会話のせいではないので会話は残す
+          const authErr = !!e.isError && !e.stopped && isAuthError(e.text);
+          const lost = !authErr && mine.fromRestored && e.isError && !e.stopped && !mine.discard;
           if (lost) sessionId = null;
           if (!mine.discard) { restored = false; keepSession(); }
           current = null;
           denyAllConfirms('作業が終わりました');
           let t = e.text || (e.isError ? 'うまくいきませんでした。' : 'おわりました。');
-          if (lost) t += ' 前の会話の続きを読み込めなかったので、次は新しい会話で始めます。もう一度話してください。';
+          if (authErr) t = loginMessage();
+          else if (lost) t += ' 前の会話の続きを読み込めなかったので、次は新しい会話で始めます。もう一度話してください。';
           else if (e.isError) t += ' 続かないときは「新しい会話」を押してください。';
           broadcast('say', { text: t, isError: !!e.isError, stopped: !!e.stopped });
           record(convLog.bot(t));
