@@ -4,7 +4,7 @@ import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { userLine, controlLine, parseStreamLine, buildArgs, hookSettings, winCommandLine, createClaudeBrain, VOICE_PROMPT, voicePrompt, parseWords } from '../src/brain.mjs';
+import { userLine, controlLine, parseStreamLine, buildArgs, hookSettings, winCommandLine, createClaudeBrain, VOICE_PROMPT, voicePrompt, parseWords, speakableSoFar } from '../src/brain.mjs';
 
 test('parseStreamLine', () => {
   assert.deepEqual(parseStreamLine('{"type":"system","subtype":"init","session_id":"s1"}'), [{ type: 'session', id: 's1' }]);
@@ -328,4 +328,18 @@ test('isAuthError：ログイン切れの知らせを見分ける', async () => 
   assert.equal(isAuthError('OAuth token has expired. Please obtain a new token or refresh your existing token.'), true);
   assert.equal(isAuthError('今日のタスクは3件です'), false);
   assert.equal(isAuthError(''), false);
+});
+
+test('parseStreamLine：書いている途中の返事（delta）と、text ブロックの始まり', () => {
+  assert.deepEqual(parseStreamLine(JSON.stringify({ type: 'stream_event', event: { type: 'content_block_start', content_block: { type: 'text', text: '' } } })), [{ type: 'block_start' }]);
+  assert.deepEqual(parseStreamLine(JSON.stringify({ type: 'stream_event', event: { type: 'content_block_delta', delta: { type: 'text_delta', text: '今日は' } } })), [{ type: 'delta', text: '今日は' }]);
+  assert.deepEqual(parseStreamLine(JSON.stringify({ type: 'stream_event', parent_tool_use_id: 'x', event: { type: 'content_block_delta', delta: { type: 'text_delta', text: '下請け' } } })), []);
+  assert.deepEqual(parseStreamLine(JSON.stringify({ type: 'stream_event', event: { type: 'content_block_delta', delta: { type: 'input_json_delta', partial_json: '{' } } })), []);
+});
+
+test('speakableSoFar：文の終わりまでを返す。コードの囲みと出典は読まない', () => {
+  assert.equal(speakableSoFar('今日は晴れです。明日は'), '今日は晴れです。');
+  assert.equal(speakableSoFar('今日は'), '');
+  assert.equal(speakableSoFar('一つ目。\n```\nconst a = 1;\n'), '一つ目。\n');
+  assert.equal(speakableSoFar('晴れです。\nSources:\n- [気象庁](https://www.jma.go.jp/)\n'), '晴れです。');
 });

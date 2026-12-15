@@ -6,12 +6,13 @@ import crypto from 'node:crypto';
 import os from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { classify } from './classify.mjs';
-import { isAuthError } from './brain.mjs';
+import { isAuthError, speakableSoFar } from './brain.mjs';
 import { createConvLog, checkLogDir } from './convlog.mjs';
 import { pickModel, resolveModel } from './modelPick.mjs';
 import { mergeLimits } from './usage.mjs';
 import { findWordCommand, applyWordCommand, addWord, createWordCounter } from './learnWords.mjs';
 import { dayKey, findLastReport, greeting } from './morning.mjs';
+import { quickAnswer } from './quick.mjs';
 import { isReportCommand, readTodayLog, reportPrompt, saveReport } from './report.mjs';
 
 const PUBLIC = fileURLToPath(new URL('../public/', import.meta.url));
@@ -128,7 +129,8 @@ export function createApp({ config, brain, token, hookToken, confirmTimeoutMs = 
   }
 
   function say(text) {
-    const mine = { fromRestored: restored };
+    // stream・streamSpoken：書いている途中の返事と、そのうち読み上げに回した分（文ごとに読み上げる）
+    const mine = { fromRestored: restored, stream: '', streamSpoken: '' };
     current = mine;
     broadcast('user', { text });
     record(convLog.user(text));
@@ -146,6 +148,17 @@ export function createApp({ config, brain, token, hookToken, confirmTimeoutMs = 
         if (e.type === 'session') { if (!mine.discard) sessionId = e.id; }
         else if (e.type === 'model') { runningModel = e.model; broadcast('model', modelInfo()); }
         else if (e.type === 'rate') { usageInfo = { ...usageInfo, limits: mergeLimits(usageInfo.limits, [e.limit]), at: new Date().toISOString(), error: null }; broadcast('usage', usageInfo); }
+        else if (e.type === 'block_start') { mine.stream = ''; mine.streamSpoken = ''; }
+        else if (e.type === 'delta') {
+          // 書き終わった文から先に読み上げる（返事を全部書き終えるのを待たない）
+          mine.stream += e.text;
+          const can = speakableSoFar(mine.stream);
+          if (can.length > mine.streamSpoken.length && can.startsWith(mine.streamSpoken)) {
+            const part = can.slice(mine.streamSpoken.length);
+            mine.streamSpoken = can;
+            if (part.trim()) broadcast('say-part', { text: part });
+          }
+        }
         else if (e.type === 'text') {
           // 途中の言葉だけを作業の様子に出す（最後の言葉は返事として出るので、重ねない）
           if (mine.lastText) broadcast('activity', { label: 'NOVA', detail: mine.lastText.slice(0, 200) });
@@ -166,7 +179,10 @@ export function createApp({ config, brain, token, hookToken, confirmTimeoutMs = 
           if (authErr) t = loginMessage();
           else if (lost) t += ' 前の会話の続きを読み込めなかったので、次は新しい会話で始めます。もう一度話してください。';
           else if (e.isError) t += ' 続かないときは「新しい会話」を押してください。';
-          broadcast('say', { text: t, isError: !!e.isError, stopped: !!e.stopped });
+          // speakFrom：ここまでは、書いている途中にもう読み上げた（残りだけ読む）
+          const spoken = mine.streamSpoken;
+          const speakFrom = !e.isError && !e.stopped && spoken && t.startsWith(spoken) ? spoken.length : 0;
+          broadcast('say', { text: t, isError: !!e.isError, stopped: !!e.stopped, ...(speakFrom ? { speakFrom } : {}) });
           record(convLog.bot(t));
           modelActive = false;
           broadcast('model', modelInfo());
@@ -340,6 +356,14 @@ export function createApp({ config, brain, token, hookToken, confirmTimeoutMs = 
       const text = b.text.trim().slice(0, 4000);
       if (learnWord(text)) return json(res, 200, { ok: true });
       if (isReportCommand(text)) { makeReport(text); return json(res, 200, { ok: true }); }
+      // 時刻・日付は、Claude Code に聞かずにその場で答える（速い）
+      const quick = quickAnswer(text, now());
+      if (quick) {
+        record(convLog.user(text));
+        broadcast('say', { text: quick, isError: false, stopped: false });
+        record(convLog.bot(quick));
+        return json(res, 200, { ok: true });
+      }
       say(text);
       json(res, 200, { ok: true });
     },
@@ -399,15 +423,25 @@ export function createApp({ config, brain, token, hookToken, confirmTimeoutMs = 
     // 聞き取りの方法。engine が無ければ今の値と Whisper の状態を返す
     async '/stt-engine'(req, res) {
       const b = await readBody(req);
+      // engine：browser（ブラウザ）・whisper（PC の中・Whisper）・sensevoice（PC の中・SenseVoice。速い）
       if (b.engine !== undefined) {
-        if (!['browser', 'whisper'].includes(b.engine)) return json(res, 400, { error: '聞き取りの方法の値が違います' });
-        if (b.engine === 'whisper' && !whisper) return json(res, 400, { error: 'Whisper を使えません' });
-        try { saveSetting('speechEngine', b.engine); } catch (e) { return json(res, 400, { error: `設定を保存できませんでした（${e.code ?? e.message}）` }); }
-        config.speechEngine = b.engine;
-        if (b.engine === 'whisper') whisper.start();
+        if (!['browser', 'whisper', 'sensevoice'].includes(b.engine)) return json(res, 400, { error: '聞き取りの方法の値が違います' });
+        if (b.engine !== 'browser' && !whisper) return json(res, 400, { error: 'Whisper を使えません' });
+        const engine = b.engine === 'browser' ? 'browser' : 'whisper';
+        let model = config.whisperModel;
+        if (b.engine === 'sensevoice') model = 'sensevoice';
+        else if (b.engine === 'whisper' && /^sensevoice$/i.test(model ?? '')) model = 'large-v3-turbo';
+        try {
+          saveSetting('speechEngine', engine);
+          if (model !== config.whisperModel) saveSetting('whisperModel', model);
+        } catch (e) { return json(res, 400, { error: `設定を保存できませんでした（${e.code ?? e.message}）` }); }
+        config.speechEngine = engine;
+        config.whisperModel = model;
+        if (engine === 'whisper') { whisper.setModel?.(model); whisper.start(); }
       }
       const st = whisper ? await whisper.status() : { state: 'off', error: null };
-      json(res, 200, { ok: true, engine: config.speechEngine ?? 'browser', whisper: st });
+      const now = config.speechEngine === 'whisper' && /^sensevoice$/i.test(config.whisperModel ?? '') ? 'sensevoice' : (config.speechEngine ?? 'browser');
+      json(res, 200, { ok: true, engine: now, whisper: st });
     },
     // 自分の声だけに反応する（Whisper のとき）。on が無ければ今の値を返す
     async '/voice-only'(req, res) {

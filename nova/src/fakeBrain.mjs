@@ -26,7 +26,7 @@ export function createFakeBrain({ script = defaultScript } = {}) {
       const done = (e) => { if (finished) return; finished = true; onEvent({ type: 'done', sessionId: id, ...e }); };
       queueMicrotask(async () => {
         onEvent({ type: 'session', id });
-        try { done({ text: await script(text, ask), isError: false }); }
+        try { done({ text: await script(text, ask, (e) => { if (!finished) onEvent(e); }), isError: false }); }
         catch (e) { done({ text: `Claude Code を動かせませんでした。${e.message}`, isError: true }); }
       });
       return { stop() { done({ text: '止めました。', isError: false, stopped: true }); } };

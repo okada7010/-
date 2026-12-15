@@ -139,10 +139,25 @@ async function speakMain(text) {
   try { await speak(text); } finally { mainSpeaking--; }
 }
 
+// 返事の読み上げ（2.16 から）。書いている途中の文（say-part）と、最後の残り（say）を順に読む。
+// 並んでいるあいだは「話している」とみなす（文と文の間に聞き取りを始めないため）
+let replyChain = Promise.resolve();
+let replyGen = 0;
+function speakReply(text) {
+  if (!text || !text.trim()) return;
+  const g = replyGen;
+  mainSpeaking++; speakingCount++; speaking = true; render();
+  replyChain = replyChain.then(() => (g === replyGen ? speak(text) : null)).catch(() => {}).finally(() => {
+    mainSpeaking--; speakingCount--; speaking = speakingCount > 0; render();
+  });
+}
+// 読み上げを止め、並んでいる文も捨てる
+function stopReply() { replyGen++; speech.stopSpeaking(); }
+
 // quiet：会話モードの聞き取り。失敗しても会話の欄には出さず、lastHearError に入れる。
 // pauseMs：話し終わったとみなす無音の長さ（2.14 で 1.3 秒から 0.9 秒に短くした）
 async function hear({ quiet = false, pauseMs = 900, onInterim = null } = {}) {
-  if (!quiet) speech.stopSpeaking();
+  if (!quiet) stopReply();
   lastHearError = '';
   listening = true; if (!quiet) $('heard').textContent = ''; render();
   try {
@@ -191,12 +206,12 @@ async function convoLoop() {
       let t = (await hear({ quiet: true, onInterim: (x, meta) => {
         if (meta?.pending) return true; // Whisper の「聞き取っています」などの様子。割り込みの判断は文字になってから
         if (isEcho(x, spokenRecent())) return false;
-        if (speaking && bargeOn() && x.trim().length >= 2) { barged = true; speech.stopSpeaking(); }
+        if (speaking && bargeOn() && x.trim().length >= 2) { barged = true; stopReply(); }
         return true;
       } })).trim();
       if (!prefs.convo) break;
       // Whisper では途中の文字が無いので、文字になってから割り込みかどうかを決める
-      if (!barged && speaking && bargeOn() && t.length >= 2 && !isEcho(t, spokenRecent())) { barged = true; speech.stopSpeaking(); }
+      if (!barged && speaking && bargeOn() && t.length >= 2 && !isEcho(t, spokenRecent())) { barged = true; stopReply(); }
       if (lastHearError) {
         const active = navigator.userActivation ? navigator.userActivation.hasBeenActive : true;
         if (!active) { needClick = true; render(); break; } // まだ画面に触れていない。クリックを待つ
@@ -220,13 +235,13 @@ async function convoLoop() {
     looping = false; render();
   }
 }
-function stopAll() { speech.stopSpeaking(); speech.stopListening(); post('/stop'); }
+function stopAll() { stopReply(); speech.stopListening(); post('/stop'); }
 
 async function answer(id, yes) {
   const c = pending.get(id);
   if (!c) return;
   for (const b of c.el.querySelectorAll('button')) b.disabled = true;
-  speech.stopSpeaking(); speech.stopListening();
+  stopReply(); speech.stopListening();
   const r = await post('/answer', { id, yes });
   if (!r.ok) for (const b of c.el.querySelectorAll('button')) b.disabled = false;
 }
@@ -307,14 +322,16 @@ on('confirm_done', (d) => {
   if (listening) speech.stopListening();
   render();
 });
-on('say', (d) => { if (!d.isError && !d.stopped && !d.greeting) count.talk++; addLog(d.isError ? 'err' : 'bot', 'NOVA', d.text); speakMain(d.text); });
+on('say', (d) => { if (!d.isError && !d.stopped && !d.greeting) count.talk++; addLog(d.isError ? 'err' : 'bot', 'NOVA', d.text); speakReply(d.speakFrom ? d.text.slice(d.speakFrom) : d.text); });
+// 書いている途中の返事のうち、書き終わった文。先に読み上げる（会話の欄には、最後の say でまとめて出す）
+on('say-part', (d) => speakReply(d.text));
 
 // ── 操作
 $('mic').addEventListener('click', async () => {
   if (listening) { speech.stopListening(); return; }
   if (pending.size > 0) {
     const id = pending.keys().next().value;
-    speech.stopSpeaking();
+    stopReply();
     const a = parseAnswer(await hear());
     if (a) answer(id, a === 'yes'); else if (pending.has(id)) speak('はい、か、いいえ、で答えてください');
     return;
@@ -336,11 +353,11 @@ $('form').addEventListener('submit', (e) => {
   const v = $('text').value;
   if (!v.trim()) return;
   $('text').value = '';
-  speech.stopSpeaking();
+  stopReply();
   sendText(v);
 });
 $('new').addEventListener('click', async () => {
-  speech.stopSpeaking(); speech.stopListening();
+  stopReply(); speech.stopListening();
   const r = await post('/new');
   if (!r.ok) { addLog('err', 'お知らせ', r.error); return; }
   $('log').replaceChildren(); $('activity').replaceChildren(); $('heard').textContent = '';
@@ -356,7 +373,7 @@ const postJson = async (url, body) => {
 
 // ── 聞き取りの方法（Whisper か、ブラウザか）
 const STT_NOTE = {
-  ready: (w) => `Whisper で聞き取っています（${w.model}・${w.device === 'cuda' ? 'GPU' : 'CPU'}）。音声は PC の外へ出ません。`,
+  ready: (w) => `${w.model === 'sensevoice' ? 'SenseVoice' : 'Whisper'} で聞き取っています（${w.model}・${w.device === 'cuda' ? 'GPU' : 'CPU'}）。音声は PC の外へ出ません。`,
   loading: () => 'Whisper を準備しています（初めてのときは、モデルのダウンロードに数分かかります）。その間はブラウザで聞き取ります。',
   error: (w) => `Whisper を使えません：${w.error}。ブラウザで聞き取ります。`,
   off: () => 'ブラウザで聞き取っています。',
@@ -376,11 +393,12 @@ async function syncStt(body) {
   if (!j || !j.ok) { if (j?.error) addLog('err', 'お知らせ', j.error); return; }
   $('stt-engine').value = j.engine;
   const w = j.whisper ?? { state: 'off' };
-  const use = j.engine === 'whisper' && w.state === 'ready';
+  const local = j.engine === 'whisper' || j.engine === 'sensevoice'; // PC の中で文字にする
+  const use = local && w.state === 'ready';
   speech.setEngine(use ? 'whisper' : 'browser');
-  $('stt-note').textContent = j.engine === 'whisper' ? (STT_NOTE[w.state] ?? STT_NOTE.off)(w) : STT_NOTE.off();
-  if (j.engine === 'whisper' && w.state === 'error' && sttErrorShown !== w.error) { sttErrorShown = w.error; addLog('err', 'お知らせ', `Whisper を使えません：${w.error}。ブラウザで聞き取ります`); }
-  if (j.engine === 'whisper' && w.state === 'loading') sttTimer = setTimeout(() => syncStt(), 3000);
+  $('stt-note').textContent = local ? (STT_NOTE[w.state] ?? STT_NOTE.off)(w) : STT_NOTE.off();
+  if (local && w.state === 'error' && sttErrorShown !== w.error) { sttErrorShown = w.error; addLog('err', 'お知らせ', `Whisper を使えません：${w.error}。ブラウザで聞き取ります`); }
+  if (local && w.state === 'loading') sttTimer = setTimeout(() => syncStt(), 3000);
   showVoice(w, use);
   renderGauges();
 }
@@ -523,7 +541,7 @@ $('barge').addEventListener('change', () => { prefs.barge = $('barge').checked; 
 $('pitch').addEventListener('input', () => {
   prefs.pitch = Number($('pitch').value); $('pitch-out').textContent = String(prefs.pitch); speech.setPitch(prefs.pitch); savePrefs();
 });
-$('speak-on').addEventListener('change', () => { prefs.speakOn = $('speak-on').checked; if (!prefs.speakOn) speech.stopSpeaking(); savePrefs(); });
+$('speak-on').addEventListener('change', () => { prefs.speakOn = $('speak-on').checked; if (!prefs.speakOn) stopReply(); savePrefs(); });
 $('test-voice').addEventListener('click', () => speak('こんにちは。NOVA です。この声でお話しします。'));
 
 if (!speech.supported.listen) $('mic-note').hidden = false;

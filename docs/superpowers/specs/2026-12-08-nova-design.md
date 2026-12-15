@@ -232,6 +232,16 @@ A を選んだのは依頼者。理由は、頼みたいのが「タスク」で
 - 区切った一部では、決まり文句の聞き違い（「ご視聴ありがとうございました」など）を長さによらず捨てる
 - 確かめ方：ブラウザーにマイクの代わりの音声ファイルを流す（19 秒・base モデル）。話している途中で 1 本目を送り、話し終わってから全文がそろうまで約 0.6 秒
 
+### Ver2.16 で変えたこと（返事までの待ちを短くする。Jarvis AI Assistant の設計を参考にした）
+
+Jarvis AI Assistant（MIT、Mac 用の音声入力）から、次の 3 つの考え方を取り入れた。コードは写していない。
+
+- **速いモデルを選べるようにする**：聞き取りのサーバー（stt/whisper_server.py）で、`--model sensevoice` のとき SenseVoice（sherpa-onnx の OfflineRecognizer、int8、日本語指定、ITN あり）を使う。モデルは stt/models/sensevoice に、初回だけダウンロードする。CPU で測ると、7.2 秒の日本語を SenseVoice 0.3 秒・Whisper small 2.3 秒・large-v3-turbo 4.0 秒。手がかり（言葉の一覧）は使えない。雑音から 1 文字だけ出ることがあるので、中身が 1 文字以下なら捨てる
+  - 設定画面の「聞き取り」に SenseVoice を足した。/stt-engine の engine に `sensevoice` を足し、保存は speechEngine=whisper・whisperModel=sensevoice。whisper.setModel で起動し直す。Whisper に戻すと large-v3-turbo に戻す
+- **書いている途中から出す**（Jarvis の streaming agent にならう）：stream-json の `content_block_delta`（text_delta）を受け、文の終わり（。！？!? 改行）までを `say-part` で画面に送り、順に読み上げる。text ブロックの始まりで区切る。コードの囲みの中と出典の一覧は読まない。最後の `say` には、もう読み上げた長さ（speakFrom）を付け、画面は残りだけ読む。実機（sonnet）で、最初の文が 5.5 秒、返事を書き終えたのが 7.7 秒
+  - 画面の読み上げは順番待ち（replyChain）にし、並んでいるあいだは「話している」とする（文の間に聞き取りを始めない）。止めるときは並んでいる文も捨てる
+- **簡単な頼みは速い道へ回す**（Jarvis の tiered agent にならう）：「今何時？」「今日は何日？」のような 20 文字以下の決まった言い方だけ、src/quick.mjs でその場で答える。ほかの頼みは今までどおり Claude Code へ
+
 ## 5. 確認する操作
 
 Claude Code が道具を使おうとするたびに、サーバーに「使ってよいか」が届くようにする。Claude Code の設定で「許可済み」にしてある道具も、必ずサーバーを通す（許可済みのものは問い合わせが出ないので、道具を使う前に必ず呼ばれるフックを、起動のときに差し込む）。サーバーは次のように分ける。

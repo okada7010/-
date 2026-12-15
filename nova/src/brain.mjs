@@ -86,6 +86,13 @@ export function parseStreamLine(line) {
   }
   // 返事を書き終えた印（道具を使わずに終わった）。このあと Claude Code は後片付け（要約など）をするので、
   // 終わりの知らせ（result）を待たずに、ここで返事を出す
+  // 書いている途中の返事（文ごとに読み上げるため）。text ブロックの始まりで区切る
+  if (j.type === 'stream_event' && !j.parent_tool_use_id && j.event?.type === 'content_block_start' && j.event.content_block?.type === 'text') {
+    return [{ type: 'block_start' }];
+  }
+  if (j.type === 'stream_event' && !j.parent_tool_use_id && j.event?.type === 'content_block_delta' && j.event.delta?.type === 'text_delta' && typeof j.event.delta.text === 'string') {
+    return [{ type: 'delta', text: j.event.delta.text }];
+  }
   if (j.type === 'stream_event' && !j.parent_tool_use_id && j.event?.type === 'message_delta' && j.event.delta?.stop_reason === 'end_turn') {
     return [{ type: 'end_turn' }];
   }
@@ -332,4 +339,17 @@ export function createClaudeBrain({ command = 'claude', cwd, extraDirs = [], por
       };
     },
   };
+}
+
+// 書いている途中の返事から、読み上げてよいところ（文の終わりまで）を返す。
+// コードの囲み（```）の中・出典の一覧（Sources: のあと）は読まない。まだ文が終わっていなければ ''
+export function speakableSoFar(text) {
+  let s = String(text ?? '');
+  const src = s.search(/(^|\n)\s*(Sources|出典|参考)\s*[:：]/);
+  if (src >= 0) s = s.slice(0, src);
+  const end = Math.max(...['。', '！', '？', '!', '?', '\n'].map((c) => s.lastIndexOf(c)));
+  if (end < 0) return '';
+  const done = s.slice(0, end + 1);
+  if ((done.match(/```/g) ?? []).length % 2 === 1) return done.slice(0, done.lastIndexOf('```'));
+  return done;
 }

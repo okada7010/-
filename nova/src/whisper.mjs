@@ -70,7 +70,7 @@ export function createWhisper({ python, port = 0, model = 'large-v3-turbo', word
       const j = await r.json();
       if (j.error) {
         // faster-whisper が入っていない（SETUP_WHISPER.bat をまだ実行していない）
-        if (/No module named ['"]?(faster_whisper|ctranslate2|numpy)/.test(j.error)) return { state: 'error', error: NOT_INSTALLED };
+        if (/No module named ['"]?(faster_whisper|ctranslate2|numpy|sherpa_onnx)/.test(j.error)) return { state: 'error', error: NOT_INSTALLED };
         return { state: 'error', error: `モデルを読み込めませんでした：${j.error}` };
       }
       const speaker = j.speaker ? { available: !!j.speaker.available, enrolled: !!j.speaker.enrolled, error: j.speaker.error ?? null } : null;
@@ -102,6 +102,14 @@ export function createWhisper({ python, port = 0, model = 'large-v3-turbo', word
   const forget = async () => call('/forget', Buffer.alloc(0), 5000);
 
   function stop() { const p = child; child = null; started = false; try { p?.kill(); } catch { /* 止まっている */ } }
+  // 聞き取りのモデルを変える（large-v3-turbo・sensevoice など）。動いていれば、起動し直す
+  function setModel(m) {
+    if (!m || m === model) return false;
+    const wasOn = started || !!child;
+    model = m;
+    if (wasOn) { stop(); start(); }
+    return true;
+  }
 
-  return { start, stop, status, transcribe, enroll, forget, get token() { return token; } };
+  return { start, stop, setModel, status, transcribe, enroll, forget, get model() { return model; }, get token() { return token; } };
 }

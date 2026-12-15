@@ -47,7 +47,7 @@ async function start(t, { script, confirmTimeoutMs = 60000, voicevoxUrl = 'http:
       } });
     });
   });
-  return { app, brain, port, base, post, hook, events };
+  return { app, brain, config, port, base, post, hook, events };
 }
 const raw = (port, { method = 'GET', path: p = '/', headers = {} }) => new Promise((resolve) => {
   const req = http.request({ host: '127.0.0.1', port, method, path: p, headers }, (res) => { res.resume(); res.on('end', () => resolve(res.statusCode)); });
@@ -385,6 +385,14 @@ test('Whisper：/stt に WAV を送ると文字が返る。切り替えると起
   assert.equal((await (await a.post('/stt-engine', { engine: 'whisper' })).json()).engine, 'whisper');
   assert.equal(started, 1);
   assert.equal((await a.post('/stt-engine', { engine: 'cloud' })).status, 400);
+  // SenseVoice を選ぶと、PC の中の聞き取りのモデルを sensevoice に変える。Whisper に戻すと turbo に戻す
+  const models = [];
+  whisper.setModel = (m) => models.push(m);
+  assert.equal((await (await a.post('/stt-engine', { engine: 'sensevoice' })).json()).engine, 'sensevoice');
+  assert.equal(a.config.whisperModel, 'sensevoice');
+  assert.equal((await (await a.post('/stt-engine', {})).json()).engine, 'sensevoice');
+  assert.equal((await (await a.post('/stt-engine', { engine: 'whisper' })).json()).engine, 'whisper');
+  assert.deepEqual(models, ['sensevoice', 'large-v3-turbo']);
   const b = await start(t);
   assert.equal((await fetch(`${b.base}/stt`, { method: 'POST', headers: { 'x-nova-token': TOKEN }, body: wav })).status, 503);
 });
@@ -687,4 +695,31 @@ test('Claude Code のログインが切れたら、日本語で直し方を伝�
   await a.post('/say', { text: 'もう一度' });
   await ev.waitFor(() => ev.ev.filter((x) => x.name === 'say').length >= 2);
   assert.equal(logins, 1);
+});
+
+test('返事を書いている途中から、書き終わった文ごとに読み上げる（say-part）。最後の say は残りだけ読む', async (t) => {
+  const s = await start(t, { script: async (text, ask, emit) => {
+    emit({ type: 'block_start' });
+    emit({ type: 'delta', text: '確認します。' });
+    emit({ type: 'text', text: '確認します。' }); // 道具を使う前の言葉
+    emit({ type: 'block_start' });
+    for (const d of ['今日は晴', 'れです。明日', 'は雨です。', '傘を']) { emit({ type: 'delta', text: d }); await sleep(5); }
+    emit({ type: 'delta', text: '持って' });
+    return '今日は晴れです。明日は雨です。傘を持って';
+  } });
+  const e = await s.events();
+  await s.post('/say', { text: '天気は' });
+  const say = await e.waitFor((x) => x.name === 'say');
+  assert.deepEqual(e.ev.filter((x) => x.name === 'say-part').map((x) => x.data.text), ['確認します。', '今日は晴れです。', '明日は雨です。']);
+  assert.equal(say.data.text, '今日は晴れです。明日は雨です。傘を持って');
+  assert.equal(say.data.text.slice(say.data.speakFrom), '傘を持って');
+});
+
+test('時刻・日付は Claude Code に聞かずに、その場で答える', async (t) => {
+  const s = await start(t, { now: () => new Date(2026, 11, 15, 9, 30) });
+  const e = await s.events();
+  await s.post('/say', { text: '今何時？' });
+  const say = await e.waitFor((x) => x.name === 'say');
+  assert.equal(say.data.text, '今は9時30分です。');
+  assert.equal(s.brain.calls.length, 0);
 });

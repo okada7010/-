@@ -24,6 +24,7 @@ HALLUCINATIONS = re.compile(r"^(ご視聴ありがとうございました|ご�
 state = {"ready": False, "error": None, "model": None, "device": None,
          "speaker": {"available": False, "enrolled": False, "error": None}}
 lock = threading.Lock()
+kind = "whisper"  # 聞き取りのモデルの種類（whisper / sensevoice）
 model = None
 
 # ── 声の聞き分け（自分の声だけに反応する）。sherpa-onnx の話者埋め込みで、登録した声と比べる
@@ -35,14 +36,17 @@ voice_ref = None  # 登録した声の特徴（正規化したベクトル）
 opts = {"voice_file": "", "model_dir": "", "threshold": 0.5}
 
 
-def fetch_speaker_model(model_dir):
-    path = os.path.join(model_dir, "speaker.onnx")
-    if os.path.exists(path) and os.path.getsize(path) > 1_000_000:
+# SenseVoice（速い聞き取り。日本語にも対応）。sherpa-onnx で動かす
+SENSEVOICE_URL = "https://huggingface.co/csukuangfj/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17/resolve/main/"
+
+
+def download(url, path, what, min_size):
+    if os.path.exists(path) and os.path.getsize(path) > min_size:
         return path
-    os.makedirs(model_dir, exist_ok=True)
+    os.makedirs(os.path.dirname(path), exist_ok=True)
     tmp = path + ".part"
-    print("声の聞き分けのモデルをダウンロードしています（約 40MB、初めてのときだけ）…", flush=True)
-    with urllib.request.urlopen(SPEAKER_MODEL_URL, timeout=120) as r, open(tmp, "wb") as f:
+    print(f"{what}をダウンロードしています（初めてのときだけ）…", flush=True)
+    with urllib.request.urlopen(url, timeout=120) as r, open(tmp, "wb") as f:
         while True:
             b = r.read(1 << 20)
             if not b:
@@ -50,6 +54,10 @@ def fetch_speaker_model(model_dir):
             f.write(b)
     os.replace(tmp, path)
     return path
+
+
+def fetch_speaker_model(model_dir):
+    return download(SPEAKER_MODEL_URL, os.path.join(model_dir, "speaker.onnx"), "声の聞き分けのモデル（約 40MB）", 1_000_000)
 
 
 def unit(v):
@@ -108,9 +116,25 @@ def speech_part(audio):
     return frames[keep].reshape(-1) if keep.any() else audio
 
 
+def load_sensevoice():
+    global model, kind
+    import sherpa_onnx
+    d = os.path.join(opts["model_dir"], "sensevoice")
+    onnx = download(SENSEVOICE_URL + "model.int8.onnx", os.path.join(d, "model.int8.onnx"), "SenseVoice のモデル（約 230MB）", 100_000_000)
+    tokens = download(SENSEVOICE_URL + "tokens.txt", os.path.join(d, "tokens.txt"), "SenseVoice の文字の表", 100_000)
+    threads = max(2, min(8, os.cpu_count() or 4))
+    model = sherpa_onnx.OfflineRecognizer.from_sense_voice(model=onnx, tokens=tokens, language="ja", use_itn=True, num_threads=threads)
+    kind = "sensevoice"
+
+
 def load(name):
     global model
     try:
+        if name.lower() == "sensevoice":
+            load_sensevoice()
+            state.update(ready=True, model="sensevoice", device="cpu")
+            print("聞き取りの準備ができました（SenseVoice・cpu）", flush=True)
+            return
         from faster_whisper import WhisperModel
         import ctranslate2
         cuda = ctranslate2.get_cuda_device_count() > 0
@@ -152,7 +176,24 @@ def wav_to_float(data):
     return pcm.astype(np.float32) / 32768.0
 
 
+def transcribe_sensevoice(audio):
+    # SenseVoice は手がかり（言葉の一覧）を使えない。そのかわり、とても速い
+    with lock:
+        s = model.create_stream()
+        s.accept_waveform(16000, audio)
+        model.decode_stream(s)
+        return s.result.text.strip()
+
+
 def transcribe(audio, words, prev="", part=False):
+    if kind == "sensevoice":
+        text = transcribe_sensevoice(audio)
+        # 雑音から 1 文字だけ出ることがある（「こ。」など）。中身が 1 文字以下なら聞こえなかったとする
+        if len(re.sub(r"[。、．，！？!?\s]", "", text)) <= 1:
+            return ""
+        if HALLUCINATIONS.match(text) and (part or len(audio) < 16000 * 2):
+            return ""
+        return text
     prompt = None
     if words:
         # Whisper が手がかりにできるのは 220 トークンほど。前から順に、収まる分だけ使う

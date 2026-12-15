@@ -99,3 +99,17 @@ test('起動：言葉の一覧は、配られた言葉（my-words.txt）と自�
   const idx = a.map((x, i) => (x === '--words' ? i : -1)).filter((i) => i >= 0);
   assert.deepEqual(idx.map((i) => a[i + 1]), ['/a/my-words.txt', '/a/words.txt']);
 });
+
+test('setModel：モデルを変えると、動いていれば起動し直す', () => {
+  const runs = [];
+  const w = createWhisper({ python: 'py', spawn: (cmd, args) => { runs.push(args[args.indexOf('--model') + 1]); return fakeProc(); } });
+  assert.equal(w.setModel('sensevoice'), true); // 動いていないので、起動はしない
+  assert.deepEqual(runs, []);
+  w.start();
+  assert.deepEqual(runs, ['sensevoice']);
+  assert.equal(w.setModel('sensevoice'), false);
+  assert.equal(w.setModel('large-v3-turbo'), true);
+  assert.deepEqual(runs, ['sensevoice', 'large-v3-turbo']);
+  assert.equal(w.model, 'large-v3-turbo');
+  w.stop();
+});
