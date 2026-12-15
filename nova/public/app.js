@@ -1,6 +1,7 @@
 // NOVA の画面。サーバーの出来事（SSE）を映し、声と文字のやりとりを受け持つ。
 import { parseAnswer, isStopWord, isEcho, isFiller } from './answer.js';
 import { createFace } from './face.js';
+import { checkWake } from './wake.js';
 import { createSpeech } from './speech.js';
 
 const $ = (id) => document.getElementById(id);
@@ -15,7 +16,7 @@ const STATUS = {
 function loadPrefs() {
   try { return JSON.parse(localStorage.getItem('nova-prefs')) ?? {}; } catch { return {}; }
 }
-const prefs = { voice: '', rate: defaultRate, speakOn: true, convo: true, cues: true, barge: true, pitch: 1, ...loadPrefs() };
+const prefs = { voice: '', rate: defaultRate, speakOn: true, convo: true, cues: true, barge: true, wake: false, pitch: 1, ...loadPrefs() };
 const savePrefs = () => { try { localStorage.setItem('nova-prefs', JSON.stringify(prefs)); } catch { /* 保存できなくても動く */ } };
 
 const face = createFace($('face'));
@@ -143,12 +144,13 @@ async function speakMain(text) {
 // 並んでいるあいだは「話している」とみなす（文と文の間に聞き取りを始めないため）
 let replyChain = Promise.resolve();
 let replyGen = 0;
+let lastTalkAt = 0; // 最後に NOVA が話した・頼みを受けた時刻（呼びかけモードで、名前なしでも続けて話せる間）
 function speakReply(text) {
   if (!text || !text.trim()) return;
   const g = replyGen;
   mainSpeaking++; speakingCount++; speaking = true; render();
   replyChain = replyChain.then(() => (g === replyGen ? speak(text) : null)).catch(() => {}).finally(() => {
-    mainSpeaking--; speakingCount--; speaking = speakingCount > 0; render();
+    mainSpeaking--; speakingCount--; speaking = speakingCount > 0; lastTalkAt = Date.now(); render();
   });
 }
 // 読み上げを止め、並んでいる文も捨てる
@@ -223,7 +225,13 @@ async function convoLoop() {
         if (barged && isStopWord(t)) {
           if (serverState === 'working') stopAll(); // 返事の読み上げを止めただけなら、何も送らない
         } else if (serverState === 'idle') {
-          if (await sendText(t)) { for (let i = 0; i < 10 && serverState === 'idle'; i++) await sleep(100); }
+          // 呼びかけモード：名前で呼んだとき（と、返事のあと 30 秒）だけ頼みにする。名前だけなら「はい」と返す
+          const w = prefs.wake ? checkWake(t, { lastTalkAt }) : { ok: true, text: t, called: false };
+          if (w.called) { lastTalkAt = Date.now(); speakReply('はい'); }
+          else if (w.ok && w.text.length >= 2) {
+            lastTalkAt = Date.now();
+            if (await sendText(w.text)) { for (let i = 0; i < 10 && serverState === 'idle'; i++) await sleep(100); }
+          }
         } else if (serverState === 'working' && isStopWord(t)) {
           stopAll();
         }
@@ -322,7 +330,7 @@ on('confirm_done', (d) => {
   if (listening) speech.stopListening();
   render();
 });
-on('say', (d) => { if (!d.isError && !d.stopped && !d.greeting) count.talk++; addLog(d.isError ? 'err' : 'bot', 'NOVA', d.text); speakReply(d.speakFrom ? d.text.slice(d.speakFrom) : d.text); });
+on('say', (d) => { lastTalkAt = Date.now(); if (!d.isError && !d.stopped && !d.greeting) count.talk++; addLog(d.isError ? 'err' : 'bot', 'NOVA', d.text); speakReply(d.speakFrom ? d.text.slice(d.speakFrom) : d.text); });
 // 書いている途中の返事のうち、書き終わった文。先に読み上げる（会話の欄には、最後の say でまとめて出す）
 on('say-part', (d) => speakReply(d.text));
 
@@ -492,6 +500,7 @@ $('open-settings').addEventListener('click', () => {
   $('speak-on').checked = prefs.speakOn;
   $('cues').checked = prefs.cues;
   $('barge').checked = prefs.barge;
+  $('wake').checked = prefs.wake;
   $('pitch').value = String(prefs.pitch); $('pitch-out').textContent = String(prefs.pitch);
   $('settings').showModal();
 });
@@ -538,6 +547,7 @@ $('rate').addEventListener('input', () => {
 });
 $('cues').addEventListener('change', () => { prefs.cues = $('cues').checked; savePrefs(); });
 $('barge').addEventListener('change', () => { prefs.barge = $('barge').checked; savePrefs(); });
+$('wake').addEventListener('change', () => { prefs.wake = $('wake').checked; savePrefs(); });
 $('pitch').addEventListener('input', () => {
   prefs.pitch = Number($('pitch').value); $('pitch-out').textContent = String(prefs.pitch); speech.setPitch(prefs.pitch); savePrefs();
 });

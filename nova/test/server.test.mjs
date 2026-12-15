@@ -723,3 +723,18 @@ test('時刻・日付は Claude Code に聞かずに、その場で答える', a
   assert.equal(say.data.text, '今は9時30分です。');
   assert.equal(s.brain.calls.length, 0);
 });
+
+test('同じ操作を何度もくり返したら止める（くり返し止め）', async (t) => {
+  let hold;
+  const s = await start(t, { script: () => new Promise((r) => { hold = r; }) });
+  const e = await s.events();
+  await s.post('/say', { text: 'メモを読んで' });
+  await e.waitFor((x) => x.name === 'state' && x.data.state !== 'idle');
+  const read = () => s.hook({ tool_name: 'Read', tool_input: { file_path: '/work/メモ.md' } }).then((r) => r.json());
+  for (let i = 0; i < 5; i++) assert.equal((await read()).decision, 'allow');
+  const r = await read();
+  assert.equal(r.decision, 'deny');
+  assert.match(r.reason, /くり返して/);
+  assert.equal((await s.hook({ tool_name: 'Read', tool_input: { file_path: '/work/別.md' } }).then((x) => x.json())).decision, 'allow');
+  hold('おわり');
+});

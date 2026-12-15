@@ -13,6 +13,7 @@ import { mergeLimits } from './usage.mjs';
 import { findWordCommand, applyWordCommand, addWord, createWordCounter } from './learnWords.mjs';
 import { dayKey, findLastReport, greeting } from './morning.mjs';
 import { quickAnswer } from './quick.mjs';
+import { createLoopGuard } from './loopGuard.mjs';
 import { isReportCommand, readTodayLog, reportPrompt, saveReport } from './report.mjs';
 
 const PUBLIC = fileURLToPath(new URL('../public/', import.meta.url));
@@ -82,6 +83,13 @@ export function createApp({ config, brain, token, hookToken, confirmTimeoutMs = 
   // 道具を使ってよいかを決める。フック（/hook）と偽の頭脳の両方が、ここを通る。
   function decide(toolName, toolInput) {
     if (!current) return Promise.resolve({ decision: 'deny', reason: '作業中ではありません' });
+    // 同じ操作を何度もくり返していたら止めて、やり方を変えてもらう
+    current.guard ??= createLoopGuard();
+    const loop = current.guard.note(toolName, toolInput);
+    if (loop !== 'ok') {
+      broadcast('activity', { label: 'くり返し', detail: `同じ操作（${toolName}）を ${loop.count} 回くり返そうとしたので止めました` });
+      return Promise.resolve({ decision: 'deny', reason: `NOVA：同じ操作（${toolName}）をもう ${loop.count - 1} 回くり返しています。同じことをくり返さず、やり方を変えるか、うまくいかない理由を利用者に伝えてください。` });
+    }
     const r = classify(toolName, toolInput, {
       dirs: [config.workDir, ...config.extraDirs], cwd: config.workDir, approvedHosts,
       protectedDirs: [ROOT], allowedMcpTools: config.allowedMcpTools ?? [],
