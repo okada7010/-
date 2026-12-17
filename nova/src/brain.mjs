@@ -24,8 +24,21 @@ export const VOICE_PROMPT = [
 ].join('\n');
 
 // よく使う言葉（words.txt）を、聞き違いを直す手がかりとして指示に足す。
-export function voicePrompt(words, { weatherArea = '', about = '' } = {}) {
-  const area = weatherArea ? `\n天気で地域の指定がなければ「${weatherArea}」の予報を答えてください。` : '';
+// 声で言った消込・決定・変更を書き残すファイルについての指示
+export function notesPrompt(file) {
+  if (!file) return '';
+  return [
+    '',
+    `利用者がタスクや案件について、終わった・保留・追加して・日程が決まった・変わった・金額・出欠・方針などを話したら、それを次のファイルの末尾に1行ずつ書き足してください：${file}`,
+    '書く前に、話した案件が既存のどの案件か（タスク一覧や案件の一覧、記録にある正式な案件名・番号）を確かめ、その名前で書きます。音声の聞き違いがあるので、直前に話していた案件や一覧の名前と照らします。どれか分からないときは書かずに「〇〇のことですか」と聞き返します。',
+    '1行の形：「- yyyy年MM月dd日 HH:mm｜種類｜案件名（番号があれば番号）｜内容｜利用者の言葉」。種類は 完了／保留／追加／進捗／日程／金額／出欠／メモ／取消 のどれか。ファイルが無ければ、1行目を「# NOVA からの連絡（声で話した消込・決定・変更）」にして作ります。前の行は消さず、書き換えません。',
+    '書いたら「記録しました。一覧には次の自動更新で反映されます」と短く伝えます。「完了として扱います」とだけ言って書かずに終えることはしません。',
+    'タスクや案件の状況を答えるときは、一覧に加えてこのファイルも読み、一覧の更新日時より新しい行を反映して答えます（完了した項目は外し、追加は含め、日程・金額は新しいほうを使います）。',
+  ].join('\n');
+}
+
+export function voicePrompt(words, { weatherArea = '', about = '', notes = '' } = {}) {
+  const area = (weatherArea ? `\n天気で地域の指定がなければ「${weatherArea}」の予報を答えてください。` : '') + notesPrompt(notes);
   // 利用者が自分用に書いた設定（about-me.txt）。上の決まり（確認・安全）より優先しない
   const me = about ? `\n利用者について（利用者が書いた設定）：\n${about}` : '';
   if (!words || words.length === 0) return VOICE_PROMPT + area + me;
@@ -138,13 +151,13 @@ export function winCommandLine(command, args) {
 export const userLine = (text) => `${JSON.stringify({ type: 'user', message: { role: 'user', content: text } })}\n`;
 export const controlLine = (id, request) => `${JSON.stringify({ type: 'control_request', request_id: id, request })}\n`;
 
-export function createClaudeBrain({ command = 'claude', cwd, extraDirs = [], port, token, spawn = childProcess.spawn, stopGraceMs = 3000, wordsFile = null, model = '', effort = '', keepAlive = true, weatherArea = '', wordsFiles = null, aboutFile = null }) {
+export function createClaudeBrain({ command = 'claude', cwd, extraDirs = [], port, token, spawn = childProcess.spawn, stopGraceMs = 3000, wordsFile = null, model = '', effort = '', keepAlive = true, weatherArea = '', wordsFiles = null, aboutFile = null, taskNotes = '' }) {
   let files = null;
   let wordsNow = ''; // いまの声向けの指示（言葉が変わったら、起動しっぱなしの Claude Code を起動し直す）
   const prepare = () => {
     // よく使う言葉は、書き足したらすぐ効くように、毎回読み直す
     const words = loadWords(wordsFiles ?? [wordsFile]);
-    wordsNow = voicePrompt(words, { weatherArea: typeof weatherArea === 'function' ? weatherArea() : weatherArea, about: readAbout(aboutFile) });
+    wordsNow = voicePrompt(words, { weatherArea: typeof weatherArea === 'function' ? weatherArea() : weatherArea, about: readAbout(aboutFile), notes: typeof taskNotes === 'function' ? taskNotes() : taskNotes });
     if (files) { fs.writeFileSync(files.promptFile, wordsNow); return files; }
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'nova-'));
     files = { dir, settingsFile: path.join(dir, 'settings.json'), promptFile: path.join(dir, 'voice.txt') };

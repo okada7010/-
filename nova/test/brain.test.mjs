@@ -343,3 +343,11 @@ test('speakableSoFar：文の終わりまでを返す。コードの囲みと出
   assert.equal(speakableSoFar('一つ目。\n```\nconst a = 1;\n'), '一つ目。\n');
   assert.equal(speakableSoFar('晴れです。\nSources:\n- [気象庁](https://www.jma.go.jp/)\n'), '晴れです。');
 });
+
+test('voicePrompt：連絡ファイルがあれば、消込・決定を書き残す指示を足す', () => {
+  assert.ok(!voicePrompt([]).includes('NOVA_連絡'));
+  const p = voicePrompt([], { notes: 'G:\\Drive\\NOVA_連絡.md' });
+  assert.ok(p.includes('G:\\Drive\\NOVA_連絡.md'));
+  assert.ok(p.includes('完了／保留／追加'));
+  assert.ok(p.includes('一覧の更新日時より新しい行'));
+});

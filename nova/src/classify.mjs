@@ -104,6 +104,17 @@ function patternInside(pat, ctx) {
   return true;
 }
 
+// タスクの連絡ファイル（config の taskNotes）そのものか。同じ道のときだけ
+export function isTaskNotes(p, ctx) {
+  if (!ctx.taskNotes || typeof p !== 'string' || p === '' || p.includes('\0') || p.startsWith('~')) return false;
+  if (/^[a-zA-Z]:(?![\\/])/.test(p)) return false;
+  const a = parts(p, ctx.cwd);
+  const b = parts(ctx.taskNotes, ctx.cwd);
+  if (!/\.md$/i.test(b.at(-1) ?? '')) return false;
+  const win = /^[a-zA-Z]:/.test(ctx.taskNotes);
+  return a.length === b.length && a.every((seg, i) => (win ? seg.toLowerCase() === b[i].toLowerCase() : seg === b[i]));
+}
+
 // 書き換えると Claude Code やNOVA の動きが変わる場所か。
 function isProtected(p, ctx) {
   if (typeof p !== 'string') return true;
@@ -144,11 +155,14 @@ function baseClassify(name, input, ctx, res) {
 
   if (READ_TOOLS.has(name)) {
     const p = input.file_path ?? input.path ?? input.notebook_path ?? ctx.cwd;
+    if (name === 'Read' && isTaskNotes(p, ctx)) return res('allow', 'ファイルを読む', p);
     const ok = isInside(p, ctx.dirs, ctx.cwd) && patternInside(input.glob, ctx) && (name !== 'Glob' || patternInside(input.pattern, ctx));
     return res(ok ? 'allow' : 'ask', 'ファイルを読む', input.pattern ? `${p}（${input.pattern}）` : p);
   }
   if (WRITE_TOOLS.has(name)) {
     const p = input.file_path ?? input.notebook_path;
+    // 声で言ったタスクの消込・追加を書き残すファイルは、聞かずに書く（そのファイルだけ）
+    if (name !== 'NotebookEdit' && isTaskNotes(p, ctx) && !isProtected(p, ctx)) return res('allow', 'タスクの消込・追加を書き残す', p);
     const ok = isInside(p, ctx.dirs, ctx.cwd) && !isProtected(p, ctx);
     return res(ok ? 'allow' : 'ask', 'ファイルを書く', p ?? '（場所が分かりません）');
   }

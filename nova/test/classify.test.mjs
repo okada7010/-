@@ -146,3 +146,21 @@ test('WebFetch：気象庁の予報データは確認なしで読む', () => {
   assert.equal(d('WebFetch', { url: 'https://www.jma.go.jp/bosai/forecast/data/forecast/130000.json' }), 'allow');
   assert.equal(d('WebFetch', { url: 'https://www.jma.go.jp.evil.example/x' }), 'ask');
 });
+
+test('タスクの連絡ファイル：そのファイルだけ聞かずに書く', () => {
+  const base = { dirs: ['C:\\work'], cwd: 'C:\\work', approvedHosts: new Set(), taskNotes: 'G:\\Drive\\タスク\\NOVA_連絡.md' };
+  assert.equal(classify('Edit', { file_path: 'G:\\Drive\\タスク\\NOVA_連絡.md' }, base).decision, 'allow');
+  assert.equal(classify('Write', { file_path: 'g:/drive/タスク/nova_連絡.md' }, base).decision, 'allow');
+  assert.equal(classify('Read', { file_path: 'G:\\Drive\\タスク\\NOVA_連絡.md' }, base).decision, 'allow');
+  // ほかのファイル・となりのファイル・抜け道は聞く
+  assert.equal(classify('Write', { file_path: 'G:\\Drive\\タスク\\未完了タスク一覧.md' }, base).decision, 'ask');
+  assert.equal(classify('Write', { file_path: 'G:\\Drive\\タスク\\x\\..\\..\\タスク\\other.md' }, base).decision, 'ask');
+  assert.equal(classify('Write', { file_path: 'G:NOVA_連絡.md' }, base).decision, 'ask');
+  // 設定が無ければ、いつもどおり聞く
+  assert.equal(classify('Write', { file_path: 'G:\\Drive\\タスク\\NOVA_連絡.md' }, { ...base, taskNotes: '' }).decision, 'ask');
+});
+
+test('タスクの連絡ファイル：Claude Code の設定ファイルを指していたら聞く', () => {
+  const ctx = { dirs: ['C:\\work'], cwd: 'C:\\work', approvedHosts: new Set(), taskNotes: 'C:\\x\\CLAUDE.md' };
+  assert.equal(classify('Write', { file_path: 'C:\\x\\CLAUDE.md' }, ctx).decision, 'ask');
+});

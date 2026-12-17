@@ -11,6 +11,27 @@ function readDefaults(dir) {
   } catch { return {}; }
 }
 
+// 2 つのフォルダの並びを合わせる（重なりは 1 つ）。自分の設定が並びでなければ、そのまま返して下で断る
+function mergeDirs(mine, given) {
+  if (mine !== undefined && !Array.isArray(mine)) return mine;
+  const extra = Array.isArray(given) ? given.filter((d) => typeof d === 'string' && d.trim() !== '') : [];
+  const out = [];
+  for (const d of [...(mine ?? []), ...extra]) if (!out.some((x) => String(x).toLowerCase() === String(d).toLowerCase())) out.push(d);
+  return out;
+}
+
+// タスクの連絡ファイルとして受け付けるか。空は「書かない」。この PC のドライブの .md だけ
+export function checkTaskNotes(v) {
+  if (typeof v !== 'string') return { ok: false, error: 'ファイルの場所を文字で入れてください' };
+  const file = v.trim();
+  if (file === '') return { ok: true, file: '' };
+  if (file.length > 400) return { ok: false, error: 'ファイルの場所が長すぎます' };
+  if (file.startsWith('\\\\') || file.startsWith('//')) return { ok: false, error: 'ネットワークの場所は使えません' };
+  if (!(path.win32.isAbsolute(file) && /^[A-Za-z]:[\\/]/.test(file)) && !path.posix.isAbsolute(file)) return { ok: false, error: 'G:\\… のように、ドライブから書いてください' };
+  if (!/\.md$/i.test(file)) return { ok: false, error: '.md のファイルにしてください' };
+  return { ok: true, file };
+}
+
 export function loadConfig(dir) {
   const file = path.join(dir, 'config.local.json');
   let user = {};
@@ -22,7 +43,8 @@ export function loadConfig(dir) {
   const c = {
     port: user.port ?? 8765,
     workDir: user.workDir ?? process.cwd(),
-    extraDirs: user.extraDirs ?? [],
+    // 作業フォルダのほかに使うフォルダ。自分の設定と、配られた既定（物件の記録先など）を合わせる
+    extraDirs: mergeDirs(user.extraDirs, readDefaults(dir).extraDirs),
     claudeCommand: user.claudeCommand ?? 'claude',
     speechRate: user.speechRate ?? 1.1,
     allowedMcpTools: user.allowedMcpTools ?? [],
@@ -51,6 +73,8 @@ export function loadConfig(dir) {
     // Claude Code を起動しっぱなしにして、返事を速くする（うまく動かないときは false で、頼むたびに起動する）
     keepClaudeRunning: user.keepClaudeRunning ?? true,
     voiceThreshold: user.voiceThreshold ?? 0.5,
+    // 声で言ったタスクの消込・追加を書き残すファイル（.md）。空なら書かない
+    taskNotes: user.taskNotes ?? readDefaults(dir).taskNotes ?? '',
   };
   if (!Number.isInteger(c.port) || c.port < 1 || c.port > 65535) throw new Error('config.local.json の port は 1〜65535 の数にしてください');
   if (typeof c.workDir !== 'string' || !fs.existsSync(c.workDir) || !fs.statSync(c.workDir).isDirectory())
@@ -81,6 +105,9 @@ export function loadConfig(dir) {
   if (typeof c.pythonCommand !== 'string') throw new Error('config.local.json の pythonCommand は文字で書いてください');
   if (!['standard', 'less'].includes(c.confirmMode)) throw new Error('config.local.json の confirmMode は "standard" か "less" にしてください');
   if (typeof c.followClaudeSettings !== 'boolean') throw new Error('config.local.json の followClaudeSettings は true か false にしてください');
+  const tn = checkTaskNotes(c.taskNotes);
+  if (!tn.ok) throw new Error(`config.local.json の taskNotes：${tn.error}`);
+  c.taskNotes = tn.file;
   const ld = checkLogDir(c.logDir);
   if (!ld.ok) throw new Error(`config.local.json の logDir：${ld.error}`);
   c.logDir = ld.dir;

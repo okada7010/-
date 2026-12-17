@@ -93,7 +93,7 @@ export function createApp({ config, brain, token, hookToken, confirmTimeoutMs = 
     const r = classify(toolName, toolInput, {
       dirs: [config.workDir, ...config.extraDirs], cwd: config.workDir, approvedHosts,
       protectedDirs: [ROOT], allowedMcpTools: config.allowedMcpTools ?? [],
-      home: os.homedir(), userRules: safeRules(), confirmMode: config.confirmMode,
+      home: os.homedir(), userRules: safeRules(), confirmMode: config.confirmMode, taskNotes: config.taskNotes ?? '',
     });
     if (r.decision === 'deny') {
       broadcast('activity', { label: r.label, detail: r.detail });
