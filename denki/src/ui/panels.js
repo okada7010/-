@@ -93,6 +93,7 @@ function propsHtml(app) {
       <label>図面番号</label>${infoInp('dwgNo', i.dwgNo, '例 AE-26SM03-SCC0001')}
       <span></span><button data-pa="dwgNo">図面番号を組み立てる…</button>
       <label>製作台数</label>${infoInp('qty', i.qty)}
+      <label>機器の記号</label><select data-i="tagStyle"><option value="jem"${i.tagStyle === 'iec' ? '' : ' selected'}>CR・MC・NFB（今までの書き方）</option><option value="iec"${i.tagStyle === 'iec' ? ' selected' : ''}>K・Q・F（JIS C 0452-2）</option></select>
       <label>設計</label>${infoInp('author', i.author, 'ローマ字の姓')}<label>設計日</label>${infoInp('date', i.date, 'yyyy-MM-dd')}
       <label>検図</label>${infoInp('checker', i.checker)}<label>検図日</label>${infoInp('checkDate', i.checkDate, 'yyyy-MM-dd')}
       <label>承認</label>${infoInp('approver', i.approver)}<label>承認日</label>${infoInp('approveDate', i.approveDate, 'yyyy-MM-dd')}
@@ -110,6 +111,7 @@ function propsHtml(app) {
       <label>工番</label>${infoInp('jobNo', i.jobNo)}
       <label>形式</label>${infoInp('model', i.model)}
       <label>図番の頭</label>${infoInp('dwgPrefix', i.dwgPrefix)}
+      <label>機器の記号</label><select data-i="tagStyle"><option value="jem"${i.tagStyle === 'iec' ? '' : ' selected'}>CR・MC・NFB（今までの書き方）</option><option value="iec"${i.tagStyle === 'iec' ? ' selected' : ''}>K・Q・F（JIS C 0452-2）</option></select>
       <label>作成</label>${infoInp('author', i.author)}<label>作成日</label>${infoInp('date', i.date, 'yyyy-MM-dd')}
       <label>検図</label>${infoInp('checker', i.checker)}<label>検図日</label>${infoInp('checkDate', i.checkDate, 'yyyy-MM-dd')}
       <label>承認</label>${infoInp('approver', i.approver)}<label>承認日</label>${infoInp('approveDate', i.approveDate, 'yyyy-MM-dd')}
