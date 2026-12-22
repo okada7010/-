@@ -27,26 +27,29 @@ const arcP = (cx, cy, r, a0, a1, n = 10) => P(Array.from({ length: n + 1 }, (_, 
   return [Math.round((cx + r * Math.cos(t)) * 100) / 100, Math.round((cy + r * Math.sin(t)) * 100) / 100];
 }));
 
-// 接点（JIS C 0617-7）。横書き：可動の刃は左が支点。動くと上へ動く向きに描く
+// 左右を裏返す（端子はそのまま）
+const mx = shapes => shapes.map(s => s.k === 'line' ? { ...s, x1: -s.x1, x2: -s.x2 } : s.k === 'poly' ? { ...s, pts: s.pts.map(([x, y]) => [-x, y]) } : s);
+// 接点（JIS C 0617-7）。横書きは、規格の縦向きの図を反時計回りに 90° 回した形：刃の支点は右、
+// 動くと上へ動く向き（JIS C 1082-2 2.4.7）
 // メーク接点（a接点）：刃は線の下
-const aC = (y = 0) => [L(-5, y, -2, y), L(-2, y, 2.3, y + 1.9), L(2, y, 5, y)];
+const aC = (y = 0) => mx([L(-5, y, -2, y), L(-2, y, 2.3, y + 1.9), L(2, y, 5, y)]);
 // ブレーク接点（b接点）：刃は線の上、固定側に受けの線
-const bC = (y = 0) => [L(-5, y, -2, y), L(-2, y, 2.4, y - 1.9), L(2, y, 2, y - 1.6), L(2, y, 5, y)];
+const bC = (y = 0) => mx([L(-5, y, -2, y), L(-2, y, 2.4, y - 1.9), L(2, y, 2, y - 1.6), L(2, y, 5, y)]);
 const midA = 0.85, midB = -0.85;   // 刃のまん中（x=0）の高さ
 // 操作のしかた（JIS C 0617-2）。刃のまん中から下へ、破線でつなぐ
 const pushOp = m => [D(0, m, 0, 3.6), L(-1, 3.6, 1, 3.6), L(-1, 3.6, -1, 3), L(1, 3.6, 1, 3)];
 const turnOp = (m, y = 3.4) => [D(0, m, 0, y), L(-1, y, 1, y), L(-1, y, -1, y - 0.6), L(1, y, 1, y + 0.6)];
 const heatOp = m => [D(0, m, 0, 2.6), P([[-1.2, 2.6], [-0.5, 2.6], [-0.5, 3.6], [0.5, 3.6], [0.5, 2.6], [1.2, 2.6]])];
 // 位置スイッチ（リミットスイッチ）のしるし：刃に付けた三角
-const posA = () => [P([[-0.4, 0.7], [1.2, 1.4], [1.2, 0.45]], true)];
-const posB = () => [P([[-0.4, -0.7], [1.2, -1.4], [1.2, -0.45]], true)];
+const posA = () => mx([P([[-0.4, 0.7], [1.2, 1.4], [1.2, 0.45]], true)]);
+const posB = () => mx([P([[-0.4, -0.7], [1.2, -1.4], [1.2, -0.45]], true)]);
 // 限時動作（オンディレー）：二重線の先に、下にふくらんだ弧
-const onDelay = () => [L(-0.4, 0.7, -0.4, 3.5), L(0.4, 1.05, 0.4, 3.5), arcP(0, 2.5, 1.3, 25, 155)];
+const onDelay = () => mx([L(-0.4, 0.7, -0.4, 3.5), L(0.4, 1.05, 0.4, 3.5), arcP(0, 2.5, 1.3, 25, 155)]);
 
 // 電磁接触器の主接点：固定側に半円
-const mcPole = y => [...aC(y), arcP(2.6, y, 0.6, 0, 180, 6)];
+const mcPole = y => [...aC(y), arcP(-2.6, y, 0.6, 0, 180, 6)];
 // 遮断器の1極：固定側に ×
-const nfbPole = y => [...aC(y), L(1.4, y - 0.6, 2.6, y + 0.6), L(1.4, y + 0.6, 2.6, y - 0.6)];
+const nfbPole = y => [...aC(y), L(-1.4, y - 0.6, -2.6, y + 0.6), L(-1.4, y + 0.6, -2.6, y - 0.6)];
 // 作動装置（コイル）：四角
 const coilSym = () => [L(-5, 0, -1.5, 0), R(-1.5, -2.5, 3, 5), L(1.5, 0, 5, 0)];
 const circleBase = () => [L(-5, 0, -2.5, 0), C(0, 0, 2.5), L(2.5, 0, 5, 0)];
@@ -113,7 +116,7 @@ const IEC_PREFIX = {
   mc_main1: 'Q', mc_main3: 'Q', mc_coil: 'Q', nfb2: 'Q', nfb3: 'Q',
   pb_a: 'S', pb_b: 'S', sel_sw: 'S', ls_a: 'B', ls_b: 'B',
   thr_b: 'F', thr_heater: 'F', cp: 'F', fuse: 'F', surge: 'F',
-  lamp: 'P', buzzer: 'P', fan: 'G', brake: 'R',
+  lamp: 'P', buzzer: 'P', fan: 'G', brake: 'Q',
   trans: 'T', motor3: 'M', resistor: 'R', diode: 'R', capacitor: 'C'
 };
 for (const d of list) if (IEC_PREFIX[d.id]) d.prefixIec = IEC_PREFIX[d.id];
