@@ -20,7 +20,14 @@ export function createVad({ frameMs, pauseMs = 1300, startFrames = 2, minSpeechM
   return {
     get speaking() { return speaking; },
     get quiet() { return quiet; },
+    get quietMs() { return speaking ? quietMs : 0; },
     get floor() { return floor; },
+    // 話し終わったと分かったとき、無音を pauseMs 待たずに締める。'end'・'short'・null（話していない）を返す
+    finish() {
+      if (!speaking) return null;
+      speaking = false; run = 0;
+      return speechMs - quietMs >= minSpeechMs ? 'end' : 'short';
+    },
     // 'start'（話し始め）・'end'（話し終わり）・'short'（短すぎて捨てる）・null を返す
     push(level) {
       if (calib > 0) { floor += Math.min(level, 0.2) / calibrateFrames; calib--; return null; }
@@ -60,7 +67,17 @@ export function createChunker({ frameMs, minChunkMs = 2000, gapMs = 300, maxChun
       return null;
     },
     rest() { const out = frames; frames = []; gap = 0; return out; },
+    // いままでの分を、区切らずに見る（話し終わりそうなとき、先に文字にしておくため）
+    peek() { return frames.slice(); },
   };
+}
+
+// 文字にした言葉が、言い終わった形か（「〜です」「〜ください」「はい」など）。
+// 言い終わっていれば、無音を長く待たずに締める。迷う形（「〜して」「〜けど」など）は false にして、いつもどおり待つ
+const FINISHED = /(です|ます|ました|でした|ません|ですか|ますか|ましたか|でしたか|ですね|ますね|ですよ|ますよ|でしょうか|ましょう|ください|下さい|お願い|おねがい|ありがとう|よろしく|はい|いいえ|オッケー|おっけー|OK|ok|大丈夫|だいじょうぶ|やめて|止めて|とめて|ストップ|終了|教えて|見せて)$/;
+export function looksFinished(text) {
+  const t = String(text ?? '').replace(/[。．、，！!？?…\s]+$/u, '');
+  return t.length >= 2 && FINISHED.test(t);
 }
 
 // 区間ごとの平均で 16kHz にする（折り返しの雑音を抑える）

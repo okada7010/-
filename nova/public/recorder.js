@@ -1,5 +1,8 @@
 // Whisper 用の録音。マイクの音から話し始め・話し終わりを見つけ、話した部分だけを NOVA のサーバー（/stt）へ送る。
-import { createVad, createChunker, rms, downsample, encodeWav } from './audio.js';
+import { createVad, createChunker, looksFinished, rms, downsample, encodeWav } from './audio.js';
+
+const SPEC_MS = 300; // これだけ静かなら、話し終わりそうとみて先に文字にしておく
+const EARLY_MS = 500; // 言い終わった形なら、これだけの無音で締める
 
 export function createRecorder({ token, onRejected = () => {} }) {
   let ctx = null;
@@ -28,7 +31,8 @@ export function createRecorder({ token, onRejected = () => {} }) {
     nodes = { src, proc, mute };
   }
 
-  async function toText(frames, prev = '', part = false) {
+  // 文字にする。{ text, rejected }（rejected：登録した声と違うので聞き流した）
+  async function ask(frames, prev = '', part = false) {
     const n = frames.reduce((s, f) => s + f.length, 0);
     const all = new Float32Array(n);
     let o = 0; for (const f of frames) { all.set(f, o); o += f.length; }
@@ -38,8 +42,12 @@ export function createRecorder({ token, onRejected = () => {} }) {
     catch { throw new Error('stt-failed:NOVA のサーバーにつながりません'); }
     const j = await r.json().catch(() => ({}));
     if (!r.ok) throw new Error(`stt-failed:${j.error ?? r.status}`);
-    if (j.rejected) onRejected();
-    return String(j.text ?? '');
+    return { text: String(j.text ?? ''), rejected: !!j.rejected };
+  }
+  async function toText(frames, prev = '', part = false) {
+    const r = await ask(frames, prev, part);
+    if (r.rejected) onRejected();
+    return r.text;
   }
 
   // 1 回聞き取る。話さないまま waitMs たつか、止められたら ''。onInterim には様子（{ pending: true }）が届く
@@ -61,21 +69,45 @@ export function createRecorder({ token, onRejected = () => {} }) {
         let chain = Promise.resolve();
         let failed = null;
         let restVoiced = false; // 最後の区切りのあとに、声があったか
+        let pending = 0; // 文字にしている途中の区切りの数
+        // 話し終わりそうなとき（少し静かになったとき）、残りを先に文字にしておく。また話し始めたら捨てる
+        let spec = null; // { promise, text, ok }
         const said = () => pieces.filter(Boolean).join('');
         // part：区切った一部（話の途中で送る分と、区切ったあとの残り）。区切らずに話し終えたときは全体を 1 回で送る
-        const send = (frames, part) => {
-          const i = pieces.length; pieces.push('');
+        // s：先に文字にしておいた分（あれば、送り直さずにそれを使う）
+        const send = (frames, part, s = null) => {
+          const i = pieces.length; pieces.push(''); pending++;
           chain = chain.then(async () => {
             if (done || failed) return;
-            try { pieces[i] = (await toText(frames, said(), part)).trim(); } catch (e) { failed = e; return; }
+            try {
+              if (s) await s.promise;
+              if (s?.ok) { if (s.rejected) onRejected(); pieces[i] = s.text; } else pieces[i] = (await toText(frames, said(), part)).trim();
+            } catch (e) { failed = e; return; }
             if (!done && said()) onInterim(`${said()}…`, { pending: true });
-          });
+          }).finally(() => { pending--; });
         };
-        const reset = () => { chunker = null; pieces = []; chain = Promise.resolve(); failed = null; restVoiced = false; };
+        const speculate = () => {
+          const s = { text: '', ok: false, rejected: false, promise: null };
+          s.promise = ask(chunker.peek(), said(), pieces.length > 0).then((r) => {
+            s.text = r.text.trim(); s.rejected = r.rejected; s.ok = true;
+            if (!done && spec === s && (said() || s.text)) onInterim(`${said()}${s.text}…`, { pending: true });
+          }, () => { if (spec === s) spec = null; }); // 失敗したら、話し終わってから送り直す
+          spec = s;
+        };
+        // 話し終わり。残りを文字にして（先に文字にしてあれば、それを使って）返す
+        const end = () => {
+          floor = vad.floor; active = null;
+          const rest = chunker.rest();
+          const s = spec; spec = null;
+          if (restVoiced && rest.length) send(rest, pieces.length > 0, s);
+          onInterim(said() ? `${said()}…` : '（文字にしています…）', { pending: true });
+          chain.then(() => { if (failed && !said()) finish('', failed); else finish(said().trim()); });
+        };
+        const reset = () => { chunker = null; pieces = []; chain = Promise.resolve(); failed = null; restVoiced = false; spec = null; };
         wait = setTimeout(() => { floor = vad.floor; finish(''); }, waitMs);
         active = (data) => {
           const f = Float32Array.from(data);
-          const ev = vad.push(rms(f));
+          let ev = vad.push(rms(f));
           if (ev === 'start') {
             clearTimeout(wait);
             reset();
@@ -88,10 +120,15 @@ export function createRecorder({ token, onRejected = () => {} }) {
           }
           if (vad.speaking) {
             const quiet = vad.quiet;
-            if (!quiet) restVoiced = true;
+            if (!quiet) { restVoiced = true; spec = null; }
             const piece = chunker.push(f, quiet);
-            if (piece) { send(piece, true); restVoiced = false; }
-            return;
+            if (piece) { send(piece, true, spec); restVoiced = false; spec = null; }
+            else if (quiet && restVoiced && !spec && pending === 0 && vad.quietMs >= SPEC_MS) speculate();
+            // 言い終わった形（「〜です」「〜ください」など）なら、無音を pauseMs 待たずに締める
+            if (!(quiet && pending === 0 && !failed && vad.quietMs >= EARLY_MS && vad.quietMs < pauseMs)) return;
+            if (restVoiced ? !(spec?.ok && !spec.rejected && looksFinished(said() + spec.text)) : !looksFinished(said())) return;
+            ev = vad.finish();
+            if (ev === 'end') { end(); return; }
           }
           if (ev === 'short') { // 咳や物音。捨てて、また待つ
             floor = vad.floor; reset(); vad = createVad({ frameMs, pauseMs, floor });
@@ -99,14 +136,7 @@ export function createRecorder({ token, onRejected = () => {} }) {
             wait = setTimeout(() => { floor = vad.floor; finish(''); }, waitMs);
             return;
           }
-          if (ev === 'end') {
-            floor = vad.floor; active = null;
-            const rest = chunker.rest();
-            if (restVoiced && rest.length) send(rest, pieces.length > 0);
-            onInterim(said() ? `${said()}…` : '（文字にしています…）', { pending: true });
-            chain.then(() => { if (failed && !said()) finish('', failed); else finish(said().trim()); });
-            return;
-          }
+          if (ev === 'end') { end(); return; }
           pre.push(f); if (pre.length > 4) pre.shift(); // 話し始めの直前も少し残す（頭が切れないように）
         };
       }, (e) => finish('', e));

@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { createVad, createChunker, downsample, encodeWav, rms } from '../public/audio.js';
+import { createVad, createChunker, looksFinished, downsample, encodeWav, rms } from '../public/audio.js';
 
 test('createVad：静かな所から声が始まり、黙ったら終わる', () => {
   const v = createVad({ frameMs: 100, pauseMs: 500 });
@@ -71,4 +71,37 @@ test('createChunker：短いうちの息つぎでは切らない。長く続け�
   for (let i = 8; i < 30; i++) { const r = c.push(i, false); if (r) out.push(r); }
   assert.equal(out.length, 1);
   assert.equal(out[0].length, 30);
+});
+
+test('createVad：finish で、無音を待たずに締められる。quietMs で静かな長さが分かる', () => {
+  const v = createVad({ frameMs: 100, pauseMs: 900, floor: 0.01 });
+  assert.equal(v.finish(), null); // 話していない
+  v.push(0.2); assert.equal(v.push(0.2), 'start');
+  for (let i = 0; i < 5; i++) v.push(0.2);
+  assert.equal(v.quietMs, 0);
+  for (let i = 0; i < 5; i++) assert.equal(v.push(0.001), null);
+  assert.equal(v.quietMs, 500);
+  assert.equal(v.finish(), 'end');
+  assert.equal(v.speaking, false);
+  assert.equal(v.quietMs, 0);
+  // 短すぎる音は、締めても捨てる
+  const s = createVad({ frameMs: 100, pauseMs: 900, minSpeechMs: 400, floor: 0.01 });
+  s.push(0.2); s.push(0.2); s.push(0.001);
+  assert.equal(s.finish(), 'short');
+});
+
+test('createChunker：peek は、区切らずにいままでの分を見る', () => {
+  const c = createChunker({ frameMs: 100 });
+  c.push('a', false); c.push('b', true);
+  assert.deepEqual(c.peek(), ['a', 'b']);
+  c.push('c', false);
+  assert.deepEqual(c.rest(), ['a', 'b', 'c']);
+  assert.deepEqual(c.peek(), []);
+});
+
+test('looksFinished：言い終わった形だけ true（迷う形は待つ）', () => {
+  for (const t of ['今日の予定を教えてください。', 'それでお願いします', 'はい。', '完了です', 'これは何ですか？', 'やめて', 'ありがとう！'])
+    assert.equal(looksFinished(t), true, t);
+  for (const t of ['', '。', '今日の予定は', 'それをして、', '見積もりなんだけど', 'えーと', '関内陵苑の', 'す'])
+    assert.equal(looksFinished(t), false, t);
 });
