@@ -18,7 +18,7 @@ export const WIRE_STYLES = ['solid', 'dash', 'shield', 'twist'];
 export function newProject() {
   return {
     app: APP_ID, version: FILE_VERSION,
-    info: { name: '無題', customer: '', jobNo: '', model: '', dwgPrefix: '', dwgNo: '', qty: '', author: '', date: '', checker: '', checkDate: '', approver: '', approveDate: '' },
+    info: { name: '無題', customer: '', jobNo: '', model: '', dwgPrefix: '', dwgNo: '', qty: '', author: '', date: '', checker: '', checkDate: '', approver: '', approveDate: '', tagStyle: 'jem' },
     sheets: [], parts: {}, symbols: {}, spec: {}, specNote: {}, bom: [], seq: 1
   };
 }
@@ -228,6 +228,7 @@ export function parseProject(text) {
   const p = newProject();
   const info = raw.info && typeof raw.info === 'object' ? raw.info : {};
   for (const k of Object.keys(p.info)) p.info[k] = str(info[k], p.info[k]);
+  if (p.info.tagStyle !== 'iec') p.info.tagStyle = 'jem';
   const counter = { dropped: 0 };
   const seen = new Set();
   let maxNo = 0;

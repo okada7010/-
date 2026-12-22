@@ -99,7 +99,7 @@ test('onSegment：線分の途中・端・外', () => {
 });
 
 // ---------- Task 2：内蔵の図記号 ----------
-import { BUILTIN, makeBoxSymbol, symbolWorld, resolveSymbol } from '../src/core/symbols.js';
+import { BUILTIN, makeBoxSymbol, symbolWorld, resolveSymbol, tagPrefix } from '../src/core/symbols.js';
 
 const onGrid = v => Math.abs(v / 2.5 - Math.round(v / 2.5)) < 1e-9;
 
@@ -144,11 +144,48 @@ test('symbolWorld：relay_a を rot 90 で置くと端子が縦に並ぶ', () =>
 });
 
 test('symbolWorld：{tag} が記号に置き換わる', () => {
-  const w = symbolWorld(BUILTIN.coil, { x: 0, y: 0, rot: 0, mir: false, tag: 'CR3' });
+  const d = { ...BUILTIN.coil, shapes: [...BUILTIN.coil.shapes, { k: 'text', x: 0, y: 0, s: '{tag}', h: 2, anchor: 'middle' }] };
+  const w = symbolWorld(d, { x: 0, y: 0, rot: 0, mir: false, tag: 'CR3' });
   const texts = w.shapes.filter(s => s.k === 'text').map(s => s.s);
   assert.ok(texts.includes('CR3'), texts.join(','));
   assert.ok(!texts.some(t => t.includes('{tag}')));
 });
+
+test('JIS C 0617 の形：コイルは四角、a接点は線3本、b接点は受けの線つき、遮断器は ×', () => {
+  assert.ok(BUILTIN.coil.shapes.some(s => s.k === 'rect') && !BUILTIN.coil.shapes.some(s => s.k === 'circle'));
+  assert.ok(!BUILTIN.relay_a.shapes.some(s => s.k === 'circle'));
+  assert.equal(BUILTIN.relay_a.shapes.length, 3);
+  assert.equal(BUILTIN.relay_b.shapes.length, 4);
+  // a接点の刃は線の下（動くと上へ）、b接点の刃は線の上
+  assert.ok(BUILTIN.relay_a.shapes[1].y2 > 0 && BUILTIN.relay_b.shapes[1].y2 < 0);
+  assert.equal(BUILTIN.nfb3.shapes.filter(s => s.k === 'line' && !s.dash).length, 3 * 5);
+  assert.ok(BUILTIN.pb_a.shapes.some(s => s.dash));
+  assert.ok(BUILTIN.node.shapes[0].fill);
+});
+
+test('tagPrefix：機器の記号の頭を JIS C 0452-2 の書き方に読み替える', () => {
+  assert.equal(tagPrefix(BUILTIN.coil, 'jem'), 'CR');
+  assert.equal(tagPrefix(BUILTIN.coil, 'iec'), 'K');
+  assert.equal(tagPrefix(BUILTIN.mc_main3, 'iec'), 'Q');
+  assert.equal(tagPrefix(BUILTIN.nfb3, 'iec'), 'Q');
+  assert.equal(tagPrefix(BUILTIN.ls_a, 'iec'), 'B');
+  assert.equal(tagPrefix(BUILTIN.ground, 'iec'), '');
+  // 部品に決めた頭が図記号と同じなら読み替え、独自の頭ならそのまま
+  assert.equal(tagPrefix(BUILTIN.coil, 'iec', 'CR'), 'K');
+  assert.equal(tagPrefix(BUILTIN.coil, 'iec', 'RY'), 'RY');
+  assert.equal(tagPrefix({ prefix: 'INV' }, 'iec'), 'INV');
+  assert.equal(tagPrefix(null, 'iec', 'X'), 'X');
+});
+
+test('tagStyle：保存・読込で残り、知らない値は今までの書き方に戻る', () => {
+  const p = newProject();
+  assert.equal(p.info.tagStyle, 'jem');
+  p.info.tagStyle = 'iec';
+  assert.equal(parseProject(serializeProject(p)).project.info.tagStyle, 'iec');
+  p.info.tagStyle = 'zzz';
+  assert.equal(parseProject(serializeProject(p)).project.info.tagStyle, 'jem');
+});
+
 
 test('makeBoxSymbol：左3・右3の端子名と位置、箱が端子名を全部囲む', () => {
   const d = makeBoxSymbol({ id: 'inv', name: 'インバータ', left: ['R', 'S', 'T'], right: ['U', 'V', 'W'] });

@@ -6,7 +6,7 @@ import { runChecks, checkLabel } from '../core/check.js';
 import { initDialogs } from './dialogs.js';
 import { dwgToDxf } from './dwgload.js';
 import { startImport } from './importer.js';
-import { resolveSymbol, symbolWorld, BUILTIN } from '../core/symbols.js';
+import { resolveSymbol, symbolWorld, BUILTIN, tagPrefix } from '../core/symbols.js';
 import { buildNets, setWireNo, moveItems } from '../core/net.js';
 import { buildXref } from '../core/xref.js';
 import { renderSheet } from '../core/render.js';
@@ -154,7 +154,7 @@ function placeSymbol(symId, partId = null) {
   if (!d) { toast('図記号が見つかりません'); return; }
   const part = partId ? S.project.parts[partId] : null;
   setTool('select');
-  S.placing = { sym: symId, part: partId, rot: 0, mir: false, label: part ? part.name : d.name, prefix: part ? part.prefix : d.prefix, attrs: part ? { ...part.attrs } : {} };
+  S.placing = { sym: symId, part: partId, rot: 0, mir: false, label: part ? part.name : d.name, prefix: tagPrefix(d, S.project.info.tagStyle, part ? part.prefix : undefined), attrs: part ? { ...part.attrs } : {} };
   renderCtx(); renderPalette(app); updateButtons();
 }
 
@@ -497,6 +497,8 @@ function showHelp() {
       <li>別の盤を作るときは「新しい盤」。顧客名・氏名・配線仕様を残して、図面番号・図面名称だけ入れ直す</li></ul>
       <h5>描く流れ</h5><ul>
       <li>左の「図記号」から選んで用紙をクリックで置く（R＝回転、M＝反転、Esc＝やめる）。記号（CR1 など）は自動で付き、右の欄で直せる</li>
+      <li>図記号の形は JIS C 0617（電気用図記号）に合わせてある（Ver2.4。接点は斜めの線、コイルは四角）。Ver2.3 までの図面も、開くとこの形で出る（端子の位置は同じなので、配線はそのまま）</li>
+      <li>機器の記号の頭は、右の「図面の情報」の「機器の記号」で選べる：CR・MC・NFB（今までの書き方）／K・Q・F（JIS C 0452-2）。変えたあとに置く部品から効く（置いてある部品は変えない）</li>
       <li>「配線」（W）で、クリックごとに点を打つ。縦横にそろい、端子・線・母線の上で終わる。Enter・ダブルクリックでも終わる</li>
       <li>同じ記号のコイル（本体）と接点（付属）には、相手の場所（例 22-B7＝22ページのB段7列）が自動で付く。コイルの下には、接点の種類（A＝主接点、a・b）と場所が並ぶ</li>
       <li>「行き先」は同じ信号名どうしをつなぎ、矢印と相手の場所を出す。母線（P24・N24）は、上端（向き＝上）に前のページ、下端（向き＝下）に次のページが出る</li>
