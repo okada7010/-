@@ -2,6 +2,7 @@
 import { createVad, createChunker, looksFinished, rms, downsample, encodeWav } from './audio.js';
 
 const SPEC_MS = 300; // これだけ静かなら、話し終わりそうとみて先に文字にしておく
+const BUSY_CHUNK = { minChunkMs: 1500, gapMs: 170, maxChunkMs: 3000 }; // NOVA が話している間の区切り方
 const EARLY_MS = 500; // 言い終わった形なら、これだけの無音で締める
 
 export function createRecorder({ token, onRejected = () => {} }) {
@@ -51,7 +52,9 @@ export function createRecorder({ token, onRejected = () => {} }) {
   }
 
   // 1 回聞き取る。話さないまま waitMs たつか、止められたら ''。onInterim には様子（{ pending: true }）が届く
-  function listen(onInterim = () => {}, { pauseMs = 1300, waitMs = 10000 } = {}) {
+  // busy：NOVA がいま話しているか。話している間は短く区切り、割り込みに早く気づく
+  // filter：文字になった区切りごとに呼ぶ。返した文字を使う（'' なら捨てる）。NOVA 自身の読み上げを除くのに使う
+  function listen(onInterim = () => {}, { pauseMs = 1300, waitMs = 10000, filter = (t) => t, busy = () => false } = {}) {
     stop();
     return new Promise((resolve, reject) => {
       let done = false;
@@ -81,7 +84,7 @@ export function createRecorder({ token, onRejected = () => {} }) {
             if (done || failed) return;
             try {
               if (s) await s.promise;
-              if (s?.ok) { if (s.rejected) onRejected(); pieces[i] = s.text; } else pieces[i] = (await toText(frames, said(), part)).trim();
+              if (s?.ok) { if (s.rejected) onRejected(); pieces[i] = s.text; } else pieces[i] = String(filter((await toText(frames, said(), part)).trim()) ?? '');
             } catch (e) { failed = e; return; }
             if (!done && said()) onInterim(`${said()}…`, { pending: true });
           }).finally(() => { pending--; });
@@ -89,7 +92,7 @@ export function createRecorder({ token, onRejected = () => {} }) {
         const speculate = () => {
           const s = { text: '', ok: false, rejected: false, promise: null };
           s.promise = ask(chunker.peek(), said(), pieces.length > 0).then((r) => {
-            s.text = r.text.trim(); s.rejected = r.rejected; s.ok = true;
+            s.text = String(filter(r.text.trim()) ?? ''); s.rejected = r.rejected; s.ok = true;
             if (!done && spec === s && (said() || s.text)) onInterim(`${said()}${s.text}…`, { pending: true });
           }, () => { if (spec === s) spec = null; }); // 失敗したら、話し終わってから送り直す
           spec = s;
@@ -121,7 +124,7 @@ export function createRecorder({ token, onRejected = () => {} }) {
           if (vad.speaking) {
             const quiet = vad.quiet;
             if (!quiet) { restVoiced = true; spec = null; }
-            const piece = chunker.push(f, quiet);
+            const piece = chunker.push(f, quiet, busy() ? BUSY_CHUNK : null);
             if (piece) { send(piece, true, spec); restVoiced = false; spec = null; }
             else if (quiet && restVoiced && !spec && pending === 0 && vad.quietMs >= SPEC_MS) speculate();
             // 言い終わった形（「〜です」「〜ください」など）なら、無音を pauseMs 待たずに締める

@@ -105,3 +105,13 @@ test('looksFinished：言い終わった形だけ true（迷う形は待つ）',
   for (const t of ['', '。', '今日の予定は', 'それをして、', '見積もりなんだけど', 'えーと', '関内陵苑の', 'す'])
     assert.equal(looksFinished(t), false, t);
 });
+
+test('createChunker：その回だけ区切り方を変えられる（NOVA が話している間は短く区切る）', () => {
+  const c = createChunker({ frameMs: 100, minChunkMs: 2000, gapMs: 300, maxChunkMs: 12000 });
+  const o = { minChunkMs: 1500, gapMs: 200, maxChunkMs: 3000 };
+  let out = null;
+  for (let i = 0; i < 29; i++) assert.equal(c.push(i, false, o), null);
+  out = c.push(29, false, o); // 間がなくても、3 秒で区切る
+  assert.equal(out.length, 30);
+  for (let i = 0; i < 29; i++) assert.equal(c.push(i, false), null); // ふだんは区切らない
+});

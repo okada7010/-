@@ -47,3 +47,27 @@ test('isFiller：通常待機中の単独の相槌だけを弾く', async () => 
   for (const s of ['はい', 'はい。', 'うん', 'えー', 'あの']) assert.equal(isFiller(s), true, s);
   for (const s of ['はい、調べて', '実行して', 'ダイフクを覚えて', '終了', null]) assert.equal(isFiller(s), false, String(s));
 });
+
+test('heardKind：読み上げの途中に文字になった区切りを見分ける', async () => {
+  const { heardKind, echoScore } = await import('../public/answer.js');
+  const spoken = '今日の急ぎは2件です。1つ目は、見積書の提出です。2つ目は、点検の日程の回答です。';
+  // 読み上げていなければ、すべて人の声
+  assert.equal(heardKind('ストップ', ''), 'voice');
+  assert.equal(heardKind('明日の予定を教えて', ''), 'voice');
+  // NOVA の読み上げを拾ったもの（少し聞き違えていても）
+  assert.equal(heardKind('1つ目は見積書の提出です', spoken), 'echo');
+  assert.equal(heardKind('一つ目は、見積書の提出です。二つ目は点検の', spoken), 'echo');
+  // 読み上げにない「ストップ」「止めて」が入っていれば、止める
+  assert.equal(heardKind('ストップ', spoken), 'stop');
+  assert.equal(heardKind('見積書の提出ですストップ2つ目は', spoken), 'stop');
+  assert.equal(heardKind('ちょっと止めて', spoken), 'stop');
+  // 読み上げの文にある言葉なら、止める言葉とみなさない
+  assert.equal(heardKind('作業を止めてよいですか', '作業を止めてよいですか。'), 'echo');
+  // 読み上げと関係のない言葉は、人の声
+  assert.equal(heardKind('それより明日の会議は何時から', spoken), 'voice');
+  // 短い言葉・半分ほど重なる言葉は、どちらとも言えない（捨てる）
+  assert.equal(heardKind('えっ', spoken), 'unclear');
+  assert.equal(heardKind('うんそう', spoken), 'unclear');
+  assert.equal(echoScore('見積書の提出', spoken), 1);
+  assert.equal(echoScore('', spoken), 0);
+});

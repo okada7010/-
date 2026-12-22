@@ -89,10 +89,10 @@ export function createSpeech({ rate = 1.1, pitch = 1, token = '' } = {}) {
 
     // 1 回聞き取る。聞き取れなければ ''。onInterim には途中の文字が届く。
     // pauseMs：話し終わったとみなす、無音の長さ。文の途中の息つぎで切れないよう、少し長めに待つ。
-    async listen(onInterim = () => {}, { pauseMs = 1300 } = {}) {
+    async listen(onInterim = () => {}, { pauseMs = 1300, filter, busy } = {}) {
       if (engine === 'whisper') {
         this.stopListening();
-        try { return await recorder.listen(onInterim, { pauseMs }); } catch (e) {
+        try { return await recorder.listen(onInterim, { pauseMs, ...(filter ? { filter } : {}), ...(busy ? { busy } : {}) }); } catch (e) {
           if (!String(e.message).startsWith('stt-failed:')) throw e;
           engine = 'browser';
           onFallback(e.message.slice('stt-failed:'.length));

@@ -56,11 +56,12 @@ export function createChunker({ frameMs, minChunkMs = 2000, gapMs = 300, maxChun
   let frames = [];
   let gap = 0;
   return {
-    push(frame, quiet) {
+    // o：この 1 回だけ区切り方を変える（NOVA が話している間は、割り込みに早く気づくよう短く区切る）
+    push(frame, quiet, o = null) {
       frames.push(frame);
       gap = quiet ? gap + frameMs : 0;
       const len = frames.length * frameMs;
-      if ((len >= minChunkMs && gap >= gapMs) || len >= maxChunkMs) {
+      if ((len >= (o?.minChunkMs ?? minChunkMs) && gap >= (o?.gapMs ?? gapMs)) || len >= (o?.maxChunkMs ?? maxChunkMs)) {
         const out = frames; frames = []; gap = 0;
         return out;
       }

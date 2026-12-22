@@ -1,5 +1,5 @@
 // NOVA の画面。サーバーの出来事（SSE）を映し、声と文字のやりとりを受け持つ。
-import { parseAnswer, isStopWord, isEcho, isFiller } from './answer.js';
+import { parseAnswer, isStopWord, isEcho, isFiller, heardKind } from './answer.js';
 import { createFace } from './face.js';
 import { createSpeech } from './speech.js';
 
@@ -105,8 +105,10 @@ async function post(path, body = {}) {
 }
 
 // 割り込み：会話モードで、NOVA が話している途中でも聞く
-// ※Whisper は発話終了＋推論後に文字になるため、読み上げ中は自分の声で録音ループになりやすく割り込みを止める
-const bargeOn = () => prefs.convo && prefs.barge && speech.engine !== 'whisper';
+// PC の中の聞き取りでは、速いとき（SenseVoice か GPU）だけ割り込みを聞く。CPU の Whisper は、
+// 読み上げを拾った分を文字にするだけで手一杯になるので、話し終わるまで聞かない
+let sttFast = false;
+const bargeOn = () => prefs.convo && prefs.barge && (speech.engine !== 'whisper' || sttFast);
 const spokenLog = []; // 最近の読み上げ。マイクが拾った自分の声を見分けるのに使う
 const spokenRecent = () => spokenLog.filter((e) => Date.now() - e.end < 4000).map((e) => e.text).join('。');
 
@@ -156,12 +158,12 @@ function stopReply() { replyGen++; speech.stopSpeaking(); }
 
 // quiet：会話モードの聞き取り。失敗しても会話の欄には出さず、lastHearError に入れる。
 // pauseMs：話し終わったとみなす無音の長さ（2.14 で 1.3 秒から 0.9 秒に短くした）
-async function hear({ quiet = false, pauseMs = 900, onInterim = null } = {}) {
+async function hear({ quiet = false, pauseMs = 900, onInterim = null, filter = null } = {}) {
   if (!quiet) stopReply();
   lastHearError = '';
   listening = true; if (!quiet) $('heard').textContent = ''; render();
   try {
-    return await speech.listen((t, meta) => { if (onInterim && onInterim(t, meta) === false) return; $('heard').textContent = t; }, { pauseMs });
+    return await speech.listen((t, meta) => { if (onInterim && onInterim(t, meta) === false) return; $('heard').textContent = t; }, { pauseMs, ...(filter ? { filter, busy: () => speaking } : {}) });
   } catch (e) {
     lastHearError = e.message || 'error';
     if (quiet) return '';
@@ -202,9 +204,19 @@ async function convoLoop() {
       if ((speaking && !bargeOn()) || listening || pending.size > 0 || !connected || serverState === 'thinking' || serverState === 'confirming') { await sleep(200); continue; }
       const started = Date.now();
       let barged = false;
+      let stopHeard = false; // 読み上げの途中に「止めて」「ストップ」が聞こえた
+      // PC の中の聞き取り：文字になった区切りごとに、NOVA の読み上げを拾ったものか、人の声かを見分ける
+      const filter = (x) => {
+        const kind = heardKind(x, spokenRecent());
+        const cut = () => { if (speaking && bargeOn()) { barged = true; stopReply(); } };
+        if (kind === 'stop') { if (!speaking) return x; stopHeard = true; cut(); return ''; }
+        if (kind === 'over') { cut(); return ''; }
+        if (kind === 'voice') { if (x.trim().length >= 2) cut(); return x; }
+        return ''; // 読み上げを拾ったもの・どちらとも言えないもの
+      };
       // 話している途中に人の声が聞こえたら、すぐ読み上げを止める。自分の声なら画面にも出さない
-      let t = (await hear({ quiet: true, onInterim: (x, meta) => {
-        if (meta?.pending) return true; // Whisper の「聞き取っています」などの様子。割り込みの判断は文字になってから
+      let t = (await hear({ quiet: true, filter, onInterim: (x, meta) => {
+        if (meta?.pending) return !speaking || barged; // 「聞き取っています」などの様子。読み上げの間は出さない
         if (isEcho(x, spokenRecent())) return false;
         if (speaking && bargeOn() && x.trim().length >= 2) { barged = true; stopReply(); }
         return true;
@@ -219,7 +231,10 @@ async function convoLoop() {
         addLog('err', 'お知らせ', `${HEAR_WHY[lastHearError] ?? '聞き取りを続けられませんでした'}。会話モードを切りました。文字で入力するか、「会話モード」を押し直してください`);
         break;
       }
-      if (t.length >= 2 && (!speaking || barged) && pending.size === 0 && !isEcho(t, spokenRecent()) && !isFiller(t)) {
+      if (stopHeard && serverState === 'working') stopAll(); // 返事の読み上げを止めただけなら、作業はそのまま
+      if (stopHeard && t.length < 2) {
+        // 「ストップ」だけ。何も送らない
+      } else if (t.length >= 2 && (!speaking || barged) && pending.size === 0 && !isEcho(t, spokenRecent()) && !isFiller(t)) {
         if (barged && isStopWord(t)) {
           if (serverState === 'working') stopAll(); // 返事の読み上げを止めただけなら、何も送らない
         } else if (serverState === 'idle') {
@@ -396,6 +411,7 @@ async function syncStt(body) {
   const local = j.engine === 'whisper' || j.engine === 'sensevoice'; // PC の中で文字にする
   const use = local && w.state === 'ready';
   speech.setEngine(use ? 'whisper' : 'browser');
+  sttFast = use && (w.model === 'sensevoice' || w.device === 'cuda');
   $('stt-note').textContent = local ? (STT_NOTE[w.state] ?? STT_NOTE.off)(w) : STT_NOTE.off();
   if (local && w.state === 'error' && sttErrorShown !== w.error) { sttErrorShown = w.error; addLog('err', 'お知らせ', `Whisper を使えません：${w.error}。ブラウザで聞き取ります`); }
   if (local && w.state === 'loading') sttTimer = setTimeout(() => syncStt(), 3000);
