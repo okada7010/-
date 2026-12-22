@@ -158,6 +158,9 @@ test('JIS C 0617 の形：コイルは四角、a接点は線3本、b接点は受
   assert.equal(BUILTIN.relay_b.shapes.length, 4);
   // a接点の刃は線の下（動くと上へ）、b接点の刃は線の上
   assert.ok(BUILTIN.relay_a.shapes[1].y2 > 0 && BUILTIN.relay_b.shapes[1].y2 < 0);
+  // 刃の支点は右（規格の縦向きの図を反時計回りに 90° 回した形）
+  assert.equal(BUILTIN.relay_a.shapes[1].x1, 2);
+  assert.equal(tagPrefix(BUILTIN.brake, 'iec'), 'Q');
   assert.equal(BUILTIN.nfb3.shapes.filter(s => s.k === 'line' && !s.dash).length, 3 * 5);
   assert.ok(BUILTIN.pb_a.shapes.some(s => s.dash));
   assert.ok(BUILTIN.node.shapes[0].fill);
