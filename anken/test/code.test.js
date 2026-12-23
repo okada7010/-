@@ -51,6 +51,7 @@ function makeEnv() {
     toast() {}
   };
   const mails = [];
+  const driveFiles = [];
   const env = {
     SpreadsheetApp: {
       getActive: () => ss, flush() {},
@@ -71,6 +72,10 @@ function makeEnv() {
       newBlob: (content, type, name) => ({ content, type, getName: () => name })
     },
     MailApp: { sendEmail(m) { if (env.mailFails) throw new Error('送信できません'); mails.push(m); } },
+    DriveApp: { getFolderById(id) {
+      if (env.driveFails) throw new Error('保存できません');
+      return { getName: () => '保存先', createFile(b) { driveFiles.push({ folderId: id, blob: b }); return b; } };
+    } },
     Session: { getEffectiveUser: () => ({ getEmail: () => 'owner@example.com' }) },
     HtmlService: {}
   };
@@ -79,6 +84,7 @@ function makeEnv() {
   env.sheets = sheets;
   env.props = props;
   env.mails = mails;
+  env.driveFiles = driveFiles;
   return env;
 }
 
@@ -241,11 +247,11 @@ function oldData() {
   const ts = env.sheets['タスク'];
   const tcol = ts.data[0].indexOf('更新日時');
   ts.data[1][tcol] = ts.data[2][tcol] = ts.data[3][tcol] = '2026-04-02 09:00:00';
-  env.props.BOX_UPLOAD_EMAIL = 'upload@example.com';
+  env.props.DRIVE_FOLDER_ID = 'folder-id-0001';
   return { env, token };
 }
 
-test('古いデータの整理：終わって6か月を過ぎた案件とそのタスクだけを、CSVを送ってから削除する', () => {
+test('古いデータの整理：終わって6か月を過ぎた案件とそのタスクだけを、CSVを保存してから削除する', () => {
   const { env } = oldData();
   assert.deepStrictEqual(JSON.parse(JSON.stringify(env.archiveOld_('2026-05-24 10:00:00', true))), { projects: 2, tasks: 2, files: [] });
   assert.strictEqual(env.sheets['案件'].data.length, 6, '件数の確認だけでは削除しない');
@@ -255,11 +261,11 @@ test('古いデータの整理：終わって6か月を過ぎた案件とその�
   const ids = env.sheets['案件'].data.slice(1).map((x) => x[0]);
   assert.deepStrictEqual(ids, ['P-0002', 'P-0004', 'P-0005']);
   assert.deepStrictEqual(env.sheets['タスク'].data.slice(1).map((x) => x[2]), ['施工', '最近のタスク']);
-  assert.strictEqual(env.mails.length, 1);
-  const m = env.mails[0];
-  assert.strictEqual(m.to, 'upload@example.com');
-  assert.strictEqual(m.cc, 'owner@example.com');
-  const [pcsv, tcsv] = m.attachments.map((b) => b.content);
+  assert.deepStrictEqual(env.driveFiles.map((f) => f.folderId), ['folder-id-0001', 'folder-id-0001']);
+  assert.deepStrictEqual(env.driveFiles.map((f) => f.blob.getName()), Array.from(r.files));
+  assert.strictEqual(env.mails.length, 1, '控えのメールは所有者あて');
+  assert.strictEqual(env.mails[0].to, 'owner@example.com');
+  const [pcsv, tcsv] = env.driveFiles.map((f) => f.blob.content);
   assert.ok(pcsv.startsWith('\uFEFF"案件ID","案件名"'));
   assert.strictEqual(pcsv.trim().split('\r\n').length, 3);
   assert.ok(pcsv.includes('"P-0001","古い完了"') && pcsv.includes('"P-0003","古い外した案件"'));
@@ -267,15 +273,30 @@ test('古いデータの整理：終わって6か月を過ぎた案件とその�
   assert.ok(tcsv.split('\r\n')[0].endsWith('"案件名"') && tcsv.includes('"古い完了"'));
 });
 
-test('古いデータの整理：CSVの送信に失敗したら削除しない。保存先が未設定なら自動実行はエラーにする', () => {
+test('古いデータの整理：CSVの保存に失敗したら削除しない（控えのメールだけ失敗したときは削除する）。保存先が未設定なら自動実行はエラーにする', () => {
   const { env } = oldData();
-  env.mailFails = true;
-  assert.throws(() => env.archiveOld_('2026-05-24 10:00:00', false), /送信できません/);
+  env.driveFails = true;
+  assert.throws(() => env.archiveOld_('2026-05-24 10:00:00', false), /保存できません/);
   assert.strictEqual(env.sheets['案件'].data.length, 6);
   assert.strictEqual(env.sheets['タスク'].data.length, 5);
-  delete env.props.BOX_UPLOAD_EMAIL;
+  delete env.props.DRIVE_FOLDER_ID;
   assert.throws(() => env.monthlyCleanup(), /未設定/);
   assert.strictEqual(env.sheets['案件'].data.length, 6);
+  env.driveFails = false;
+  env.mailFails = true;
+  env.props.DRIVE_FOLDER_ID = 'folder-id-0001';
+  assert.strictEqual(env.archiveOld_('2026-05-24 10:00:00', false).projects, 2);
+  assert.strictEqual(env.driveFiles.length, 2);
+  assert.strictEqual(env.sheets['案件'].data.length, 4);
+});
+
+test('保存先フォルダ：URL と ID のどちらからでもフォルダID を取り出す', () => {
+  const { env } = oldData();
+  assert.strictEqual(env.driveFolderId_('https://drive.google.com/drive/folders/1AbC_def-GHI234567?usp=sharing'), '1AbC_def-GHI234567');
+  assert.strictEqual(env.driveFolderId_('https://drive.google.com/open?id=1AbC_def-GHI234567'), '1AbC_def-GHI234567');
+  assert.strictEqual(env.driveFolderId_(' 1AbC_def-GHI234567 '), '1AbC_def-GHI234567');
+  assert.strictEqual(env.driveFolderId_('upload@example.com'), '');
+  assert.strictEqual(env.driveFolderId_(''), '');
 });
 
 let failed = 0;
