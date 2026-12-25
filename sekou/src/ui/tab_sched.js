@@ -105,7 +105,7 @@ export function render(root, ctx) {
       h('div', { class: 'grp', style: { marginLeft: 'auto' } },
       h('button', { 'data-act': 'schedImport', onclick: doImport }, '取り込み（Excel・CSV）'),
       h('button', { 'data-act': 'schedXlsx', onclick: () => ctx.xlsx(scheduleFileName(site, s), scheduleWorkbook(site, s)) }, 'Excel'),
-      h('button', { class: 'primary', 'data-act': 'schedPrint', onclick: () => preview('工程表', scheduleHtml(site, s), { landscape: true, buttons: [{ label: 'Excel', onClick: () => ctx.xlsx(scheduleFileName(site, s), scheduleWorkbook(site, s)) }] }) }, '印刷・PDF'))),
+      h('button', { class: 'primary', 'data-act': 'schedPrint', onclick: () => preview('工程表', scheduleHtml(site, s), { landscape: true, papers: day ? ['A3', 'A4'] : undefined, fit: day, buttons: [{ label: 'Excel', onClick: () => ctx.xlsx(scheduleFileName(site, s), scheduleWorkbook(site, s)) }] }) }, '印刷・PDF'))),
     h('section', { class: 'card' }, h('h3', {}, '作業'),
       tableEdit({
         cols: day ? GANTT_COLS : TASK_COLS, rows: s.tasks,

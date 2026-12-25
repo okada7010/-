@@ -384,17 +384,49 @@ await fillLast(hol, '名称', '現場休工');
 await page.waitForTimeout(100);
 assert.ok(await count('td.slot.goff') > offBefore);
 ok('ガント：休工日を足すと、その日が休みの色になる');
-// 印刷：施工管理工程表が、A4 横の1ページに出る
+// 印刷：施工管理工程表が、Excel の様式と同じ並びで、A3 横（様式と同じ）の1ページに出る。A4 横も選べる
 await act('schedPrint').click();
-assert.match(await dlg().locator('.paper').innerText(), /施工管理工程表[\s\S]*工事件名[\s\S]*基準日[\s\S]*予定進捗[\s\S]*凡例[\s\S]*休工日：[\s\S]*現場休工/);
+assert.match(await dlg().locator('.paper').innerText(), /施工管理工程表[\s\S]*工事件名[\s\S]*発 注 者[\s\S]*施 工 者[\s\S]*基 準 日[\s\S]*承認[\s\S]*予定進捗[\s\S]*予定人員（人）※工程から自動集計[\s\S]*凡例[\s\S]*休工日：[\s\S]*現場休工[\s\S]*＜備考欄＞/);
 await shot('gantt_print');
 await page.evaluate(() => { window.print = () => {}; });
-await dlgBtn('印刷・PDF');
-const gpdf = await page.pdf({ preferCSSPageSize: true, printBackground: true });
-if (out) writeFileSync(join(out, 'gantt.pdf'), gpdf);
-assert.equal((gpdf.toString('latin1').match(/\/Type\s*\/Page[^s]/g) || []).length, 1);
+const pdfOf = async () => {
+  await dlgBtn('印刷・PDF');
+  const buf = await page.pdf({ preferCSSPageSize: true, printBackground: true }), t = buf.toString('latin1');
+  const box = /\/MediaBox\s*\[\s*0\s+0\s+([\d.]+)\s+([\d.]+)/.exec(t);
+  return { buf, pages: (t.match(/\/Type\s*\/Page[^s]/g) || []).length, w: Math.round(+box[1]), h: Math.round(+box[2]) };
+};
+assert.equal(await page.inputValue('#paperSel'), 'A3');
+const g3 = await pdfOf();
+if (out) writeFileSync(join(out, 'gantt.pdf'), g3.buf);
+assert.deepEqual([g3.pages, g3.w, g3.h], [1, 1191, 842]);
+const padRows = await page.locator('#printArea tr.pad').count();
+assert.ok(padRows > 0 && padRows % 2 === 0 && padRows <= 36, `空の枠 ${padRows}`); // 空の枠は、1ページに入る分だけ（作業 7 つなので、25 までは入らない）
+await page.selectOption('#paperSel', 'A4');
+const g4 = await pdfOf();
+if (out) writeFileSync(join(out, 'gantt_a4.pdf'), g4.buf);
+assert.deepEqual([g4.pages, g4.w, g4.h], [1, 842, 595]);
 await closeDlg();
-ok('ガント：印刷すると、施工管理工程表が A4 横・1ページに出る');
+await act('schedPrint').click();
+assert.equal(await page.inputValue('#paperSel'), 'A4');           // 選んだ用紙は、次に開いたときも同じ
+await page.selectOption('#paperSel', 'A3');
+await closeDlg();
+ok('ガント：印刷すると、施工管理工程表が Excel の様式と同じ並びで、A3 横・1ページに出る（A4 横も選べる）');
+// 作業が多くても、1ページに収める（Excel の「1ページに印刷」と同じ）
+const nBefore = await page.evaluate(() => {
+  const sc = window.__sekou.ctx.site.schedules.find(x => x.name === '全体工程（ガントチャート）'), n = sc.tasks.length;
+  for (let i = 0; i < 45; i++) sc.tasks.push({ id: `many${i}`, kubun: '機械工事', name: `長い名前の作業を足して、1ページに収まるかを確かめる ${i}`, sd: '2026-12-15', st: '', ed: '2026-12-18', et: '', tanto: 'サンプル工業', memo: '', nin: 2, asd: '', aed: '', prog: 0 });
+  return n;
+});
+await act('schedPrint').click();
+const gm = await pdfOf();
+if (out) writeFileSync(join(out, 'gantt_many.pdf'), gm.buf);
+assert.deepEqual([gm.pages, gm.w, gm.h], [1, 1191, 842]);
+assert.equal(await page.locator('#printArea tr.pad').count(), 0);
+const zoomMany = +(await page.evaluate(() => document.getElementById('printArea').style.zoom));
+assert.ok(zoomMany > 0.4 && zoomMany < 1.414, `縮尺 ${zoomMany}`);
+await closeDlg();
+await page.evaluate(n => { window.__sekou.ctx.site.schedules.find(x => x.name === '全体工程（ガントチャート）').tasks.length = n; }, nBefore);
+ok('ガント：作業が多くても、印刷は1ページに収まる');
 // Excel に出して、新しい工程表に読み戻す
 await page.fill('#schedRev', '第3版'); await page.fill('#schedAuthor', '施工管理部');
 const gX = await save(() => act('schedXlsx').click());

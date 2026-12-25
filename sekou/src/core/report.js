@@ -49,7 +49,7 @@ export const PRINT_CSS = `
 .rp .gantt.gd th.hr { font-size: 5.2pt; padding: 0; letter-spacing: -.25pt; white-space: nowrap; overflow: hidden; }
 .rp .gantt.gd thead { display: table-header-group; }
 .rp .gantt.gd tr { break-inside: avoid; }
-.rp .gantt.gd td.slot { height: 2.75mm; text-align: center; font-size: 6pt; line-height: 1; color: #7030a0; overflow: visible; white-space: nowrap; border-color: #8a8a8a; padding: 0; }
+.rp .gantt.gd td.slot { height: 2.75mm; text-align: center; font-size: 6pt; line-height: 1; color: #7030a0; overflow: visible; white-space: nowrap; border-color: #d9d9d9; padding: 0; }
 .rp .meta2 th { width: 19mm; font-size: 8.5pt; padding: .7mm 1.5mm; }
 .rp .meta2 td { font-size: 9pt; padding: .7mm 1.5mm; }
 .rp h1.gh { font-size: 14pt; margin-bottom: 1.5mm; }
@@ -58,15 +58,44 @@ export const PRINT_CSS = `
 .rp .gantt.gd td.gplan { background: #9dc3e6; }
 .rp .gantt.gd td.gact { background: #548235; }
 .rp .gantt.gd td.glate { background: #f4b183; }
-.rp .gantt.gd td.yj { text-align: center; color: #555; }
+.rp .gantt.gd td.yj { text-align: center; color: #555; font-size: .92em; }
 .rp .gantt.gd tr.act td { border-top-style: dotted; }
-.rp .gantt.gd tr.sum td { text-align: center; font-size: 5pt; padding: 0; white-space: nowrap; letter-spacing: -.3pt; overflow: hidden; height: 2.9mm; }
-.rp .gantt.gd tr.sum td.lab { text-align: right; background: #44546a; color: #fff; font-weight: 700; padding-right: 1mm; font-size: 6.5pt; }
+.rp .gantt.gd tr.sum td { text-align: center; font-size: 5pt; padding: 0; white-space: nowrap; letter-spacing: -.3pt; overflow: hidden; height: 3.3mm; }
+.rp .gantt.gd tr.sum td.lab { text-align: right; background: #44546a; color: #fff; font-weight: 700; padding-right: 1mm; font-size: 6pt; letter-spacing: 0; }
 .rp .gantt.gd .st { text-align: center; font-weight: 700; }
 .rp .gantt.gd .st-done { color: #548235; background: #e2efda; }
 .rp .gantt.gd .st-late { color: #c00000; background: #fce4e4; }
 .rp .gantt.gd .st-run { color: #2e75b6; background: #ddebf7; }
 .rp .gantt.gd .st-yet { color: #7f7f7f; background: #ededed; }
+.rp .gf, .rp .gantt.gd, .rp .kpi, .rp .legend { font-family: "Meiryo UI", "Meiryo", "Yu Gothic UI", "Hiragino Sans", "Noto Sans JP", sans-serif; }
+.rp .gf-top { display: flex; align-items: stretch; gap: 2mm; margin-bottom: 1.5mm; }
+.rp .gf-left { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.rp .gf-title { background: #1f3864; color: #fff; font-weight: 700; font-size: 14pt; line-height: 1.3; padding: 1mm 2.5mm; }
+.rp .gf-meta { table-layout: fixed; flex: 1; }
+.rp .gf-meta th, .rp .gf-meta td { border-color: #a6a6a6; vertical-align: middle; padding: .5mm 1.5mm; height: 5mm; line-height: 1.2; }
+.rp .gf-meta th.lab { background: #44546a; color: #fff; font-weight: 700; font-size: 7.5pt; text-align: center; padding: .5mm .5mm; }
+.rp .gf-meta td { color: #0000ff; font-weight: 700; font-size: 8.5pt; }
+.rp .gf-meta td.v3 { font-weight: 400; }
+.rp .gf-stamp { border-collapse: collapse; width: auto; }
+.rp .gf-stamp th, .rp .gf-stamp td { border-color: #a6a6a6; }
+.rp .gf-stamp th { background: #f2f2f2; color: #000; font-weight: 700; font-size: 7.5pt; text-align: center; padding: .6mm 1mm; height: 5mm; }
+.rp .gf-stamp td { width: 14mm; }
+.rp .gf .note { font-size: 7.5pt; color: #595959; margin-top: 1mm; }
+.rp .gf .note.rem { font-size: 8.5pt; color: #000; margin-top: 2.5mm; line-height: 1.45; }
+.rp .gantt.gd th, .rp .gantt.gd td { border-color: #a6a6a6; }
+.rp .gantt.gd th { border-color: transparent; }
+.rp .gantt.gd th.hr { background: #2e75b6; }
+.rp .gantt.gd th.mon.m1 { border-left-color: #fff; }
+.rp .gantt.gd td.in { color: #0000ff; }
+.rp .gantt.gd td.kb { white-space: normal; }
+.rp .gantt.gd td.ms { color: #7030a0; font-weight: 700; }
+.rp .gantt.gd td.yp { color: #2e75b6; }
+.rp .gantt.gd td.ya { color: #548235; }
+.rp .gantt.gd tr.sum td { border-color: #a6a6a6; }
+.rp .gantt.gd tr.sum td.pp { font-weight: 700; }
+.rp .gantt.gd tr.sum td.w-sun { color: #c55a11; font-weight: 700; }
+.rp .gantt.gd tr.sum td.w-rain { color: #2e75b6; font-weight: 700; }
+.rp .gf-meta, .rp .gf-title, .rp .gf-stamp { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
 .rp .kpi { display: flex; gap: 1.5mm; margin: 1.5mm 0; }
 .rp .kpi div { flex: 1; text-align: center; background: #f2f2f2; color: #1f3864; }
 .rp .kpi div.wide { flex: 2.2; }
@@ -126,7 +155,8 @@ const pct = v => `${Math.round(v * 100)}%`;
 const ST_CLASS = { 完了: 'st-done', 遅延: 'st-late', 進行中: 'st-run', 未着手: 'st-yet' };
 
 // 1日刻みの工程表：予定・実績の2段のガントチャート（区分・担当・人員・進捗率・状態、休みの日、基準日、人員・天候）
-function ganttDayTable(s, days) {
+// minSlots：作業の枠の最小の数（印刷では、様式と同じ 25。足りない分は空の枠を出す）
+function ganttDayTable(s, days, minSlots = 0) {
   const base = baseDate(s);
   const kinds = days.map(d => dayKind(s, d));
   const kc = c => `${kinds[c] === 'off' ? ' goff' : kinds[c] === 'sat' ? ' gsat' : ''}${days[c] === base ? ' gbase' : ''}`;
@@ -134,7 +164,7 @@ function ganttDayTable(s, days) {
   const cols = `<colgroup>${FIX.map(f => `<col style="width:${f[1]}%">`).join('')}${'<col>'.repeat(days.length)}</colgroup>`;
   const months = [];
   for (const d of days) { const m = d.slice(0, 7); if (months.length && months[months.length - 1].m === m) months[months.length - 1].n++; else months.push({ m, n: 1 }); }
-  const head = `<tr>${FIX.map(f => `<th rowspan="3">${f[0]}</th>`).join('')}${months.map(m => `<th class="mon" colspan="${m.n}">${m.n >= 3 ? `${+m.m.slice(5)}月` : ''}</th>`).join('')}</tr>`
+  const head = `<tr>${FIX.map(f => `<th rowspan="3">${f[0]}</th>`).join('')}${months.map((m, n) => `<th class="mon${n ? ' m1' : ''}" colspan="${m.n}">${m.n >= 3 ? `${+m.m.slice(5)}月` : ''}</th>`).join('')}</tr>`
     + `<tr>${days.map((d, c) => `<th class="hr${kc(c)}"${dayName(s, d) ? ` title="${esc(dayName(s, d))}"` : ''}>${+d.slice(8)}</th>`).join('')}</tr>`
     + `<tr>${days.map((d, c) => `<th class="hr${kc(c)}">${youbi(d)}</th>`).join('')}</tr>`;
   const idx = d => (validDate(d) ? dayDiff(days[0], d) : -1);
@@ -157,21 +187,30 @@ function ganttDayTable(s, days) {
     }
     const adays = ar ? dayDiff(ar.from, ar.to) + 1 : '';
     const prog = t.prog === '' || t.prog == null ? '' : `${Math.min(100, Math.max(0, Math.round(+t.prog) || 0))}%`;
-    body += `<tr><td class="c" rowspan="2">${no}</td><td rowspan="2">${esc(t.kubun)}</td><td class="name" rowspan="2">${esc(t.name)}</td><td rowspan="2">${esc(t.tanto)}</td><td class="c" rowspan="2">${esc(t.nin)}</td>`
-      + `<td class="yj">予定</td><td class="c">${fmtMD(t.sd)}</td><td class="c">${fmtMD(validDate(t.ed) ? t.ed : t.sd)}</td><td class="c">${planDays(t) || ''}</td><td class="c" rowspan="2">${prog}</td><td class="st ${ST_CLASS[st] || ''}" rowspan="2">${st}</td>${plan}</tr>`
-      + `<tr class="act"><td class="yj">実績</td><td class="c">${fmtMD(t.asd)}</td><td class="c">${fmtMD(t.aed)}</td><td class="c">${adays}</td>${act}</tr>`;
+    const bar = prog && prog !== '0%' ? ` style="background:linear-gradient(to right,#a9d08e ${prog},transparent ${prog})"` : ''; // 進捗率の棒（様式のデータバー）
+    body += `<tr><td class="c" rowspan="2">${no}</td><td class="in c kb${ms ? ' ms' : ''}" rowspan="2">${esc(t.kubun)}</td><td class="in name" rowspan="2">${esc(t.name)}</td><td class="in" rowspan="2">${esc(t.tanto)}</td><td class="in c" rowspan="2">${esc(t.nin)}</td>`
+      + `<td class="yj yp">予定</td><td class="in c">${fmtMD(t.sd)}</td><td class="in c">${fmtMD(validDate(t.ed) ? t.ed : t.sd)}</td><td class="c">${planDays(t) || ''}</td><td class="in c pg" rowspan="2"${bar}>${prog}</td><td class="st ${ST_CLASS[st] || ''}" rowspan="2">${st}</td>${plan}</tr>`
+      + `<tr class="act"><td class="yj ya">実績</td><td class="in c">${fmtMD(t.asd)}</td><td class="in c">${fmtMD(t.aed)}</td><td class="c">${adays}</td>${act}</tr>`;
+  }
+  if (no < minSlots) {
+    const e = days.map((d, c) => `<td class="slot${kc(c)}"></td>`).join('');
+    body += (`<tr class="pad">${'<td rowspan="2"></td>'.repeat(5)}<td class="yj yp">予定</td><td></td><td></td><td></td><td rowspan="2"></td><td rowspan="2"></td>${e}</tr>`
+      + `<tr class="pad act"><td class="yj ya">実績</td><td></td><td></td><td></td>${e}</tr>`).repeat(minSlots - no);
   }
   const crew = new Map((s.crew || []).map(c => [c.date, c]));
-  const sum = (label, f) => `<tr class="sum"><td class="lab" colspan="${FIX.length}">${label}</td>${days.map((d, c) => `<td class="${kc(c).trim()}">${f(d)}</td>`).join('')}</tr>`;
-  body += sum('予定人員（人）', d => planPeople(s, d) || '')
-    + sum('実績人員（人）', d => esc(crew.get(d)?.people ?? ''))
-    + sum('天候', d => esc(crew.get(d)?.weather ?? ''));
+  const sum = (label, f, cls = () => '', st = () => '') => `<tr class="sum"><td class="lab" colspan="${FIX.length}">${label}</td>${days.map((d, c) => `<td class="${`${kc(c)} ${cls(d)}`.trim()}"${st(d)}>${f(d)}</td>`).join('')}</tr>`;
+  const pp = days.map(d => planPeople(s, d) || 0), ppMax = Math.max(0, ...pp);
+  const tint = v => { const r = v / ppMax, m = (a, b) => Math.round(a + (b - a) * r); return ` style="background:rgb(${m(255, 248)},${m(255, 203)},${m(255, 173)})"`; }; // 白 → F8CBAD
+  const wcls = { 晴: 'in w-sun', 雨: 'in w-rain' };
+  body += sum('予定人員（人）※工程から自動集計', d => planPeople(s, d) || '', () => 'pp', d => { const v = pp[days.indexOf(d)]; return v > 0 ? tint(v) : ''; })
+    + sum('実績人員（人）※出面を入力', d => esc(crew.get(d)?.people ?? ''), () => 'in')
+    + sum('天候（晴・曇・雨・雪）', d => esc(crew.get(d)?.weather ?? ''), d => wcls[crew.get(d)?.weather] || 'in');
   return `<table class="gantt gd">${cols}<thead>${head}</thead><tbody>${body}</tbody></table>`;
 }
 
 export function ganttLegend() {
   const box = (color, label) => `<span><i style="background:${color}"></i>${label}</span>`;
-  return `<div class="legend"><b>凡例</b>${box('#9dc3e6', '予定')}${box('#548235', '実績')}${box('#f4b183', '実績（遅延工程）')}${box('#e7e6e6', '休工日（土日・祝日・休工日）')}${box('#fce4e4', '基準日')}<span style="color:#7030a0">◆</span><span>検査・立会</span></div>`;
+  return `<div class="legend"><b>凡例</b>${box('#9dc3e6', '予定')}${box('#548235', '実績')}${box('#f4b183', '実績（遅延工程）')}${box('#e7e6e6', '休工日（土日・祝日・会社休日）')}${box('#fce4e4', '基準日')}<span style="color:#7030a0">◆</span><span>検査・立会</span></div>`;
 }
 
 // 工期・経過・残り・進捗の数字（基準日の時点）
@@ -188,10 +227,10 @@ export function kpiHtml(site, s) {
     + `</div>`;
 }
 
-export function ganttTable(s) {
+export function ganttTable(s, { minSlots = 0 } = {}) {
   const days = scheduleDays(s);
   if (!days.length) return '<div class="box c">作業に開始日を入れると、ここに工程（ガント）が出ます。</div>';
-  if (s.unit === 'day') return ganttDayTable(s, days);
+  if (s.unit === 'day') return ganttDayTable(s, days, minSlots);
   const spd = slotsPerDay(s), hour = s.unit === 'hour';
   const total = days.length * spd;
   const cols = `<colgroup><col style="width:22%"><col style="width:${hour ? 8 : 6}%"><col style="width:${hour ? 8 : 6}%">${'<col>'.repeat(total)}</colgroup>`;
@@ -232,13 +271,17 @@ export function scheduleHtml(site, s) {
     // 予定・実績のガントチャート（施工管理工程表）
     const k = scheduleKpi(site, s);
     const hol = (s.holidays || []).filter(x => validDate(x.date));
-    const pair = (a, av, b, bv) => `<tr><th>${a}</th><td>${esc(av)}</td><th>${b}</th><td>${esc(bv)}</td></tr>`;
-    let h = `<h1 class="gh">施工管理工程表</h1><div class="top"><div class="meta"><table class="meta2">`
-      + pair('工事件名', [i.koji, s.name !== '工程表' ? s.name : ''].filter(Boolean).join('　'), '発注者', i.kyaku ? `${i.kyaku} 様` : '')
-      + pair('工事場所', i.jusho, '工期', k.from && k.to ? `${fmtDate(k.from)}（${youbi(k.from)}）〜 ${fmtDate(k.to)}（${youbi(k.to)}）` : '')
-      + pair('基準日', `${fmtDate(k.base)}（${youbi(k.base)}）`, '作成', [fmtDate(s.created), s.rev, s.author || i.tanto].map(v => String(v || '').trim()).filter(Boolean).join('　') + `（更新 ${fmtDate(s.updated)}）`)
-      + `</table></div>${stamp()}</div>`;
-    h += kpiHtml(site, s) + ganttTable(s) + ganttLegend();
+    // 様式（Excel の「施工管理工程表」）と同じ並び：題の帯、工事の項目（3行×3組）、右に押印欄
+    const dw = d => (validDate(d) ? `${fmtDate(d)}(${youbi(d)})` : '');
+    const row = (a, av, b, bv, c, cv) => `<tr><th class="lab">${a}</th><td>${esc(av)}</td><th class="lab">${b}</th><td>${esc(bv)}</td><th class="lab">${c}</th><td class="v3">${esc(cv)}</td></tr>`;
+    const labels = ['承認', '確認', '作成'];
+    let h = `<div class="gf"><div class="gf-top"><div class="gf-left"><div class="gf-title">施工管理工程表${s.name && s.name !== '工程表' ? `　${esc(s.name)}` : ''}</div>`
+      + `<table class="gf-meta"><colgroup><col style="width:8.5%"><col style="width:31%"><col style="width:8%"><col style="width:21%"><col style="width:8%"><col></colgroup>`
+      + row('工事件名', i.koji, '発 注 者', i.kyaku ? `${i.kyaku} 様` : '', '作成日', fmtDate(s.created))
+      + row('工事場所', i.jusho, '施 工 者', '株式会社APT', '改　訂', String(s.rev || '').trim())
+      + row('工　　期', k.from && k.to ? `${dw(k.from)} ～ ${dw(k.to)}` : '', '基 準 日', dw(k.base), '作成者', String(s.author || '').trim() || i.tanto || '')
+      + `</table></div><table class="gf-stamp"><tr>${labels.map(l => `<th>${l}</th>`).join('')}</tr><tr>${labels.map(() => '<td></td>').join('')}</tr></table></div>`;
+    h += kpiHtml(site, s) + ganttTable(s, { minSlots: 25 }) + ganttLegend();
     // 休工日は、名前が同じで日が続くものを「12/29〜12/31」とまとめる
     const runs = [];
     for (const x of [...hol].sort((a, b) => a.date.localeCompare(b.date))) {
@@ -248,8 +291,8 @@ export function scheduleHtml(site, s) {
     if (runs.length) h += `<div class="note">休工日：${runs.map(r => `${fmtMD(r.from)}${r.to !== r.from ? `〜${fmtMD(r.to)}` : `（${youbi(r.from)}）`}${r.name ? ` ${esc(r.name)}` : ''}`).join('、')}</div>`;
     const ns = (s.notes || []).filter(n => String(n).trim());
     const cars = crewNote(s);
-    if (cars) h += `<div class="note">${esc(cars)}</div>`;
-    h += (ns.length ? `<div class="note"><b>＜備考欄＞</b>　${ns.map(n => `・${esc(n)}`).join('　')}</div>` : '') + `<div class="note">※工程・人員計画は予定です。施工方法・安全対策の最終判断は、施工計画書・関係法令に基づき責任者が確認してください。</div>`;
+    h += `<div class="note">※工程・人員計画は予定です。施工方法・安全対策の最終判断は、施工計画書・関係法令に基づき責任者が確認してください。</div>`
+      + `<div class="note rem"><b>＜備考欄＞</b>${ns.map(n => `<br>・${esc(n)}`).join('')}${cars ? `<br>${esc(cars)}` : ''}</div></div>`;
     return sheet(h);
   }
   let h = `<h1>工程表</h1>` + meta([['御客様名称', i.kyaku], ['工事名・作業名', [i.koji, s.name !== '工程表' ? s.name : ''].filter(Boolean).join('　')], ['工事期間', span],

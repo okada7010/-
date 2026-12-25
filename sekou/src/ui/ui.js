@@ -166,23 +166,52 @@ export function pickFiles(accept, multiple) {
 }
 
 // 印刷・PDF。A4 の向きを指定して、帳票だけを印刷する
-export function printHtml(html, landscape) {
+// paper：'A4'（既定）か 'A3'。A3 は、A4 の割り付けをそのまま 1.414 倍にして刷る（様式の Excel と同じ A3）
+// fit：1ページに収める（Excel の「1ページに印刷」と同じ）。入りきらないときは、まず空の枠（tr.pad）を減らし、それでも入らなければ全体を縮める
+export function printHtml(html, landscape, paper = 'A4', fit = false) {
   let area = document.getElementById('printArea');
   if (!area) { area = h('div', { id: 'printArea' }); document.body.append(area); }
   let st = document.getElementById('pageStyle');
   if (!st) { st = h('style', { id: 'pageStyle' }); document.head.append(st); }
-  st.textContent = `@page { size: A4 ${landscape ? 'landscape' : 'portrait'}; margin: 10mm; }`;
+  const a3 = paper === 'A3';
+  st.textContent = `@page { size: ${a3 ? 'A3' : 'A4'} ${landscape ? 'landscape' : 'portrait'}; margin: ${a3 ? 14 : 10}mm; }`;
+  area.style.zoom = '';
   area.innerHTML = html;
+  let k = 1;
+  if (fit) {
+    const W = landscape ? 277 : 190, H = (landscape ? 190 : 277) - 1.5; // A4 の内のり（mm）。高さは少し余裕を見る
+    Object.assign(area.style, { display: 'block', position: 'absolute', left: '-99999px', top: '0', visibility: 'hidden', width: `${W}mm` });
+    const mm = () => area.scrollHeight * 25.4 / 96;
+    const pads = [...area.querySelectorAll('tr.pad')];
+    while (mm() > H && pads.length) { pads.pop().remove(); pads.pop()?.remove(); } // 空の枠は2行1組
+    if (mm() > H) {
+      // 縮めると横に余裕ができて折り返しが減る。必ず収まる縮尺（lo）から、収まるいちばん大きい縮尺を探す
+      const hAt = z => { area.style.width = `${W / z}mm`; return mm(); };
+      let lo = Math.max(0.3, H / mm()), hi = Math.min(1, H / hAt(lo));
+      for (let n = 0; n < 6 && hi - lo > 0.01; n++) { const mid = (lo + hi) / 2; if (hAt(mid) * mid <= H) lo = mid; else hi = mid; }
+      k = lo;
+    }
+    Object.assign(area.style, { display: '', position: '', left: '', top: '', visibility: '', width: '' });
+  }
+  area.style.zoom = a3 || k < 1 ? String(Math.round((a3 ? 1.414 : 1) * k * 1000) / 1000) : '';
   window.print();
 }
 
 // 帳票を画面で確かめてから、印刷・PDF や Excel に出す
-export function preview(title, html, { landscape, buttons = [] } = {}) {
+// papers：用紙を選べる帳票（['A3', 'A4'] など。最初のものが既定）。選んだ用紙は、画面を閉じるまで覚えておく
+const paperChoice = {};
+export function preview(title, html, { landscape, buttons = [], papers, fit } = {}) {
   const paper = h('div', { class: 'paper' + (landscape ? ' land' : ''), html });
+  const key = (papers || []).join('/');
+  let size = papers ? (papers.includes(paperChoice[key]) ? paperChoice[key] : papers[0]) : 'A4';
+  const bar = papers ? h('div', { class: 'paperbar' }, h('label', {}, '用紙　',
+    h('select', { id: 'paperSel', onchange: e => { size = e.target.value; paperChoice[key] = size; } },
+      papers.map(p => h('option', { value: p, selected: p === size }, `${p} ${landscape ? '横' : '縦'}`)))),
+    h('span', {}, fit ? '見た目は同じで、大きさだけが変わります。印刷では、1ページに収まるように、空の枠の数と全体の大きさを自動で合わせます。' : '見た目は同じで、大きさだけが変わります。')) : null;
   return dialog({
-    title, wide: true, body: paper,
+    title, wide: true, body: bar ? [bar, paper] : paper,
     buttons: [{ label: '閉じる' }, ...buttons.map(b => ({ ...b, onClick: async () => { await b.onClick(); return false; } })),
-      { label: '印刷・PDF', primary: true, onClick: () => { printHtml(html, landscape); return false; } }]
+      { label: '印刷・PDF', primary: true, onClick: () => { printHtml(html, landscape, size, fit); return false; } }]
   });
 }
 

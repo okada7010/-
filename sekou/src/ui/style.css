@@ -125,6 +125,8 @@ table.edit tr.overdue td { background: color-mix(in srgb, var(--danger) 9%, tran
 .paper.land { width: 297mm; }
 #gantt.paper { padding: 4mm; box-shadow: none; border: 1px solid var(--line); width: auto; min-width: 100%; }
 .dlg .body:has(> .paper) { background: #8d97a5; }
+.paperbar { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin: 0 0 8px; color: #fff; font-size: 12px; }
+.paperbar select { color: #1b2330; background: #fff; }
 #printArea { display: none; }
 @media print {
   body > *:not(#printArea) { display: none !important; }

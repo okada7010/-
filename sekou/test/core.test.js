@@ -799,3 +799,29 @@ test('取り込み：人員の「2人」「３名」は数として読む（「2
     { name: 'C', sd: '2026-12-05', ed: '2026-12-06', nin: '2〜3' }, { name: 'D', sd: '2026-12-07', ed: '2026-12-08', nin: 1.5 }], 'replace');
   assert.deepEqual(s.tasks.map(t => t.nin), [2, 3, '', 1.5]);
 });
+
+// ── Ver1.5：印刷・PDF も、Excel と同じ様式 ──
+test('ガント（帳票）：印刷・PDF も Excel の様式と同じ並び（題の帯・工事の項目・押印欄・人員の行・凡例）', () => {
+  const { site, s } = ganttSite(); site.info.tanto = '岡田';
+  s.name = '全体工程'; s.rev = '第2版'; s.author = ''; s.created = '2026-12-01';
+  const h = R.scheduleHtml(site, s), text = h.replace(/<[^>]+>/g, '|');
+  assert.match(h, /<div class="gf-title">施工管理工程表　全体工程<\/div>/);
+  // 項目は、様式と同じ順（工事件名・発注者・作成日／工事場所・施工者・改訂／工期・基準日・作成者）
+  assert.deepEqual([...h.matchAll(/<th class="lab">([^<]*)<\/th>/g)].map(m => m[1]),
+    ['工事件名', '発 注 者', '作成日', '工事場所', '施 工 者', '改　訂', '工　　期', '基 準 日', '作成者']);
+  for (const w of ['|B物流センター　自動倉庫更新工事|', '株式会社APT', '2026年12月01日(火) ～ 2027年02月12日(金)', '2026年12月25日(金)', '|2026年12月01日|', '第2版', '|岡田|', '承認', '確認',
+    '予定人員（人）※工程から自動集計', '実績人員（人）※出面を入力', '天候（晴・曇・雨・雪）', '休工日（土日・祝日・会社休日）', '＜備考欄＞']) assert.ok(text.includes(w), w);
+  assert.ok(!text.includes('（更新'));                               // 様式にない「更新日」は出さない
+  // 入力の欄は青字、検査・立会の区分は紫、進捗率は棒つき（様式の見た目）
+  const g = R.ganttTable(s);
+  assert.ok(/<td class="in name"/.test(g) && /<td class="in c kb ms"/.test(g) && /class="in c pg"[^>]*60%/.test(g));
+  s.name = '工程表';
+  assert.match(R.scheduleHtml(site, s), /<div class="gf-title">施工管理工程表<\/div>/);
+  // 作業の枠は、様式と同じく 25 まで空の枠を出す（作業が 25 を超えたら、その数だけ）。画面のガントチャートには、空の枠を出さない
+  const slots = x => (x.match(/class="yj yp"/g) || []).length;
+  assert.equal(slots(R.scheduleHtml(site, s)), 25); assert.equal((R.scheduleHtml(site, s).match(/<tr class="pad">/g) || []).length, 10);
+  assert.equal(slots(R.ganttTable(s)), 15);
+  for (let n = 0; n < 15; n++) s.tasks.push(newTask({ name: `追加${n}`, sd: '2026-12-10', ed: '2026-12-11' }));
+  assert.equal(slots(R.scheduleHtml(site, s)), 30); assert.ok(!R.scheduleHtml(site, s).includes('<tr class="pad">'));
+});
+
