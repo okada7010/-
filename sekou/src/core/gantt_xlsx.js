@@ -175,8 +175,8 @@ export function buildGanttSheets(wb, site, s) {
     set(q, 6, '実績', { font: { size: 8, color: { argb: C.green } }, ...c9, border: bBot });
     set(r, 7, xl(sd), { ...dt, border: bTop }); set(r, 8, xl(ed), { ...dt, border: bTop });
     set(q, 7, xl(asd), { ...dt, border: bBot }); set(q, 8, xl(aed), { ...dt, border: bBot });
-    set(r, 9, f(`IF(OR(G${r}="",H${r}=""),"",H${r}-G${r}+1)`, n || ''), { ...c9, border: bTop, fmt: '0' });
-    set(q, 9, f(`IF(G${q}="","",IF(H${q}="",MAX(0,$H$4-G${q}+1),H${q}-G${q}+1))`, asd ? (ar ? dayDiff(ar.from, ar.to) + 1 : 0) : ''), { ...c9, border: bBot, fmt: '0' });
+    set(r, 9, f(`IF(OR(G${r}="",H${r}="",H${r}<G${r}),"",H${r}-G${r}+1)`, n || ''), { ...c9, border: bTop, fmt: '0' });
+    set(q, 9, f(`IF(G${q}="","",IF(H${q}="",MAX(0,$H$4-G${q}+1),MAX(0,H${q}-G${q}+1)))`, asd ? (ar ? dayDiff(ar.from, ar.to) + 1 : 0) : ''), { ...c9, border: bBot, fmt: '0' });
     // かくれた計算の列：L＝予定の進み（日数）、M＝実績の進み（日数）、N＝日数。実績の行の L＝検査・立会の印
     const w = named ? n : 0, ratio = w ? Math.max(0, Math.min(1, (dayDiff(sd, base) + 1) / w)) : 0;
     ws.getCell(r, 12).value = f(`IF(OR(C${r}="",I${r}=""),0,I${r}*MAX(0,MIN(1,($H$4-G${r}+1)/I${r})))`, w * ratio);

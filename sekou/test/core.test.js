@@ -614,6 +614,13 @@ test('ガント（Excel）：作業が 25 件を超える・工期が 77 日を�
   const e = X.scheduleWorkbook(newSite(), newSchedule('工程表', 'day')).worksheets[0];
   assert.equal(e.getCell('F12').value, '予定'); assert.equal(e.getCell('O7').value.result, 1);
   await X.toBuffer(X.scheduleWorkbook(newSite(), newSchedule('工程表', 'day')));
+  // 終了が開始より前の作業：ツールは日数なしとして扱う。Excel の数式も、同じ結果になるようにする（負の日数にしない）
+  const sb = newSchedule('工程表', 'day'); sb.base = '2026-12-25';
+  sb.tasks.push(newTask({ kubun: '据付工', name: '終了が前', sd: '2026-12-20', ed: '2026-12-18', prog: 50, asd: '2026-12-22', aed: '2026-12-21' }));
+  const b = X.scheduleWorkbook(newSite(), sb).worksheets[0];
+  assert.equal(b.getCell('I12').value.formula, 'IF(OR(G12="",H12="",H12<G12),"",H12-G12+1)'); assert.equal(b.getCell('I12').value.result ?? '', '');
+  assert.equal(b.getCell('I13').value.formula, 'IF(G13="","",IF(H13="",MAX(0,$H$4-G13+1),MAX(0,H13-G13+1)))'); assert.equal(b.getCell('I13').model.result, 0); // 0 の結果は、value では見えない（model には入っている）
+  assert.equal(b.getCell('K12').value.result ?? '', '');
 });
 
 // ── レビューで見つかった点（Ver1.2） ──
