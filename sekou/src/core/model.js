@@ -1,5 +1,6 @@
 // 現場のデータの形と、項目の定義
 import { uid, today } from './util.js';
+import { norm } from './table.js';
 
 // 現場情報の項目。alias は、取り込みのときに同じ項目とみなす見出し
 export const INFO_FIELDS = [
@@ -14,6 +15,7 @@ export const INFO_FIELDS = [
   { k: 'kyakuTel', label: '客先連絡先', group: '担当', alias: ['連絡先', 'TEL', '電話', '電話番号'] },
   { k: 'sekinin', label: '現場責任者', group: '担当', alias: ['現場代理人', '作業責任者'] },
   { k: 'tanto', label: '当社担当（作成者）', group: '担当', alias: ['担当', '担当者', '作成者', '調査者', '作成'] },
+  { k: 'sekosha', label: '施工者（自社名）', group: '担当', ph: '空なら 株式会社APT', alias: ['施工者', '施工会社', '施工業者'] },
   { k: 'kyoryoku', label: '協力会社', type: 'area', group: '担当', alias: ['協力業者'] },
   { k: 'maker', label: 'メーカー', group: '設備', alias: ['メーカー名'] },
   { k: 'kata', label: '型式', group: '設備', alias: ['形式', '型番'] },
@@ -34,6 +36,43 @@ export const EQUIP_COLS = [
   { k: 'goki', label: '号機', w: 110 },
   { k: 'memo', label: '備考', w: 260 }
 ];
+
+// 施工者（自社名）。現場情報で空なら、株式会社APT
+export const sekoshaOf = info => String(info?.sekosha || '').trim() || '株式会社APT';
+
+// 設備概要の取り込み：見出し（設備の名称＋数量か号機）の行を探し、その下を、空の行まで読む。無ければ []
+const EQUIP_TARGETS = [
+  { k: 'name', label: '設備の名称', alias: ['設備名称', '設備名', '名称'] },
+  { k: 'qty', label: '数量', alias: ['台数'] },
+  { k: 'goki', label: '号機', alias: ['号機No', '号機番号'] },
+  { k: 'memo', label: '備考', alias: ['摘要'] }
+];
+const cellText = v => (v == null ? '' : String(v).trim());
+export function equipFromRows(rows) {
+  for (let r = 0; r < (rows || []).length; r++) {
+    // 見出しは、同じ言葉のセルだけを当てる（「工事名称｜2号機…」のような行を、見出しと取り違えないため）
+    const hs = (rows[r] || []).map(norm), m = {};
+    for (const t of EQUIP_TARGETS) m[t.k] = hs.findIndex(h => h && [t.label, ...t.alias].map(norm).includes(h));
+    if (m.name < 0 || (m.qty < 0 && m.goki < 0)) continue;
+    const out = [];
+    for (let k = r + 1; k < rows.length; k++) {
+      const row = rows[k] || [];
+      if (row.every(v => cellText(v) === '')) break;
+      const e = {};
+      for (const c of EQUIP_COLS) e[c.k] = m[c.k] >= 0 ? cellText(row[m[c.k]]) : '';
+      if (EQUIP_COLS.some(c => e[c.k] !== '')) out.push(e);
+    }
+    return out;
+  }
+  return [];
+}
+// このツールの JSON（info.equip）から読む。形の違うもの・空の行は捨てる
+export function equipFromJson(list) {
+  if (!Array.isArray(list)) return [];
+  return list.filter(e => e && typeof e === 'object')
+    .map(e => Object.fromEntries(EQUIP_COLS.map(c => [c.k, cellText(e[c.k])])))
+    .filter(e => EQUIP_COLS.some(c => e[c.k] !== ''));
+}
 
 export const TODO_STATUS = ['未着手', '対応中', '完了', '保留'];
 export const TODO_BUNRUI = ['欠品', '追加作業', '改造', '設計ミス', '不良品', '懸念', '客先依頼', 'その他'];

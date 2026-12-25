@@ -1,6 +1,6 @@
 // 帳票（印刷・PDF 用の HTML）。利用者の文字はすべて esc / nl2br を通す
 import { esc, nl2br, fmtDate, fmtMD, fmtYM, fmtTime, youbi, today, num } from './util.js';
-import { INFO_FIELDS, EQUIP_COLS, DOC_GROUPS, siteLabel } from './model.js';
+import { INFO_FIELDS, EQUIP_COLS, DOC_GROUPS, siteLabel, sekoshaOf } from './model.js';
 import { scheduleDays, scheduleSpan, slotsPerDay, barRange, kubunList, crewNote, baseDate, isMilestone, planDays, taskStatus, actualRange, dayKind, dayName, planPeople, scheduleKpi, validDate } from './schedule.js';
 import { dayDiff } from './util.js';
 import { dailyTotals, workerHours, monthlyReport, alMonthly } from './daily.js';
@@ -44,6 +44,7 @@ export const PRINT_CSS = `
 .rp .gantt.gd td.c, .rp .gantt.gd td.yj, .rp .gantt.gd td.st { white-space: nowrap; padding: 0; letter-spacing: -.1pt; }
 .rp .gantt.gd th { background: #1f3864; color: #fff; text-align: center; white-space: normal; }
 .rp .gantt.gd th.mon { text-align: left; }
+.rp .gantt.gd th.mon .mshort { display: block; overflow: hidden; white-space: nowrap; font-size: 5.2pt; letter-spacing: -.25pt; }
 .rp .gantt.gd th.gsat { background: #6fa8dc; }
 .rp .gantt.gd th.goff { background: #e06666; }
 .rp .gantt.gd th.gbase { background: #c00000; font-weight: 700; }
@@ -162,11 +163,11 @@ function ganttDayTable(s, days, minSlots = 0, site = null) {
   const base = baseDate(s);
   const kinds = days.map(d => dayKind(s, d));
   const kc = c => `${kinds[c] === 'off' ? ' goff' : kinds[c] === 'sat' ? ' gsat' : ''}${days[c] === base ? ' gbase' : ''}`;
-  const FIX = [['No', 1.5], ['区分', 4.6], ['作業内容', 9.6], ['協力会社・担当', 6], ['人員<br>(人/日)', 2], ['予/実', 2], ['開始', 2.4], ['終了', 2.4], ['日数', 1.6], ['進捗率', 2.6], ['状態', 2.8]];
+  const FIX = [['No', 1.5], ['区分', 4.6], ['作業内容', 9.6], ['協力会社<br>・担当', 6], ['人員<br>(人/日)', 2], ['予/実', 2], ['開始', 2.4], ['終了', 2.4], ['日数', 1.6], ['進捗率', 2.6], ['状態', 2.8]];
   const cols = `<colgroup>${FIX.map(f => `<col style="width:${f[1]}%">`).join('')}${'<col>'.repeat(days.length)}</colgroup>`;
   const months = [];
   for (const d of days) { const m = d.slice(0, 7); if (months.length && months[months.length - 1].m === m) months[months.length - 1].n++; else months.push({ m, n: 1 }); }
-  const head = `<tr>${FIX.map(f => `<th rowspan="3">${f[0]}</th>`).join('')}${months.map((m, n) => `<th class="mon${n ? ' m1' : ''}" colspan="${m.n}">${m.n >= 3 ? `${+m.m.slice(5)}月` : ''}</th>`).join('')}</tr>`
+  const head = `<tr>${FIX.map(f => `<th rowspan="3">${f[0]}</th>`).join('')}${months.map((m, n) => `<th class="mon${n ? ' m1' : ''}" colspan="${m.n}">${m.n >= 3 ? `${+m.m.slice(5)}月` : `<span class="mshort">${+m.m.slice(5)}</span>`}</th>`).join('')}</tr>`
     + `<tr>${days.map((d, c) => `<th class="hr${kc(c)}"${dayName(s, d) ? ` title="${esc(dayName(s, d))}"` : ''}>${+d.slice(8)}</th>`).join('')}</tr>`
     + `<tr>${days.map((d, c) => `<th class="hr${kc(c)}">${youbi(d)}</th>`).join('')}</tr>`;
   const idx = d => (validDate(d) ? dayDiff(days[0], d) : -1);
@@ -280,7 +281,7 @@ export function scheduleHtml(site, s) {
     let h = `<div class="gf"><div class="gf-top"><div class="gf-left"><div class="gf-title">施工管理工程表${s.name && s.name !== '工程表' ? `　${esc(s.name)}` : ''}</div>`
       + `<table class="gf-meta"><colgroup><col style="width:8.5%"><col style="width:31%"><col style="width:8%"><col style="width:21%"><col style="width:8%"><col></colgroup>`
       + row('工事件名', i.koji, '発 注 者', i.kyaku ? `${i.kyaku} 様` : '', '作成日', fmtDate(s.created))
-      + row('工事場所', i.jusho, '施 工 者', '株式会社APT', '改　訂', String(s.rev || '').trim())
+      + row('工事場所', i.jusho, '施 工 者', sekoshaOf(i), '改　訂', String(s.rev || '').trim())
       + row('工　　期', k.from && k.to ? `${dw(k.from)} ～ ${dw(k.to)}` : '', '基 準 日', dw(k.base), '作成者', String(s.author || '').trim() || i.tanto || '')
       + `</table></div><table class="gf-stamp"><tr>${labels.map(l => `<th>${l}</th>`).join('')}</tr><tr>${labels.map(() => '<td></td>').join('')}</tr></table></div>`;
     h += kpiHtml(site, s) + ganttTable(s, { minSlots: 25, site }) + ganttLegend();
@@ -380,7 +381,7 @@ export function issueHtml(site, issue) {
   const i = site.info;
   const h = `<h1>図書発行通知書</h1><div class="right">発行番号：${esc(issue.no)}　　発行日：${fmtDate(issue.date)}</div>`
     + `<p style="font-size:12pt;margin:3mm 0">${esc(issue.to)}　御中</p>`
-    + `<div class="right">株式会社APT<br>${esc(issue.by || i.tanto)}</div>`
+    + `<div class="right">${esc(sekoshaOf(i))}<br>${esc(issue.by || i.tanto)}</div>`
     + `<p>下記の図書を発行しますので、ご査収ください。</p>` + meta([['工事名称', i.koji], ['現場名', i.genba], ['発行の目的', issue.purpose]])
     + `<div style="height:2mm"></div>`
     + table([{ label: 'No.', cls: 'n', w: '9mm' }, { label: '番号' }, { label: '種別' }, { label: '名称' }, { label: '版', cls: 'c' }, { label: 'ファイル' }],
@@ -392,7 +393,7 @@ export function issueHtml(site, issue) {
 // ── 施工資料（型から作った文書） ──
 export function docHtml(site, doc, rev) {
   const i = site.info, r = rev || doc.cur, tpl = TEMPLATES[doc.tpl], b = r.body || {};
-  let h = top(doc.title || tpl?.name || doc.type, [['文書番号', `${doc.no || ''}　　${revLabel(r.rev)}　　${fmtDate(r.date)}`], ...basic(i), ['工期', period(i)], ['作成', `株式会社APT　${r.by || i.tanto || ''}`]]);
+  let h = top(doc.title || tpl?.name || doc.type, [['文書番号', `${doc.no || ''}　　${revLabel(r.rev)}　　${fmtDate(r.date)}`], ...basic(i), ['工期', period(i)], ['作成', `${sekoshaOf(i)}　${r.by || i.tanto || ''}`]]);
   let pend = [];
   const flush = () => { if (pend.length) { h += meta(pend); pend = []; } };
   for (const f of tpl?.fields || []) {

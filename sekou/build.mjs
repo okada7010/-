@@ -5,7 +5,8 @@ import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 
 const here = dirname(fileURLToPath(import.meta.url));
-const VER = '1.8';
+// 版は package.json の version（1.9.0 → Ver1.9）。版を上げるときは、package.json と README の「版の履歴」を直す
+const VER = JSON.parse(readFileSync(join(here, 'package.json'), 'utf8')).version.split('.').slice(0, 2).join('.');
 
 const result = await build({
   entryPoints: [join(here, 'src/ui/app.js')],

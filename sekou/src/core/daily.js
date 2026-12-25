@@ -33,6 +33,22 @@ export function workerHours(w) {
   return Math.max(0, round2((b - a) / 60 - num(w.rest)));
 }
 
+// 終了が開始より前（日をまたぐ勤務）か
+export function isOvernight(w) {
+  const a = toMin(w?.from), b = toMin(w?.to);
+  return !Number.isNaN(a) && !Number.isNaN(b) && b < a;
+}
+
+// 前の日報から作業者を引き継いで、新しい日報を作る。
+//   引き継ぐ：設備名称、作業者（会社・氏名・時間・通勤経路・交通費・宿泊・出張手当）
+//   引き継がない：内容（「…（1日目）」のような、その日だけの題が残るのを防ぐ）、時間外（日ごとに違う）、作業の文、天気、進捗率
+export function carryDaily(from, date) {
+  const n = newDaily(date);
+  n.setsubi = from?.setsubi || '';
+  n.workers = (from?.workers || []).map(w => ({ ...w, overtime: 0 }));
+  return n;
+}
+
 const isWorker = w => String(w.name || '').trim() !== '' || String(w.company || '').trim() !== '';
 
 export function dailyTotals(d) {

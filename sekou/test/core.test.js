@@ -994,7 +994,7 @@ test('つながり：前の版（印のない版）で日報から入れた進�
   d1.prog[t.id] = 30; d2.prog[t.id] = 100; Object.assign(t, { prog: 100, asd: '2027-01-06', aed: '2027-01-14' });
   d2.prog[u.id] = 40; Object.assign(u, { prog: 65, asd: '2027-01-12', aed: '' });   // 工程表でじかに直した値
   L.adoptDailyMarks(site);
-  assert.deepEqual(t.byDaily, { base: 100, prog: 100, asd: '2027-01-06', aed: '2027-01-14' });
+  assert.deepEqual(t.byDaily, { base: '', prog: 100, asd: '2027-01-06', aed: '2027-01-14' }); // 日報で始まった作業：入れる前は空（未着手）
   assert.deepEqual(u.byDaily, { base: 65, prog: 40, asd: '', aed: '' });
   assert.equal(w.byDaily, undefined);                                   // 日報で入れていない作業には付けない
   const before = JSON.stringify(s.tasks); L.adoptDailyMarks(site);      // 何度呼んでも同じ
@@ -1017,3 +1017,179 @@ test('ガント（Excel）：休日のシートは、最後のページが空欄
   }
 });
 
+
+// ── Ver1.9（レビューの指摘） ──
+import { carryDaily, isOvernight } from '../src/core/daily.js';
+import { equipFromRows, equipFromJson, sekoshaOf } from '../src/core/model.js';
+import { packAll, unpackAny } from '../src/core/archive.js';
+import { createSaver } from '../src/core/saver.js';
+
+test('日報（Excel）：作業報告書のシートにも、その日に入れた作業ごとの進捗率が出る（入れていなければ出ない）', async () => {
+  const { site, s } = ganttSite();
+  const t = s.tasks.find(x => x.name === '架台・レール据付'), d = newDaily('2027-01-06');
+  site.daily.push(d);
+  const text = async () => (await X.readWorkbook(await X.toBuffer(X.dailyWorkbook(site, d))))[0].rows.map(r => r.join('|')).join('\n');
+  assert.ok(!/工程の進捗/.test(await text()));
+  L.setDailyProgress(site, d, t.id, 30);
+  const a = await text();
+  assert.match(a, /工程の進捗\|[\s\S]*据付工[\s\S]*架台・レール据付[\s\S]*1\/5〜1\/15[\s\S]*30%/);
+  assert.ok(a.indexOf('工程の進捗') > a.indexOf('本日の作業内容') && a.indexOf('工程の進捗') < a.indexOf('次回作業'));
+});
+
+test('つながり：前の版の日報で始まった作業は、その日報を全部削除すると未着手に戻る（進捗率だけが残らない）', () => {
+  const { site, s } = ganttSite();
+  const t = s.tasks.find(x => x.name === '架台・レール据付');
+  const d = newDaily('2027-01-06'); d.prog[t.id] = 100; site.daily.push(d);
+  delete t.byDaily; Object.assign(t, { prog: 100, asd: '2027-01-06', aed: '2027-01-06' }); // 印のない版が入れた値
+  L.adoptDailyMarks(site);
+  site.daily = []; L.syncDaily(site, d);
+  assert.deepEqual([t.prog, t.asd, t.aed, t.byDaily], ['', '', '', undefined]);
+});
+
+test('つながり：工程表から消えた作業の進捗率は、日報からも消す', () => {
+  const { site, s } = ganttSite();
+  const t = s.tasks[0], d = newDaily('2027-01-06');
+  d.prog = { [t.id]: 30, gone1: 50, gone2: 0 }; site.daily.push(d, newDaily('2027-01-07'));
+  assert.equal(L.pruneDailyProgress(site), 2);
+  assert.deepEqual(d.prog, { [t.id]: 30 });
+  assert.equal(L.pruneDailyProgress(site), 0);
+});
+
+test('日報：作業者を引き継ぐとき、時間外は 0 に戻し、内容（その日の題）は引き継がない', () => {
+  const from = newDaily('2026-12-25'); Object.assign(from, { setsubi: '2号機', naiyo: 'ワイヤ交換（1日目）', work: 'x', weather: '雨' });
+  from.workers.push(newWorker({ company: 'A', name: '甲', overtime: 2, fare: 500, route: 'a〜b' }));
+  from.prog = { x: 50 };
+  const n = carryDaily(from, '2026-12-26');
+  assert.deepEqual([n.date, n.setsubi, n.naiyo, n.work, n.weather, n.prog], ['2026-12-26', '2号機', '', '', '', {}]);
+  assert.deepEqual(n.workers.map(w => [w.company, w.name, w.overtime, w.fare, w.route]), [['A', '甲', 0, 500, 'a〜b']]);
+  n.workers[0].name = '乙'; assert.equal(from.workers[0].name, '甲');
+  assert.notEqual(n.id, from.id);
+});
+
+test('日報：終了が開始より前の行は、日をまたぐ勤務（翌日まで）として分かる', () => {
+  assert.equal(isOvernight({ from: '22:00', to: '05:00' }), true);
+  assert.equal(isOvernight({ from: '09:00', to: '18:00' }), false);
+  assert.equal(isOvernight({ from: '09:00', to: '' }), false);
+  assert.equal(isOvernight({ from: '09:00', to: '09:00' }), false);
+});
+
+test('現場情報：設備概要の表も、Excel と JSON から取り込める', async () => {
+  const s = sampleSite();
+  s.info.equip.push({ name: 'コンベヤ', qty: '12', goki: '', memo: '' });
+  const rows = (await X.readWorkbook(await X.toBuffer(X.infoWorkbook(s))))[0].rows;
+  assert.deepEqual(equipFromRows(rows), s.info.equip);
+  assert.deepEqual(equipFromRows([['客先名称', 'A社'], ['備考', 'x']]), []);                 // 設備の表が無い
+  assert.deepEqual(equipFromRows([['名称', '数量'], ['棚', 3], [], ['別の表', 1]]), [{ name: '棚', qty: '3', goki: '', memo: '' }]); // 空の行で終わり
+  assert.deepEqual(equipFromJson([{ name: 'A', qty: 2 }, { name: '', qty: '' }, null, 'x']), [{ name: 'A', qty: '2', goki: '', memo: '' }]);
+  assert.deepEqual(equipFromJson(undefined), []);
+});
+
+test('施工資料：工程表が2つ以上あるとき、施工フローは工程表ごとに見出しを分ける。選んだ工程表だけにもできる', () => {
+  const site = sampleSite();
+  assert.ok(site.schedules.length >= 2);
+  const all = newBody('youryou', site).flow;
+  for (const s of site.schedules) assert.ok(all.includes(`【${s.name}】`), s.name);
+  const one = newBody('youryou', site, { schedId: site.schedules[1].id }).flow;
+  assert.ok(!one.includes('【')); assert.equal((one.match(/^1日目/gm) || []).length, 1);
+  assert.equal((newBody('keikaku', site, { schedId: site.schedules[1].id }).kotei.match(/^1日目/gm) || []).length, 1);
+  site.schedules.length = 1;
+  assert.ok(!newBody('youryou', site).flow.includes('【'));               // 1つだけなら見出しなし
+});
+
+test('取り込み：進捗率の「1」は、ほかの行が 30・50 のような数なら 1%（割合の列なら 100%）。% の書式のセルは、表示どおりに読む', async () => {
+  const imp = pcts => {
+    const r = [['作業内容', '開始日', '終了日', '進捗率'], ...pcts.map((p, n) => [`作業${n}`, '2027-01-05', '2027-01-06', p])];
+    const s = newSchedule('x', 'day'); importTasks(s, mapRows(r, 0, guessMapping(r[0], TASK_TARGETS)), 'replace');
+    return s.tasks.map(t => t.prog);
+  };
+  assert.deepEqual(imp([1, 30, 50]), [1, 30, 50]);
+  assert.deepEqual(imp([1, 0.3, 0.5]), [100, 30, 50]);
+  assert.deepEqual(imp(['1', '30', '50%']), [1, 30, 50]);
+  assert.deepEqual(imp(['1', '0.3']), [100, 30]);
+  assert.deepEqual(imp([1, 0]), [100, 0]);                                 // 0 と 1 だけの数は、割合として読む（これまでどおり）
+  assert.deepEqual(imp(['1%', '100%', 0.5]), [1, 100, 50]);
+  const wb = new ExcelJS.Workbook(), ws = wb.addWorksheet('a');
+  ws.addRow(['作業内容', '進捗率']); ws.addRow(['a', 0.01]); ws.addRow(['b', 1]); ws.addRow(['c', 1]); ws.addRow(['d', 0.615]);
+  for (const a of ['B2', 'B3', 'B5']) ws.getCell(a).numFmt = '0%';
+  const r = (await X.readWorkbook(await X.toBuffer(wb)))[0].rows;
+  assert.deepEqual(r.slice(1).map(x => x[1]), ['1%', '100%', 1, '61.5%']);
+});
+
+test('ガント（Excel）：予定人員の行は、休日で 0 人の日を灰色にする（色の濃淡より先）。日付の列が工期の開始日から始まらないときは、C4 の注記を変える', () => {
+  const { site, s } = ganttSite();
+  const ws = X.scheduleWorkbook(site, s).worksheets[0];
+  const rules = ws.conditionalFormattings.flatMap(c => c.rules.map(r => ({ ref: c.ref, ...r })));
+  const scale = rules.find(r => r.type === 'colorScale');
+  const off = rules.find(r => r.type === 'expression' && r.ref === scale.ref);
+  assert.ok(off, '予定人員の行だけに掛かる式の規則がある');
+  assert.ok(off.priority < scale.priority);
+  assert.match(off.formulae[0], /^AND\(.*WEEKDAY.*,O62=0\)$/);
+  assert.match(ws.getCell('C4').note, /この日から並びます/);
+  s.crew.push({ date: '2026-11-20', people: 2, cars: '', memo: '', weather: '' }); // 工期より前に出面がある
+  const ws2 = X.scheduleWorkbook(site, s).worksheets[0];
+  assert.ok(!(ws2.getCell('O10').value && ws2.getCell('O10').value.formula));
+  assert.match(ws2.getCell('C4').note, /O10/); assert.ok(!/この日から並びます/.test(ws2.getCell('C4').note));
+});
+
+test('現場情報：施工者（自社名）を変えると、工程表・施工資料の社名が変わる（空なら 株式会社APT）', () => {
+  const { site, s } = ganttSite();
+  assert.equal(sekoshaOf(site.info), '株式会社APT');
+  assert.equal(X.scheduleWorkbook(site, s).worksheets[0].getCell('H3').value, '株式会社APT');
+  site.info.sekosha = '株式会社テスト施工';
+  assert.equal(X.scheduleWorkbook(site, s).worksheets[0].getCell('H3').value, '株式会社テスト施工');
+  const html = R.scheduleHtml(site, s);
+  assert.match(html, /株式会社テスト施工/); assert.ok(!/株式会社APT/.test(html));
+  assert.equal(newBody('youryou', site).taisei[0].company, '株式会社テスト施工');
+  assert.ok(INFO_FIELDS.some(f => f.k === 'sekosha'));
+  assert.equal(normalizeSite({ info: {} }).info.sekosha, '');
+});
+
+test('現場ファイル：全部の現場を1つのファイルにまとめて、元に戻せる（1現場のファイルも同じ入口で読める）', async () => {
+  const a = sampleSite(), b = newSite(); b.info.koji = '別の現場';
+  const buf = await packAll([{ site: a, files: [{ id: 'f1', name: 'a.pdf', data: new TextEncoder().encode('x') }] }, { site: b, files: [] }]);
+  const r = await unpackAny(buf);
+  assert.equal(r.kind, 'all');
+  assert.deepEqual(r.items.map(x => x.site.id), [a.id, b.id]);
+  assert.deepEqual(r.items[0].files.map(f => [f.id, f.name, new TextDecoder().decode(f.data)]), [['f1', 'a.pdf', 'x']]);
+  assert.equal(r.items[1].site.info.koji, '別の現場');
+  const one = await unpackAny(await packSite(a, []));
+  assert.equal(one.kind, 'site'); assert.equal(one.items[0].site.id, a.id);
+  await assert.rejects(unpackAny(new Uint8Array([1, 2, 3])), /読めません/);
+});
+
+test('保存：保存が重なっても1つずつ順に行い、自分の保存を「ほかのタブの変更」と取り違えない。ほかのタブが先に保存していたら上書きしない', async () => {
+  // 書き込みはすぐ入るが、終わりの知らせが遅い保存場所（重なると、次の保存が自分の書いた版を読む）
+  const wait = ms => new Promise(r => setTimeout(r, ms));
+  let disk = null;
+  const db = { persistent: true, loadStore: async () => (disk ? JSON.parse(disk) : null), saveStore: async st => { disk = JSON.stringify(st); await wait(15); } };
+  const store = { sites: [], memo: 'a' }, log = [];
+  const sv = createSaver({ db, getStore: () => store, onStatus: t => log.push(t), onConflict: () => log.push('CONFLICT') });
+  const p1 = sv.flush(); store.memo = 'b'; const p2 = sv.flush(); store.memo = 'c'; const p3 = sv.flush();
+  assert.equal(sv.busy, true);
+  await Promise.all([p1, p2, p3]);
+  assert.equal(sv.busy, false); assert.equal(sv.conflict, false); assert.ok(!log.includes('CONFLICT'));
+  assert.equal(JSON.parse(disk).memo, 'c');                                // 重なった分は、最後の内容でもう一度保存する
+  assert.equal(JSON.parse(disk).rev, 2);                                   // 3回頼んでも、保存は2回
+  disk = JSON.stringify({ ...JSON.parse(disk), rev: 9, memo: 'other' });   // ほかのタブが保存した
+  store.memo = 'd'; await sv.flush();
+  assert.equal(sv.conflict, true); assert.ok(log.includes('CONFLICT')); assert.equal(JSON.parse(disk).memo, 'other');
+  await sv.flush(); assert.equal(JSON.parse(disk).memo, 'other');          // そのあとも上書きしない
+  // 保存に失敗したら、1回だけ知らせて、次の保存はまた行える
+  let fail = true, disk2 = null; const errs = [];
+  const db2 = { persistent: true, loadStore: async () => (disk2 ? JSON.parse(disk2) : null), saveStore: async st => { if (fail) throw new Error('いっぱい'); disk2 = JSON.stringify(st); } };
+  const sv2 = createSaver({ db: db2, getStore: () => store, onError: e => errs.push(e.message) });
+  await Promise.all([sv2.flush(), sv2.flush()]);
+  assert.deepEqual(errs, ['いっぱい']); assert.equal(sv2.busy, false);
+  fail = false; await sv2.flush();
+  assert.equal(JSON.parse(disk2).memo, 'd'); assert.deepEqual(errs, ['いっぱい']);
+});
+
+test('ガント（帳票）：1〜2日しか無い月も月の数字を出す。「協力会社・担当」の見出しは決めた位置で折り返す', () => {
+  const site = newSite(), s = newSchedule('x', 'day');
+  Object.assign(site.info, { from: '2026-12-30', to: '2027-01-10' });
+  s.tasks.push(newTask({ name: 'a', sd: '2026-12-30', ed: '2027-01-10' }));
+  site.schedules.push(s);
+  const html = R.ganttTable(s, { site });
+  assert.match(html, /<th class="mon" colspan="2"><span class="mshort">12<\/span><\/th><th class="mon m1" colspan="\d+">1月<\/th>/);
+  assert.match(html, /協力会社<br>・担当/);
+});

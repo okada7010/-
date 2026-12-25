@@ -1,6 +1,7 @@
 // 施工資料の型。項目は社内の実物（施工計画書・施工要領書・作業手順書・作業指示書・KYシート・作業報告書）の見出しに合わせた
 import { fmtDate, fmtTime, today } from './util.js';
 import { tasksOnDate, scheduleDays } from './schedule.js';
+import { sekoshaOf } from './model.js';
 
 const TAISEI_COLS = [
   { k: 'role', label: '役割', w: 150 }, { k: 'company', label: '会社', w: 170 }, { k: 'name', label: '氏名', w: 130 }, { k: 'memo', label: '備考（資格・連絡先など）', w: 240 }
@@ -114,16 +115,21 @@ function gaiyoText(i) {
   ].filter(Boolean).join('\n');
 }
 
-function koteiText(site) {
-  const out = [];
-  for (const s of site.schedules || []) {
-    const days = scheduleDays(s);
-    days.forEach((d, n) => {
+// 工程表の作業を「n日目（日付）：作業」の行にする。schedId：その工程表だけ（無ければ全部）。
+// 2つ以上の工程表を並べるときは、工程表の名前の見出しで分ける（「1日目」が続けて2回出て、どの工程表か分からなくなるのを防ぐ）
+const pickScheds = (site, schedId) => { const all = site.schedules || []; const one = all.filter(s => s.id === schedId); return one.length ? one : all; };
+function koteiText(site, schedId) {
+  const parts = [];
+  for (const s of pickScheds(site, schedId)) {
+    const lines = [];
+    scheduleDays(s).forEach((d, n) => {
       const ts = tasksOnDate(s, d);
-      if (ts.length) out.push(`${n + 1}日目（${fmtDate(d)}）：${ts.map(t => t.name).join('、')}`);
+      if (ts.length) lines.push(`${n + 1}日目（${fmtDate(d)}）：${ts.map(t => t.name).join('、')}`);
     });
+    if (lines.length) parts.push({ s, lines });
   }
-  return out.join('\n');
+  const many = parts.length > 1;
+  return parts.map(p => (many ? [`【${p.s.name}】`, ...p.lines] : p.lines).join('\n')).join(many ? '\n\n' : '\n');
 }
 
 // 作業指示書の時間割：工程表のその日の作業を、時刻の早い順に並べる
@@ -144,17 +150,17 @@ export function newBody(key, site, opt = {}) {
   const b = {};
   for (const f of tpl.fields) b[f.k] = f.type === 'table' ? [] : '';
   const taisei = () => [
-    { role: '現場責任者', company: '株式会社APT', name: i.sekinin || '', memo: '' },
-    { role: '施工管理', company: '株式会社APT', name: i.tanto || '', memo: '' },
+    { role: '現場責任者', company: sekoshaOf(i), name: i.sekinin || '', memo: '' },
+    { role: '施工管理', company: sekoshaOf(i), name: i.tanto || '', memo: '' },
     ...String(i.kyoryoku || '').split(/\r?\n/).map(s => s.trim()).filter(Boolean).map(c => ({ role: '協力会社', company: c, name: '', memo: '' }))
   ];
   const date = opt.date || i.from || today();
   if (key === 'keikaku') {
     b.gaiyo = gaiyoText(i); b.naiyo = `工期：${period(i)}\n概要：${i.gaiyo || ''}\n主要工事数量：\n使用機器：`;
-    b.taisei = taisei(); b.zentai = i.hannyu ? `搬入・搬出の条件：${i.hannyu}` : ''; b.youbou = YOUBOU; b.kotei = koteiText(site);
+    b.taisei = taisei(); b.zentai = i.hannyu ? `搬入・搬出の条件：${i.hannyu}` : ''; b.youbou = YOUBOU; b.kotei = koteiText(site, opt.schedId);
   } else if (key === 'youryou') {
     b.sousoku = `本書は、${i.koji || '本工事'}の施工の要領を定めるものです。作業は本書と、客先の構内ルールに従って行います。`;
-    b.gaiyo = gaiyoText(i); b.taisei = taisei(); b.flow = koteiText(site);
+    b.gaiyo = gaiyoText(i); b.taisei = taisei(); b.flow = koteiText(site, opt.schedId);
     b.anzen = ['・作業前に KY（危険予知）活動を行う', '・保護具（ヘルメット・安全靴・手袋・墜落制止用器具）を着用する', '・高所作業・玉掛け・電気の作業は、有資格者が行う', i.rule ? `・構内ルール：${i.rule}` : ''].filter(Boolean).join('\n');
     b.shiunten = '・試運転（最終日の午後）\n・稼働立会（翌日の午前）';
   } else if (key === 'tejun') {
@@ -166,7 +172,7 @@ export function newBody(key, site, opt = {}) {
     b.rows = [{ time: '', leader: i.sekinin || '', work: '朝礼・KY（危険予知活動）', workers: '全員', shikaku: '', safety: '' }, ...shijiRows(site, sched, date)];
   } else if (key === 'ky') {
     b.date = date; b.basho = i.genba || ''; b.shiki = i.sekinin || '';
-    b.sagyo = (site.schedules || []).flatMap(s => tasksOnDate(s, date).map(t => `・${t.name}`)).join('\n');
+    b.sagyo = pickScheds(site, opt.schedId).flatMap(s => tasksOnDate(s, date).map(t => `・${t.name}`)).join('\n');
     b.rounds = [{ danger: '', level: '', mark: '', taisaku: '' }, { danger: '', level: '', mark: '', taisaku: '' }, { danger: '', level: '', mark: '', taisaku: '' }];
     b.shikakusha = ['高所作業', '低圧電気', 'クレーン', 'フォークリフト', '玉掛け', '砥石', '火気監視'].map(g => ({ gyomu: g, name: '' }));
   } else if (key === 'kanryo') {

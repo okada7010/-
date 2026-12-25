@@ -144,3 +144,12 @@ table.edit tr.overdue td { background: color-mix(in srgb, var(--danger) 9%, tran
 #schedKpi .kpi span { font-size: 11px; }
 #schedKpi .kpi b { font-size: 19px; }
 #schedKpi .kpi { gap: 6px; }
+/* 狭い画面（スマホ・タブレットの縦）：数字の枠は折り返して並べる（1行に押し込むと、1文字ずつ縦に割れて読めない） */
+#schedKpi .kpi { flex-wrap: wrap; }
+#schedKpi .kpi > div { min-width: 96px; }
+#schedKpi .kpi > div.wide { min-width: 200px; }
+/* 一覧の短い列（番号・種別・版・日付）は折り返さない。表は横にスクロールする */
+table.edit td.nw { white-space: nowrap; }
+/* 表の中の、計算して見せるだけの欄（作業者の時間など） */
+table.edit td.calc { padding: 5px 8px; white-space: nowrap; color: var(--sub); text-align: right; }
+table.edit td.calc.warn { color: var(--warn); font-weight: 700; }

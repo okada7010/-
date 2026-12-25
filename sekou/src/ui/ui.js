@@ -59,6 +59,7 @@ export function formGrid(defs, obj, onChange) {
 }
 
 // 編集できる表。cols: [{k,label,type,w,opts}]　rows は配列そのものを書き換える。
+// 列に calc: 行 => 文字 か {text, warn} を付けると、入力欄の代わりに、その行から計算した値を見せる（同じ行を直すたびに計算し直す）
 // onChange(kind)：kind は 'cell'（文字の変更）か 'rows'（行の追加・削除・並べ替え）
 export function tableEdit({ cols, rows, onChange, newRow, filter, rowClass, addLabel = '行を追加', actions, empty = '行がありません。' }) {
   const root = h('div', { class: 'tedit' });
@@ -74,8 +75,17 @@ export function tableEdit({ cols, rows, onChange, newRow, filter, rowClass, addL
       h('tbody', {}, shown.map(([r, i], n) => {
         // 上下の入れ替えは、見えている前後の行と行う（絞り込み中に、隠れた行と入れ替わって動かないように見えるのを防ぐ）
         const prev = shown[n - 1]?.[1], next = shown[n + 1]?.[1];
+        const calcs = [];
         const tr = h('tr', { class: rowClass ? rowClass(r) : '' },
-          cols.map(c => h('td', {}, control({ ...c, aria: c.label }, r[c.k], v => { r[c.k] = v; if (rowClass) tr.className = rowClass(r); fire('cell'); }))),
+          cols.map(c => {
+            if (c.calc) {
+              const td = h('td', { class: 'calc' });
+              const show = () => { const v = c.calc(r); td.textContent = v && typeof v === 'object' ? v.text : v; td.classList.toggle('warn', !!(v && v.warn)); };
+              show(); calcs.push(show);
+              return td;
+            }
+            return h('td', {}, control({ ...c, aria: c.label }, r[c.k], v => { r[c.k] = v; if (rowClass) tr.className = rowClass(r); for (const f of calcs) f(); fire('cell'); }));
+          }),
           h('td', { class: 'ops' },
             actions ? actions(r, i) : null,
             h('button', { title: '上へ', 'aria-label': '上へ', disabled: prev == null, onclick: () => swap(prev, i) }, '↑'),

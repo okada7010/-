@@ -38,8 +38,8 @@ export function renderDocs(root, ctx, group) {
           ['番号', '種別', '名称', '版', '日付', '状態', '発行日', '中身', ''].map(x => h('th', {}, x)))),
         h('tbody', {}, docs.map(d => h('tr', { class: d.status === '廃止' ? 'done' : '' },
           h('td', {}, h('input', { type: 'checkbox', 'aria-label': `${d.title || d.no} を選ぶ`, checked: sel.has(d.id), onchange: e => { e.target.checked ? sel.add(d.id) : sel.delete(d.id); } })),
-          h('td', {}, d.no), h('td', {}, d.type), h('td', { class: 'ttl' }, d.title || '（名称なし）'),
-          h('td', {}, revLabel(d.cur.rev)), h('td', {}, fmtDate(d.cur.date)),
+          h('td', { class: 'nw' }, d.no), h('td', { class: 'nw' }, d.type), h('td', { class: 'ttl' }, d.title || '（名称なし）'),
+          h('td', { class: 'nw' }, revLabel(d.cur.rev)), h('td', { class: 'nw' }, fmtDate(d.cur.date)),
           h('td', {}, h('span', { class: 'tag s' + DOC_STATUS.indexOf(d.status) }, d.status)), h('td', {}, fmtDate(d.cur.issued)),
           h('td', { class: 'cap' }, d.tpl ? 'このツールで作成' : d.cur.file ? `${d.cur.file.name}（${kb(d.cur.file.size)}）` : 'ファイルなし'),
           h('td', { class: 'ops' },
@@ -107,7 +107,8 @@ async function importFiles(ctx, group) {
 
 function createFromTemplate(ctx) {
   const site = ctx.site;
-  const v = { tpl: 'youryou', title: '', date: site.info.from || today() };
+  const v = { tpl: 'youryou', title: '', date: site.info.from || today(), sched: '' };
+  const scheds = site.schedules || [];
   const titleOf = () => `${site.info.koji || ''} ${TEMPLATES[v.tpl].name}`.trim();
   v.title = titleOf();
   const body = h('div', {});
@@ -116,7 +117,9 @@ function createFromTemplate(ctx) {
     formGrid([
       { k: 'tpl', label: '型', type: 'select', opts: Object.entries(TEMPLATES).map(([k, t]) => [k, t.name]) },
       { k: 'title', label: '名称' },
-      { k: 'date', label: '対象日（作業指示書・KYシート・作業手順書で使います）', type: 'date' }
+      { k: 'date', label: '対象日（作業指示書・KYシート・作業手順書で使います）', type: 'date' },
+      // 工程表が2つ以上あるときだけ：下書きに引用する工程表（施工フロー・工程・その日の作業）
+      ...(scheds.length > 1 ? [{ k: 'sched', label: '引用する工程表', type: 'select', opts: [['', 'すべての工程表'], ...scheds.map(s => [s.id, s.name])] }] : [])
     ], v, k => { if (k === 'tpl') { v.title = titleOf(); draw(); } }));
   draw();
   dialog({
@@ -124,7 +127,7 @@ function createFromTemplate(ctx) {
     buttons: [{ label: 'やめる' }, {
       label: '作る', primary: true, onClick: () => {
         const t = TEMPLATES[v.tpl];
-        const d = newDoc({ group: 'shiryo', type: t.type, title: v.title || t.name, tpl: v.tpl, body: newBody(v.tpl, site, { date: v.date }), by: site.info.tanto });
+        const d = newDoc({ group: 'shiryo', type: t.type, title: v.title || t.name, tpl: v.tpl, body: newBody(v.tpl, site, { date: v.date, schedId: v.sched || undefined }), by: site.info.tanto });
         d.no = autoDocNo(site.docs, d.type);
         site.docs.push(d);
         ctx.save(); ctx.render();

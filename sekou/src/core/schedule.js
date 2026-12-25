@@ -143,6 +143,7 @@ export function importTasks(s, records, mode) {
   const hasKubunCol = records.some(r => String(r.kubun ?? '').trim() !== '');
   const anyDate = records.some(r => parseDateCell(r.sd, baseYear));
   const twoRows = records.some(r => /^[予実]/.test(String(r.yj ?? '').trim()));
+  const progMode = progressMode(records.map(r => r.prog));
   const tasks = [];
   let kubun = '';
   let prev = null; // 直前の「予定」の行の作業（次の「実績」の行を、この作業に付ける）
@@ -175,7 +176,7 @@ export function importTasks(s, records, mode) {
     // 区分の列が縦に結合されている表は、2行め以降が空になるので、上の行の区分を引き継ぐ
     // （予定・実績の2段の表は、行ごとに区分を持つので引き継がない。空の区分を、上の「検査・立会」などに変えないため）
     if (hasKubunCol) kubun = String(r.kubun ?? '').trim() || (twoRows ? '' : kubun);
-    prev = newTask({ kubun, name, sd, st, ed, et, tanto: String(r.tanto ?? '').trim(), memo: String(r.memo ?? '').trim(), nin: readNumber(r.nin), prog: readProgress(r.prog) });
+    prev = newTask({ kubun, name, sd, st, ed, et, tanto: String(r.tanto ?? '').trim(), memo: String(r.memo ?? '').trim(), nin: readNumber(r.nin), prog: readProgress(r.prog, progMode) });
     tasks.push(prev);
   }
   if (mode === 'replace') s.tasks = tasks; else s.tasks.push(...tasks);
@@ -284,15 +285,31 @@ function readNumber(v) {
   const m = /^\s*(\d+(?:\.\d+)?)\s*(?:人|名)?\s*$/.exec(String(v).normalize('NFKC'));
   return m ? +m[1] : '';
 }
-// 進捗率：Excel の % のセル（0.6）、数（60）、文字（60%）を、0〜100 の整数にする。読めなければ ''
-export function readProgress(v) {
+// 進捗率の列の書き方を、列の値から見分ける（% の付かない数だけを見る）。
+//   'pct'：30・50 のような数がある → 数は % の値そのもの（1 は 1%）
+//   'ratio'：0.3・0.5 のような小数だけ → 割合（1 は 100%）
+//   ''：どちらとも言えない（0 と 1 だけ・数が無い）
+export function progressMode(values) {
+  const ns = (values || []).map(v => {
+    if (typeof v === 'number') return v;
+    const t = String(v ?? '').normalize('NFKC').trim();
+    return /^\d+(?:\.\d+)?$/.test(t) ? +t : NaN;
+  }).filter(n => !Number.isNaN(n));
+  return ns.some(n => n > 1) ? 'pct' : ns.some(n => n > 0 && n < 1) ? 'ratio' : '';
+}
+// 進捗率：数（60・0.6）、文字（60%）を、0〜100 の整数にする。読めなければ ''。mode は progressMode の結果
+//   % の付いた文字（Excel の % の書式のセルも、読むときにこの形になる）は、その値のまま。
+//   数は、'pct' ならその値のまま、それ以外は 1 以下を割合として読む。
+//   % のない文字は、'pct' ならその値のまま、'ratio' なら 1 以下を割合、どちらでもなければ 1 以下の小数（0.6）だけを割合として読む。
+export function readProgress(v, mode = '') {
   if (v === '' || v == null) return '';
-  if (typeof v === 'number') return Math.round(Math.min(100, Math.max(0, v <= 1 ? v * 100 : v)));
+  const fit = n => Math.round(Math.min(100, Math.max(0, n)));
+  if (typeof v === 'number') return fit(mode !== 'pct' && v <= 1 ? v * 100 : v);
   const m = /(\d+(?:\.\d+)?)\s*(%?)/.exec(String(v).normalize('NFKC'));
   if (!m) return '';
-  // 「0.6」のような、% のない 1 未満の小数は、割合として読む
-  const n = !m[2] && m[1].includes('.') && +m[1] <= 1 ? +m[1] * 100 : +m[1];
-  return Math.round(Math.min(100, Math.max(0, n)));
+  const n = +m[1];
+  if (m[2] || mode === 'pct') return fit(n);
+  return fit(n <= 1 && (mode === 'ratio' || m[1].includes('.')) ? n * 100 : n);
 }
 
 const nk = v => String(v ?? '').normalize('NFKC').replace(/[\s　]/g, '');

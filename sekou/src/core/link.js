@@ -130,7 +130,8 @@ export function plannedOnDate(site, d) {
 }
 
 // 印（byDaily）のない版で日報から入れた進捗率に、印を付ける（読み込んだあとに1回。何度呼んでも同じ）。
-//   進捗率を入れる前の値は分からないので、いまの値を「入れる前の値」とする。
+//   進捗率を入れる前の値は分からない。実績の開始日が日報から入っていれば（＝日報で始まった作業）、入れる前は空（未着手）とする。
+//   それ以外（開始日を工程表でじかに入れてある）は、いまの値を「入れる前の値」とする。
 export function adoptDailyMarks(site) {
   for (const s of site?.schedules || []) for (const t of s.tasks || []) {
     if (!t || t.byDaily) continue;
@@ -138,7 +139,7 @@ export function adoptDailyMarks(site) {
     if (!snaps.length) continue;
     const val = x => x.prog[t.id], first = snaps.find(x => val(x) > 0);
     t.byDaily = {
-      base: +t.prog || 0,
+      base: first && t.asd === first.date ? '' : +t.prog || 0,
       prog: val(snaps[snaps.length - 1]),                             // いまの値と違えば、工程表でじかに直した値として扱う
       asd: first && t.asd === first.date ? t.asd : '',
       aed: snaps.some(x => x.date === t.aed && val(x) >= 100) ? t.aed : '',
@@ -146,3 +147,11 @@ export function adoptDailyMarks(site) {
   }
 }
 
+
+// 工程表から消えた作業（作業の削除・工程表の削除・取り込みでの置き換え）の進捗率を、日報から消す。消した数を返す
+export function pruneDailyProgress(site) {
+  const ids = new Set((site?.schedules || []).flatMap(s => (s.tasks || []).map(t => t?.id)));
+  let n = 0;
+  for (const d of site?.daily || []) for (const id of Object.keys(d?.prog || {})) if (!ids.has(id)) { delete d.prog[id]; n++; }
+  return n;
+}

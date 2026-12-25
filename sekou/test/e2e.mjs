@@ -6,7 +6,7 @@ import { readFileSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import assert from 'node:assert/strict';
 import { readWorkbook } from '../src/core/xlsx.js';
-import { unpackSite } from '../src/core/archive.js';
+import { unpackSite, unpackAny } from '../src/core/archive.js';
 import { crewWithDaily } from '../src/core/link.js';
 const { chromium } = createRequire(import.meta.url)('playwright');
 const here = dirname(fileURLToPath(import.meta.url));
@@ -625,6 +625,156 @@ await page3.click('#tabs [data-tab="zumen"]');
 }
 await ctx3.close();
 ok('保存場所が使えないブラウザでも、ファイルの取り出しと現場ファイルの保存ができる');
+
+// ── Ver1.9（レビューの指摘） ──
+{
+  const c9 = await browser.newContext({ viewport: { width: 1280, height: 800 }, acceptDownloads: true, locale: 'ja-JP', timezoneId: 'Asia/Tokyo' });
+  const p = await c9.newPage();
+  p.setDefaultTimeout(6000);
+  p.on('console', m => { if (m.type() === 'error') errors.push('v19: ' + m.text()); });
+  p.on('pageerror', e => errors.push('v19 pageerror: ' + e.message));
+  await p.goto(url); await p.waitForFunction(() => window.__sekou);
+  await p.click('[data-act="sample"]');
+  const st = () => p.evaluate(() => JSON.parse(JSON.stringify(window.__sekou.ctx.site)));
+  const cur = () => p.evaluate(() => { const c = window.__sekou.ctx; return JSON.parse(JSON.stringify(c.site.daily.find(x => x.id === c.ui.dailyId))); });
+  const pdlg = () => p.locator('.modal').last();
+  const sample = await st();
+
+  // どのタブにも、作り損ねの文字が出ない
+  const stray = () => p.evaluate(() => { const bad = []; const w = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT); for (let n; (n = w.nextNode());) if (/^(null|undefined|false|NaN|\[object Object\])$/.test(n.textContent.trim())) bad.push(`${n.parentElement.tagName}:${n.textContent}`); return bad; });
+  for (const k of ['info', 'sched', 'daily', 'todo', 'zumen', 'shiryo', 'help']) {
+    await p.click(`#tabs [data-tab="${k}"]`);
+    if (k === 'sched') for (const i of [0, 1]) { await p.selectOption('#schedSel', { index: i }); assert.deepEqual(await stray(), [], `工程表 ${i}`); }
+    if (k === 'daily') for (const m of ['monthly', 'al', 'daily']) { await p.click(`#view [data-seg="${m}"]`); assert.deepEqual(await stray(), [], m); }
+    assert.deepEqual(await stray(), [], k);
+  }
+  assert.ok(await p.evaluate(() => /^data:image\/svg\+xml/.test(document.querySelector('link[rel="icon"]')?.getAttribute('href') || '')));
+  ok('どのタブにも「null」などの作り損ねの文字が出ない（時間刻みの工程表の下も）。アイコンを中に持つ');
+
+  // 狭い画面
+  await p.click('#tabs [data-tab="sched"]'); await p.selectOption('#schedSel', { index: 1 });
+  assert.ok(await p.evaluate(() => { const a = document.querySelector('#schedAuthor'); return a.parentElement.classList.contains('grp') && /作成者/.test(a.parentElement.textContent); }));
+  await p.setViewportSize({ width: 390, height: 844 });
+  const kw = await p.evaluate(() => [...document.querySelectorAll('#schedKpi .kpi > div')].map(d => Math.round(d.getBoundingClientRect().width)));
+  assert.ok(kw.length >= 8 && kw.every(w => w >= 90), JSON.stringify(kw));
+  await p.click('#tabs [data-tab="shiryo"]');
+  assert.deepEqual(await p.evaluate(() => [...document.querySelectorAll('#view table.docs tbody tr:first-child td')].slice(1, 3).concat([...document.querySelectorAll('#view table.docs tbody tr:first-child td')].slice(4, 6)).map(td => getComputedStyle(td).whiteSpace)), ['nowrap', 'nowrap', 'nowrap', 'nowrap']);
+  if (out) await p.screenshot({ path: join(out, 'v19_390_shiryo.png') });
+  await p.click('#tabs [data-tab="sched"]');
+  if (out) await p.screenshot({ path: join(out, 'v19_390_sched.png'), fullPage: true });
+  await p.setViewportSize({ width: 1280, height: 800 });
+  ok('狭い画面（幅 390）でも、工程表の数字の枠が折り返して読める。施工資料の一覧の番号・種別・版・日付が縦に割れない');
+
+  // 保存：閉じる前の確かめ、重なった保存
+  await p.click('#tabs [data-tab="info"]');
+  await p.evaluate(() => window.__sekou.flush());
+  const leave = () => p.evaluate(() => { const e = new Event('beforeunload', { cancelable: true }); window.dispatchEvent(e); return e.defaultPrevented; });
+  assert.equal(await leave(), false);                         // 保存が済んでいれば、止めない
+  await p.fill('[aria-label="工事概要"]', '閉じる直前に書いた');
+  assert.equal(await leave(), true);                          // まだ保存していない変更があれば、閉じる前に確かめる（その間に保存する）
+  await p.waitForFunction(() => /保存済み/.test(document.getElementById('status').textContent));
+  assert.equal(await leave(), false);
+  const sts = await p.evaluate(async () => { const { ctx, flush } = window.__sekou; const s = new Set(); for (let k = 0; k < 20; k++) { ctx.site.info.biko = 'x' + k; ctx.save(); await Promise.all([flush(), flush(), flush()]); s.add(document.getElementById('status').textContent.replace(/\d+:\d+/, '')); } return [...s]; });
+  assert.deepEqual(sts, ['保存済み ']);
+  await p.reload(); await p.waitForFunction(() => window.__sekou);
+  assert.deepEqual([(await st()).info.biko, (await st()).info.gaiyo], ['x19', '閉じる直前に書いた']);
+  ok('保存：保存していない変更があるうちは、閉じる前に確かめる。保存を続けて重ねても、ほかのタブの変更と取り違えない');
+
+  // 日報：引き継ぎ・同じ日・行ごとの時間
+  await p.click('#tabs [data-tab="daily"]');
+  const d0 = await cur();
+  assert.match(d0.naiyo, /1日目/); assert.ok(d0.workers.some(w => w.overtime > 0));
+  assert.equal(await p.locator('#view [aria-label="設備名称"]').getAttribute('placeholder'), '空なら、現場情報のメーカー・型式');
+  assert.equal(await p.locator('#view [aria-label="内容"]').getAttribute('placeholder'), '空なら、工事名称');
+  await p.click('#view [data-act="dailyCopy"]');
+  const d1 = await cur();
+  assert.notEqual(d1.id, d0.id);
+  assert.deepEqual([d1.naiyo, d1.workers.map(w => w.name), d1.workers.map(w => w.overtime)], ['', d0.workers.map(w => w.name), d0.workers.map(() => 0)]);
+  await p.fill('#view [aria-label="作業日"]', '2030-01-15'); await p.locator('#view [aria-label="作業日"]').dispatchEvent('change');
+  assert.equal((await p.locator('#dailyDup').innerText()).trim(), '');
+  await p.fill('#view [aria-label="作業日"]', d0.date); await p.locator('#view [aria-label="作業日"]').dispatchEvent('change');
+  assert.match(await p.locator('#dailyDup').innerText(), /同じ作業日の日報が、ほかに 1 件あります/);
+  await p.fill('#view [aria-label="作業日"]', '2026-12-30'); await p.locator('#view [aria-label="作業日"]').dispatchEvent('change');
+  assert.equal((await p.locator('#dailyDup').innerText()).trim(), '');
+  const wk = p.locator('#view section.card', { has: p.locator('h3', { hasText: /^作業者$/ }) });
+  const r1 = wk.locator('tbody tr').first();
+  assert.deepEqual(await wk.locator('thead th').allInnerTexts().then(a => a.slice(2, 6)), ['開始', '終了', '休憩(h)', '時間(h)']);
+  assert.equal((await r1.locator('td.calc').innerText()).trim(), '8');
+  await r1.locator('[aria-label="開始"]').fill('22:00'); await r1.locator('[aria-label="終了"]').fill('05:00');
+  assert.equal((await r1.locator('td.calc').innerText()).trim(), '6（翌日まで）');
+  assert.ok(await r1.locator('td.calc').evaluate(e => e.classList.contains('warn')));
+  await r1.locator('[aria-label="開始"]').fill('09:00'); await r1.locator('[aria-label="終了"]').fill('08:00');
+  assert.equal((await r1.locator('td.calc').innerText()).trim(), '22（翌日まで）');   // 打ち間違いにも、その場で気づける
+  await r1.locator('[aria-label="終了"]').fill('18:00');
+  assert.equal((await r1.locator('td.calc').innerText()).trim(), '8');
+  if (out) await p.screenshot({ path: join(out, 'v19_daily.png'), fullPage: true });
+  await p.click('#view [data-seg="al"]');
+  assert.ok((await p.locator('#view table.view thead th').allInnerTexts()).includes('案件No'));
+  ok('日報：引き継ぎは時間外を 0 に戻して内容を空にする。同じ作業日の日報があれば知らせる。行ごとの時間と「翌日まで」が見える。個人の月報の表に案件No');
+
+  // 工程表から消した作業の進捗率は、日報からも消える
+  await p.evaluate(() => { const c = window.__sekou.ctx; c.site.daily[0].prog.zzz = 10; });
+  await p.click('#tabs [data-tab="sched"]'); await p.selectOption('#schedSel', { index: 1 });
+  const tid = (await st()).schedules[1].tasks[0].id;
+  await p.evaluate(id => { const c = window.__sekou.ctx; c.site.daily[0].prog[id] = 40; }, tid);
+  await p.locator('#view section.card', { has: p.locator('h3', { hasText: /^作業$/ }) }).locator('tbody tr').first().locator('button[aria-label="この行を削除"]').click();
+  assert.deepEqual(Object.keys((await st()).daily[0].prog).filter(k => k === 'zzz' || k === tid), []);
+  ok('工程表から作業を消すと、その作業の進捗率が日報からも消える');
+
+  // TODO：対応者の絞り込みの一覧が、その場で増える
+  await p.click('#tabs [data-tab="todo"]');
+  await p.locator('#view .bar button', { hasText: 'TODO を追加' }).click();
+  await p.locator('#view tbody tr:last-child [aria-label="対応者"]').fill('新人 花子');
+  assert.ok((await p.locator('[aria-label="対応者で絞り込む"] option').allInnerTexts()).includes('新人 花子'));
+  ok('TODO：表で入れた対応者が、タブを切り替えなくても絞り込みの一覧に出る');
+
+  // 施工資料：引用する工程表を選ぶ
+  await p.click('#tabs [data-tab="shiryo"]');
+  await p.click('#view [data-act="docTpl"]');
+  assert.deepEqual(await pdlg().locator('[aria-label="引用する工程表"] option').allInnerTexts(), ['すべての工程表', ...(await st()).schedules.map(s => s.name)]);
+  const sid = (await st()).schedules[1].id;
+  await pdlg().locator('[aria-label="引用する工程表"]').selectOption(sid);
+  await pdlg().locator('.foot button', { hasText: '作る' }).click();
+  await p.waitForFunction(n => window.__sekou.ctx.site.docs.length > n, sample.docs.length);
+  const flow = (await st()).docs.at(-1).cur.body.flow;
+  const dayNos = flow.match(/^\d+日目/gm) || [];
+  assert.ok(dayNos.length > 0 && !flow.includes('【')); assert.equal(new Set(dayNos).size, dayNos.length); // 同じ「n日目」が2回出ない（1つの工程表だけ）
+  await pdlg().locator('.head .x').click();
+  ok('施工資料：型から作るときに、引用する工程表を選べる（選ぶと、その工程表の流れだけが入る）');
+
+  // 現場情報：設備概要と施工者の取り込み
+  await p.click('#tabs [data-tab="info"]');
+  await p.fill('[aria-label="施工者（自社名）"]', '株式会社テスト施工');
+  const [dl] = await Promise.all([p.waitForEvent('download'), p.click('#view [data-act="infoXlsx"]')]);
+  const xp = join(tmp, 'info9.xlsx'); await dl.saveAs(xp);
+  await p.click('#top [data-act="newSite"]');
+  { const [fc] = await Promise.all([p.waitForEvent('filechooser'), p.click('#view [data-act="infoImport"]')]); await fc.setFiles(xp); }
+  assert.match(await pdlg().innerText(), /設備概要[\s\S]*1 行/);
+  await pdlg().locator('.foot button', { hasText: '取り込む' }).click();
+  await p.waitForFunction(() => window.__sekou.ctx.site.info.equip.length > 0);
+  assert.deepEqual([(await st()).info.equip, (await st()).info.sekosha, (await st()).info.koji], [sample.info.equip, '株式会社テスト施工', sample.info.koji]);
+  ok('現場情報：出した Excel を取り込むと、設備概要の表と施工者も入る');
+
+  // 全部の現場をまとめて保存・元に戻す
+  const nSites = await p.evaluate(() => window.__sekou.ctx.store.sites.length);
+  assert.equal(nSites, 2);
+  const [dz] = await Promise.all([p.waitForEvent('download'), p.click('#top [data-act="saveAll"]')]);
+  assert.match(dz.suggestedFilename(), /^施工管理資料_全現場_\d{8}\.zip$/);
+  const zp = join(tmp, 'all9.zip'); await dz.saveAs(zp);
+  const all = await unpackAny(readFileSync(zp));
+  assert.deepEqual([all.kind, all.items.length], ['all', 2]);
+  await p.click('#top [data-act="delSite"]'); await pdlg().locator('.foot button', { hasText: '削除する' }).click();
+  await p.waitForFunction(() => window.__sekou.ctx.store.sites.length === 1);
+  await p.evaluate(() => { window.__sekou.ctx.site.info.biko = '消える前の内容'; });
+  { const [fc] = await Promise.all([p.waitForEvent('filechooser'), p.click('#top [data-act="open"]')]); await fc.setFiles(zp); }
+  assert.match(await pdlg().innerText(), /2 現場[\s\S]*1 現場は、すでに/);
+  await pdlg().locator('.foot button', { hasText: '読み込む' }).click();
+  await p.waitForFunction(() => window.__sekou.ctx.store.sites.length === 2);
+  assert.deepEqual(await p.evaluate(() => window.__sekou.ctx.store.sites.map(s => s.id).sort()), all.items.map(x => x.site.id).sort());
+  assert.ok(!(await p.evaluate(() => window.__sekou.ctx.store.sites.map(s => s.info.biko))).includes('消える前の内容')); // 同じ現場は、ファイルの内容に置き換わる
+  ok('現場ファイル：全部の現場を1つのファイルに保存して、「開く」で元に戻せる（同じ現場は置き換え、無い現場は足す）');
+  await c9.close();
+}
 
 assert.deepEqual(errors, []);
 ok('ブラウザのエラーなし');

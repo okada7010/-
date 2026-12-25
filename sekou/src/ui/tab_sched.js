@@ -5,6 +5,7 @@ import { newSchedule, newTask, scheduleDays, scheduleWarnings, scheduleFileName,
 import { ganttTable, scheduleHtml, kpiHtml, ganttLegend } from '../core/report.js';
 import { scheduleWorkbook } from '../core/xlsx.js';
 import { today, clone, uid } from '../core/util.js';
+import { pruneDailyProgress } from '../core/link.js';
 
 const TASK_COLS = [
   { k: 'kubun', label: '区分', w: 120, ph: '機械工事 など' },
@@ -58,6 +59,7 @@ export function render(root, ctx) {
     onDone: (recs, mode, src) => {
       const fresh = !s.tasks.length; // 空の工程表への取り込みは、改訂・作成者・作成日も、読んだ内容にする
       const n = importTasks(s, recs, mode);
+      pruneDailyProgress(site); // 置き換えで消えた作業の進捗率を、日報からも消す
       const x = readGanttExtras(src.sheets, src.si, src.head);
       applyGanttExtras(site, s, x, fresh ? 'replace' : mode);
       touch(); ctx.refreshTop?.(); ctx.render();
@@ -83,25 +85,27 @@ export function render(root, ctx) {
 
   const hint = () => (s.base ? '' : `（空欄＝今日 ${baseDate(s).slice(5).replace('-', '/')}）`);
   const baseHint = h('span', { class: 'cap', id: 'schedBaseHint' }, hint());
-  root.append(
+  // 1日刻みだけの部品は、時間刻みのとき null になる。append は null を「null」という文字にしてしまうので、除いてから足す
+  root.append(...[
     h('div', { class: 'bar' },
       h('span', { class: 'cap' }, '工程表'),
       h('select', { id: 'schedSel', 'aria-label': '工程表を選ぶ', onchange: e => { ctx.ui.schedId = e.target.value; ctx.render(); } }, site.schedules.map(x => h('option', { value: x.id, selected: x.id === s.id }, x.name))),
       h('input', { type: 'text', value: s.name, 'aria-label': '工程表の名前', style: { width: '160px' }, oninput: e => { s.name = e.target.value; touch(); const o = document.querySelector('#schedSel option:checked'); if (o) o.textContent = s.name; } }),
       h('button', { 'data-act': 'schedAdd', onclick: () => add(s.unit) }, '追加'),
       h('button', { 'data-act': 'schedDup', onclick: () => add(s.unit, s) }, '複製'),
-      h('button', { class: 'danger', 'data-act': 'schedDel', onclick: async () => { if (await confirmDlg(`工程表「${s.name}」を削除します。`, '削除する', true)) { site.schedules = site.schedules.filter(x => x.id !== s.id); ctx.ui.schedId = null; ctx.save(); ctx.render(); } } }, '削除'),
-      h('span', { class: 'cap' }, '刻み'),
+      h('button', { class: 'danger', 'data-act': 'schedDel', onclick: async () => { if (await confirmDlg(`工程表「${s.name}」を削除します。`, '削除する', true)) { site.schedules = site.schedules.filter(x => x.id !== s.id); pruneDailyProgress(site); ctx.ui.schedId = null; ctx.save(); ctx.render(); } } }, '削除'),
+      h('span', { class: 'grp' }, h('span', { class: 'cap' }, '刻み'),
       h('select', { id: 'schedUnit', 'aria-label': '刻み', onchange: e => { s.unit = e.target.value; touch(); ctx.render(); } },
-        h('option', { value: 'day', selected: s.unit === 'day' }, '1日（ガントチャート）'), h('option', { value: 'hour', selected: s.unit === 'hour' }, '時間（短い工事）')),
-      day ? [h('span', { class: 'cap' }, '基準日'),
+        h('option', { value: 'day', selected: s.unit === 'day' }, '1日（ガントチャート）'), h('option', { value: 'hour', selected: s.unit === 'hour' }, '時間（短い工事）'))),
+      // ラベルと欄を組にする（画面の幅で折り返すときに、ラベルだけが前の行に残らないように）
+      day ? [h('span', { class: 'grp' }, h('span', { class: 'cap' }, '基準日'),
         h('input', { type: 'date', id: 'schedBase', 'aria-label': '基準日', value: s.base || '', title: '進み具合を見る日。空欄なら今日', onchange: e => { s.base = e.target.value; touch(); drawGantt(); baseHint.textContent = hint(); } }),
-        baseHint,
-        h('span', { class: 'cap' }, '改訂'),
-        h('input', { type: 'text', id: 'schedRev', 'aria-label': '改訂', value: s.rev || '', placeholder: '第1版', style: { width: '70px' }, oninput: e => { s.rev = e.target.value; touch(); } }),
-        h('span', { class: 'cap' }, '作成者'),
-        h('input', { type: 'text', id: 'schedAuthor', 'aria-label': '作成者', value: s.author || '', placeholder: site.info.tanto || '部署・氏名', title: '空欄なら、現場情報の担当者', style: { width: '120px' }, oninput: e => { s.author = e.target.value; touch(); } })] : null,
-      s.unit === 'hour' ? [h('span', { class: 'cap' }, '時間帯'), hourOpt(s.hourFrom, '表示を始める時刻', 0, 23), '〜', hourOpt(s.hourTo, '表示を終える時刻', s.hourFrom + 1, 24)] : null,
+        baseHint),
+        h('span', { class: 'grp' }, h('span', { class: 'cap' }, '改訂'),
+        h('input', { type: 'text', id: 'schedRev', 'aria-label': '改訂', value: s.rev || '', placeholder: '第1版', style: { width: '70px' }, oninput: e => { s.rev = e.target.value; touch(); } })),
+        h('span', { class: 'grp' }, h('span', { class: 'cap' }, '作成者'),
+        h('input', { type: 'text', id: 'schedAuthor', 'aria-label': '作成者', value: s.author || '', placeholder: site.info.tanto || '部署・氏名', title: '空欄なら、現場情報の担当者', style: { width: '120px' }, oninput: e => { s.author = e.target.value; touch(); } }))] : null,
+      s.unit === 'hour' ? h('span', { class: 'grp' }, h('span', { class: 'cap' }, '時間帯'), hourOpt(s.hourFrom, '表示を始める時刻', 0, 23), '〜', hourOpt(s.hourTo, '表示を終える時刻', s.hourFrom + 1, 24)) : null,
       h('div', { class: 'grp', style: { marginLeft: 'auto' } },
       h('button', { 'data-act': 'schedImport', onclick: doImport }, '取り込み（Excel・CSV）'),
       h('button', { 'data-act': 'schedXlsx', onclick: () => ctx.xlsx(scheduleFileName(site, s), scheduleWorkbook(site, s)) }, 'Excel'),
@@ -109,7 +113,7 @@ export function render(root, ctx) {
     h('section', { class: 'card' }, h('h3', {}, '作業'),
       tableEdit({
         cols: day ? GANTT_COLS : TASK_COLS, rows: s.tasks,
-        onChange: () => { touch(); drawGantt(); },
+        onChange: kind => { if (kind === 'rows') pruneDailyProgress(site); touch(); drawGantt(); },
         newRow: () => { const last = s.tasks[s.tasks.length - 1]; return newTask({ kubun: last?.kubun || '', sd: last?.ed || last?.sd || site.info.from || '', st: last?.et || '', ed: last?.ed || last?.sd || site.info.from || '' }); },
         addLabel: '作業を追加', empty: '作業はまだありません。「作業を追加」か「取り込み」で入れてください。'
       }), warn),
@@ -127,7 +131,8 @@ export function render(root, ctx) {
       })),
     day ? h('section', { class: 'card' }, h('h3', {}, '休工日（会社休日・現場の休工日）'),
       h('p', { class: 'msg' }, '土曜・日曜と国民の祝日は、自動で休みの色になります。年末年始・夏季休暇・現場の休工日などを、ここに足します。'),
-      tableEdit({ cols: [{ k: 'date', label: '日付', type: 'date', w: 140 }, { k: 'name', label: '名称', w: 260, ph: '年末年始休暇 など' }], rows: s.holidays, onChange: () => { touch(); drawGantt(); }, newRow: () => ({ date: '', name: '' }), addLabel: '休工日を追加', empty: '休工日はまだありません。' })) : null);
+      tableEdit({ cols: [{ k: 'date', label: '日付', type: 'date', w: 140 }, { k: 'name', label: '名称', w: 260, ph: '年末年始休暇 など' }], rows: s.holidays, onChange: () => { touch(); drawGantt(); }, newRow: () => ({ date: '', name: '' }), addLabel: '休工日を追加', empty: '休工日はまだありません。' })) : null
+  ].filter(Boolean));
   drawGantt();
   if (ctx.ui.schedImportNow) { ctx.ui.schedImportNow = false; doImport(); }
 }

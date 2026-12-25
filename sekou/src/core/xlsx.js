@@ -8,6 +8,8 @@ import { buildGanttSheets } from './gantt_xlsx.js';
 import { dayDiff } from './util.js';
 import { dailyTotals, workerHours, monthlyReport, alMonthly } from './daily.js';
 import { TODO_COLS } from './todo.js';
+import { dailyProgress } from './link.js';
+import { validDate } from './schedule.js';
 import { revLabel, issueGroup } from './docs.js';
 
 const FONT = { name: '游ゴシック', size: 11 };
@@ -236,11 +238,14 @@ export function ledgerWorkbook(site, group) {
 
 // ── 日報（作業報告書と AL日報の2シート） ──
 export function dailyWorkbook(site, d) {
-  const wb = book(), i = site.info, t = dailyTotals(d);
+  const wb = book(), i = site.info, t = dailyTotals(d), prog = dailyProgress(site, d);
   const when = `${fmtDate(d.date)}${d.date ? `（${youbi(d.date)}）` : ''}`;
   tableSheet(wb, '作業報告書', '作業報告書', [['発行日', `${when}　天気：${d.weather || ''}`], ['顧客', i.kyaku], ['設備名称', d.setsubi || [i.maker, i.kata].filter(Boolean).join(' ')], ['内容', d.naiyo || i.koji], ['作成', i.tanto],
     ['本日の人員', Object.entries(t.byCompany).map(([c, n]) => `${c} ${n}人`).join('、') + `　計 ${t.people}人`]],
-    [{ label: '項目', w: 20 }, { label: '内容', w: 90 }], [['本日の作業内容', d.work], ['次回作業', d.next], ['課題等', d.issues]], false);
+    [{ label: '項目', w: 20 }, { label: '内容', w: 90 }], [['本日の作業内容', d.work],
+      // その日に入れた、工程表の作業の進捗率（印刷・PDF の「工程の進捗」と同じ内容）
+      ...(prog.length ? [['工程の進捗', prog.map(({ t: k, prog: p }) => `${[k.kubun, k.name].filter(Boolean).join('／')}${validDate(k.sd) ? `（予定 ${fmtMD(k.sd)}${validDate(k.ed) && k.ed !== k.sd ? `〜${fmtMD(k.ed)}` : ''}）` : ''}：${p}%`).join('\n')]] : []),
+      ['次回作業', d.next], ['課題等', d.issues]], false);
   tableSheet(wb, '現場用日報', '現場用日報', [['作業日', when], ['プロジェクトNo.', i.ankenNo], ['現場名', [i.kyaku, i.genba].filter(Boolean).join('　')], ['作業内容', d.naiyo || i.koji]],
     [{ label: '会社', w: 18 }, { label: '氏名', w: 14 }, { label: '開始', w: 8 }, { label: '終了', w: 8 }, { label: '時間(h)', w: 9 }, { label: '時間外(h)', w: 10 }, { label: '通勤経路', w: 26 }, { label: '交通費', w: 10 }, { label: '宿泊', w: 12 }, { label: '出張手当', w: 10 }],
     (d.workers || []).map(w => [w.company, w.name, fmtTime(w.from), fmtTime(w.to), workerHours(w), num(w.overtime), w.route, num(w.fare), w.stay, num(w.allowance)]));
@@ -289,6 +294,8 @@ function cellValue(cell) {
     const d = `${v.getUTCFullYear()}-${p2(v.getUTCMonth() + 1)}-${p2(v.getUTCDate())}`;
     return v.getUTCHours() || v.getUTCMinutes() ? `${d}T${p2(v.getUTCHours())}:${p2(v.getUTCMinutes())}` : d;
   }
+  // % の書式のセル（0.6 を「60%」と表示）は、表示どおりの文字にする（数の 1 が 1% か 100% かを取り違えないため）
+  if (typeof v === 'number' && /%/.test(String(cell.numFmt || '').replace(/"[^"]*"|\\./g, ''))) return `${Math.round(v * 1e6) / 1e4}%`;
   return v == null ? '' : v;
 }
 

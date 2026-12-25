@@ -7,6 +7,7 @@ import { MAX_DAYS, scheduleDays, scheduleKpi, baseDate, isMilestone, planDays, t
 import { holidaysOfYear } from './holidays.js';
 import { addDays, dayDiff, youbi } from './util.js';
 import { crewWithDaily } from './link.js';
+import { sekoshaOf } from './model.js';
 
 const FONT = 'Meiryo UI';
 const C = {
@@ -94,7 +95,7 @@ export function buildGanttSheets(wb, site, s) {
   // 2〜4行め：工事の項目
   const top = [
     ['工事件名', i.koji || '', '発 注 者', i.kyaku ? `${i.kyaku} 様` : '', '作成日', xl(s.created)],
-    ['工事場所', i.jusho || '', '施 工 者', '株式会社APT', '改　訂', String(s.rev || '').trim()],
+    ['工事場所', i.jusho || '', '施 工 者', sekoshaOf(i), '改　訂', String(s.rev || '').trim()],
     ['工　　期', null, '基 準 日', null, '作成者', String(s.author || '').trim() || i.tanto || '']
   ];
   top.forEach(([a, av, b, bv, c, cv], n) => {
@@ -107,7 +108,9 @@ export function buildGanttSheets(wb, site, s) {
   set(4, 3, span ? xl(from) : null, { ...dateVal, fmt: `${DATE_FMT}" ～"` });
   merge(4, 4, 4, 5, span ? xl(to) : null, dateVal);
   merge(4, 8, 4, 11, validDate(s.base) ? xl(base) : f('TODAY()', xl(base)), dateVal);
-  ws.getCell(4, 3).note = '工期の開始日。工程表の日付の列は、この日から並びます。';
+  // 日付の列は、ふつうは工期の開始日（C4）から並ぶ。工期より前に実績・出面がある（または工期が空の）ときは、O10 にじかに入れた日から並ぶ
+  ws.getCell(4, 3).note = span && start === from ? '工期の開始日。工程表の日付の列は、この日から並びます。'
+    : '工期の開始日。この工程表は、工期より前の実績・出面（または工期が空）に合わせて、日付の列が O10 の日付から並んでいます。この日を直しても日付の列は動かないので、動かすときは O10 を直します。';
   ws.getCell(4, 4).note = '工期の終了日。';
   ws.getCell(4, 8).note = '基準日。この日の時点で、状態と進み具合を計算します。今日にするときは =TODAY() と入れます。';
   ws.getRow(5).height = 6; ws.getRow(8).height = 6;
@@ -262,7 +265,8 @@ export function buildGanttSheets(wb, site, s) {
     .map(([st, font, bg]) => ex(`K12="${st}"`, { ...fillOf(bg), font: { bold: true, color: { argb: font } } })));
   cf(`J${R0}:J${rEnd}`, [{ type: 'dataBar', cfvo: [{ type: 'num', value: 0 }, { type: 'num', value: 1 }], color: { argb: 'FFA9D08E' }, gradient: false }]);
   cf(`B${R0}:B${rEnd}`, [ex('OR(ISNUMBER(SEARCH("検査",B12)),ISNUMBER(SEARCH("立会",B12)))', { font: { bold: true, color: { argb: C.purple } } })]);
-  cf(`O${rP}:${LAST}${rP}`, [{ type: 'colorScale', cfvo: [{ type: 'num', value: 0 }, { type: 'max' }], color: [{ argb: C.white }, { argb: 'FFF8CBAD' }] }]);
+  // 予定人員の行：休日で 0 人の日は、灰色（色の濃淡は 0 を白に塗るので、それより先に見る）。休日でも人が入る日は、濃淡のまま
+  cf(`O${rP}:${LAST}${rP}`, [ex(`AND(${OFF7},O${rP}=0)`, fillOf(C.off)), { type: 'colorScale', cfvo: [{ type: 'num', value: 0 }, { type: 'max' }], color: [{ argb: C.white }, { argb: 'FFF8CBAD' }] }]);
   cf(`O${rP}:${LAST}${rW}`, [ex(OFF7, fillOf(C.off))]);
   cf(`O${rW}:${LAST}${rW}`, [ex(`O${rW}="雨"`, { font: { bold: true, color: { argb: C.blue } } }), ex(`O${rW}="晴"`, { font: { bold: true, color: { argb: 'FFC55A11' } } })]);
 

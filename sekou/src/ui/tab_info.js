@@ -1,7 +1,7 @@
 // 現場情報：入力、取り込み（Excel・CSV・JSON）、出力
 import { h, formGrid, tableEdit, dialog, toast, pickFiles, preview } from './ui.js';
 import { readTableFile } from './importer.js';
-import { INFO_FIELDS, EQUIP_COLS, siteLabel } from '../core/model.js';
+import { INFO_FIELDS, EQUIP_COLS, siteLabel, equipFromRows, equipFromJson } from '../core/model.js';
 import { labelPairs, parseDateCell } from '../core/table.js';
 import { infoHtml } from '../core/report.js';
 import { infoWorkbook } from '../core/xlsx.js';
@@ -28,15 +28,16 @@ async function importInfo(ctx) {
   const [file] = await pickFiles('.xlsx,.csv,.json');
   if (!file) return;
   const info = ctx.site.info;
-  let found = {};
+  let found = {}, equip = [];
   try {
     if (/\.json$/i.test(file.name)) {
       const j = JSON.parse(await file.text());
       const src = j.site?.info || j.info || j;
       for (const f of INFO_FIELDS) if (src[f.k] != null && String(src[f.k]).trim() !== '') found[f.k] = String(src[f.k]);
+      equip = equipFromJson(src.equip);
     } else {
       const sheets = await readTableFile(file);
-      for (const s of sheets) found = { ...labelPairs(s.rows, INFO_FIELDS), ...found };
+      for (const s of sheets) { found = { ...labelPairs(s.rows, INFO_FIELDS), ...found }; if (!equip.length) equip = equipFromRows(s.rows); }
       for (const f of INFO_FIELDS) {
         if (!(f.k in found)) continue;
         found[f.k] = f.type === 'date' ? parseDateCell(found[f.k]) : String(found[f.k]);
@@ -45,8 +46,9 @@ async function importInfo(ctx) {
     }
   } catch (e) { toast(e.message || 'ファイルを読めませんでした。', 'err'); return; }
   const keys = INFO_FIELDS.filter(f => f.k in found);
-  if (!keys.length) { toast('現場情報の見出し（客先名称・工事名称・住所など）が見つかりませんでした。', 'err'); return; }
+  if (!keys.length && !equip.length) { toast('現場情報の見出し（客先名称・工事名称・住所など）が見つかりませんでした。', 'err'); return; }
   const pick = new Set(keys.map(f => f.k));
+  let takeEquip = equip.length > 0; // 設備概要の表（名称・数量・号機）も、見つかれば取り込む
   dialog({
     title: '現場情報の取り込み', wide: true,
     body: h('div', {},
@@ -55,12 +57,17 @@ async function importInfo(ctx) {
         h('thead', {}, h('tr', {}, h('th', {}, ''), h('th', {}, '項目'), h('th', {}, '取り込む内容'), h('th', {}, 'いまの内容'))),
         h('tbody', {}, keys.map(f => h('tr', {},
           h('td', {}, h('input', { type: 'checkbox', checked: true, 'aria-label': `${f.label} を取り込む`, onchange: e => { e.target.checked ? pick.add(f.k) : pick.delete(f.k); } })),
-          h('td', {}, f.label), h('td', {}, found[f.k]), h('td', { class: 'cap' }, info[f.k] || '（空）')))))),
+          h('td', {}, f.label), h('td', {}, found[f.k]), h('td', { class: 'cap' }, info[f.k] || '（空）'))),
+        equip.length ? h('tr', {},
+          h('td', {}, h('input', { type: 'checkbox', checked: true, 'aria-label': '設備概要 を取り込む', onchange: e => { takeEquip = e.target.checked; } })),
+          h('td', {}, '設備概要（名称・数量・号機）'), h('td', {}, `${equip.length} 行（${equip.map(e => e.name).filter(Boolean).slice(0, 4).join('、')}${equip.length > 4 ? ' ほか' : ''}）`),
+          h('td', { class: 'cap' }, info.equip.length ? `${info.equip.length} 行` : '（空）')) : null))),
     buttons: [{ label: 'やめる' }, {
       label: '取り込む', primary: true, onClick: () => {
         for (const k of pick) info[k] = found[k];
+        if (takeEquip) info.equip = equip;
         ctx.save(); ctx.refreshTop(); ctx.render();
-        toast(`${pick.size} 項目を取り込みました。`);
+        toast(`${pick.size + (takeEquip ? 1 : 0)} 項目を取り込みました。`);
       }
     }]
   });
