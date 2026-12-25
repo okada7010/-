@@ -23,7 +23,7 @@ export const TASK_TARGETS = [
   { k: 'memo', label: '備考', alias: ['メモ', '特記', '特記事項'] }
 ];
 
-const MAX_DAYS = 400;
+export const MAX_DAYS = 400;
 
 export function newSchedule(name, unit = 'hour') {
   return {
@@ -149,7 +149,9 @@ export function importTasks(s, records, mode) {
   for (const r of records) {
     const name = String(r.name ?? '').trim();
     const solo = String(r._solo ?? '').trim();
-    if (/^[＜<【\[]?備考/.test(name || solo)) break;
+    // 予定・実績の2段の表の「予定」の行は、作業の行（「備考…」で始まる作業で止めない・日付のない作業を区分の見出しにしない）
+    const planRow = twoRows && /^予/.test(String(r.yj ?? '').trim());
+    if (!planRow && /^[＜<【\[]?備考/.test(name || solo)) break;
     // 予定・実績の2段の工程表：表の下の、人員の行で終わる。注記（※…）・天候・凡例の行は、作業にも区分にもしない
     const lead = String(r.no ?? '').trim() || solo;
     if (/^(予定人員|実績人員)/.test(lead)) break;
@@ -167,8 +169,8 @@ export function importTasks(s, records, mode) {
     const st = parseTimeCell(r.st) || (sd ? parseTimeCell(dateTimeOnly(r.sd)) : parseTimeCell(r.sd));
     const et = parseTimeCell(r.et) || (ed ? parseTimeCell(dateTimeOnly(r.ed)) : parseTimeCell(r.ed));
     // 区分の見出し：作業内容だけの行、または1つのセルだけの行（見出しが別の列に入っている表）
-    if (!name) { if (solo && !hasKubunCol && anyDate && !/^\d{4}-\d{2}-\d{2}|^[日月火水木金土]$|^\d+月$/.test(solo)) kubun = solo; continue; }
-    if (!sd && !hasKubunCol && anyDate) { kubun = name; continue; }
+    if (!name && !(planRow && sd)) { if (solo && !hasKubunCol && anyDate && !/^\d{4}-\d{2}-\d{2}|^[日月火水木金土]$|^\d+月$/.test(solo)) kubun = solo; continue; }
+    if (!sd && !hasKubunCol && anyDate && !planRow) { kubun = name; continue; }
     if (!ed && sd) ed = sd;
     // 区分の列が縦に結合されている表は、2行め以降が空になるので、上の行の区分を引き継ぐ
     // （予定・実績の2段の表は、行ごとに区分を持つので引き継がない。空の区分を、上の「検査・立会」などに変えないため）
@@ -216,7 +218,8 @@ export function taskStatus(t, base) {
   if (progOf(t) >= 1) return '完了';
   if (!validDate(t.asd) && base < t.sd) return '未着手';
   const ed = validDate(t.ed) ? t.ed : t.sd;
-  if (base > ed || planRatio(t, base) - progOf(t) > 0.2) return '遅延';
+  // 「20 ポイントを超えて」遅れたら遅延（ちょうど 20 は遅延にしない。0.8-0.6 が 0.2000…07 になる誤差をまるめる）
+  if (base > ed || Math.round((planRatio(t, base) - progOf(t)) * 1e9) / 1e9 > 0.2) return '遅延';
   return '進行中';
 }
 

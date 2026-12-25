@@ -3,7 +3,7 @@
 //   A〜K 列＝項目、L〜N 列＝かくれた計算の列、O 列から右＝日付（1日1列）。作業は2行1組（上＝予定、下＝実績）。
 //   状態・日数・予定人員・進み具合の数字は数式、棒・休みの日・基準日の色は条件付き書式。Excel の上で直しても、表が動く。
 //   数式には、開いたときの値（このツールで計算した値）も入れておく（このツールで読み戻すため）。
-import { scheduleDays, scheduleKpi, baseDate, isMilestone, planDays, taskStatus, actualRange, planPeople, kubunList, crewNote, validDate } from './schedule.js';
+import { MAX_DAYS, scheduleDays, scheduleKpi, baseDate, isMilestone, planDays, taskStatus, actualRange, planPeople, kubunList, crewNote, validDate } from './schedule.js';
 import { holidaysOfYear } from './holidays.js';
 import { addDays, dayDiff, youbi } from './util.js';
 
@@ -32,10 +32,12 @@ export function buildGanttSheets(wb, site, s) {
   const tasks = s.tasks.filter(t => String(t.name || '').trim() || validDate(t.sd));
   // 日付の列：工期の開始日（それより前に作業・実績があれば、その日）から。様式と同じ 77 日分は必ず出す
   const days = scheduleDays(s);
-  const from = k.from || days[0] || base, to = k.to && k.to >= from ? k.to : from;
+  const span = !!(k.from && k.to && k.to >= k.from);            // 工期が分かるか（日付のない工程表は、工期の欄を空にする）
+  const from = span ? k.from : (days[0] || base), to = span ? k.to : from;
   const start = days[0] && days[0] < from ? days[0] : from;
   const end = days.length && days[days.length - 1] > to ? days[days.length - 1] : to;
-  const nD = Math.max(MIN_DAYS, dayDiff(start, end) + 1), last = D0 + nD - 1;
+  const allD = dayDiff(start, end) + 1, cut = allD > MAX_DAYS;    // 画面と同じく、日付の列は 400 日まで
+  const nD = Math.max(MIN_DAYS, Math.min(allD, MAX_DAYS)), last = D0 + nD - 1;
   const dayAt = n => addDays(start, n), col = n => colName(D0 + n), LAST = colName(last);
   const slots = Math.max(MIN_SLOTS, tasks.length), rEnd = R0 + slots * 2 - 1;
   const rP = rEnd + 1, rA = rEnd + 2, rW = rEnd + 3, rL = rEnd + 5;
@@ -53,6 +55,7 @@ export function buildGanttSheets(wb, site, s) {
     pageSetup: { paperSize: 8, orientation: 'landscape', fitToPage: true, fitToWidth: 1, fitToHeight: 1, horizontalCentered: true, margins: { left: 0.3, right: 0.3, top: 0.3, bottom: 0.3, header: 0.2, footer: 0.2 } },
     views: [{ state: 'frozen', xSplit: D0 - 1, ySplit: R0 - 1, showGridLines: false }]
   });
+  ws.properties.defaultColWidth = 9;                              // B 列（幅 9）は列の定義が書かれないので、既定の幅を 9 にしておく
   FIX_W.forEach((w, n) => { ws.getColumn(n + 1).width = w; });
   for (const c of [12, 13, 14]) { ws.getColumn(c).width = 2; ws.getColumn(c).hidden = true; }
   for (let c = D0; c <= last; c++) ws.getColumn(c).width = 2.7;
@@ -100,27 +103,28 @@ export function buildGanttSheets(wb, site, s) {
     merge(r, 20, r, 31, cv, cv instanceof Date ? { ...VAL2, fmt: '[$-411]yyyy"年"mm"月"dd"日"' } : VAL2);
     ws.getRow(r).height = 20;
   });
-  set(4, 3, xl(from), { ...dateVal, fmt: `${DATE_FMT}" ～"` });
-  merge(4, 4, 4, 5, xl(to), dateVal);
-  merge(4, 8, 4, 11, s.base ? xl(base) : f('TODAY()', xl(base)), dateVal);
+  set(4, 3, span ? xl(from) : null, { ...dateVal, fmt: `${DATE_FMT}" ～"` });
+  merge(4, 4, 4, 5, span ? xl(to) : null, dateVal);
+  merge(4, 8, 4, 11, validDate(s.base) ? xl(base) : f('TODAY()', xl(base)), dateVal);
   ws.getCell(4, 3).note = '工期の開始日。工程表の日付の列は、この日から並びます。';
   ws.getCell(4, 4).note = '工期の終了日。';
   ws.getCell(4, 8).note = '基準日。この日の時点で、状態と進み具合を計算します。今日にするときは =TODAY() と入れます。';
   ws.getRow(5).height = 6; ws.getRow(8).height = 6;
 
   // 6〜7行め：進み具合の数字（基準日の時点）
+  const NOSPAN = 'IF(OR($C$4="",$D$4=""),"",';
   const total = dayDiff(from, to) + 1, elapsed = Math.max(0, dayDiff(from, base < to ? base : to) + 1), remain = Math.min(total, Math.max(0, dayDiff(base, to)));
   merge(6, 1, 6, 11, '次の検査・立会', { fill: C.purple, font: wFont(), al: { horizontal: 'center', wrapText: true } });
-  const NEXT = `_xlfn.MINIFS(${rng('G')},${rng1('L')},"◆",${rng('F')},"予定",${rng('G')},">="&$H$4)`;
+  const NEXT = `_xlfn.MINIFS(${rng('G')},${rng1('L')},"◆",${rng('F')},"予定",${rng('G')},">="&$H$4,${rng('N')},">0")`; // N>0：作業内容と日数のある行だけ
   merge(7, 1, 7, 5, f(`IF(${NEXT}=0,"予定なし",${NEXT})`, k.next ? xl(k.next.date) : '予定なし'),
     { fill: C.pale, font: { size: 18, bold: true, color: { argb: C.purple } }, al: { horizontal: 'center', wrapText: true }, fmt: '[$-411]m/d(aaa)' });
-  merge(7, 6, 7, 11, f(`IF(A7="予定なし","",IFERROR(INDEX(${rng('C')},MATCH(1,INDEX((${rng1('L')}="◆")*(${rng('G')}=A7)*(${rng('F')}="予定"),0),0)),""))`, k.next ? k.next.name : ''),
+  merge(7, 6, 7, 11, f(`IF(A7="予定なし","",IFERROR(INDEX(${rng('C')},MATCH(1,INDEX((${rng1('L')}="◆")*(${rng('G')}=A7)*(${rng('F')}="予定")*(${rng('N')}>0),0),0)),""))`, k.next ? k.next.name : ''),
     { fill: C.pale, font: { size: 12, bold: true, color: { argb: C.purple } }, al: { horizontal: 'left', indent: 1, wrapText: true } });
   const kc = n => col(n * 11); // 数字の枠：日付の列 10 列ぶん、1列あけて並べる
   [
-    ['工期', C.navy, f('IF(OR($C$4="",$D$4=""),"",$D$4-$C$4+1)', total), '0"日"'],
-    ['経過日数', C.slate, f('MAX(0,MIN($H$4,$D$4)-$C$4+1)', elapsed), '0"日"'],
-    ['残日数', C.slate, f(`MIN(${kc(0)}7,MAX(0,$D$4-$H$4))`, remain), '0"日"'],
+    ['工期', C.navy, f('IF(OR($C$4="",$D$4=""),"",$D$4-$C$4+1)', span ? total : ''), '0"日"'],
+    ['経過日数', C.slate, f(`${NOSPAN}MAX(0,MIN($H$4,$D$4)-$C$4+1))`, span ? elapsed : ''), '0"日"'],
+    ['残日数', C.slate, f(`${NOSPAN}MIN(${kc(0)}7,MAX(0,$D$4-$H$4)))`, span ? remain : ''), '0"日"'],
     ['予定進捗', C.blue, f(`IFERROR(SUM(${rng('L')})/SUM(${rng('N')}),0)`, k.plan), '0%'],
     ['実績進捗', C.green, f(`IFERROR(SUM(${rng('M')})/SUM(${rng('N')}),0)`, k.actual), '0%'],
     ['差異（実績−予定）', C.brown, f(`${kc(4)}7-${kc(3)}7`, k.diff), '+0%;[Red]-0%;0%'],
@@ -135,11 +139,12 @@ export function buildGanttSheets(wb, site, s) {
   // 9〜11行め：見出し（左の項目は3行を結合。日付の列は、月・日・曜日）
   ['No', '区分', '作業内容', '協力会社・担当', '人員\n(人/日)', '予/実', '開始', '終了', '日数', '進捗率', '状態']
     .forEach((l, n) => merge(9, n + 1, 11, n + 1, l, { fill: C.navy, font: wFont(), al: { horizontal: 'center', wrapText: true } }));
-  const d0 = start === from ? '$C$4' : `$${col(0)}$10`;
+  const lit = !span || start !== from;                           // 日付の列の最初の日を、じかに入れるか（工期の開始日と違う・工期が空）
+  const d0 = lit ? `$${col(0)}$10` : '$C$4';
   for (let n = 0; n < nD; n++) {
     const c = D0 + n, a = col(n), d = dayAt(n);
     set(9, c, f(`IF(OR(${n}=0,DAY(${a}10)=1),MONTH(${a}10)&"月","")`, n === 0 || d.slice(8) === '01' ? `${+d.slice(5, 7)}月` : ''), { fill: C.navy, font: wFont(8), al: { horizontal: 'left' } });
-    set(10, c, n === 0 && start !== from ? xl(start) : f(`${d0}+${n}`, xl(d)), { fill: C.blue, font: wFont(8), al: { horizontal: 'center' }, fmt: 'd' });
+    set(10, c, n === 0 && lit ? xl(start) : f(`${d0}+${n}`, xl(d)), { fill: C.blue, font: wFont(8), al: { horizontal: 'center' }, fmt: 'd' });
     set(11, c, f(`CHOOSE(WEEKDAY(${a}10),"日","月","火","水","木","金","土")`, youbi(d)), { fill: C.blue, font: { size: 7, color: { argb: C.white } }, al: { horizontal: 'center' } });
   }
   ws.getRow(9).height = 15; ws.getRow(10).height = 15; ws.getRow(11).height = 13;
@@ -159,16 +164,16 @@ export function buildGanttSheets(wb, site, s) {
     const sd = t && validDate(t.sd) ? t.sd : '', ed = sd ? (validDate(t.ed) ? t.ed : sd) : '';
     const asd = t && validDate(t.asd) ? t.asd : '', aed = asd && validDate(t.aed) ? t.aed : '';
     const ar = t ? actualRange(t, base) : null;
-    const prog = !t || t.prog === '' || t.prog == null || !Number.isFinite(+t.prog) ? null : Math.min(100, Math.max(0, Math.round(+t.prog))) / 100;
+    const prog = !t || t.prog === '' || t.prog == null || !Number.isFinite(+t.prog) ? null : Math.round(Math.min(100, Math.max(0, +t.prog)) * 1e6) / 1e8; // 小数の進捗率（99.5% など）は、そのまま
     const nin = !t || t.nin === '' || t.nin == null ? null : (Number.isFinite(+t.nin) ? +t.nin : String(t.nin));
     const cell = (c, v, st) => { merge(r, c, q, c, v, { ...st, border: bTop }); ws.getCell(q, c).border = { left: side('thin'), right: side('thin'), bottom: side('thin') }; };
     cell(1, f(`IF(C${r}="","",${j + 1})`, named ? j + 1 : ''), { al: { horizontal: 'center', wrapText: true } });
     cell(2, t?.kubun || null, { font: inFont, al: { horizontal: 'center', wrapText: true } });
-    cell(3, t?.name || null, { font: inFont, al: { horizontal: 'left', indent: 1, wrapText: true } });
+    cell(3, String(t?.name || '').trim() || null, { font: inFont, al: { horizontal: 'left', indent: 1, wrapText: true } });
     cell(4, t?.tanto || null, { font: inFont, al: { horizontal: 'left', indent: 1, wrapText: true } });
     cell(5, nin, { font: inFont, al: { horizontal: 'center', wrapText: true } });
     cell(10, prog, { font: inFont, al: { horizontal: 'center', wrapText: true }, fmt: '0%' });
-    cell(11, f(`IF(OR(C${r}="",N${r}=0),"",IF(N(J${r})>=1,"完了",IF(AND(G${q}="",$H$4<G${r}),"未着手",IF(OR($H$4>H${r},L${r}/N${r}-N(J${r})>0.2),"遅延","進行中"))))`, t ? taskStatus(t, base) : ''),
+    cell(11, f(`IF(OR(C${r}="",N${r}=0),"",IF(N(J${r})>=1,"完了",IF(AND(G${q}="",$H$4<G${r}),"未着手",IF(OR($H$4>H${r},ROUND(L${r}/N${r}-N(J${r}),9)>0.2),"遅延","進行中"))))`, t ? taskStatus(t, base) : ''),
       { font: { bold: true }, al: { horizontal: 'center', wrapText: true } });
     const c9 = { al: { horizontal: 'center', wrapText: true } }, dt = { font: inFont, al: { horizontal: 'center', wrapText: true }, fmt: 'm/d' };
     set(r, 6, '予定', { font: { size: 8, color: { argb: C.blue } }, ...c9, border: bTop });
@@ -221,6 +226,7 @@ export function buildGanttSheets(wb, site, s) {
   let r = rL + 1;
   set(r++, 1, '入力：青字の欄（工事概要・区分・作業内容・協力会社・人員・予定/実績の開始終了・進捗率・実績人員・天候）。状態・日数・予定人員・ガントバー・進み具合の数字は自動。実績の終了が空欄の工程は、基準日まで実績バーを表示します。', cap);
   set(r++, 1, '※工程・人員計画は予定です。施工方法・安全対策の最終判断は、施工計画書・関係法令に基づき責任者が確認してください。', cap);
+  if (cut) set(r++, 1, `※日付の列は ${MAX_DAYS} 日までです（${allD} 日のうち、最初の ${MAX_DAYS} 日を出しています）。工期・作業の日付を確かめてください。`, { font: { size: 8, bold: true, color: { argb: C.red } }, al: {} });
   const notes = (s.notes || []).filter(x => String(x).trim()), cars = crewNote(s);
   if (notes.length || cars) {
     r++;
@@ -228,7 +234,7 @@ export function buildGanttSheets(wb, site, s) {
     for (const n of notes) set(r++, 1, `・${n}`, { al: {} });
     if (cars) set(r++, 1, cars, { al: {} });
   }
-  ws.pageSetup.printArea = `A1:${LAST}${r - 1}`;
+  ws.pageSetup.printArea = `A$1:${LAST}$${r - 1}`; // 行も固定（$ を付けないと、行が相対の名前になる）
   ws.pageSetup.printTitlesRow = '9:11';
 
   // 条件付き書式（上にあるものが優先）
@@ -273,7 +279,7 @@ export function buildGanttSheets(wb, site, s) {
     hset(rr, 3, kind || null, { al: { horizontal: 'center' }, border: BOX });
     hs.getCell(rr, 3).dataValidation = { type: 'list', allowBlank: true, showErrorMessage: false, formulae: ['"祝日,会社休日,休工日"'] };
   }
-  hs.pageSetup.printArea = `A1:C${4 + hRows.length + 20}`;
+  hs.pageSetup.printArea = `A$1:C$${4 + hRows.length + 20}`;
   hs.pageSetup.printTitlesRow = '4:4';
   return wb;
 }

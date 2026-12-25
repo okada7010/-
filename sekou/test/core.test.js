@@ -561,7 +561,7 @@ test('ガント（Excel）：添付の様式（施工工程表）と同じ並び
   assert.deepEqual([res('A12'), v('B12'), v('C12'), v('D12'), v('E12'), v('F12'), v('F13'), iso(v('G12')), iso(v('H12')), res('I12'), v('J12'), res('K12')],
     [1, '準備工', '施工計画書・安全書類提出', 'APT 施工管理部', 1, '予定', '実績', '2026-12-01', '2026-12-04', 4, 1, '完了']);
   assert.equal(g.getCell('J12').numFmt, '0%'); assert.equal(g.getCell('G12').numFmt, 'm/d'); assert.equal(g.getCell('C13').master.address, 'C12');
-  assert.match(v('K12').formula, /IF\(N\(J12\)>=1,"完了",IF\(AND\(G13="",\$H\$4<G12\),"未着手",IF\(OR\(\$H\$4>H12,L12\/N12-N\(J12\)>0\.2\),"遅延","進行中"\)\)\)/);
+  assert.match(v('K12').formula, /IF\(N\(J12\)>=1,"完了",IF\(AND\(G13="",\$H\$4<G12\),"未着手",IF\(OR\(\$H\$4>H12,ROUND\(L12\/N12-N\(J12\),9\)>0\.2\),"遅延","進行中"\)\)\)/);
   assert.deepEqual([res('K20'), res('K22'), res('K24'), iso(v('G21')), v('H21'), res('I21')], ['遅延', '遅延', '未着手', '2026-12-17', null, 9]);
   assert.deepEqual([res('X16'), res('X17'), res('W16'), res('L17'), res('L13')], ['◆', '◆', '', '◆', '']); // 12/10 の着工前打合せ（予定・実績）
   assert.deepEqual([v('F60'), v('F61'), res('A60'), v('C60'), res('K60')], ['予定', '実績', '', null, '']);
@@ -612,7 +612,7 @@ test('ガント（Excel）：作業が 25 件を超える・工期が 77 日を�
   assert.ok(g.conditionalFormattings.some(c => /^O12:[A-Z]+71$/.test(c.ref)));
   assert.match(g.getCell('O72').value.formula, /\$F\$12:\$F\$71/);
   const e = X.scheduleWorkbook(newSite(), newSchedule('工程表', 'day')).worksheets[0];
-  assert.equal(e.getCell('F12').value, '予定'); assert.equal(e.getCell('O7').value.result, 1);
+  assert.equal(e.getCell('F12').value, '予定'); assert.equal(e.getCell('O7').model.result ?? '', ''); // 日付がなければ、工期は空
   await X.toBuffer(X.scheduleWorkbook(newSite(), newSchedule('工程表', 'day')));
   // 終了が開始より前の作業：ツールは日数なしとして扱う。Excel の数式も、同じ結果になるようにする（負の日数にしない）
   const sb = newSchedule('工程表', 'day'); sb.base = '2026-12-25';
@@ -701,4 +701,75 @@ test('ガント（帳票・Excel）：日別の車両台数・備考も出る', 
   assert.match(R.scheduleHtml(site, s).replace(/<[^>]+>/g, ''), /車両・備考：12\/1 車両 3 台 ゲートA/);
   const sheets = await X.readWorkbook(await X.toBuffer(X.scheduleWorkbook(site, s)));
   assert.ok(sheets[0].rows.flat().some(c => /車両・備考：12\/1 車両 3 台 ゲートA/.test(String(c))));
+});
+
+// ── レビューで見つかった点（Ver1.3：様式どおりの Excel） ──
+test('ガント：予定より「ちょうど 20 ポイント」遅れは、遅延にしない（20 ポイントを超えたら遅延）。Excel の数式も同じ', () => {
+  const t = newTask({ kubun: '据付工', name: 'A', sd: '2026-12-22', ed: '2026-12-26', prog: 60, asd: '2026-12-22' });
+  assert.equal(S.taskStatus(t, '2026-12-25'), '進行中');                       // 5日の4日め：予定 80%・実績 60%
+  assert.equal(S.taskStatus({ ...t, prog: 59 }, '2026-12-25'), '遅延');
+  const s = newSchedule('工程表', 'day'); s.base = '2026-12-25'; s.tasks.push(t);
+  assert.match(X.scheduleWorkbook(newSite(), s).worksheets[0].getCell('K12').value.formula, /ROUND\(L12\/N12-N\(J12\),9\)>0\.2/);
+});
+
+test('ガント（Excel）：とても長い工期（年の打ちまちがいなど）でも落ちない。日付の列は 400 日までで、その旨を書く', async () => {
+  const site = newSite(); site.info.from = '2026-12-01'; site.info.to = '2072-03-31';
+  const s = newSchedule('工程表', 'day'); s.base = '2026-12-25';
+  s.tasks.push(newTask({ kubun: '据付工', name: 'A', sd: '2026-12-01', ed: '2026-12-05' }));
+  const wb = X.scheduleWorkbook(site, s), g = wb.worksheets[0];
+  assert.equal(g.getRow(10).getCell(14 + 400).value.result.toISOString().slice(0, 10), addDays('2026-12-01', 399));
+  assert.equal(g.getRow(10).getCell(14 + 401).value, null);
+  let note = ''; g.eachRow(row => { const v = row.getCell(1).value; if (typeof v === 'string' && /400 日/.test(v)) note = v; });
+  assert.match(note, /日付の列は 400 日まで/);
+  assert.equal(g.getCell('D4').value.toISOString().slice(0, 10), '2072-03-31'); // 工期の欄は、そのまま
+  await X.toBuffer(wb);
+  const s2 = ganttSample(); assert.ok(![...Array(90)].some((_, r) => /400 日/.test(String(X.scheduleWorkbook(ganttSite().site, s2).worksheets[0].getCell(r + 1, 1).value))));
+});
+
+test('ガント（Excel）：「次の検査・立会」の数式は、作業内容のない行・日数のない行を拾わない', () => {
+  const s = newSchedule('工程表', 'day'); s.base = '2026-12-25';
+  s.tasks.push(newTask({ kubun: '検査・立会', name: '', sd: '2027-01-10', ed: '2027-01-10' }));
+  s.tasks.push(newTask({ kubun: '検査', name: '後の検査', sd: '2027-01-20', ed: '2027-01-20' }));
+  const g = X.scheduleWorkbook(newSite(), s).worksheets[0];
+  assert.equal(g.getCell('A7').value.result.toISOString().slice(0, 10), '2027-01-20'); assert.equal(g.getCell('F7').value.result, '後の検査');
+  assert.match(g.getCell('A7').value.formula, /\$N\$12:\$N\$61,">0"/); assert.match(g.getCell('F7').value.formula, /\(\$N\$12:\$N\$61>0\)/);
+});
+
+test('ガント（Excel）：日付のない工程表は、工期を空欄にする（今日の日付を工期にしない）。読み戻しても工期が入らない', async () => {
+  const s = newSchedule('工程表', 'day'); s.base = '2026-12-25'; s.tasks.push(newTask({ kubun: '据付工', name: '日付未定' }));
+  const wb = X.scheduleWorkbook(newSite(), s), g = wb.worksheets[0];
+  assert.deepEqual([g.getCell('C4').value, g.getCell('D4').value], [null, null]);
+  assert.deepEqual(['O7', 'Z7', 'AK7'].map(a => g.getCell(a).model.result ?? ''), ['', '', '']);
+  assert.match(g.getCell('Z7').value.formula, /^IF\(OR\(\$C\$4="",\$D\$4=""\),"",/); assert.match(g.getCell('AK7').value.formula, /^IF\(OR\(\$C\$4="",\$D\$4=""\),"",/);
+  assert.equal(g.getCell('O10').value.toISOString().slice(0, 10), '2026-12-25'); assert.equal(g.getCell('P10').value.formula, '$O$10+1');
+  const sheets = await X.readWorkbook(await X.toBuffer(wb));
+  const rows = sheets[0].rows, head = findHeaderRow(rows, TASK_TARGETS);
+  const s2 = newSchedule('y', 'day'), site2 = newSite();
+  importTasks(s2, mapRows(rows, head, guessMapping(rows[head], TASK_TARGETS)), 'replace');
+  S.applyGanttExtras(site2, s2, S.readGanttExtras(sheets, 0, head));
+  assert.deepEqual([site2.info.from || '', site2.info.to || ''], ['', '']);
+  assert.deepEqual(s2.tasks.map(t => t.name), ['日付未定']);
+});
+
+test('ガント（Excel）：小数の進捗率はそのまま・無効な基準日は TODAY()・空白だけの作業内容は空・印刷範囲は固定・B列の幅', () => {
+  const s = newSchedule('工程表', 'day'); s.base = '0002-12-26';
+  s.tasks.push(newTask({ kubun: '据付工', name: 'A', sd: '2026-12-01', ed: '2026-12-05', prog: 99.5 }));
+  s.tasks.push(newTask({ kubun: '据付工', name: '  ', sd: '2026-12-01', ed: '2026-12-05' }));
+  const wb = X.scheduleWorkbook(newSite(), s), g = wb.worksheets[0];
+  assert.equal(g.getCell('J12').value, 0.995);
+  assert.equal(g.getCell('H4').value.formula, 'TODAY()');
+  assert.equal(g.getCell('C14').value, null);
+  assert.match(g.pageSetup.printArea, /^A\$1:[A-Z]+\$\d+$/); assert.match(wb.worksheets[1].pageSetup.printArea, /^A\$1:C\$\d+$/);
+  assert.equal(g.properties.defaultColWidth, 9);
+});
+
+test('取り込み（予定・実績の2段の表）：日付のない作業を区分の見出しにしない。「備考…」で始まる作業で止めない。作業内容のない行も、日付があれば残す', async () => {
+  const s = newSchedule('工程表', 'day'); s.base = '2026-12-25';
+  s.tasks.push(newTask({ name: 'A', sd: '2026-12-01', ed: '2026-12-03' }));
+  s.tasks.push(newTask({ name: '日付未定の作業' }));
+  s.tasks.push(newTask({ name: '備考欄の確認', sd: '2026-12-04', ed: '2026-12-05' }));
+  s.tasks.push(newTask({ kubun: '撤去工', name: '', sd: '2026-12-07', ed: '2026-12-08', asd: '2026-12-07', aed: '2026-12-09' }));
+  s.tasks.push(newTask({ name: 'B', sd: '2026-12-09', ed: '2026-12-10' }));
+  const { s2 } = await roundTrip(newSite(), s);
+  assert.deepEqual(s2.tasks.map(t => [t.kubun, t.name, t.sd, t.ed, t.asd, t.aed]), s.tasks.map(t => [t.kubun, t.name, t.sd, t.ed, t.asd, t.aed]));
 });
