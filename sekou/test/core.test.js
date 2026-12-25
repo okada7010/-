@@ -886,3 +886,80 @@ test('つながり：日報で入れた進捗率が、工程表の進捗率・�
   assert.deepEqual(normalizeSite({ daily: [{ date: '2027-01-01', prog: 'x' }] }).daily[0].prog, {});
 });
 
+// ── Ver1.7：つながりの残り ──
+test('つながり：日報の作業日を直す・日報を削除すると、工程表の進捗率・実績の開始と終了も直る', () => {
+  const { site, s } = ganttSite();
+  const t = s.tasks.find(x => x.name === '架台・レール据付');           // 予定 1/5〜1/15、未着手
+  const now = x => [x.prog, x.asd, x.aed];
+  const d1 = newDaily('2027-01-06'), d2 = newDaily('2027-01-14');
+  site.daily.push(d1, d2);
+  L.setDailyProgress(site, d1, t.id, 30); L.setDailyProgress(site, d2, t.id, 100);
+  assert.deepEqual(now(t), [100, '2027-01-06', '2027-01-14']);
+  // 作業日を直すと、実績の開始・終了も直る
+  d1.date = '2027-01-07'; L.syncDaily(site, d1);
+  assert.deepEqual(now(t), [100, '2027-01-07', '2027-01-14']);
+  d2.date = '2027-01-15'; L.syncDaily(site, d2);
+  assert.deepEqual(now(t), [100, '2027-01-07', '2027-01-15']);
+  // 100% の日報が続いていれば、終了は 100% になった最初の日
+  const d3 = newDaily('2027-01-16'); site.daily.push(d3); L.setDailyProgress(site, d3, t.id, 100);
+  assert.deepEqual(now(t), [100, '2027-01-07', '2027-01-15']);
+  // 日報を削除すると、残った日報の値に戻る
+  site.daily = site.daily.filter(x => x !== d2 && x !== d3); L.syncDaily(site, d2); L.syncDaily(site, d3);
+  assert.deepEqual(now(t), [30, '2027-01-07', '']);
+  // 作業日を消した日報は数えない。日報の値が全部なくなったら、日報で入れる前の値に戻る
+  d1.date = ''; L.syncDaily(site, d1);
+  assert.deepEqual(now(t), [0, '', '']);
+  d1.date = '2027-01-07'; L.syncDaily(site, d1);
+  assert.deepEqual(now(t), [30, '2027-01-07', '']);
+  site.daily = []; L.syncDaily(site, d1);
+  assert.deepEqual(now(t), [0, '', '']);
+  assert.equal(t.byDaily, undefined);
+  // 工程表でじかに入れた値（実績の開始、あとから直した進捗率）は、作業日の修正・日報の削除では書き換えない
+  const u = s.tasks.find(x => x.name === 'スタッカークレーン据付'); u.asd = '2027-01-11';
+  const e1 = newDaily('2027-01-13'); site.daily.push(e1);
+  L.setDailyProgress(site, e1, u.id, 50);
+  assert.deepEqual(now(u), [50, '2027-01-11', '']);
+  u.prog = 70;
+  e1.date = '2027-01-14'; L.syncDaily(site, e1);
+  assert.deepEqual(now(u), [70, '2027-01-11', '']);
+  site.daily = []; L.syncDaily(site, e1);
+  assert.deepEqual(now(u), [70, '2027-01-11', '']);
+  // 読み込み直しても、日報で入れた印は残る。こわれた印は消す
+  const v = s.tasks.find(x => x.name === '幹線・動力配線'), f1 = newDaily('2027-01-13'); site.daily.push(f1);
+  L.setDailyProgress(site, f1, v.id, 100);
+  const again = normalizeSite(JSON.parse(JSON.stringify(site))), v2 = again.schedules[0].tasks.find(x => x.id === v.id);
+  again.daily = []; L.syncDaily(again, f1);
+  assert.deepEqual(now(v2), [0, '', '']);
+  const broken = normalizeSite({ schedules: [{ unit: 'day', tasks: [{ name: 'a', byDaily: 'x' }] }] });
+  assert.equal(broken.schedules[0].tasks[0].byDaily, undefined);
+});
+
+test('つながり：作業報告書に、その日に入れた作業ごとの進捗率が出る（入れていなければ出ない）', () => {
+  const { site, s } = ganttSite();
+  const t = s.tasks.find(x => x.name === '架台・レール据付'), d = newDaily('2027-01-06');
+  site.daily.push(d);
+  assert.ok(!/工程の進捗/.test(R.dailyHtml(site, d, 'houkoku')));
+  L.setDailyProgress(site, d, t.id, 30);
+  const html = R.dailyHtml(site, d, 'houkoku');
+  assert.match(html, /<h2>工程の進捗<\/h2>[\s\S]*据付工[\s\S]*架台・レール据付[\s\S]*1\/5〜1\/15[\s\S]*30%/);
+  assert.ok(html.indexOf('工程の進捗') > html.indexOf('本日の作業内容') && html.indexOf('工程の進捗') < html.indexOf('次回作業'));
+  assert.ok(!/工程の進捗/.test(R.dailyHtml(site, d, 'al')));           // 現場用日報（作業者の時間の表）には出さない
+  s.tasks = s.tasks.filter(x => x !== t);                               // 工程表から消えた作業は出さない
+  assert.ok(!/工程の進捗/.test(R.dailyHtml(site, d, 'houkoku')));
+});
+
+test('ガント：Excel に、実績の終了だけ入った作業の終了日も出る（読み戻すと元に戻る）', async () => {
+  const { site, s } = ganttSite();
+  const t = s.tasks.find(x => x.name === '架台・レール据付'); t.asd = ''; t.aed = '2027-01-14';
+  const wb = X.scheduleWorkbook(site, s), g = wb.worksheets[0], q = 12 + s.tasks.indexOf(t) * 2 + 1;
+  assert.equal(g.getCell(q, 6).value, '実績');
+  assert.ok(g.getCell(q, 7).value == null || g.getCell(q, 7).value === '');
+  assert.ok(g.getCell(q, 8).value instanceof Date);
+  assert.equal(g.getCell(q, 9).model.result, '');                       // 開始がないので、日数は空
+  const sheets = await X.readWorkbook(await X.toBuffer(wb));
+  const rows = sheets[0].rows, head = findHeaderRow(rows, TASK_TARGETS), s2 = newSchedule('y', 'day');
+  importTasks(s2, mapRows(rows, head, guessMapping(rows[head], TASK_TARGETS)), 'replace');
+  const t2 = s2.tasks.find(x => x.name === '架台・レール据付');
+  assert.deepEqual([t2.asd, t2.aed], ['', '2027-01-14']);
+});
+

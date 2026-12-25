@@ -57,21 +57,56 @@ export function linkedTasks(site, d) {
   return out;
 }
 
+// 日報の進捗率を、工程表の作業に入れ直す。
+//   t.byDaily：日報から入れた値の印 { base: 日報で入れる前の進捗率, prog, asd, aed }。
+//   印と同じ値のままなら「日報が入れた値」として直す。工程表でじかに直した値（印と違う値）は、書き換えない。
+//   force：進捗率を、じかに直した値でも上書きする（日報で進捗率を入れたとき）
+function syncTask(site, taskId, force) {
+  const snaps = (site.daily || []).filter(x => validDate(x.date) && x.prog && x.prog[taskId] != null).sort((a, b) => a.date.localeCompare(b.date));
+  for (const s of site.schedules || []) for (const t of s.tasks || []) {
+    if (t.id !== taskId) continue;
+    const b = t.byDaily;
+    if (!snaps.length) {                                             // 日報の値がなくなったら、日報で入れる前に戻す
+      if (!b) continue;
+      if ((+t.prog || 0) === b.prog) t.prog = b.base;
+      if (b.asd && t.asd === b.asd) t.asd = '';
+      if (b.aed && t.aed === b.aed) t.aed = '';
+      delete t.byDaily;
+      continue;
+    }
+    const m = b || (t.byDaily = { base: +t.prog || 0, prog: null, asd: '', aed: '' });
+    const val = x => x.prog[taskId], last = val(snaps[snaps.length - 1]);
+    if (force || m.prog == null || (+t.prog || 0) === m.prog) { t.prog = last; m.prog = last; }
+    // 実績の開始：進捗率が 0 より大きい、最初の日
+    const first = snaps.find(x => val(x) > 0), asd = first ? first.date : '';
+    if (!validDate(t.asd) || t.asd === m.asd) { t.asd = asd; m.asd = asd; }
+    // 実績の終了：100% になった最初の日（その後の日報も 100% のとき）
+    let k = snaps.length; while (k > 0 && val(snaps[k - 1]) >= 100) k--;
+    const aed = k < snaps.length ? snaps[k].date : '';
+    if (!validDate(t.aed) || t.aed === m.aed) { t.aed = aed; m.aed = aed; }
+  }
+}
+
 // 日報で、作業の進捗率を入れる（'' で消す）。工程表の作業に、いちばん新しい日の値を入れる
 export function setDailyProgress(site, d, taskId, value) {
   if (!d.prog || typeof d.prog !== 'object' || Array.isArray(d.prog)) d.prog = {};
   const v = Number(value);
   if (blank(value) || String(value).trim() === '' || !Number.isFinite(v)) delete d.prog[taskId];
   else d.prog[taskId] = Math.min(100, Math.max(0, Math.round(v)));
-  const snaps = (site.daily || []).filter(x => validDate(x.date) && x.prog && x.prog[taskId] != null).sort((a, b) => a.date.localeCompare(b.date));
-  const dates = new Set(snaps.map(x => x.date));
-  for (const s of site.schedules || []) for (const t of s.tasks) {
-    if (t.id !== taskId) continue;
-    if (!snaps.length) continue;                                   // 日報の値がなくなったら、工程表の値はそのまま
-    const last = snaps[snaps.length - 1], first = snaps.find(x => x.prog[taskId] > 0);
-    t.prog = last.prog[taskId];
-    if (first && (!validDate(t.asd) || (dates.has(t.asd) && first.date < t.asd))) t.asd = first.date; // 工程表でじかに入れた開始日は、上書きしない
-    if (t.prog >= 100) { if (!validDate(t.aed)) t.aed = last.date; }
-    else if (dates.has(t.aed)) t.aed = '';                         // 100% から戻したら、日報で入った終了日を消す
+  syncTask(site, taskId, true);
+}
+
+// 日報の作業日を直した・日報を削除したあとに呼ぶ。その日報で進捗率を入れていた作業を、残りの日報から入れ直す
+export function syncDaily(site, d) {
+  for (const id of Object.keys(d?.prog || {})) syncTask(site, id, false);
+}
+
+// その日報で進捗率を入れた作業（帳票用）：[{ s, t, prog }]
+export function dailyProgress(site, d) {
+  const out = [];
+  for (const s of site?.schedules || []) {
+    if (s.unit !== 'day') continue;
+    for (const t of s.tasks || []) if (d?.prog?.[t.id] != null && String(t.name || '').trim()) out.push({ s, t, prog: d.prog[t.id] });
   }
+  return out;
 }

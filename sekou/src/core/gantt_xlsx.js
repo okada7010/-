@@ -163,7 +163,7 @@ export function buildGanttSheets(wb, site, s) {
     const r = R0 + j * 2, q = r + 1, t = tasks[j] || null;
     const named = !!(t && String(t.name || '').trim()), n = t ? planDays(t) : 0, ms = !!(t && isMilestone(t));
     const sd = t && validDate(t.sd) ? t.sd : '', ed = sd ? (validDate(t.ed) ? t.ed : sd) : '';
-    const asd = t && validDate(t.asd) ? t.asd : '', aed = asd && validDate(t.aed) ? t.aed : '';
+    const asd = t && validDate(t.asd) ? t.asd : '', aed = t && validDate(t.aed) ? t.aed : ''; // 終了だけ入っていても、日付は出す（棒は出ない）
     const ar = t ? actualRange(t, base) : null;
     const prog = !t || t.prog === '' || t.prog == null || !Number.isFinite(+t.prog) ? null : Math.round(Math.min(100, Math.max(0, +t.prog)) * 1e6) / 1e8; // 小数の進捗率（99.5% など）は、そのまま
     const nin = !t || t.nin === '' || t.nin == null ? null : (Number.isFinite(+t.nin) ? +t.nin : String(t.nin));

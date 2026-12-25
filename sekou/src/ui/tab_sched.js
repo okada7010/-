@@ -47,7 +47,7 @@ export function render(root, ctx) {
   if (!Array.isArray(s.holidays)) s.holidays = [];
   function add(unit, from) {
     const n = from ? { ...clone(from), id: uid(), name: `${from.name}（写し）`, created: today(), updated: today() } : newSchedule(site.schedules.length ? `工程表${site.schedules.length + 1}` : '工程表', unit);
-    if (from) n.tasks.forEach(t => { t.id = uid(); });
+    if (from) n.tasks.forEach(t => { t.id = uid(); delete t.byDaily; }); // 写しは、日報とつながっていない
     site.schedules.push(n); ctx.ui.schedId = n.id; ctx.save(); ctx.render();
   }
   const touch = () => { s.updated = today(); ctx.save(); };

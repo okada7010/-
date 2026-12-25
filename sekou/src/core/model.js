@@ -81,6 +81,7 @@ export function normalizeSite(o) {
     if (typeof sc.base !== 'string') sc.base = '';
     for (const k of ['rev', 'author']) if (typeof sc[k] !== 'string') sc[k] = '';
     for (const t of sc.tasks) for (const k of ['nin', 'asd', 'aed', 'prog']) if (t && t[k] == null) t[k] = '';
+    for (const t of sc.tasks) if (t && t.byDaily != null && (typeof t.byDaily !== 'object' || Array.isArray(t.byDaily))) delete t.byDaily; // 日報から入れた値の印
   }
   for (const d of s.daily) { d.id = d.id || uid(); if (!Array.isArray(d.workers)) d.workers = []; if (!d.prog || typeof d.prog !== 'object' || Array.isArray(d.prog)) d.prog = {}; }
   for (const t of s.todos) t.id = t.id || uid();

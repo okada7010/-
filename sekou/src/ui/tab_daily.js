@@ -5,7 +5,7 @@ import { dailyHtml, monthlyHtml, alMonthlyHtml } from '../core/report.js';
 import { dailyWorkbook, monthlyWorkbook, alMonthlyWorkbook } from '../core/xlsx.js';
 import { siteLabel } from '../core/model.js';
 import { today, fmtDate, fmtMD, fmtYM, youbi, safeName, clone } from '../core/util.js';
-import { linkedTasks, setDailyProgress } from '../core/link.js';
+import { linkedTasks, setDailyProgress, syncDaily } from '../core/link.js';
 import { taskStatus, baseDate, validDate } from '../core/schedule.js';
 
 const DAILY_FIELDS = [
@@ -61,7 +61,7 @@ function daily(root, ctx) {
     const rows = linkedTasks(site, d);
     const range = (a, b) => (validDate(a) ? `${fmtMD(a)}${validDate(b) && b !== a ? `〜${fmtMD(b)}` : ''}` : '');
     link.replaceChildren(
-      h('p', { class: 'msg' }, 'この日の工程表の作業です（予定がこの日にかかる作業と、遅れている作業）。進捗率を入れると、工程表の「進捗率」「実績の開始・終了」に入ります。作業者の人数と天気は、工程表の「実績人員・天候」に出ます。'),
+      h('p', { class: 'msg' }, 'この日の工程表の作業です（予定がこの日にかかる作業と、遅れている作業）。進捗率を入れると、工程表の「進捗率」「実績の開始・終了」に入り、作業報告書にも出ます。作業日を直す・日報を削除すると、工程表も直ります。作業者の人数と天気は、工程表の「実績人員・天候」に出ます。'),
       !site.schedules.some(x => x.unit === 'day') ? h('div', { class: 'empty' }, '1日刻みの工程表（ガントチャート）を作ると、ここにその日の作業が出ます。')
         : !validDate(d.date) ? h('div', { class: 'empty' }, '作業日を入れると、その日の作業が出ます。')
         : !rows.length ? h('div', { class: 'empty' }, '工程表に、この日の作業はありません。')
@@ -83,7 +83,7 @@ function daily(root, ctx) {
         site.daily.map(x => h('option', { value: x.id, selected: x.id === d.id }, dayLabel(x)))),
       h('button', { 'data-act': 'dailyNew', onclick: () => add() }, '追加'),
       h('button', { 'data-act': 'dailyCopy', title: '作業者をそのまま引き継いで、今日の日報を作る', onclick: () => add(d) }, '作業者を引き継いで追加'),
-      h('button', { class: 'danger', 'data-act': 'dailyDel', onclick: async () => { if (await confirmDlg(`${fmtDate(d.date) || '日付なし'} の日報を削除します。`, '削除する', true)) { site.daily = site.daily.filter(x => x.id !== d.id); ctx.ui.dailyId = null; ctx.save(); ctx.render(); } } }, '削除'),
+      h('button', { class: 'danger', 'data-act': 'dailyDel', onclick: async () => { if (await confirmDlg(`${fmtDate(d.date) || '日付なし'} の日報を削除します。${Object.keys(d.prog || {}).length ? '\nこの日報で入れた進捗率は、工程表から取り消します（残りの日報の値に戻ります）。' : ''}`, '削除する', true)) { site.daily = site.daily.filter(x => x.id !== d.id); syncDaily(site, d); ctx.ui.dailyId = null; ctx.save(); ctx.render(); } } }, '削除'),
       h('div', { class: 'spacer' }),
       h('button', { 'data-act': 'dailyXlsx', onclick: () => ctx.xlsx(`${name('日報')}.xlsx`, dailyWorkbook(site, d)) }, 'Excel'),
       h('button', { 'data-act': 'dailyAl', onclick: () => preview('現場用日報', dailyHtml(site, d, 'al')) }, '現場用日報'),
@@ -95,7 +95,7 @@ function daily(root, ctx) {
         d.work = d.work ? `${d.work}\n${t}` : t; ctx.save(); ctx.render();
       } }, '工程表から下書き')),
       // 作業日を直しても画面は作り直さず、上の一覧の文字だけを直す（日付をキーで打つ途中で、入力が途切れないように）
-      formGrid(DAILY_FIELDS, d, k => { ctx.save(); if (k === 'date') { const o = document.querySelector('#dailySel option:checked'); if (o) o.textContent = dayLabel(d); drawLink(); } })),
+      formGrid(DAILY_FIELDS, d, k => { if (k === 'date') syncDaily(site, d); ctx.save(); if (k === 'date') { const o = document.querySelector('#dailySel option:checked'); if (o) o.textContent = dayLabel(d); drawLink(); } })),
     h('section', { class: 'card' }, h('h3', {}, '工程表の作業（この日）'), link),
     h('section', { class: 'card' }, h('h3', {}, '作業者'),
       tableEdit({ cols: WORKER_COLS, rows: d.workers, onChange: () => { ctx.save(); drawSum(); }, newRow: () => { const last = d.workers[d.workers.length - 1]; return newWorker(last ? { company: last.company, from: last.from, to: last.to, rest: last.rest } : { company: '株式会社APT' }); }, addLabel: '作業者を追加', empty: '作業者はまだいません。' }),

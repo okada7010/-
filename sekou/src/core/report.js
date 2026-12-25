@@ -7,7 +7,7 @@ import { dailyTotals, workerHours, monthlyReport, alMonthly } from './daily.js';
 import { isOverdue } from './todo.js';
 import { allRevs, revLabel } from './docs.js';
 import { TEMPLATES } from './templates.js';
-import { crewWithDaily } from './link.js';
+import { crewWithDaily, dailyProgress } from './link.js';
 
 export const PRINT_CSS = `
 .rp { font: 10.5pt/1.5 "Yu Gothic", "游ゴシック", "Meiryo", "Hiragino Sans", sans-serif; color: #000; background: #fff; }
@@ -317,11 +317,14 @@ export function dailyHtml(site, d, kind) {
       + `<div class="note">合計：${t.people}人　${t.hours}時間　時間外 ${t.overtime}時間　交通費 ${t.fare.toLocaleString()}円　出張手当 ${t.allowance.toLocaleString()}円</div>`;
     return sheet(h);
   }
+  const prog = dailyProgress(site, d); // その日に入れた、工程表の作業の進捗率
   const h = top('作業報告書', [['発行日', `${fmtDate(d.date)}${d.date ? `（${youbi(d.date)}）` : ''}　天気：${d.weather || ''}`], ['顧客', i.kyaku], ['設備名称', d.setsubi || [i.maker, i.kata].filter(Boolean).join(' ')], ['内容', d.naiyo || i.koji], ['作成', i.tanto]], ['ご確認', '作成'])
     + `<h2>本日の人員</h2>` + table([{ label: '会社' }, { label: '人数', cls: 'n' }, { label: '作業者' }],
       Object.entries(t.byCompany).map(([c, n]) => [esc(c), n, esc((d.workers || []).filter(w => (String(w.company || '').trim() || '（会社名なし）') === c).map(w => w.name).filter(Boolean).join('、'))]))
     + `<div class="note">計 ${t.people}人</div>`
     + `<h2>本日の作業内容</h2><div class="box">${nl2br(d.work) || '&nbsp;'}</div>`
+    + (prog.length ? `<h2>工程の進捗</h2>` + table([{ label: '区分', w: '28mm' }, { label: '作業内容' }, { label: '予定', cls: 'c', w: '34mm' }, { label: '進捗率', cls: 'n', w: '20mm' }],
+      prog.map(({ t, prog: p }) => [esc(t.kubun), esc(t.name), validDate(t.sd) ? `${fmtMD(t.sd)}${validDate(t.ed) && t.ed !== t.sd ? `〜${fmtMD(t.ed)}` : ''}` : '', `${p}%`])) : '')
     + `<h2>次回作業</h2><div class="box">${nl2br(d.next) || '&nbsp;'}</div>`
     + `<h2>課題等</h2><div class="box">${nl2br(d.issues) || '&nbsp;'}</div>`;
   return sheet(h);

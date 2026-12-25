@@ -485,11 +485,29 @@ assert.equal((await sumCells('実績人員'))[dayIdx], '3'); assert.equal((await
 assert.match(await page.locator('#gantt tbody tr', { hasText: '資材の手配・搬入準備' }).innerText(), /100%[\s\S]*完了/);
 await shot('gantt_link');
 await page.selectOption('#schedSel', schedBack);
-// 元に戻す（あとのテストのため）
 await tab('daily');
-await linkRow.locator('input').fill('50'); await linkRow.locator('input').dispatchEvent('change');
-assert.deepEqual([(await gTask('資材の手配・搬入準備')).prog, (await gTask('資材の手配・搬入準備')).aed], [50, '']);
 ok('つながり：日報の人数・天気・進捗率が、工程表の実績人員・天候・進捗率・実績の終了に入る');
+// 作業報告書に、その日に入れた進捗率が出る
+await act('dailyPrint').click();
+assert.match(await dlg().locator('.paper').innerText(), /工程の進捗[\s\S]*資材の手配・搬入準備[\s\S]*12\/21〜12\/24[\s\S]*100%[\s\S]*次回作業/);
+await shot('daily_print_link');
+await closeDlg();
+// 作業日を直すと、工程表の実績の終了も直る
+const gNow = async () => { const t = await gTask('資材の手配・搬入準備'); return [t.prog, t.asd, t.aed]; };
+await page.fill('#view [aria-label="作業日"]', '2026-12-25');
+await page.locator('#view [aria-label="作業日"]').dispatchEvent('change');
+assert.deepEqual(await gNow(), [100, '2026-12-23', '2026-12-25']);
+assert.match(await linkRow.innerText(), /12\/23〜12\/25[\s\S]*100%[\s\S]*完了/);
+// 日報を削除すると、日報で入れる前の値に戻る（工程表でじかに入れた実績の開始は、そのまま）
+await act('dailyDel').click();
+assert.match(await dlg().innerText(), /この日報で入れた進捗率は、工程表から取り消します/);
+await dlgBtn('削除する');
+assert.deepEqual(await gNow(), [50, '2026-12-23', '']);
+await tab('sched');
+await page.selectOption('#schedSel', { label: gName });
+assert.equal((await sumCells('天候'))[dayIdx], ''); assert.equal((await sumCells('天候'))[dayIdx + 1], '');
+await page.selectOption('#schedSel', schedBack);
+ok('つながり：作業報告書に進捗率が出る。作業日を直す・日報を削除すると、工程表も直る');
 
 // ── レビューで見つかった点 ──
 // 作業日・工程表の名前を直しても、入力欄が作り直されない（打っている途中で入力が途切れない）
