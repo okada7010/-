@@ -24,10 +24,12 @@ export function newDaily(date) {
   return { id: uid(), date: date || '', weather: '', setsubi: '', naiyo: '', work: '', next: '', issues: '', workers: [] };
 }
 
-// 作業時間（h）＝ 終了 − 開始 − 休憩。読めない・マイナスは 0
+// 作業時間（h）＝ 終了 − 開始 − 休憩。終了が開始より前なら、日をまたぐ勤務（夜間工事）とみなす。読めない・マイナスは 0
 export function workerHours(w) {
-  const a = toMin(w.from), b = toMin(w.to);
+  const a = toMin(w.from);
+  let b = toMin(w.to);
   if (Number.isNaN(a) || Number.isNaN(b)) return 0;
+  if (b < a) b += 24 * 60;
   return Math.max(0, round2((b - a) / 60 - num(w.rest)));
 }
 

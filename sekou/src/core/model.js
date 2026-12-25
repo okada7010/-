@@ -59,6 +59,9 @@ export function newSite(name) {
   return s;
 }
 
+// 版は 1 以上の整数にそろえる（手で作ったファイルに文字が入っていても、帳票に生の文字を出さない）
+function revInt(v) { const n = parseInt(v, 10); return n >= 1 ? n : 1; }
+
 // 足りない項目を補う（古いファイル・手で作った JSON を読んでも落ちないように）
 export function normalizeSite(o) {
   const s = o && typeof o === 'object' ? o : {};
@@ -82,6 +85,15 @@ export function normalizeSite(o) {
     d.id = d.id || uid();
     if (!Array.isArray(d.history)) d.history = [];
     if (!d.cur || typeof d.cur !== 'object') d.cur = { rev: 1, date: today(), note: '', by: '', file: null, body: null, issued: '' };
+    d.cur.rev = revInt(d.cur.rev);
+    d.history = d.history.filter(r => r && typeof r === 'object');
+    for (const r of d.history) r.rev = revInt(r.rev);
+  }
+  s.issues = s.issues.filter(x => x && typeof x === 'object');
+  for (const x of s.issues) {
+    x.id = x.id || uid();
+    if (!Array.isArray(x.items)) x.items = [];
+    for (const it of x.items) it.rev = revInt(it.rev);
   }
   s.created = s.created || today();
   return s;

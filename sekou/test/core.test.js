@@ -132,7 +132,7 @@ test('工程表：取り込み（区分の見出し行、追加と置き換え�
 test('日報：時間と集計、月報、AL月報', () => {
   assert.equal(workerHours(newWorker()), 8);
   assert.equal(workerHours(newWorker({ from: '', to: '' })), 0);
-  assert.equal(workerHours(newWorker({ from: '18:00', to: '09:00' })), 0);
+  assert.equal(workerHours(newWorker({ from: '18:00', to: '18:00' })), 0);
   const a = sampleSite();
   const t = dailyTotals(a.daily[0]);
   assert.equal(t.people, 3); assert.equal(t.byCompany['株式会社APT'], 2); assert.equal(t.overtime, 1);
@@ -269,4 +269,92 @@ test('現場ファイル：書き出して読み戻す', async () => {
   await assert.rejects(async () => unpackSite(await zipFiles([{ folder: 'a', name: 'b.txt', data }])), /genba\.json/);
   const z = await zipFiles([{ folder: '図面', name: 'a.pdf', data }, { folder: '図面', name: 'a.pdf', data }]);
   assert.ok(z.length > 50);
+});
+
+// ── レビューで見つかった点 ──
+test('取り込み：年のない日付が年をまたぐ', () => {
+  const s = newSchedule();
+  s.tasks.push(newTask({ name: '基準', sd: '2026-12-01' }));
+  importTasks(s, [{ name: '年末年始の工事', sd: '12/28', ed: '1/5' }, { name: '年明けの作業', sd: '1/6', ed: '1/7' }], 'add');
+  assert.deepEqual(s.tasks.slice(1).map(t => [t.sd, t.ed]), [['2026-12-28', '2027-01-05'], ['2027-01-06', '2027-01-07']]);
+  const site = newSite();
+  importTodos(site, [{ content: '年明けの期限', date: '12/20', due: '1/15' }], 'add', '2026-12-25');
+  assert.equal(site.todos[0].due, '2027-01-15'); assert.equal(site.todos[0].date, '2026-12-20');
+  const site2 = newSite();
+  importTodos(site2, [{ content: '起票日なし', due: '1/15' }, { content: '先月の期限', due: '11/30' }], 'add', '2026-12-25');
+  assert.deepEqual(site2.todos.map(t => t.due), ['2027-01-15', '2026-11-30']);
+});
+
+test('取り込み：縦に結合した区分は、下の行へ引き継ぐ', () => {
+  const s = newSchedule();
+  importTasks(s, [{ kubun: '機械工事', name: '搬入', sd: '2026-12-26' }, { kubun: '', name: '据付', sd: '2026-12-26' }, { kubun: '電気', name: '配線', sd: '2026-12-27' }], 'replace');
+  assert.deepEqual(s.tasks.map(t => t.kubun), ['機械工事', '機械工事', '電気']);
+});
+
+test('取り込み：列の対応は、同じ名前の列を先に当てる', () => {
+  const a = guessMapping(['No', '工程', '作業内容', '開始日', '終了日'], TASK_TARGETS);
+  assert.equal(a.name, 2); assert.equal(a.sd, 3); assert.equal(a.ed, 4);
+  const b = guessMapping(['件名', '内容', '対応内容', '期限'], TODO_TARGETS);
+  assert.equal(b.content, 1); assert.equal(b.joukyo, 2); assert.equal(b.due, 3);
+  const c = guessMapping(['日付', '開始', '終了', '作業内容'], TASK_TARGETS);
+  assert.equal(c.name, 3);
+  const s = newSchedule();
+  importTasks(s, mapRows([['日付', '開始', '終了', '作業内容'], ['2026/12/26', '9:00', '10:00', '搬入']], 0, c), 'replace');
+  assert.deepEqual(s.tasks.map(t => [t.name, t.sd, t.st, t.ed, t.et]), [['搬入', '2026-12-26', '09:00', '2026-12-26', '10:00']]);
+});
+
+test('現場情報：値が空の見出しで、下の行の別の見出しを値にしない', () => {
+  const p = labelPairs([['客先名称', ''], ['建屋名', 'A棟'], ['備考', ''], ['設備の名称', '数量', '号機', '備考'], ['クレーン', '4', '1〜4', '対象は2号機']], INFO_FIELDS);
+  assert.equal(p.kyaku, undefined); assert.equal(p.biko, undefined);
+  assert.equal(labelPairs([['住所'], ['東京都○○']], INFO_FIELDS).jusho, '東京都○○');
+});
+
+test('時刻：午後・PM', () => {
+  assert.equal(parseTimeCell('午後1時'), '13:00'); assert.equal(parseTimeCell('PM 1:30'), '13:30');
+  assert.equal(parseTimeCell('午前9時'), '09:00'); assert.equal(parseTimeCell('午後12時'), '12:00'); assert.equal(parseTimeCell('13:00'), '13:00');
+});
+
+test('工程表：打ちかけの日付（年が 0002 など）は、日の並びに入れない', () => {
+  const s = newSchedule('x', 'day');
+  s.tasks.push(newTask({ name: 'a', sd: '2026-12-26', ed: '2026-12-28' }), newTask({ name: 'b', sd: '0002-12-26' }));
+  assert.equal(scheduleDays(s).length, 3);
+  s.crew.push({ date: '2029-01-01', people: 1, cars: 0, memo: '' });
+  assert.ok(scheduleWarnings(s).some(w => w.includes('400')));
+  assert.ok(scheduleWarnings(s).some(w => w.includes('日付が正しくありません')));
+});
+
+test('文書：版は整数にそろえ、帳票ではエスケープする', () => {
+  const site = normalizeSite({ docs: [{ group: 'zumen', type: '図面', no: '図-001', title: 't', cur: { rev: '<img src=x onerror=1>' }, history: [{ rev: '2<b>' }] }], issues: [{ no: '発-001', items: [{ docId: 'x', rev: '<i>' }] }] });
+  assert.equal(site.docs[0].cur.rev, 1); assert.equal(site.docs[0].history[0].rev, 2); assert.equal(site.issues[0].items[0].rev, 1);
+  site.docs[0].cur.rev = '<img>';
+  assert.ok(!R.ledgerHtml(site, 'zumen').includes('<img>'));
+});
+
+test('文書：文書を削除しても、発行の記録は残って見える', () => {
+  const site = newSite();
+  const d = newDoc({ group: 'zumen', type: '図面', title: 'a' }); site.docs.push(d);
+  const x = newIssue(site, { docIds: [d.id], group: 'zumen' });
+  assert.equal(x.group, 'zumen');
+  site.docs = [];
+  assert.ok(R.ledgerHtml(site, 'zumen').includes('発-001') || X.ledgerWorkbook(site, 'zumen').worksheets.length === 2);
+  assert.equal(X.ledgerWorkbook(site, 'zumen').worksheets.length, 2);
+  assert.equal(X.ledgerWorkbook(site, 'shiryo').worksheets.length, 1);
+});
+
+test('Excel：行の多い表は、1ページに縮めない（工程表だけ1ページ）', () => {
+  const s = sampleSite();
+  assert.equal(X.todoWorkbook(s).worksheets[0].pageSetup.fitToHeight, 0);
+  assert.equal(X.scheduleWorkbook(s, s.schedules[0]).worksheets[0].pageSetup.fitToHeight, 1);
+});
+
+test('日報：日をまたぐ勤務（夜間工事）', () => {
+  assert.equal(workerHours(newWorker({ from: '22:00', to: '06:00', rest: 1 })), 7);
+});
+
+test('日付：数のままの yyyymmdd、令和の書き方', () => {
+  assert.equal(parseDateCell(20261226), '2026-12-26');
+  assert.equal(parseDateCell('R8/12/26'), '2026-12-26');
+  assert.equal(parseDateCell('令和8年12月26日'), '2026-12-26');
+  assert.equal(parseDateCell('H30.4.1'), '');
+  assert.equal(parseDateCell(46382), '2026-12-26');
 });

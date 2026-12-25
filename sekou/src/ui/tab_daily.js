@@ -28,6 +28,8 @@ export function render(root, ctx) {
   else al(body, ctx);
 }
 
+const dayLabel = x => x.date ? `${fmtDate(x.date)}（${youbi(x.date)}）` : '（日付なし）';
+
 function daily(root, ctx) {
   const site = ctx.site;
   site.daily.sort((a, b) => (b.date || '').localeCompare(a.date || ''));
@@ -54,7 +56,7 @@ function daily(root, ctx) {
     h('div', { class: 'bar' },
       h('span', { class: 'cap' }, '日報'),
       h('select', { id: 'dailySel', 'aria-label': '日報を選ぶ', onchange: e => { ctx.ui.dailyId = e.target.value; ctx.render(); } },
-        site.daily.map(x => h('option', { value: x.id, selected: x.id === d.id }, x.date ? `${fmtDate(x.date)}（${youbi(x.date)}）` : '（日付なし）'))),
+        site.daily.map(x => h('option', { value: x.id, selected: x.id === d.id }, dayLabel(x)))),
       h('button', { 'data-act': 'dailyNew', onclick: () => add() }, '追加'),
       h('button', { 'data-act': 'dailyCopy', title: '作業者をそのまま引き継いで、今日の日報を作る', onclick: () => add(d) }, '作業者を引き継いで追加'),
       h('button', { class: 'danger', 'data-act': 'dailyDel', onclick: async () => { if (await confirmDlg(`${fmtDate(d.date) || '日付なし'} の日報を削除します。`, '削除する', true)) { site.daily = site.daily.filter(x => x.id !== d.id); ctx.ui.dailyId = null; ctx.save(); ctx.render(); } } }, '削除'),
@@ -68,7 +70,8 @@ function daily(root, ctx) {
         if (!t) { toast('工程表に、この日の作業がありません。', 'err'); return; }
         d.work = d.work ? `${d.work}\n${t}` : t; ctx.save(); ctx.render();
       } }, '工程表から下書き')),
-      formGrid(DAILY_FIELDS, d, k => { ctx.save(); if (k === 'date') ctx.render(); })),
+      // 作業日を直しても画面は作り直さず、上の一覧の文字だけを直す（日付をキーで打つ途中で、入力が途切れないように）
+      formGrid(DAILY_FIELDS, d, k => { ctx.save(); if (k === 'date') { const o = document.querySelector('#dailySel option:checked'); if (o) o.textContent = dayLabel(d); } })),
     h('section', { class: 'card' }, h('h3', {}, '作業者'),
       tableEdit({ cols: WORKER_COLS, rows: d.workers, onChange: () => { ctx.save(); drawSum(); }, newRow: () => { const last = d.workers[d.workers.length - 1]; return newWorker(last ? { company: last.company, from: last.from, to: last.to, rest: last.rest } : { company: '株式会社APT' }); }, addLabel: '作業者を追加', empty: '作業者はまだいません。' }),
       sum));

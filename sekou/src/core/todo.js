@@ -1,7 +1,7 @@
 // TODO（課題管理）：番号、期限切れ、絞り込み、取り込み
 import { uid, today, num } from './util.js';
 import { TODO_STATUS, TODO_BUNRUI } from './model.js';
-import { parseDateCell } from './table.js';
+import { parseDateNear } from './table.js';
 
 export const TODO_COLS = [
   { k: 'no', label: 'No.', type: 'number', w: 56 },
@@ -71,22 +71,23 @@ export function readStatus(v, hasDone) {
 }
 
 // 取り込み。mode は 'add'（追加）か 'replace'（置き換え）。No. は、空・重複なら振り直す
-export function importTodos(site, records, mode) {
+// 年のない日付は、起票日は今日に、期限・完了日は起票日（無ければ今日）にいちばん近い年にする
+export function importTodos(site, records, mode, todayIso = today()) {
   const base = mode === 'replace' ? [] : site.todos;
   const used = new Set(base.map(t => num(t.no)));
-  const year = new Date().getFullYear();
   const added = [];
   for (const r of records) {
     const content = String(r.content ?? '').trim();
     if (!content) continue;
-    const done = parseDateCell(r.done, year);
+    const date = parseDateNear(r.date, todayIso);
+    const done = parseDateNear(r.done, date || todayIso);
     let no = Math.floor(num(r.no));
     if (!(no > 0) || used.has(no)) no = Math.max(0, ...used) + 1;
     used.add(no);
     const bunrui = String(r.bunrui ?? '').trim();
     added.push({
-      id: uid(), no, date: parseDateCell(r.date, year), place: String(r.place ?? '').trim(), bunrui,
-      kihyo: String(r.kihyo ?? '').trim(), content, tanto: String(r.tanto ?? '').trim(), due: parseDateCell(r.due, year),
+      id: uid(), no, date, place: String(r.place ?? '').trim(), bunrui,
+      kihyo: String(r.kihyo ?? '').trim(), content, tanto: String(r.tanto ?? '').trim(), due: parseDateNear(r.due, date || todayIso),
       joukyo: String(r.joukyo ?? '').trim(), status: readStatus(r.status, !!done), done, memo: String(r.memo ?? '').trim()
     });
   }

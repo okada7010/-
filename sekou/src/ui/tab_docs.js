@@ -2,7 +2,7 @@
 import { h, clear, control, formGrid, tableEdit, dialog, confirmDlg, toast, download, pickFiles, preview } from './ui.js';
 import * as db from './db.js';
 import { DOC_GROUPS, DOC_TYPES, DOC_STATUS, ISSUE_PURPOSE, siteLabel } from '../core/model.js';
-import { newDoc, autoDocNo, revUp, allRevs, revLabel, newIssue, docFolder, exportName } from '../core/docs.js';
+import { newDoc, autoDocNo, revUp, allRevs, revLabel, newIssue, issueGroup, docFolder, exportName } from '../core/docs.js';
 import { TEMPLATES, newBody } from '../core/templates.js';
 import { ledgerHtml, issueHtml, docHtml } from '../core/report.js';
 import { ledgerWorkbook } from '../core/xlsx.js';
@@ -17,7 +17,7 @@ export function renderDocs(root, ctx, group) {
   const docs = site.docs.filter(d => d.group === group);
   for (const id of [...sel]) if (!docs.some(d => d.id === id)) sel.delete(id);
   const label = DOC_GROUPS[group];
-  const issues = site.issues.filter(x => x.items.some(it => docs.some(d => d.id === it.docId)));
+  const issues = site.issues.filter(x => issueGroup(site, x) === group); // 文書を削除しても、発行の記録は残して見せる
 
   root.append(
     h('div', { class: 'bar' },
@@ -240,7 +240,7 @@ function issue(ctx, group, sel) {
       h('p', { class: 'cap' }, '※ このツールは送信しません。通知書とファイルを取り出して、いつもの方法（メール・Box など）で渡してください。')),
     buttons: [{ label: 'やめる' }, {
       label: '発行する', primary: true, onClick: () => {
-        const x = newIssue(site, { ...v, docIds: docs.map(d => d.id), by: site.info.tanto });
+        const x = newIssue(site, { ...v, group, docIds: docs.map(d => d.id), by: site.info.tanto });
         sel.clear(); ctx.save(); ctx.render();
         preview('図書発行通知書', issueHtml(site, x));
       }

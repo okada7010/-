@@ -63,40 +63,56 @@ export function formGrid(defs, obj, onChange) {
 export function tableEdit({ cols, rows, onChange, newRow, filter, rowClass, addLabel = '行を追加', actions, empty = '行がありません。' }) {
   const root = h('div', { class: 'tedit' });
   const fire = kind => onChange && onChange(kind);
-  function draw() {
+  const added = new WeakSet(); // この画面で足した行は、絞り込みに合わなくても見せる（足した行が隠れて、別の行に入力してしまうのを防ぐ）
+  function draw(focusRow) {
     clear(root);
-    const shown = rows.map((r, i) => [r, i]).filter(([r]) => !filter || filter(r));
+    const shown = rows.map((r, i) => [r, i]).filter(([r]) => !filter || added.has(r) || filter(r));
+    const swap = (a, b) => { [rows[a], rows[b]] = [rows[b], rows[a]]; draw(); fire('rows'); };
+    let focusTr = null;
     const table = h('table', { class: 'edit' },
       h('thead', {}, h('tr', {}, cols.map(c => h('th', { style: c.w ? { minWidth: c.w + 'px' } : null }, c.label)), h('th', { class: 'ops' }, ''))),
-      h('tbody', {}, shown.map(([r, i]) => {
+      h('tbody', {}, shown.map(([r, i], n) => {
+        // 上下の入れ替えは、見えている前後の行と行う（絞り込み中に、隠れた行と入れ替わって動かないように見えるのを防ぐ）
+        const prev = shown[n - 1]?.[1], next = shown[n + 1]?.[1];
         const tr = h('tr', { class: rowClass ? rowClass(r) : '' },
           cols.map(c => h('td', {}, control({ ...c, aria: c.label }, r[c.k], v => { r[c.k] = v; if (rowClass) tr.className = rowClass(r); fire('cell'); }))),
           h('td', { class: 'ops' },
             actions ? actions(r, i) : null,
-            h('button', { title: '上へ', 'aria-label': '上へ', disabled: i === 0, onclick: () => { [rows[i - 1], rows[i]] = [rows[i], rows[i - 1]]; draw(); fire('rows'); } }, '↑'),
-            h('button', { title: '下へ', 'aria-label': '下へ', disabled: i === rows.length - 1, onclick: () => { [rows[i + 1], rows[i]] = [rows[i], rows[i + 1]]; draw(); fire('rows'); } }, '↓'),
+            h('button', { title: '上へ', 'aria-label': '上へ', disabled: prev == null, onclick: () => swap(prev, i) }, '↑'),
+            h('button', { title: '下へ', 'aria-label': '下へ', disabled: next == null, onclick: () => swap(next, i) }, '↓'),
             h('button', { class: 'danger', title: 'この行を削除', 'aria-label': 'この行を削除', onclick: () => { rows.splice(i, 1); draw(); fire('rows'); } }, '×')));
+        if (r === focusRow) focusTr = tr;
         return tr;
       })));
     root.append(h('div', { class: 'scroll' }, table));
     if (!shown.length) root.append(h('div', { class: 'empty' }, rows.length ? '条件に合う行がありません。' : empty));
-    if (newRow) root.append(h('div', { class: 'bar' }, h('button', { onclick: () => { rows.push(newRow()); draw(); fire('rows'); const ins = root.querySelectorAll('tbody tr:last-child input, tbody tr:last-child textarea'); ins[0]?.focus(); } }, '＋ ' + addLabel)));
+    if (newRow) root.append(h('div', { class: 'bar' }, h('button', { onclick: () => { const r = newRow(); added.add(r); rows.push(r); draw(r); fire('rows'); } }, '＋ ' + addLabel)));
+    (focusTr?.querySelector('input[type=text], textarea') || focusTr?.querySelector('input, select'))?.focus();
   }
   draw();
-  root.redraw = draw;
+  root.redraw = () => draw();
   return root;
 }
 
 // ダイアログ。buttons: [{label, primary, danger, onClick}]　onClick が false を返すと閉じない
+const openDialogs = []; // 開いているダイアログ（最後が、いちばん手前）
 export function dialog({ title, body, buttons = [{ label: '閉じる' }], wide }) {
-  const close = () => { wrap.remove(); document.removeEventListener('keydown', onKey, true); prev?.focus?.(); };
   const prev = document.activeElement;
-  const onKey = e => { if (e.key === 'Escape' && document.querySelector('.modal:last-of-type') === wrap) { e.stopPropagation(); close(); } };
+  const close = () => {
+    wrap.remove(); document.removeEventListener('keydown', onKey, true);
+    const i = openDialogs.indexOf(wrap); if (i >= 0) openDialogs.splice(i, 1);
+    prev?.focus?.();
+  };
+  const onKey = e => { if (e.key === 'Escape' && openDialogs[openDialogs.length - 1] === wrap) { e.stopPropagation(); close(); } };
+  let busy = false; // 処理の途中でもう一度押されても、二重に実行しない
   const foot = h('div', { class: 'foot' }, buttons.map(b => h('button', {
     class: b.primary ? 'primary' : b.danger ? 'danger' : '',
     onclick: async () => {
+      if (busy) return;
+      busy = true;
       try { if ((await b.onClick?.()) !== false) close(); }
       catch (e) { toast(e.message || String(e), 'err'); }
+      finally { busy = false; }
     }
   }, b.label)));
   const dlg = h('div', { class: 'dlg' + (wide ? ' wide' : ''), role: 'dialog', 'aria-modal': 'true', 'aria-label': title },
@@ -104,6 +120,7 @@ export function dialog({ title, body, buttons = [{ label: '閉じる' }], wide }
     h('div', { class: 'body' }, body), foot);
   const wrap = h('div', { class: 'modal' }, dlg);
   document.body.append(wrap);
+  openDialogs.push(wrap);
   document.addEventListener('keydown', onKey, true);
   (dlg.querySelector('.body input, .body textarea, .body select') || foot.querySelector('button.primary') || foot.querySelector('button'))?.focus();
   return { close, el: dlg };

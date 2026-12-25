@@ -1,7 +1,7 @@
 // 帳票（印刷・PDF 用の HTML）。利用者の文字はすべて esc / nl2br を通す
 import { esc, nl2br, fmtDate, fmtMD, fmtYM, fmtTime, youbi, today, num } from './util.js';
 import { INFO_FIELDS, EQUIP_COLS, DOC_GROUPS, siteLabel } from './model.js';
-import { scheduleDays, slotsPerDay, barRange, kubunList } from './schedule.js';
+import { scheduleDays, scheduleSpan, slotsPerDay, barRange, kubunList } from './schedule.js';
 import { dailyTotals, workerHours, monthlyReport, alMonthly } from './daily.js';
 import { isOverdue } from './todo.js';
 import { allRevs, revLabel } from './docs.js';
@@ -111,7 +111,8 @@ export function ganttTable(s) {
 export function scheduleHtml(site, s) {
   const i = site.info;
   const days = scheduleDays(s);
-  const span = days.length ? `${fmtDate(days[0])} 〜 ${fmtDate(days[days.length - 1])}` : period(i);
+  const sp = scheduleSpan(s);
+  const span = sp ? `${fmtDate(sp.from)} 〜 ${fmtDate(sp.to)}` : period(i);
   let h = `<h1>工程表</h1>` + meta([['御客様名称', i.kyaku], ['工事名・作業名', [i.koji, s.name !== '工程表' ? s.name : ''].filter(Boolean).join('　')], ['工事期間', span],
     ['作成日／最終更新日', `${fmtDate(s.created)}　／　${fmtDate(s.updated)}${i.tanto ? `　　作成者：${i.tanto}` : ''}`]]);
   h += `<div style="height:2mm"></div>` + ganttTable(s);
@@ -184,7 +185,7 @@ export function ledgerHtml(site, group) {
   const i = site.info, docs = site.docs.filter(d => d.group === group);
   const h = `<h1>${esc(DOC_GROUPS[group])} 台帳</h1>` + meta([...basic(i), ['作成日', fmtDate(today())]]) + `<div style="height:2mm"></div>`
     + table([{ label: '番号' }, { label: '種別' }, { label: '名称' }, { label: '版', cls: 'c' }, { label: '日付' }, { label: '改訂の内容' }, { label: '状態' }, { label: '発行日' }, { label: 'ファイル' }],
-      docs.map(d => [esc(d.no), esc(d.type), esc(d.title), revLabel(d.cur.rev), fmtDate(d.cur.date), nl2br(d.cur.note), esc(d.status), fmtDate(d.cur.issued), esc(d.cur.file?.name || (d.tpl ? '（このツールで作成）' : ''))]), '登録された文書はありません');
+      docs.map(d => [esc(d.no), esc(d.type), esc(d.title), esc(revLabel(d.cur.rev)), fmtDate(d.cur.date), nl2br(d.cur.note), esc(d.status), fmtDate(d.cur.issued), esc(d.cur.file?.name || (d.tpl ? '（このツールで作成）' : ''))]), '登録された文書はありません');
   return sheet(h);
 }
 
@@ -197,7 +198,7 @@ export function issueHtml(site, issue) {
     + `<p>下記の図書を発行しますので、ご査収ください。</p>` + meta([['工事名称', i.koji], ['現場名', i.genba], ['発行の目的', issue.purpose]])
     + `<div style="height:2mm"></div>`
     + table([{ label: 'No.', cls: 'n', w: '9mm' }, { label: '番号' }, { label: '種別' }, { label: '名称' }, { label: '版', cls: 'c' }, { label: 'ファイル' }],
-      (issue.items || []).map((x, n) => [n + 1, esc(x.no), esc(x.type), esc(x.title), revLabel(x.rev), esc(x.fileName)]), '対象の文書はありません')
+      (issue.items || []).map((x, n) => [n + 1, esc(x.no), esc(x.type), esc(x.title), esc(revLabel(x.rev)), esc(x.fileName)]), '対象の文書はありません')
     + `<h2>備考</h2><div class="box">${nl2br(issue.memo) || '&nbsp;'}</div>`;
   return sheet(h);
 }
@@ -220,7 +221,7 @@ export function docHtml(site, doc, rev) {
   }
   flush();
   h += `<h2>改訂履歴</h2>` + table([{ label: '版', cls: 'c', w: '16mm' }, { label: '日付', w: '34mm' }, { label: '改訂の内容' }, { label: '担当', w: '28mm' }],
-    allRevs(doc).filter(x => x.rev <= r.rev).map(x => [revLabel(x.rev), fmtDate(x.date), nl2br(x.note), esc(x.by)]));
+    allRevs(doc).filter(x => x.rev <= r.rev).map(x => [esc(revLabel(x.rev)), fmtDate(x.date), nl2br(x.note), esc(x.by)]));
   return sheet(h);
 }
 

@@ -42,21 +42,24 @@ export function render(root, ctx) {
     const w = scheduleWarnings(s);
     clear(warn).append(...w.map(x => h('div', { class: 'warnline' }, '⚠ ' + x)));
   };
-  const hourOpt = (v, on) => h('select', { 'aria-label': on, onchange: e => { s[on === '表示を始める時刻' ? 'hourFrom' : 'hourTo'] = +e.target.value; if (s.hourTo <= s.hourFrom) s.hourTo = Math.min(24, s.hourFrom + 1); touch(); ctx.render(); } },
-    Array.from({ length: 25 }, (_, i) => h('option', { value: i, selected: i === v }, `${i}時`)));
+  // 始まりは 0〜23 時、終わりは「始まりの次の時刻」〜24 時だけを選べる（終わりが始まり以前にならないように）
+  if (!(s.hourFrom >= 0 && s.hourFrom <= 23)) s.hourFrom = 9;
+  if (!(s.hourTo > s.hourFrom && s.hourTo <= 24)) s.hourTo = Math.min(24, Math.max(s.hourFrom + 1, 18));
+  const hourOpt = (v, on, lo, hi) => h('select', { 'aria-label': on, onchange: e => { s[on === '表示を始める時刻' ? 'hourFrom' : 'hourTo'] = +e.target.value; if (s.hourTo <= s.hourFrom) s.hourTo = s.hourFrom + 1; touch(); ctx.render(); } },
+    Array.from({ length: hi - lo + 1 }, (_, n) => lo + n).map(i => h('option', { value: i, selected: i === v }, `${i}時`)));
 
   root.append(
     h('div', { class: 'bar' },
       h('span', { class: 'cap' }, '工程表'),
       h('select', { id: 'schedSel', 'aria-label': '工程表を選ぶ', onchange: e => { ctx.ui.schedId = e.target.value; ctx.render(); } }, site.schedules.map(x => h('option', { value: x.id, selected: x.id === s.id }, x.name))),
-      h('input', { type: 'text', value: s.name, 'aria-label': '工程表の名前', style: { width: '160px' }, oninput: e => { s.name = e.target.value; touch(); }, onchange: () => ctx.render() }),
+      h('input', { type: 'text', value: s.name, 'aria-label': '工程表の名前', style: { width: '160px' }, oninput: e => { s.name = e.target.value; touch(); const o = document.querySelector('#schedSel option:checked'); if (o) o.textContent = s.name; } }),
       h('button', { 'data-act': 'schedAdd', onclick: () => add(s.unit) }, '追加'),
       h('button', { 'data-act': 'schedDup', onclick: () => add(s.unit, s) }, '複製'),
       h('button', { class: 'danger', 'data-act': 'schedDel', onclick: async () => { if (await confirmDlg(`工程表「${s.name}」を削除します。`, '削除する', true)) { site.schedules = site.schedules.filter(x => x.id !== s.id); ctx.ui.schedId = null; ctx.save(); ctx.render(); } } }, '削除'),
       h('span', { class: 'cap' }, '刻み'),
       h('select', { id: 'schedUnit', 'aria-label': '刻み', onchange: e => { s.unit = e.target.value; touch(); ctx.render(); } },
         h('option', { value: 'hour', selected: s.unit === 'hour' }, '時間（短い工事）'), h('option', { value: 'day', selected: s.unit === 'day' }, '1日（長い工事）')),
-      s.unit === 'hour' ? [h('span', { class: 'cap' }, '時間帯'), hourOpt(s.hourFrom, '表示を始める時刻'), '〜', hourOpt(s.hourTo, '表示を終える時刻')] : null,
+      s.unit === 'hour' ? [h('span', { class: 'cap' }, '時間帯'), hourOpt(s.hourFrom, '表示を始める時刻', 0, 23), '〜', hourOpt(s.hourTo, '表示を終える時刻', s.hourFrom + 1, 24)] : null,
       h('div', { class: 'spacer' }),
       h('button', { 'data-act': 'schedImport', onclick: () => importTable({ title: '工程表の取り込み', targets: TASK_TARGETS, note: '開始・終了の列に日時（12/26 9:00 など）が入っていれば、日付と時刻の両方を読みます。作業内容だけの行は、区分の見出しとして読みます。', countOf: recs => importTasks(newSchedule(), recs, 'replace'), onDone: (recs, mode) => { const n = importTasks(s, recs, mode); ctx.save(); ctx.render(); toast(`${n} 件の作業を取り込みました。`); } }) }, '取り込み（Excel・CSV）'),
       h('button', { 'data-act': 'schedXlsx', onclick: () => ctx.xlsx(scheduleFileName(site, s), scheduleWorkbook(site, s)) }, 'Excel'),

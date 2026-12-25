@@ -2,10 +2,10 @@
 import ExcelJS from 'exceljs/dist/exceljs.min.js';
 import { fmtDate, fmtMD, fmtYM, fmtTime, youbi, today, toMin, num } from './util.js';
 import { INFO_FIELDS, EQUIP_COLS, DOC_GROUPS } from './model.js';
-import { scheduleDays, slotsPerDay, barRange, kubunList } from './schedule.js';
+import { scheduleDays, scheduleSpan, slotsPerDay, barRange, kubunList } from './schedule.js';
 import { dailyTotals, workerHours, monthlyReport, alMonthly } from './daily.js';
 import { TODO_COLS } from './todo.js';
-import { revLabel } from './docs.js';
+import { revLabel, issueGroup } from './docs.js';
 
 const FONT = { name: '游ゴシック', size: 11 };
 const THIN = { style: 'thin', color: { argb: 'FF333333' } };
@@ -19,9 +19,10 @@ function book() {
   wb.created = new Date();
   return wb;
 }
-function addSheet(wb, name, landscape) {
+// onePage：縦も1ページに収める（工程表だけ。行の多い表は、横幅だけ合わせて縦は続きのページへ）
+function addSheet(wb, name, landscape, onePage = false) {
   const ws = wb.addWorksheet(String(name).replace(/[\\/?*\[\]:]/g, '').slice(0, 31) || 'Sheet1', {
-    pageSetup: { paperSize: 9, orientation: landscape ? 'landscape' : 'portrait', fitToPage: true, fitToWidth: 1, fitToHeight: landscape ? 1 : 0, margins: { left: 0.4, right: 0.4, top: 0.5, bottom: 0.5, header: 0.2, footer: 0.2 } }
+    pageSetup: { paperSize: 9, orientation: landscape ? 'landscape' : 'portrait', fitToPage: true, fitToWidth: 1, fitToHeight: onePage ? 1 : 0, margins: { left: 0.4, right: 0.4, top: 0.5, bottom: 0.5, header: 0.2, footer: 0.2 } }
   });
   return ws;
 }
@@ -75,12 +76,13 @@ const basicMeta = i => [['客先名称', i.kyaku], ['工事名称', i.koji], ['�
 
 // ── 工程表（A4横・1ページ） ──
 export function scheduleWorkbook(site, s) {
-  const wb = book(), ws = addSheet(wb, '工程表', true);
+  const wb = book(), ws = addSheet(wb, '工程表', true, true);
   const i = site.info, days = scheduleDays(s), spd = slotsPerDay(s), hour = s.unit === 'hour';
   const total = Math.max(days.length * spd, 1), last = 3 + total;
   ws.getColumn(1).width = 36; ws.getColumn(2).width = hour ? 13 : 9; ws.getColumn(3).width = hour ? 13 : 9;
   for (let c = 4; c <= last; c++) ws.getColumn(c).width = hour ? 3 : 3.6;
-  const span = days.length ? `${fmtDate(days[0])} 〜 ${fmtDate(days[days.length - 1])}` : [fmtDate(i.from), fmtDate(i.to)].filter(Boolean).join(' 〜 ');
+  const sp = scheduleSpan(s);
+  const span = sp ? `${fmtDate(sp.from)} 〜 ${fmtDate(sp.to)}` : [fmtDate(i.from), fmtDate(i.to)].filter(Boolean).join(' 〜 ');
 
   ws.mergeCells(1, 1, 1, last);
   put(ws, 1, 1, '工程表', { font: { size: 16, bold: true }, alignment: { horizontal: 'center' }, border: false });
@@ -132,9 +134,10 @@ export function scheduleWorkbook(site, s) {
     }
     for (const t of s.tasks.filter(x => (x.kubun || '') === k)) {
       put(ws, r, 1, t.tanto ? `${t.name}（${t.tanto}）` : t.name);
-      const fmt = hour ? 'm/d h:mm' : 'm/d';
-      put(ws, r, 2, xlDate(t.sd, hour ? t.st : ''), { numFmt: fmt, alignment: { horizontal: 'center' } });
-      put(ws, r, 3, xlDate(t.ed || t.sd, hour ? t.et : ''), { numFmt: fmt, alignment: { horizontal: 'center' } });
+      // 時刻のない作業は、日付だけを出す（0:00 と出さない）
+      const fmt = v => hour && v ? 'm/d h:mm' : 'm/d';
+      put(ws, r, 2, xlDate(t.sd, hour ? t.st : ''), { numFmt: fmt(t.st), alignment: { horizontal: 'center' } });
+      put(ws, r, 3, xlDate(t.ed || t.sd, hour ? t.et : ''), { numFmt: fmt(t.et), alignment: { horizontal: 'center' } });
       const b = barRange(s, t, days);
       const a0 = b ? Math.floor(b.from + 1e-9) : -1, a1 = b ? Math.ceil(b.to - 1e-9) : -1;
       for (let c = 0; c < total; c++) {
@@ -210,9 +213,10 @@ export function ledgerWorkbook(site, group) {
   tableSheet(wb, `${DOC_GROUPS[group]}台帳`.replace('・', ''), `${DOC_GROUPS[group]} 台帳`, [...basicMeta(i), ['作成日', fmtDate(today())]],
     [{ label: '番号', w: 12 }, { label: '種別', w: 14 }, { label: '名称', w: 36 }, { label: '版', w: 8, align: 'center' }, { label: '日付', w: 16 }, { label: '改訂の内容', w: 30 }, { label: '状態', w: 10 }, { label: '発行日', w: 16 }, { label: 'ファイル', w: 34 }],
     docs.map(d => [d.no, d.type, d.title, revLabel(d.cur.rev), fmtDate(d.cur.date), d.cur.note, d.status, fmtDate(d.cur.issued), d.cur.file?.name || (d.tpl ? '（このツールで作成）' : '')]));
-  if (site.issues.length) {
+  const issues = site.issues.filter(x => issueGroup(site, x) === group);
+  if (issues.length) {
     const rows = [];
-    for (const x of site.issues) for (const it of x.items) if (site.docs.find(d => d.id === it.docId)?.group === group) rows.push([x.no, fmtDate(x.date), x.to, x.purpose, it.no, it.title, revLabel(it.rev), x.memo]);
+    for (const x of issues) for (const it of x.items) rows.push([x.no, fmtDate(x.date), x.to, x.purpose, it.no, it.title, revLabel(it.rev), x.memo]);
     tableSheet(wb, '発行の記録', '発行の記録', basicMeta(i),
       [{ label: '発行番号', w: 12 }, { label: '発行日', w: 16 }, { label: '発行先', w: 24 }, { label: '目的', w: 12 }, { label: '番号', w: 12 }, { label: '名称', w: 36 }, { label: '版', w: 8 }, { label: '備考', w: 30 }], rows);
   }

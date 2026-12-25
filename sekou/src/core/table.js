@@ -44,14 +44,21 @@ export function guessMapping(headers, targets) {
   const hs = headers.map(norm);
   const map = {}, used = new Set();
   for (const t of targets) map[t.k] = -1;
-  // 1回め：名前が同じ列　2回め：名前を含む列
-  for (const pass of [0, 1]) {
-    for (const t of targets) {
-      if (map[t.k] >= 0) continue;
-      const ns = names(t);
-      const i = hs.findIndex((h, idx) => h && !used.has(idx) && ns.some(n => pass === 0 ? h === n : (h.includes(n) || (h.length >= 2 && n.includes(h)))));
-      if (i >= 0) { map[t.k] = i; used.add(i); }
+  const free = (h, idx) => h && !used.has(idx);
+  const take = (t, i) => { if (i >= 0) { map[t.k] = i; used.add(i); } };
+  // 1回め：項目の名前と同じ列　2回め：別名と同じ列（別名は、先に書いたものを優先）　3回め：名前を含む列
+  for (const t of targets) take(t, hs.findIndex((h, idx) => free(h, idx) && h === norm(t.label)));
+  for (const t of targets) {
+    if (map[t.k] >= 0) continue;
+    for (const n of (t.alias || []).map(norm)) {
+      const i = hs.findIndex((h, idx) => free(h, idx) && h === n);
+      if (i >= 0) { take(t, i); break; }
     }
+  }
+  for (const t of targets) {
+    if (map[t.k] >= 0) continue;
+    const ns = names(t).filter(n => n.length >= 2);
+    take(t, hs.findIndex((h, idx) => free(h, idx) && ns.some(n => h.includes(n))));
   }
   return map;
 }
@@ -106,8 +113,15 @@ function okDate(y, m, d) {
 export function parseDateCell(v, baseYear) {
   if (v == null || v === '') return '';
   if (v instanceof Date) return Number.isNaN(v.getTime()) ? '' : ymd(v);
-  if (typeof v === 'number') return v >= 20000 && v < 110000 ? serialToParts(v).date : '';
+  if (typeof v === 'number') {
+    if (Number.isInteger(v) && v >= 19000101 && v <= 22001231) return okDate(Math.floor(v / 10000), Math.floor(v / 100) % 100, v % 100); // 数のままの yyyymmdd
+    return v >= 20000 && v < 110000 ? serialToParts(v).date : '';
+  }
   const s = String(v).normalize('NFKC').trim();
+  // 和暦は、令和だけ読む（R8/12/26、令和8年12月26日）。ほかの元号は、月日と取り違えないように読まない
+  const w = /^(令和|R)\s*(\d{1,2})[\/\-.年](\d{1,2})[\/\-.月](\d{1,2})/i.exec(s);
+  if (w) return okDate(2018 + +w[2], +w[3], +w[4]);
+  if (/^(平成|昭和|大正|明治|[HSTM])\s*\d/i.test(s)) return '';
   let m = /(\d{4})[\/\-.年](\d{1,2})[\/\-.月](\d{1,2})/.exec(s);
   if (m) return okDate(+m[1], +m[2], +m[3]);
   m = /^(\d{4})(\d{2})(\d{2})$/.exec(s);
@@ -116,6 +130,30 @@ export function parseDateCell(v, baseYear) {
   if (m) return okDate(baseYear || new Date().getFullYear(), +m[1], +m[2]);
   if (/^\d{5}(\.\d+)?$/.test(s)) return parseDateCell(parseFloat(s), baseYear);
   return '';
+}
+
+// 年が書かれていない日付（12/26、12月26日）かどうか
+export function isYearless(v) {
+  if (typeof v !== 'string') return false;
+  const s = v.normalize('NFKC').trim();
+  if (/^(令和|平成|昭和|大正|明治|[RHSTM])\s*\d/i.test(s)) return false;
+  if (/(\d{4})[\/\-.年](\d{1,2})[\/\-.月](\d{1,2})/.test(s) || /^\d{4}\d{2}\d{2}$/.test(s) || /^\d{5}(\.\d+)?$/.test(s)) return false;
+  return /(?:^|[^\d:])(\d{1,2})[\/月](\d{1,2})(?!\d|:)/.test(s);
+}
+
+// 年のない日付は、基準の日（refIso）にいちばん近い年にする（12/28 の次の 1/5 は翌年）
+export function parseDateNear(v, refIso) {
+  const ref = /^\d{4}-\d{2}-\d{2}$/.test(refIso || '') ? refIso : ymd(new Date());
+  if (!isYearless(v)) return parseDateCell(v, +ref.slice(0, 4));
+  const y = +ref.slice(0, 4), t = Date.parse(ref + 'T00:00:00Z');
+  let best = '', gap = Infinity;
+  for (const yy of [y - 1, y, y + 1]) {
+    const d = parseDateCell(v, yy);
+    if (!d) continue;
+    const g = Math.abs(Date.parse(d + 'T00:00:00Z') - t);
+    if (g < gap) { gap = g; best = d; }
+  }
+  return best;
 }
 
 // セルの値 → 'HH:mm'。読めなければ ''
@@ -129,25 +167,31 @@ export function parseTimeCell(v) {
     return '';
   }
   const s = String(v).normalize('NFKC').trim();
+  const pm = /午後|p\.?m\.?/i.test(s), am = /午前|a\.?m\.?/i.test(s);
+  const hh = h => pm && h < 12 ? h + 12 : am && h === 12 ? 0 : h;
   let m = /(\d{1,2}):(\d{2})/.exec(s);
-  if (m && +m[1] <= 24 && +m[2] < 60) return `${p2(+m[1])}:${m[2]}`;
+  if (m && +m[1] <= 24 && +m[2] < 60) return `${p2(hh(+m[1]))}:${m[2]}`;
   m = /(\d{1,2})時(?:(\d{1,2})分?)?/.exec(s);
-  if (m && +m[1] <= 24) return `${p2(+m[1])}:${p2(+(m[2] || 0))}`;
+  if (m && +m[1] <= 24) return `${p2(hh(+m[1]))}:${p2(+(m[2] || 0))}`;
   return '';
 }
 
 // 「見出し｜値」が並ぶ表（現場カルテなど）から、項目の値を取る。
-// 見出しの右（6列先まで）で最初に値のあるセル、無ければ1つ下のセルを値にする
+// 見出しの右（6列先まで）で最初に値のあるセルを値にする。
+// 右に何も無い見出し（縦に並べた書き方）だけ、1つ下のセルを値にする（下の行がそのセルだけのとき）。
+// 同じ見出しが2回出たら、最初のものだけを使う（下にある表の列見出しを拾わないため）
 export function labelPairs(rows, fields) {
   const want = new Map();
   for (const f of fields) for (const n of names(f)) if (!want.has(n)) want.set(n, f.k);
   const isLabel = v => want.has(norm(v));
-  const out = {};
+  const out = {}, seen = new Set();
+  const blank = v => v == null || String(v).trim() === '';
   for (let r = 0; r < rows.length; r++) {
     const row = rows[r] || [];
     for (let c = 0; c < row.length; c++) {
       const k = want.get(norm(row[c]));
-      if (!k || k in out || typeof row[c] !== 'string') continue;
+      if (!k || seen.has(k) || typeof row[c] !== 'string') continue;
+      seen.add(k);
       let val = '';
       for (let j = c + 1; j <= c + 6 && j < row.length; j++) {
         const v = row[j];
@@ -155,9 +199,10 @@ export function labelPairs(rows, fields) {
         if (isLabel(v)) break;
         val = v; break;
       }
-      if (val === '' && rows[r + 1]) {
-        const v = rows[r + 1][c];
-        if (v != null && String(v).trim() !== '' && !isLabel(v)) val = v;
+      const below = rows[r + 1];
+      if (val === '' && below && row.slice(c + 1).every(blank) && below.every((x, j) => j === c || blank(x))) {
+        const v = below[c];
+        if (!blank(v) && !isLabel(v)) val = v;
       }
       if (val !== '') out[k] = typeof val === 'string' ? val.trim() : val;
     }

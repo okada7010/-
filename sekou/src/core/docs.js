@@ -41,7 +41,7 @@ export function allRevs(doc) { return [...doc.history, doc.cur]; }
 export function revLabel(rev) { return `第${rev}版`; }
 
 // 発行：発行の記録を作り、文書を「発行済」にする
-export function newIssue(site, { date, to, purpose, docIds, memo, by }) {
+export function newIssue(site, { date, to, purpose, docIds, memo, by, group }) {
   let max = 0;
   for (const i of site.issues) { const m = /^発-(\d+)$/.exec(i.no || ''); if (m) max = Math.max(max, +m[1]); }
   const d = date || today();
@@ -53,12 +53,20 @@ export function newIssue(site, { date, to, purpose, docIds, memo, by }) {
     doc.cur.issued = d;
     items.push({ docId: doc.id, no: doc.no, type: doc.type, title: doc.title, rev: doc.cur.rev, fileName: doc.cur.file?.name || '' });
   }
-  const issue = { id: uid(), no: `発-${String(max + 1).padStart(3, '0')}`, date: d, to: to || '', purpose: purpose || '', by: by || '', memo: memo || '', items };
+  const g = group || site.docs.find(x => x.id === items[0]?.docId)?.group || '';
+  const issue = { id: uid(), group: g, no: `発-${String(max + 1).padStart(3, '0')}`, date: d, to: to || '', purpose: purpose || '', by: by || '', memo: memo || '', items };
   site.issues.push(issue);
   return issue;
 }
 
 // ファイルをまとめて取り出すときのフォルダ名（種別ごと）
+// その発行の記録が、どちらの画面（図面・仕様書／施工資料）のものか。古い記録は、残っている文書から判断する
+export function issueGroup(site, x) {
+  if (x.group) return x.group;
+  for (const it of x.items || []) { const d = site.docs.find(y => y.id === it.docId); if (d) return d.group; }
+  return '';
+}
+
 export function docFolder(doc) { return doc.type || 'その他'; }
 
 // その現場が使っているファイルの id（いまの版と過去の版）

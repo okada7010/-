@@ -18,7 +18,7 @@ function open() {
 
 async function tx(store, mode, fn) {
   const db = await open();
-  if (!db) return fn(null);
+  if (!db) return fn(null)?.result;
   return new Promise((res, rej) => {
     const t = db.transaction(store, mode);
     const rq = fn(t.objectStore(store));

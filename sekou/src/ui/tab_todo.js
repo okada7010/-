@@ -23,11 +23,23 @@ export function render(root, ctx) {
   const shown = () => filterTodos(site.todos, f);
   const name = ext => `課題管理表_${safeName(siteLabel(site))}_${today().replace(/-/g, '')}.${ext}`;
   const tantos = [...new Set(site.todos.map(t => t.tanto).filter(Boolean))];
+  if (f.tanto && !tantos.includes(f.tanto)) f.tanto = ''; // 一覧から無くなった対応者で、絞り込んだままにしない
+  const wasDone = new WeakMap(site.todos.map(t => [t, t.status === '完了']));
   const table = tableEdit({
     cols: COLS, rows: site.todos,
     filter: t => matchTodo(t, f),
     rowClass: t => t.status === '完了' ? 'done' : isOverdue(t, today()) ? 'overdue' : '',
-    onChange: () => { for (const t of site.todos) if (t.status === '完了' && !t.done) t.done = today(); ctx.save(); drawStats(); },
+    onChange: () => {
+      // 状態を「完了」に変えたときだけ、完了日に今日を入れて、欄にも出す（完了日を消したあとに、勝手に戻さない）
+      let filled = false;
+      for (const t of site.todos) {
+        const now = t.status === '完了';
+        if (now && !wasDone.get(t) && !t.done) { t.done = today(); filled = true; }
+        wasDone.set(t, now);
+      }
+      ctx.save(); drawStats();
+      if (filled) table.redraw();
+    },
     newRow: () => newTodo(site.todos, { date: today(), kihyo: site.info.tanto || '' }),
     addLabel: 'TODO を追加', empty: 'TODO はまだありません。「TODO を追加」か「取り込み」で入れてください。'
   });

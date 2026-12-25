@@ -338,6 +338,121 @@ await tab('help');
 assert.match(await page.locator('#view').innerText(), /このツールでできること/);
 ok('サンプルの現場と、使い方が開く');
 
+// ── レビューで見つかった点 ──
+// 作業日・工程表の名前を直しても、入力欄が作り直されない（打っている途中で入力が途切れない）
+await tab('daily');
+await page.evaluate(() => { window.__keep = document.querySelector('#view [aria-label="作業日"]'); });
+await page.fill('#view [aria-label="作業日"]', '2026-12-27');
+assert.ok(await page.evaluate(() => window.__keep.isConnected && document.querySelector('#view [aria-label="作業日"]') === window.__keep));
+assert.match(await page.locator('#dailySel option:checked').innerText(), /12月27日/);
+await page.fill('#view [aria-label="作業日"]', '2026-12-26');
+await tab('sched');
+await page.evaluate(() => { window.__keep = document.querySelector('#view [aria-label="工程表の名前"]'); });
+await page.locator('#view [aria-label="工程表の名前"]').pressSequentially('（改）');
+await page.locator('#view [aria-label="工程表の名前"]').blur();
+assert.ok(await page.evaluate(() => window.__keep.isConnected));
+assert.match(await page.locator("#schedSel option:checked").innerText(), /（改）/);
+ok('日報の作業日・工程表の名前：直しても入力欄が作り直されず、一覧の名前だけが変わる');
+// 絞り込み中に足した行は隠れない（別の行に入力してしまわない）
+await tab('todo');
+await page.selectOption('[aria-label="対応者で絞り込む"]', '現場 太郎');
+const todo2 = page.locator('#view section.card').first();
+await todo2.locator('.bar button', { hasText: 'TODO を追加' }).click();
+assert.equal(await todo2.locator('tbody tr').count(), 2);
+assert.ok(await page.evaluate(() => document.querySelector('#view tbody tr:last-child').contains(document.activeElement)));
+await page.keyboard.type('9');
+s = await site();
+assert.deepEqual(s.todos.map(t => t.no), [1, 2, 3]);
+ok('TODO：絞り込み中に足した行が見えて、そこにフォーカスが入る（ほかの行は書き換わらない）');
+// 状態を完了にすると、完了日が欄にも出る
+await page.selectOption('[aria-label="対応者で絞り込む"]', '');
+await page.selectOption('#todoStatus', '');
+await todo2.locator('tbody tr').nth(1).locator('[aria-label="状態"]').selectOption('完了');
+const doneShown = await todo2.locator('tbody tr').nth(1).locator('[aria-label="完了日"]').inputValue();
+assert.match(doneShown, /^\d{4}-\d{2}-\d{2}$/);
+assert.equal((await site()).todos[1].done, doneShown);
+ok('TODO：状態を完了にすると、完了日が欄に出る');
+// お知らせが出たあとでも、Esc でダイアログが閉じる
+await act('todoPrint').click();
+await page.keyboard.press('Escape');
+assert.equal(await page.locator('.modal').count(), 0);
+ok('ダイアログ：お知らせが出たあとでも、Esc で閉じる');
+// 「取り込む」を続けて2回押しても、1件だけ入る
+await tab('zumen');
+await choose(() => act('docImport').click(), f1);
+await dlg().locator('.foot button', { hasText: '取り込む' }).dblclick();
+await page.waitForFunction(() => document.querySelectorAll('.modal').length === 0);
+await page.waitForTimeout(200);
+assert.equal((await site()).docs.filter(d => d.group === 'zumen').length, 1);
+ok('取り込み：ボタンを続けて2回押しても、二重に入らない');
+// ファイルの入っていない JSON を開いて置き換えても、ブラウザにあるファイルは消えない
+await page.evaluate(() => window.__sekou.flush());
+const j = join(tmp, 'genba.json');
+writeFileSync(j, JSON.stringify({ site: await site() }));
+await choose(() => act('open').click(), j);
+await dlgBtn('置き換える');
+await page.waitForFunction(() => document.querySelectorAll('.modal').length === 0);
+await tab('zumen');
+const kept = await save(() => page.locator('#view table.docs tbody tr').first().locator('[data-act="docGet"]').click());
+assert.equal(readFileSync(kept.path, 'utf8'), '%PDF-1.4 first');
+// 別の現場として追加 → その写しを削除しても、元の現場のファイルは残る
+await choose(() => act('open').click(), j);
+await dlgBtn('別の現場として追加する');
+await page.waitForFunction(() => window.__sekou.ctx.store.sites.length === 4);
+await act('delSite').click();
+await dlgBtn('削除する');
+await page.waitForFunction(() => window.__sekou.ctx.store.sites.length === 3);
+await page.selectOption('#siteSel', { label: 'サンプル物流株式会社 2号機 昇降ワイヤ交換工事' });
+await tab('zumen');
+const kept2 = await save(() => page.locator('#view table.docs tbody tr').first().locator('[data-act="docGet"]').click());
+assert.equal(readFileSync(kept2.path, 'utf8'), '%PDF-1.4 first');
+ok('現場ファイル：JSON を開いて置き換え・追加・削除しても、取り込んだファイルが消えない');
+// 文書を削除しても、発行の記録は見える
+await page.locator('#view table.docs thead input[type=checkbox]').check();
+await act('docIssue').click();
+await dlgBtn('発行する');
+await closeDlg();
+await page.locator('#view table.docs tbody tr').first().locator('button.danger').click();
+await dlgBtn('削除する');
+await page.waitForFunction(() => window.__sekou.ctx.site.docs.every(d => d.group !== 'zumen'));
+assert.match(await page.locator('#view section.card').nth(1).innerText(), /発-001/);
+ok('発行の記録：文書を削除しても、記録は残って見える');
+// 別のタブが先に保存していたら、古いタブは上書きしない
+await page.evaluate(() => window.__sekou.flush());
+const page2 = await ctx.newPage();
+await page2.goto(url);
+await page2.waitForFunction(() => window.__sekou);
+await page2.evaluate(async () => { window.__sekou.ctx.site.info.biko = 'タブ2で書いた'; window.__sekou.ctx.save(); await window.__sekou.flush(); });
+await page.evaluate(async () => { window.__sekou.ctx.site.info.biko = 'タブ1の古い内容'; window.__sekou.ctx.save(); await window.__sekou.flush(); });
+assert.match(await page.locator('#status').innerText(), /ほかのタブで変更されています/);
+await page.reload();
+await page.waitForFunction(() => window.__sekou);
+assert.equal(await page.evaluate(() => window.__sekou.ctx.site.info.biko), 'タブ2で書いた');
+await page2.close();
+ok('2つのタブ：別のタブが先に保存していたら、古いタブは上書きせずに知らせる');
+// ブラウザの保存場所が使えないときも、取り込んだファイルの取り出しと「保存」ができる
+const ctx3 = await browser.newContext({ acceptDownloads: true });
+const page3 = await ctx3.newPage();
+await page3.addInitScript(() => { indexedDB.open = () => { const r = {}; setTimeout(() => r.onerror && r.onerror(), 0); return r; }; });
+await page3.goto(url);
+await page3.waitForFunction(() => window.__sekou);
+await page3.click('[data-act="sample"]');
+await page3.click('#tabs [data-tab="zumen"]');
+{
+  const [fc] = await Promise.all([page3.waitForEvent('filechooser'), page3.click('#view [data-act="docImport"]')]);
+  await fc.setFiles(f1);
+  await page3.locator('.modal .foot button', { hasText: '取り込む' }).click();
+  await page3.waitForFunction(() => window.__sekou.ctx.site.docs.some(d => d.group === 'zumen'));
+  const [d1] = await Promise.all([page3.waitForEvent('download'), page3.locator('#view table.docs tbody tr').first().locator('[data-act="docGet"]').click()]);
+  const p1 = join(tmp, 'nodb.pdf'); await d1.saveAs(p1);
+  assert.equal(readFileSync(p1, 'utf8'), '%PDF-1.4 first');
+  const [d2] = await Promise.all([page3.waitForEvent('download'), page3.click('#top [data-act="save"]')]);
+  const p2 = join(tmp, 'nodb.zip'); await d2.saveAs(p2);
+  assert.equal((await unpackSite(readFileSync(p2))).files.length, 1);
+}
+await ctx3.close();
+ok('保存場所が使えないブラウザでも、ファイルの取り出しと現場ファイルの保存ができる');
+
 assert.deepEqual(errors, []);
 ok('ブラウザのエラーなし');
 await browser.close();

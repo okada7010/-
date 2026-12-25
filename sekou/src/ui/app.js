@@ -28,6 +28,8 @@ const XLSX_MIME = 'application/vnd.openxmlformats-officedocument.spreadsheetml.s
 let store = newStore();
 let tab = 'info';
 let saveTimer = null;
+let baseRev = 0;      // 読み込んだとき・最後に保存したときの、保存の通し番号
+let conflict = false; // ほかのタブが先に保存した（このタブからは上書きしない）
 const view = () => document.getElementById('view');
 
 const ctx = {
@@ -55,8 +57,20 @@ const ctx = {
 };
 
 async function flush() {
+  clearTimeout(saveTimer); saveTimer = null;
+  if (conflict) { setStatus('ほかのタブで変更されています（再読み込みしてください）'); return; }
   try {
+    // 同じ PC の別のタブが先に保存していたら、上書きしない（古いタブが、新しい内容を消してしまうのを防ぐ）
+    const cur = await db.loadStore();
+    if (db.persistent && cur && (cur.rev || 0) !== baseRev) {
+      conflict = true;
+      setStatus('ほかのタブで変更されています（再読み込みしてください）');
+      toast('この現場のデータが、ほかのタブで変更されています。このタブの変更は保存されません。残したい内容は「保存」でファイルにしてから、ページを再読み込みしてください。', 'err');
+      return;
+    }
+    store.rev = baseRev + 1;
     await db.saveStore(store);
+    baseRev = store.rev;
     const d = new Date();
     setStatus(db.persistent ? `保存済み ${d.getHours()}:${String(d.getMinutes()).padStart(2, '0')}` : 'このブラウザには保存できません（「保存」でファイルにしてください）');
   } catch (e) { setStatus('保存できませんでした'); toast(e.message || String(e), 'err'); }
@@ -125,15 +139,17 @@ async function saveSite() {
   const s = ctx.site;
   if (!s) return;
   try {
-    const files = [];
+    const files = [], missing = [];
     for (const d of s.docs) for (const r of allRevs(d)) {
-      if (!r.file?.id || files.some(f => f.id === r.file.id)) continue;
+      if (!r.file?.id || files.some(f => f.id === r.file.id) || missing.includes(r.file.name)) continue;
       const blob = await db.getFile(r.file.id);
       if (blob) files.push({ id: r.file.id, name: r.file.name, data: new Uint8Array(await blob.arrayBuffer()) });
+      else missing.push(r.file.name);
     }
     const buf = await packSite(s, files);
     download(`${safeName(siteLabel(s))}_${today().replace(/-/g, '')}.zip`, buf, 'application/zip');
-    toast('現場ファイルを書き出しました。');
+    if (missing.length) toast(`現場ファイルを書き出しましたが、${missing.length} 件のファイルがこのブラウザに残っておらず、入っていません：${missing.slice(0, 5).join('、')}${missing.length > 5 ? ' ほか' : ''}`, 'err');
+    else toast('現場ファイルを書き出しました。');
   } catch (e) { toast(`保存できませんでした：${e.message}`, 'err'); }
 }
 
@@ -149,18 +165,31 @@ async function openSite() {
   } catch (e) { toast(e.message || 'ファイルを読めませんでした。', 'err'); return; }
 
   const put = async asCopy => {
+    const inZip = new Map(files.map(f => [f.id, f]));
     if (asCopy) {
-      // 別の現場として追加：id を振り直す（取り込んだファイルも別に持つ）
-      const map = new Map(files.map(f => [f.id, uid()]));
+      // 別の現場として追加：id を振り直す。ファイルは、読み込んだファイルに無ければ、このブラウザにあるものを写して別に持つ
+      // （元の現場と同じファイルを指したままにすると、片方を削除したときに、もう片方のファイルも消えてしまう）
+      const map = new Map();
       site = clone(site); site.id = uid();
-      for (const d of site.docs) for (const r of allRevs(d)) if (r.file?.id) r.file.id = map.get(r.file.id) || r.file.id;
-      files = files.map(f => ({ ...f, id: map.get(f.id) }));
+      for (const d of site.docs) for (const r of allRevs(d)) {
+        if (!r.file?.id) continue;
+        if (!map.has(r.file.id)) {
+          const nid = uid(), src = inZip.get(r.file.id);
+          const blob = src ? new Blob([src.data]) : await db.getFile(r.file.id);
+          if (blob) await db.putFile(nid, blob);
+          map.set(r.file.id, nid);
+        }
+        r.file.id = map.get(r.file.id);
+      }
     } else {
+      // 置き換え：先に新しいファイルを書いてから、要らなくなったものだけを消す
+      // （ファイルの入っていない JSON を開いたときに、ブラウザにあるファイルを消さない。途中で失敗しても、元の現場が残る）
+      for (const f of files) await db.putFile(f.id, new Blob([f.data]));
       const old = store.sites.find(x => x.id === site.id);
-      if (old) for (const id of fileIdsOf(old)) await db.delFile(id).catch(() => {});
+      const keep = new Set(fileIdsOf(site));
+      if (old) for (const id of fileIdsOf(old)) if (!keep.has(id)) await db.delFile(id).catch(() => {});
       store.sites = store.sites.filter(x => x.id !== site.id);
     }
-    for (const f of files) await db.putFile(f.id, new Blob([f.data]));
     store.sites.push(site); store.cur = site.id; tab = 'info'; ctx.ui = {};
     ctx.save(); renderAll();
     toast(`現場「${siteLabel(site)}」を読み込みました。`);
@@ -178,11 +207,11 @@ async function boot() {
   installPrintCss();
   try {
     const s = await db.loadStore();
-    if (s && Array.isArray(s.sites)) { store = s; store.sites = store.sites.map(normalizeSite); if (!store.sites.some(x => x.id === store.cur)) store.cur = store.sites[0]?.id || null; }
+    if (s && Array.isArray(s.sites)) { store = s; baseRev = s.rev || 0; store.sites = store.sites.map(normalizeSite); if (!store.sites.some(x => x.id === store.cur)) store.cur = store.sites[0]?.id || null; }
   } catch (e) { console.error(e); }
   renderAll();
   if (!db.persistent) toast('このブラウザには保存できない設定です。作ったものは「保存」でファイルにしてください。', 'err');
-  window.addEventListener('beforeunload', () => { if (saveTimer) flush(); });
+  window.addEventListener('beforeunload', () => { if (saveTimer) flush(); }); // まだ保存していない変更があるときだけ
   window.__sekou = { ctx, flush }; // 画面の確認（test/e2e.mjs）用
 }
 boot();
