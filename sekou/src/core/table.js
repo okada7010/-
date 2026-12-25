@@ -80,7 +80,10 @@ export function mapRows(rows, headerIdx, mapping) {
       rec[k] = v == null ? '' : v;
       if (String(rec[k]).trim() !== '') any = true;
     }
-    if (any) out.push(rec);
+    // 1つのセルだけに文字がある行（区分の見出しなど）は、その文字を _solo に入れて残す
+    const filled = row.filter(v => v != null && String(v).trim() !== '');
+    if (filled.length === 1) rec._solo = String(filled[0]).trim();
+    if (any || rec._solo) out.push(rec);
   }
   return out;
 }

@@ -121,6 +121,12 @@ test('工程表：取り込み（区分の見出し行、追加と置き換え�
   assert.equal(s.tasks[1].kubun, '電気・制御'); assert.equal(s.tasks[1].sd, '2026-12-27'); assert.equal(s.tasks[1].ed, '2026-12-27'); assert.equal(s.tasks[1].et, '18:00');
   importTasks(s, [{ kubun: 'K', name: '追加', sd: '2026-12-28' }], 'add');
   assert.equal(s.tasks.length, 3); assert.equal(s.tasks[2].kubun, 'K');
+  // 区分の見出しが、作業内容とは別の列に入っている表（No の列がある表）
+  const rows = [['No', '作業内容', '開始日', '終了日'], ['機械工事', '', '', ''], [1, '搬入', '12/26', '12/26'], ['', '', '', ''], ['電気・制御', '', '', ''], [2, '試運転', '12/27', '12/27'], ['＜備考欄＞', '', '', ''], ['・メモ', '', '', '']];
+  const m2 = guessMapping(rows[0], TASK_TARGETS);
+  const s2 = newSchedule();
+  assert.equal(importTasks(s2, mapRows(rows, 0, m2), 'replace'), 2);
+  assert.deepEqual(s2.tasks.map(t => [t.kubun, t.name]), [['機械工事', '搬入'], ['電気・制御', '試運転']]);
 });
 
 test('日報：時間と集計、月報、AL月報', () => {

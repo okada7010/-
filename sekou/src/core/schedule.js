@@ -123,12 +123,14 @@ export function importTasks(s, records, mode) {
   let kubun = '';
   for (const r of records) {
     const name = String(r.name ?? '').trim();
-    if (/^[＜<【\[]?備考/.test(name)) break;
+    const solo = String(r._solo ?? '').trim();
+    if (/^[＜<【\[]?備考/.test(name || solo)) break;
     const sd = parseDateCell(r.sd, baseYear);
     let ed = parseDateCell(r.ed, baseYear);
     const st = parseTimeCell(r.st) || (sd ? parseTimeCell(dateTimeOnly(r.sd)) : '');
     const et = parseTimeCell(r.et) || (ed ? parseTimeCell(dateTimeOnly(r.ed)) : parseTimeCell(r.ed));
-    if (!name) continue;
+    // 区分の見出し：作業内容だけの行、または1つのセルだけの行（見出しが別の列に入っている表）
+    if (!name) { if (solo && !hasKubunCol && anyDate) kubun = solo; continue; }
     if (!sd && !hasKubunCol && anyDate) { kubun = name; continue; }
     if (!ed && sd) ed = sd;
     tasks.push(newTask({ kubun: hasKubunCol ? String(r.kubun ?? '').trim() : kubun, name, sd, st, ed, et, tanto: String(r.tanto ?? '').trim(), memo: String(r.memo ?? '').trim() }));

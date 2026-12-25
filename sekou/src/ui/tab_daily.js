@@ -1,10 +1,10 @@
 // 日報・月報：日報の入力と出力（作業報告書・現場用日報）、月報（工事月報・個人の月報）
-import { h, clear, formGrid, tableEdit, confirmDlg, toast, preview } from './ui.js';
+import { h, formGrid, tableEdit, confirmDlg, toast, preview } from './ui.js';
 import { WORKER_COLS, newDaily, newWorker, dailyTotals, draftFromSchedule, monthlyReport, alMonthly, personNames } from '../core/daily.js';
 import { dailyHtml, monthlyHtml, alMonthlyHtml } from '../core/report.js';
 import { dailyWorkbook, monthlyWorkbook, alMonthlyWorkbook } from '../core/xlsx.js';
 import { siteLabel } from '../core/model.js';
-import { today, fmtDate, fmtYM, youbi, safeName, clone, uid } from '../core/util.js';
+import { today, fmtDate, fmtYM, youbi, safeName, clone } from '../core/util.js';
 
 const DAILY_FIELDS = [
   { k: 'date', label: '作業日', type: 'date' },
@@ -123,4 +123,4 @@ function al(root, ctx) {
 }
 
 const stat = (label, value) => h('div', { class: 'stat' }, h('span', { class: 'cap' }, label), h('b', {}, value));
-void uid; void clear;
+
