@@ -21,7 +21,7 @@ export function newWorker(init) {
 }
 
 export function newDaily(date) {
-  return { id: uid(), date: date || '', weather: '', setsubi: '', naiyo: '', work: '', next: '', issues: '', workers: [] };
+  return { id: uid(), date: date || '', weather: '', setsubi: '', naiyo: '', work: '', next: '', issues: '', workers: [], prog: {} }; // prog：その日に入れた、工程表の作業の進捗率（作業の id → %）
 }
 
 // 作業時間（h）＝ 終了 − 開始 − 休憩。終了が開始より前なら、日をまたぐ勤務（夜間工事）とみなす。読めない・マイナスは 0

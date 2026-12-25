@@ -4,7 +4,9 @@ import { WORKER_COLS, newDaily, newWorker, dailyTotals, draftFromSchedule, month
 import { dailyHtml, monthlyHtml, alMonthlyHtml } from '../core/report.js';
 import { dailyWorkbook, monthlyWorkbook, alMonthlyWorkbook } from '../core/xlsx.js';
 import { siteLabel } from '../core/model.js';
-import { today, fmtDate, fmtYM, youbi, safeName, clone } from '../core/util.js';
+import { today, fmtDate, fmtMD, fmtYM, youbi, safeName, clone } from '../core/util.js';
+import { linkedTasks, setDailyProgress } from '../core/link.js';
+import { taskStatus, baseDate, validDate } from '../core/schedule.js';
 
 const DAILY_FIELDS = [
   { k: 'date', label: '作業日', type: 'date' },
@@ -52,6 +54,28 @@ function daily(root, ctx) {
     sum.textContent = `人員 ${t.people}人（${Object.entries(t.byCompany).map(([c, n]) => `${c} ${n}`).join('、') || '—'}）　作業時間 ${t.hours}h　時間外 ${t.overtime}h　交通費 ${t.fare}円`;
   };
   const name = kind => `${kind}_${safeName(siteLabel(site))}_${(d.date || '').replace(/-/g, '')}`;
+  // 工程表の作業（この日）：ここで入れた進捗率が、工程表の進捗率・実績の開始と終了に入る
+  const link = h('div', { id: 'dailyLink' });
+  const drawLink = () => {
+    const many = site.schedules.filter(x => x.unit === 'day').length > 1;
+    const rows = linkedTasks(site, d);
+    const range = (a, b) => (validDate(a) ? `${fmtMD(a)}${validDate(b) && b !== a ? `〜${fmtMD(b)}` : ''}` : '');
+    link.replaceChildren(
+      h('p', { class: 'msg' }, 'この日の工程表の作業です（予定がこの日にかかる作業と、遅れている作業）。進捗率を入れると、工程表の「進捗率」「実績の開始・終了」に入ります。作業者の人数と天気は、工程表の「実績人員・天候」に出ます。'),
+      !site.schedules.some(x => x.unit === 'day') ? h('div', { class: 'empty' }, '1日刻みの工程表（ガントチャート）を作ると、ここにその日の作業が出ます。')
+        : !validDate(d.date) ? h('div', { class: 'empty' }, '作業日を入れると、その日の作業が出ます。')
+        : !rows.length ? h('div', { class: 'empty' }, '工程表に、この日の作業はありません。')
+        : h('div', { class: 'scroll' }, h('table', { class: 'edit view' },
+          h('thead', {}, h('tr', {}, [...(many ? ['工程表'] : []), '区分', '作業内容', '予定', '実績', '工程表の進捗率', '状態', 'この日の進捗率(%)'].map(x => h('th', {}, x)))),
+          h('tbody', {}, rows.map(({ s, t }) => {
+            const act = h('td', {}), now = h('td', {}), st = h('td', {});
+            const show = () => { act.textContent = range(t.asd, t.aed) + (validDate(t.asd) && !validDate(t.aed) ? '〜' : ''); now.textContent = `${Math.round(+t.prog) || 0}%`; st.textContent = taskStatus(t, baseDate(s)); };
+            show();
+            const inp = h('input', { type: 'number', min: 0, max: 100, step: 5, 'data-task': t.id, 'aria-label': `${t.name} の、この日の進捗率`, value: d.prog?.[t.id] ?? '', style: { width: '90px' },
+              onchange: e => { setDailyProgress(site, d, t.id, e.target.value); e.target.value = d.prog[t.id] ?? ''; s.updated = today(); ctx.save(); show(); } });
+            return h('tr', {}, ...(many ? [h('td', {}, s.name)] : []), h('td', {}, t.kubun || ''), h('td', {}, t.name), h('td', {}, range(t.sd, t.ed || t.sd)), act, now, st, h('td', {}, inp));
+          })))));
+  };
   root.append(
     h('div', { class: 'bar' },
       h('span', { class: 'cap' }, '日報'),
@@ -71,11 +95,12 @@ function daily(root, ctx) {
         d.work = d.work ? `${d.work}\n${t}` : t; ctx.save(); ctx.render();
       } }, '工程表から下書き')),
       // 作業日を直しても画面は作り直さず、上の一覧の文字だけを直す（日付をキーで打つ途中で、入力が途切れないように）
-      formGrid(DAILY_FIELDS, d, k => { ctx.save(); if (k === 'date') { const o = document.querySelector('#dailySel option:checked'); if (o) o.textContent = dayLabel(d); } })),
+      formGrid(DAILY_FIELDS, d, k => { ctx.save(); if (k === 'date') { const o = document.querySelector('#dailySel option:checked'); if (o) o.textContent = dayLabel(d); drawLink(); } })),
+    h('section', { class: 'card' }, h('h3', {}, '工程表の作業（この日）'), link),
     h('section', { class: 'card' }, h('h3', {}, '作業者'),
       tableEdit({ cols: WORKER_COLS, rows: d.workers, onChange: () => { ctx.save(); drawSum(); }, newRow: () => { const last = d.workers[d.workers.length - 1]; return newWorker(last ? { company: last.company, from: last.from, to: last.to, rest: last.rest } : { company: '株式会社APT' }); }, addLabel: '作業者を追加', empty: '作業者はまだいません。' }),
       sum));
-  drawSum();
+  drawSum(); drawLink();
 }
 
 function monthPick(ctx, extra) {

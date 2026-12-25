@@ -7,6 +7,7 @@ import { dailyTotals, workerHours, monthlyReport, alMonthly } from './daily.js';
 import { isOverdue } from './todo.js';
 import { allRevs, revLabel } from './docs.js';
 import { TEMPLATES } from './templates.js';
+import { crewWithDaily } from './link.js';
 
 export const PRINT_CSS = `
 .rp { font: 10.5pt/1.5 "Yu Gothic", "游ゴシック", "Meiryo", "Hiragino Sans", sans-serif; color: #000; background: #fff; }
@@ -156,7 +157,8 @@ const ST_CLASS = { 完了: 'st-done', 遅延: 'st-late', 進行中: 'st-run', �
 
 // 1日刻みの工程表：予定・実績の2段のガントチャート（区分・担当・人員・進捗率・状態、休みの日、基準日、人員・天候）
 // minSlots：作業の枠の最小の数（印刷では、様式と同じ 25。足りない分は空の枠を出す）
-function ganttDayTable(s, days, minSlots = 0) {
+// site：渡すと、日報の人数・天気を「実績人員・天候」に足す
+function ganttDayTable(s, days, minSlots = 0, site = null) {
   const base = baseDate(s);
   const kinds = days.map(d => dayKind(s, d));
   const kc = c => `${kinds[c] === 'off' ? ' goff' : kinds[c] === 'sat' ? ' gsat' : ''}${days[c] === base ? ' gbase' : ''}`;
@@ -197,7 +199,7 @@ function ganttDayTable(s, days, minSlots = 0) {
     body += (`<tr class="pad">${'<td rowspan="2"></td>'.repeat(5)}<td class="yj yp">予定</td><td></td><td></td><td></td><td rowspan="2"></td><td rowspan="2"></td>${e}</tr>`
       + `<tr class="pad act"><td class="yj ya">実績</td><td></td><td></td><td></td>${e}</tr>`).repeat(minSlots - no);
   }
-  const crew = new Map((s.crew || []).map(c => [c.date, c]));
+  const crew = new Map((site ? crewWithDaily(site, s) : (s.crew || [])).map(c => [c.date, c]));
   const sum = (label, f, cls = () => '', st = () => '') => `<tr class="sum"><td class="lab" colspan="${FIX.length}">${label}</td>${days.map((d, c) => `<td class="${`${kc(c)} ${cls(d)}`.trim()}"${st(d)}>${f(d)}</td>`).join('')}</tr>`;
   const pp = days.map(d => planPeople(s, d) || 0), ppMax = Math.max(0, ...pp);
   const tint = v => { const r = v / ppMax, m = (a, b) => Math.round(a + (b - a) * r); return ` style="background:rgb(${m(255, 248)},${m(255, 203)},${m(255, 173)})"`; }; // 白 → F8CBAD
@@ -227,10 +229,10 @@ export function kpiHtml(site, s) {
     + `</div>`;
 }
 
-export function ganttTable(s, { minSlots = 0 } = {}) {
+export function ganttTable(s, { minSlots = 0, site = null } = {}) {
   const days = scheduleDays(s);
   if (!days.length) return '<div class="box c">作業に開始日を入れると、ここに工程（ガント）が出ます。</div>';
-  if (s.unit === 'day') return ganttDayTable(s, days, minSlots);
+  if (s.unit === 'day') return ganttDayTable(s, days, minSlots, site);
   const spd = slotsPerDay(s), hour = s.unit === 'hour';
   const total = days.length * spd;
   const cols = `<colgroup><col style="width:22%"><col style="width:${hour ? 8 : 6}%"><col style="width:${hour ? 8 : 6}%">${'<col>'.repeat(total)}</colgroup>`;
@@ -281,7 +283,7 @@ export function scheduleHtml(site, s) {
       + row('工事場所', i.jusho, '施 工 者', '株式会社APT', '改　訂', String(s.rev || '').trim())
       + row('工　　期', k.from && k.to ? `${dw(k.from)} ～ ${dw(k.to)}` : '', '基 準 日', dw(k.base), '作成者', String(s.author || '').trim() || i.tanto || '')
       + `</table></div><table class="gf-stamp"><tr>${labels.map(l => `<th>${l}</th>`).join('')}</tr><tr>${labels.map(() => '<td></td>').join('')}</tr></table></div>`;
-    h += kpiHtml(site, s) + ganttTable(s, { minSlots: 25 }) + ganttLegend();
+    h += kpiHtml(site, s) + ganttTable(s, { minSlots: 25, site }) + ganttLegend();
     // 休工日は、名前が同じで日が続くものを「12/29〜12/31」とまとめる
     const runs = [];
     for (const x of [...hol].sort((a, b) => a.date.localeCompare(b.date))) {

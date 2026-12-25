@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os';
 import assert from 'node:assert/strict';
 import { readWorkbook } from '../src/core/xlsx.js';
 import { unpackSite } from '../src/core/archive.js';
+import { crewWithDaily } from '../src/core/link.js';
 const { chromium } = createRequire(import.meta.url)('playwright');
 const here = dirname(fileURLToPath(import.meta.url));
 const out = process.argv[2] || null;
@@ -148,7 +149,8 @@ await page.fill('[aria-label="作業日"]', '2026-12-26');
 await page.locator('[aria-label="作業日"]').dispatchEvent('change');
 await act('dailyDraft').click();
 assert.match(await page.inputValue('[aria-label="本日の作業内容"]'), /搬入・準備[\s\S]*コンベヤ据付/);
-const workers = page.locator('#view section.card').nth(1);
+const workersCard = () => page.locator('#view section.card', { has: page.locator('h3', { hasText: /^作業者$/ }) });
+const workers = workersCard();
 for (const w of [['株式会社APT', '試験 太郎'], ['協力工業', '協力 次郎']]) {
   await workers.locator('.bar button', { hasText: '作業者を追加' }).click();
   await fillLast(workers, '会社', w[0]); await fillLast(workers, '氏名', w[1]);
@@ -434,22 +436,60 @@ const gSheets = await readWorkbook(readFileSync(gX.path));
 assert.deepEqual(gSheets.map(x => x.name), ['施工工程表', '祝日・休日']);
 assert.deepEqual([gSheets[0].rows[2][19], gSheets[0].rows[3][19]], ['第3版', '施工管理部']); // 改訂・作成者の欄
 assert.equal(gSheets[0].rows[0][0], '施工管理工程表　全体工程（ガントチャート）');
-const gBefore = (await site()).schedules.find(x => x.name === '全体工程（ガントチャート）');
+const siteBefore = await site();
+const gBefore = siteBefore.schedules.find(x => x.name === '全体工程（ガントチャート）');
+// 実績人員・天候は、日報の人数・天気を足したものが Excel に出る（読み戻すと、工程表の値になる）
+const crewBefore = crewWithDaily(siteBefore, gBefore).filter(c => String(c.people ?? '') !== '' || c.weather);
+assert.ok(crewBefore.length > gBefore.crew.filter(c => String(c.people ?? '') !== '' || c.weather).length);
 await act('schedAdd').click();
 await choose(() => act('schedImport').click(), gX.path);
 assert.match(await dlg().locator('#impCount').innerText(), /取り込む件数：7 件/);
 await dlgBtn('取り込む');
-assert.match(await toastText(), /7 件の作業を取り込みました（実績人員・天候 3 日、休工日 4 日）/);
+assert.match(await toastText(), new RegExp(`7 件の作業を取り込みました（実績人員・天候 ${crewBefore.length} 日、休工日 4 日）`));
 const gAfter = (await site()).schedules.at(-1);
 const pick = t => [t.kubun, t.name, t.tanto, String(t.nin), t.sd, t.ed, t.asd, t.aed, String(t.prog)];
 assert.deepEqual(gAfter.tasks.map(pick), gBefore.tasks.map(pick));
-assert.deepEqual(gAfter.crew.map(c => [c.date, String(c.people), c.weather]), gBefore.crew.map(c => [c.date, String(c.people), c.weather]));
+assert.deepEqual(gAfter.crew.map(c => [c.date, String(c.people), c.weather]), crewBefore.map(c => [c.date, String(c.people), c.weather]));
 assert.deepEqual(gAfter.holidays.map(h2 => [h2.date, h2.name]).sort(), gBefore.holidays.map(h2 => [h2.date, h2.name]).sort());
 assert.equal(gAfter.unit, 'day');
 await act('schedDel').click();
 await dlgBtn('削除する');
 await page.selectOption('#schedSel', { index: 0 });
 ok('ガント：出した Excel を読み戻すと、作業・実績・進捗率・人員・天候・休工日が元に戻る');
+// ── 工程表と日報のつながり ──
+const gName = '全体工程（ガントチャート）';
+const gTask = async name => (await site()).schedules.find(x => x.name === gName).tasks.find(t => t.name === name);
+assert.deepEqual([(await gTask('資材の手配・搬入準備')).prog, (await gTask('資材の手配・搬入準備')).aed], [50, '']);
+await tab('daily');
+await act('dailyNew').click();
+await page.fill('#view [aria-label="作業日"]', '2026-12-24');
+await page.locator('#view [aria-label="作業日"]').dispatchEvent('change');
+await page.selectOption('#view [aria-label="天気"]', '雪');
+for (const w of ['一郎', '二郎', '三郎']) { await workersCard().locator('.bar button', { hasText: '作業者を追加' }).click(); await fillLast(workersCard(), '氏名', w); }
+const linkRows = page.locator('#dailyLink tbody tr');
+assert.deepEqual(await linkRows.evaluateAll(rs => rs.map(r => r.children[1].textContent)), ['資材の手配・搬入準備']); // 12/24 に予定がかかる作業だけ
+const linkRow = linkRows.filter({ hasText: '資材の手配・搬入準備' });
+assert.match(await linkRow.innerText(), /12\/21〜12\/24[\s\S]*12\/23〜[\s\S]*50%[\s\S]*遅延/);
+await linkRow.locator('input').fill('80'); await linkRow.locator('input').dispatchEvent('change');
+assert.match(await linkRow.innerText(), /80%[\s\S]*進行中/);
+assert.deepEqual([(await gTask('資材の手配・搬入準備')).prog, (await gTask('資材の手配・搬入準備')).asd, (await gTask('資材の手配・搬入準備')).aed], [80, '2026-12-23', '']);
+await linkRow.locator('input').fill('100'); await linkRow.locator('input').dispatchEvent('change');
+assert.match(await linkRow.innerText(), /12\/23〜12\/24[\s\S]*100%[\s\S]*完了/);
+await shot('daily_link');
+await tab('sched');
+const schedBack = await page.inputValue('#schedSel');
+await page.selectOption('#schedSel', { label: gName });
+const sumCells = async label => page.locator('#gantt tr.sum', { hasText: label }).locator('td:not(.lab)').evaluateAll(tds => tds.map(td => td.textContent));
+const dayIdx = 24 - 14;                                               // 日付の列は 12/14 から
+assert.equal((await sumCells('実績人員'))[dayIdx], '3'); assert.equal((await sumCells('天候'))[dayIdx], '雪'); // 日報の人数・天気が、工程表に出る
+assert.match(await page.locator('#gantt tbody tr', { hasText: '資材の手配・搬入準備' }).innerText(), /100%[\s\S]*完了/);
+await shot('gantt_link');
+await page.selectOption('#schedSel', schedBack);
+// 元に戻す（あとのテストのため）
+await tab('daily');
+await linkRow.locator('input').fill('50'); await linkRow.locator('input').dispatchEvent('change');
+assert.deepEqual([(await gTask('資材の手配・搬入準備')).prog, (await gTask('資材の手配・搬入準備')).aed], [50, '']);
+ok('つながり：日報の人数・天気・進捗率が、工程表の実績人員・天候・進捗率・実績の終了に入る');
 
 // ── レビューで見つかった点 ──
 // 作業日・工程表の名前を直しても、入力欄が作り直されない（打っている途中で入力が途切れない）

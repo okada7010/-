@@ -68,7 +68,7 @@ export function render(root, ctx) {
   const kpi = h('div', { class: 'rp', id: 'schedKpi' });
   const warn = h('div', { class: 'warns' });
   const drawGantt = () => {
-    gantt.innerHTML = ganttTable(s) + (day ? ganttLegend() : '');
+    gantt.innerHTML = ganttTable(s, { site }) + (day ? ganttLegend() : '');
     // 画面では、1日の幅を見やすい大きさにして、横にスクロールする（印刷は紙の幅に合わせる）
     gantt.style.minWidth = day ? `${640 + scheduleDays(s).length * 20}px` : '';
     if (day) kpi.innerHTML = kpiHtml(site, s);
@@ -117,7 +117,7 @@ export function render(root, ctx) {
     h('section', { class: 'card' }, h('h3', {}, '備考欄（客先へのお願い・注意）'),
       tableEdit({ cols: [{ k: 'text', label: '備考', w: 600 }], rows: noteRows(s), onChange: () => { s.notes = noteRows(s).map(r => r.text); touch(); }, newRow: () => ({ text: '' }), addLabel: '備考を追加', empty: '備考はありません。' })),
     h('section', { class: 'card' }, h('h3', {}, day ? '実績人員・天候（日別）' : '入場人数・車両台数（日別）'),
-      day ? h('p', { class: 'msg' }, '予定人員は、作業の「人員(人/日)」から自動で数えます。ここには、実際に入った人数（出面）と天候を入れます。') : null,
+      day ? h('p', { class: 'msg' }, '予定人員は、作業の「人員(人/日)」から自動で数えます。ここには、実際に入った人数（出面）と天候を入れます。空欄の日は、日報（その日の作業者の人数・天気）から自動で出ます。') : null,
       h('div', { class: 'bar' }, h('button', { 'data-act': 'crewFill', onclick: () => { const have = new Set(s.crew.map(c => c.date)); for (const d of scheduleDays(s)) if (!have.has(d)) s.crew.push({ date: d, people: '', cars: '', memo: '', weather: '' }); s.crew.sort((a, b) => (a.date || '').localeCompare(b.date || '')); touch(); ctx.render(); } }, '工程の日付を入れる')),
       tableEdit({
         cols: day

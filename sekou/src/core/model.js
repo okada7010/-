@@ -82,7 +82,7 @@ export function normalizeSite(o) {
     for (const k of ['rev', 'author']) if (typeof sc[k] !== 'string') sc[k] = '';
     for (const t of sc.tasks) for (const k of ['nin', 'asd', 'aed', 'prog']) if (t && t[k] == null) t[k] = '';
   }
-  for (const d of s.daily) { d.id = d.id || uid(); if (!Array.isArray(d.workers)) d.workers = []; }
+  for (const d of s.daily) { d.id = d.id || uid(); if (!Array.isArray(d.workers)) d.workers = []; if (!d.prog || typeof d.prog !== 'object' || Array.isArray(d.prog)) d.prog = {}; }
   for (const t of s.todos) t.id = t.id || uid();
   for (const d of s.docs) {
     d.id = d.id || uid();

@@ -6,6 +6,7 @@
 import { MAX_DAYS, scheduleDays, scheduleKpi, baseDate, isMilestone, planDays, taskStatus, actualRange, planPeople, kubunList, crewNote, validDate } from './schedule.js';
 import { holidaysOfYear } from './holidays.js';
 import { addDays, dayDiff, youbi } from './util.js';
+import { crewWithDaily } from './link.js';
 
 const FONT = 'Meiryo UI';
 const C = {
@@ -200,7 +201,7 @@ export function buildGanttSheets(wb, site, s) {
   }
 
   // 日ごとの人員・天候
-  const crew = new Map((s.crew || []).map(c => [c.date, c]));
+  const crew = new Map(crewWithDaily(site || {}, s).map(c => [c.date, c])); // 日報の人数・天気も足す
   const SUM = { fill: C.slate, font: wFont(), al: { horizontal: 'right', indent: 1 } };
   merge(rP, 1, rP, 11, '予定人員（人）※工程から自動集計', SUM);
   merge(rA, 1, rA, 11, '実績人員（人）※出面を入力', SUM);

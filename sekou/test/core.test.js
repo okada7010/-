@@ -10,6 +10,7 @@ import { newDoc, autoDocNo, revUp, allRevs, newIssue, fileIdsOf, exportName } fr
 import { TEMPLATES, newBody, shijiRows } from '../src/core/templates.js';
 import * as R from '../src/core/report.js';
 import * as X from '../src/core/xlsx.js';
+import * as L from '../src/core/link.js';
 import { packSite, unpackSite, zipFiles } from '../src/core/archive.js';
 import { sampleSite } from '../src/core/sample.js';
 
@@ -823,5 +824,65 @@ test('ガント（帳票）：印刷・PDF も Excel の様式と同じ並び（
   assert.equal(slots(R.ganttTable(s)), 15);
   for (let n = 0; n < 15; n++) s.tasks.push(newTask({ name: `追加${n}`, sd: '2026-12-10', ed: '2026-12-11' }));
   assert.equal(slots(R.scheduleHtml(site, s)), 30); assert.ok(!R.scheduleHtml(site, s).includes('<tr class="pad">'));
+});
+
+// ── Ver1.6：工程表と日報のつながり ──
+test('つながり：日報の人数と天気が、工程表の実績人員・天候に出る（工程表に入れた値が優先）', () => {
+  const { site, s } = ganttSite();
+  s.crew = [{ date: '2026-12-21', people: 9, cars: 1, memo: 'm', weather: '' }, { date: '2026-12-22', people: '', cars: '', memo: '', weather: '雪' }];
+  const D = (date, weather, n) => { const d = newDaily(date); d.weather = weather; for (let i = 0; i < n; i++) d.workers.push(newWorker({ company: 'A社', name: `作業者${i}` })); site.daily.push(d); return d; };
+  D('2026-12-21', '晴', 3); D('2026-12-22', '雨', 2); D('2026-12-23', '曇', 4); D('2026-12-23', '', 1); D('', '晴', 5);
+  const c = new Map(L.crewWithDaily(site, s).map(x => [x.date, x]));
+  assert.deepEqual([c.get('2026-12-21').people, c.get('2026-12-21').weather, c.get('2026-12-21').cars], [9, '晴', 1]); // 人数は工程表の値、天候は日報
+  assert.deepEqual([c.get('2026-12-22').people, c.get('2026-12-22').weather], [2, '雪']);                             // 人数は日報、天候は工程表の値
+  assert.deepEqual([c.get('2026-12-23').people, c.get('2026-12-23').weather], [5, '曇']);                             // 同じ日の日報が2つなら、人数は合計
+  assert.equal(c.size, 3); assert.equal(s.crew.length, 2);                                                           // 日付のない日報は数えない。工程表のデータは書き換えない
+  // 画面・帳票・Excel に出る
+  assert.ok(/>曇</.test(R.ganttTable(s, { site })) && !/>曇</.test(R.ganttTable(s)));
+  assert.ok(/>曇</.test(R.scheduleHtml(site, s)));
+  const g = X.scheduleWorkbook(site, s).worksheets[0];
+  const col = d => 15 + dayDiff('2026-12-01', d), rA = 12 + 25 * 2 + 1;
+  assert.deepEqual([g.getCell(rA, col('2026-12-22')).value, g.getCell(rA + 1, col('2026-12-22')).value, g.getCell(rA, col('2026-12-23')).value, g.getCell(rA + 1, col('2026-12-23')).value], [2, '雪', 5, '曇']);
+  // 時間刻みの工程表（入場人数は予定の数）には、つなげない
+  const hs = newSchedule('短い工事', 'hour'); hs.crew = [];
+  assert.deepEqual(L.crewWithDaily(site, hs), []);
+});
+
+test('つながり：日報で入れた進捗率が、工程表の進捗率・実績の開始と終了に入る（いちばん新しい日の日報が勝つ）', () => {
+  const { site, s } = ganttSite();
+  const t = s.tasks.find(x => x.name === '架台・レール据付');           // 予定 1/5〜1/15、未着手
+  assert.deepEqual([t.prog, t.asd, t.aed], [0, '', '']);
+  const d1 = newDaily('2027-01-06'), d2 = newDaily('2027-01-08'), d3 = newDaily('2027-01-14');
+  site.daily.push(d1, d2, d3);
+  assert.deepEqual(newDaily('2027-01-06').prog, {});
+  // その日の日報に出す作業：予定がその日にかかる作業と、その日までに始まる予定で、まだ終わっていない作業（遅れている作業）
+  const names = d => L.linkedTasks(site, d).map(x => x.t.name);
+  assert.deepEqual(names(d1), ['既設コンベヤ撤去', '既設制御盤撤去', '架台・レール据付']);
+  assert.deepEqual(names(newDaily('2027-01-13')), ['既設コンベヤ撤去', '既設制御盤撤去', '架台・レール据付', 'スタッカークレーン据付', '幹線・動力配線']);
+  assert.deepEqual(names(newDaily('2026-12-08')), ['現場調査・墨出し']);                // 終わった作業は、予定か実績がその日にかかるときだけ
+  assert.deepEqual(names(newDaily('')), []);
+  L.setDailyProgress(site, d2, t.id, 40);
+  assert.deepEqual([t.prog, t.asd, t.aed], [40, '2027-01-08', '']);
+  L.setDailyProgress(site, d1, t.id, '15.4');                          // 前の日の日報を後から入れても、進捗率は新しい日のまま。開始は早い日に
+  assert.deepEqual([t.prog, t.asd, t.aed, d1.prog[t.id]], [40, '2027-01-06', '', 15]);
+  L.setDailyProgress(site, d3, t.id, 250);                             // 100 を超える値は 100。終わった日が、実績の終了に入る
+  assert.deepEqual([t.prog, t.asd, t.aed, d3.prog[t.id]], [100, '2027-01-06', '2027-01-14', 100]);
+  L.setDailyProgress(site, d3, t.id, 80);                              // 100 から戻したら、日報で入った終了日は消える
+  assert.deepEqual([t.prog, t.aed], [80, '']);
+  L.setDailyProgress(site, d3, t.id, '');                              // 消したら、ひとつ前の日報の値に戻る
+  assert.deepEqual([t.prog, d3.prog[t.id]], [40, undefined]);
+  // 予定の日を過ぎても終わっていない作業は、その後の日の日報にも出る。終わったら出ない
+  assert.ok(names(newDaily('2027-01-20')).includes('架台・レール据付'));
+  L.setDailyProgress(site, d3, t.id, 100);
+  assert.ok(!names(newDaily('2027-01-20')).includes('架台・レール据付'));
+  assert.ok(names(d3).includes('架台・レール据付'));
+  // 工程表でじかに入れた実績の開始は、日報で上書きしない
+  const u = s.tasks.find(x => x.name === 'スタッカークレーン据付'); u.asd = '2027-01-11';
+  L.setDailyProgress(site, d3, u.id, 30);
+  assert.deepEqual([u.prog, u.asd], [30, '2027-01-11']);
+  // 読み込み直しても、日報の進捗率は残る。こわれた値は空に直す
+  const again = normalizeSite(JSON.parse(JSON.stringify(site)));
+  assert.equal(again.daily.find(x => x.date === '2027-01-14').prog[t.id], 100);
+  assert.deepEqual(normalizeSite({ daily: [{ date: '2027-01-01', prog: 'x' }] }).daily[0].prog, {});
 });
 
