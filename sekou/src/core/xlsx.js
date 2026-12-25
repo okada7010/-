@@ -3,7 +3,7 @@ import ExcelJS from 'exceljs/dist/exceljs.min.js';
 import JSZip from 'jszip';
 import { fmtDate, fmtMD, fmtYM, fmtTime, youbi, today, toMin, num } from './util.js';
 import { INFO_FIELDS, EQUIP_COLS, DOC_GROUPS } from './model.js';
-import { scheduleDays, scheduleSpan, slotsPerDay, barRange, kubunList, baseDate, isMilestone, planDays, taskStatus, actualRange, dayKind, planPeople, scheduleKpi, validDate } from './schedule.js';
+import { scheduleDays, scheduleSpan, slotsPerDay, barRange, kubunList, crewNote, baseDate, isMilestone, planDays, taskStatus, actualRange, dayKind, planPeople, scheduleKpi, validDate } from './schedule.js';
 import { holidayName } from './holidays.js';
 import { dayDiff } from './util.js';
 import { dailyTotals, workerHours, monthlyReport, alMonthly } from './daily.js';
@@ -98,10 +98,10 @@ function ganttWorkbook(site, s) {
 
   ws.mergeCells(1, 1, 1, F);
   const title = { font: { size: 16, ...WHITE }, fill: NAVY, border: false };
-  put(ws, 1, 1, '施工管理工程表', title);
+  put(ws, 1, 1, `施工管理工程表${s.name && s.name !== '工程表' ? `　${s.name}` : ''}`, title);
   for (let c = 2; c <= F; c++) deco(ws, 1, c, title);
   ws.getRow(1).height = 26;
-  lab(2, 1, '工事件名', 2); val(2, 3, [i.koji, s.name !== '工程表' ? s.name : ''].filter(Boolean).join('　'), 5); lab(2, 6, '発注者', 7); val(2, 8, i.kyaku ? `${i.kyaku} 様` : '', F);
+  lab(2, 1, '工事件名', 2); val(2, 3, i.koji, 5); lab(2, 6, '発注者', 7); val(2, 8, i.kyaku ? `${i.kyaku} 様` : '', F);
   lab(3, 1, '工事場所', 2); val(3, 3, i.jusho, 5); lab(3, 6, '施工者', 7); val(3, 8, '株式会社APT', F);
   lab(4, 1, '工期', 2); val(4, 3, xlDate(k.from) || '', 3, { numFmt: dayFmt, alignment: { horizontal: 'left' } }); val(4, 4, xlDate(k.to) || '', 5, { numFmt: dayFmt, alignment: { horizontal: 'left' } });
   lab(4, 6, '基準日', 7); val(4, 8, xlDate(base), F, { numFmt: dayFmt, alignment: { horizontal: 'left' } });
@@ -152,7 +152,7 @@ function ganttWorkbook(site, s) {
     const ms = isMilestone(t), st = taskStatus(t, base), late = st === '遅延';
     const ar = actualRange(t, base);
     [[1, no, center], [2, t.kubun, {}], [3, t.name, {}], [4, t.tanto, {}], [5, t.nin === '' || t.nin == null ? '' : (Number.isFinite(+t.nin) ? +t.nin : t.nin), center],
-      [10, t.prog === '' || t.prog == null ? '' : (Math.round(+t.prog) || 0) / 100, { numFmt: '0%', alignment: { horizontal: 'center' } }],
+      [10, t.prog === '' || t.prog == null ? '' : Math.min(100, Math.max(0, Math.round(+t.prog) || 0)) / 100, { numFmt: '0%', alignment: { horizontal: 'center' } }],
       [11, st, ST_STYLE[st] ? { font: { bold: true, color: { argb: ST_STYLE[st][0] } }, fill: fill(ST_STYLE[st][1]), alignment: { horizontal: 'center' } } : center]
     ].forEach(([c, v, style]) => { ws.mergeCells(r, c, r + 1, c); put(ws, r, c, v ?? '', style); deco(ws, r + 1, c, style); });
     const md = { numFmt: 'm/d', alignment: { horizontal: 'center' } }, yj = { font: { size: 9, color: { argb: 'FF555555' } }, alignment: { horizontal: 'center' } };
@@ -202,6 +202,8 @@ function ganttWorkbook(site, s) {
   put(ws, r, 1, '＜備考欄＞', { font: { bold: true }, border: false });
   r++;
   for (const n of (s.notes || []).filter(x => String(x).trim())) { ws.mergeCells(r, 1, r, last); put(ws, r, 1, `・${n}`, { border: false }); r++; }
+  const cars = crewNote(s);
+  if (cars) { ws.mergeCells(r, 1, r, last); put(ws, r, 1, cars, { border: false, alignment: { wrapText: false } }); r++; }
   ws.mergeCells(r, 1, r, last);
   put(ws, r, 1, '※工程・人員計画は予定です。施工方法・安全対策の最終判断は、施工計画書・関係法令に基づき責任者が確認してください。', { border: false, font: { size: 9, color: { argb: 'FF555555' } } });
   ws.views = [{ state: 'frozen', xSplit: F, ySplit: h3, showGridLines: false }];

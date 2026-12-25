@@ -1,7 +1,7 @@
 // 帳票（印刷・PDF 用の HTML）。利用者の文字はすべて esc / nl2br を通す
 import { esc, nl2br, fmtDate, fmtMD, fmtYM, fmtTime, youbi, today, num } from './util.js';
 import { INFO_FIELDS, EQUIP_COLS, DOC_GROUPS, siteLabel } from './model.js';
-import { scheduleDays, scheduleSpan, slotsPerDay, barRange, kubunList, baseDate, isMilestone, planDays, taskStatus, actualRange, dayKind, dayName, planPeople, scheduleKpi, validDate } from './schedule.js';
+import { scheduleDays, scheduleSpan, slotsPerDay, barRange, kubunList, crewNote, baseDate, isMilestone, planDays, taskStatus, actualRange, dayKind, dayName, planPeople, scheduleKpi, validDate } from './schedule.js';
 import { dayDiff } from './util.js';
 import { dailyTotals, workerHours, monthlyReport, alMonthly } from './daily.js';
 import { isOverdue } from './todo.js';
@@ -149,7 +149,7 @@ function ganttDayTable(s, days) {
       }
     }
     const adays = ar ? dayDiff(ar.from, ar.to) + 1 : '';
-    const prog = t.prog === '' || t.prog == null ? '' : `${Math.round(+t.prog) || 0}%`;
+    const prog = t.prog === '' || t.prog == null ? '' : `${Math.min(100, Math.max(0, Math.round(+t.prog) || 0))}%`;
     body += `<tr><td class="c" rowspan="2">${no}</td><td rowspan="2">${esc(t.kubun)}</td><td class="name" rowspan="2">${esc(t.name)}</td><td rowspan="2">${esc(t.tanto)}</td><td class="c" rowspan="2">${esc(t.nin)}</td>`
       + `<td class="yj">予定</td><td class="c">${fmtMD(t.sd)}</td><td class="c">${fmtMD(validDate(t.ed) ? t.ed : t.sd)}</td><td class="c">${planDays(t) || ''}</td><td class="c" rowspan="2">${prog}</td><td class="st ${ST_CLASS[st] || ''}" rowspan="2">${st}</td>${plan}</tr>`
       + `<tr class="act"><td class="yj">実績</td><td class="c">${fmtMD(t.asd)}</td><td class="c">${fmtMD(t.aed)}</td><td class="c">${adays}</td>${act}</tr>`;
@@ -240,6 +240,8 @@ export function scheduleHtml(site, s) {
     }
     if (runs.length) h += `<div class="note">休工日：${runs.map(r => `${fmtMD(r.from)}${r.to !== r.from ? `〜${fmtMD(r.to)}` : `（${youbi(r.from)}）`}${r.name ? ` ${esc(r.name)}` : ''}`).join('、')}</div>`;
     const ns = (s.notes || []).filter(n => String(n).trim());
+    const cars = crewNote(s);
+    if (cars) h += `<div class="note">${esc(cars)}</div>`;
     h += (ns.length ? `<div class="note"><b>＜備考欄＞</b>　${ns.map(n => `・${esc(n)}`).join('　')}</div>` : '') + `<div class="note">※工程・人員計画は予定です。施工方法・安全対策の最終判断は、施工計画書・関係法令に基づき責任者が確認してください。</div>`;
     return sheet(h);
   }

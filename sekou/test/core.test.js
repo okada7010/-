@@ -550,3 +550,83 @@ test('ガント（Excel）：出した Excel を読み戻すと、作業・実�
   const flat = rows.flat().map(String);
   for (const w of ['74日', '25日', '49日', '32%', '22%', '-10%', '2件', '遅延', '未着手', '◆']) assert.ok(flat.includes(w), w);
 });
+
+// ── レビューで見つかった点（Ver1.2） ──
+const roundTrip = async (site, s) => {
+  const sheets = await X.readWorkbook(await X.toBuffer(X.scheduleWorkbook(site, s)));
+  const rows = sheets[0].rows, head = findHeaderRow(rows, TASK_TARGETS), map = guessMapping(rows[head], TASK_TARGETS);
+  const s2 = newSchedule('y', 'hour'), site2 = newSite();
+  importTasks(s2, mapRows(rows, head, map), 'replace');
+  S.applyGanttExtras(site2, s2, S.readGanttExtras(sheets, 0, head), 'replace');
+  return { s2, site2 };
+};
+
+test('取り込み：表の途中の「※…」だけの行で、後ろの作業を落とさない', () => {
+  const rows = [['作業内容', '開始日', '終了日'], ['搬入', '2026-12-26', '2026-12-26'], ['※雨天の場合は翌日に順延', '', ''], ['天候により変更あり', '', ''], ['据付', '2026-12-27', '2026-12-27']];
+  const map = guessMapping(rows[0], TASK_TARGETS), s = newSchedule('x', 'hour');
+  assert.equal(importTasks(s, mapRows(rows, 0, map), 'replace'), 2);
+  assert.deepEqual(s.tasks.map(t => t.name), ['搬入', '据付']);
+});
+
+test('ガント（Excel）：区分が空の作業・祝日と重なる休工日・1日だけの工程・名前つきの工程表も、読み戻して変わらない', async () => {
+  const site = newSite(); site.info.koji = 'A工事';
+  const s = newSchedule('全体工程', 'day');
+  s.tasks.push(newTask({ kubun: '検査・立会', name: '着工前打合せ', sd: '2026-12-28', ed: '2026-12-28', prog: 0 }),
+    newTask({ kubun: '', name: '搬入', sd: '2026-12-28', ed: '2027-01-05', nin: 4, prog: 150 }));
+  s.holidays = ['2026-12-29', '2026-12-30', '2026-12-31', '2027-01-01', '2027-01-02', '2027-01-03'].map(date => ({ date, name: '年末年始休暇' }));
+  s.crew = [{ date: '2026-12-28', people: '要確認', cars: '', memo: '', weather: '晴' }];
+  const { s2, site2 } = await roundTrip(site, s);
+  assert.deepEqual(s2.tasks.map(t => [t.kubun, t.name, t.prog]), [['検査・立会', '着工前打合せ', 0], ['', '搬入', 100]]);
+  assert.equal(S.planPeople(s2, '2026-12-28'), 4);
+  assert.deepEqual(s2.holidays, s.holidays);                       // 1/1（元日）も残る
+  assert.deepEqual(s2.crew.map(c => [c.date, c.people, c.weather]), [['2026-12-28', '要確認', '晴']]);
+  assert.equal(site2.info.koji, 'A工事');                          // 工程表の名前が、工事件名に混ざらない
+  // 1日だけの工程
+  const one = newSchedule('工程表', 'day');
+  one.tasks.push(newTask({ kubun: '準備工', name: '搬入', sd: '2026-12-01', ed: '2026-12-01', nin: 2 }));
+  one.crew = [{ date: '2026-12-01', people: 4, cars: '', memo: '', weather: '晴' }];
+  assert.deepEqual((await roundTrip(site, one)).s2.crew.map(c => [c.date, c.people, c.weather]), [['2026-12-01', 4, '晴']]);
+});
+
+test('取り込み：置き換えのときは、前の人員・天候・休工日も入れ替える。追加のときは足す', () => {
+  const head = 5, map = guessMapping(GANTT_ROWS[head], TASK_TARGETS), sheets = [{ name: '工程表', rows: GANTT_ROWS }];
+  const mk = () => { const s = newSchedule('x', 'day'); s.crew = [{ date: '2025-06-01', people: 9, cars: '', memo: '', weather: '' }]; s.holidays = [{ date: '2025-06-02', name: '旧' }]; return s; };
+  const a = mk(); importTasks(a, mapRows(GANTT_ROWS, head, map), 'replace'); S.applyGanttExtras(newSite(), a, S.readGanttExtras(sheets, 0, head), 'replace');
+  assert.deepEqual(a.crew.map(c => c.date), ['2026-12-01', '2026-12-03']); assert.deepEqual(a.holidays, []);
+  assert.equal(scheduleDays(a)[0], '2026-12-01');
+  const b = mk(); importTasks(b, mapRows(GANTT_ROWS, head, map), 'add'); S.applyGanttExtras(newSite(), b, S.readGanttExtras(sheets, 0, head), 'add');
+  assert.deepEqual(b.crew.map(c => c.date), ['2025-06-01', '2026-12-01', '2026-12-03']); assert.equal(b.holidays.length, 1);
+});
+
+test('取り込み：実績の行に作業内容がくり返し書かれていても、同じ作業の実績として読む', () => {
+  const rows = [['区分', '作業内容', '予/実', '開始', '終了', '進捗率'], ['準備工', '搬入', '予定', '2026-12-01', '2026-12-02', '50%'], ['準備工', '搬入', '実績', '2026-12-01', '', ''], ['据付工', '据付', '予定', '2026-12-03', '2026-12-04', '0.6'], ['据付工', '据付', '実績', '', '', '']];
+  const s = newSchedule('x', 'day');
+  assert.equal(importTasks(s, mapRows(rows, 0, guessMapping(rows[0], TASK_TARGETS)), 'replace'), 2);
+  assert.deepEqual(s.tasks.map(t => [t.name, t.sd, t.asd, t.prog]), [['搬入', '2026-12-01', '2026-12-01', 50], ['据付', '2026-12-03', '', 60]]);
+});
+
+test('工程表：時間刻みでは、実績の日付で日の並びを広げない。実績の終了が開始より前なら注意を出す', () => {
+  const s = newSchedule('x', 'hour');
+  s.tasks.push(newTask({ name: 'a', sd: '2026-12-26', st: '09:00', ed: '2026-12-27', et: '12:00', asd: '2026-12-10', aed: '2027-01-15' }));
+  assert.deepEqual(scheduleDays(s), ['2026-12-26', '2026-12-27']);
+  s.unit = 'day';
+  assert.equal(scheduleDays(s).length, 37);
+  s.tasks[0].aed = '2026-12-01';
+  assert.ok(scheduleWarnings(s).some(w => /実績の終了日が開始日より前/.test(w)));
+});
+
+test('ガント：基準日が工期より前でも、残日数は工期を超えない。数字は帳票のその欄に出る', () => {
+  const { site, s } = ganttSite();
+  assert.equal(S.scheduleKpi(site, s, '2026-11-01').remain, 74);
+  const k = R.kpiHtml(site, s).replace(/<[^>]+>/g, '|');
+  for (const w of [/\|工期\|+74日/, /経過日数\|+25日/, /残日数\|+49日/, /遅延工程\|+2件/]) assert.match(k, w);
+  assert.match(k, /次の検査・立会\|+1\/25（月）\s*中間検査/);
+});
+
+test('ガント（帳票・Excel）：日別の車両台数・備考も出る', async () => {
+  const { site, s } = ganttSite();
+  s.crew[0].cars = 3; s.crew[0].memo = 'ゲートA';
+  assert.match(R.scheduleHtml(site, s).replace(/<[^>]+>/g, ''), /車両・備考：12\/1 車両 3 台 ゲートA/);
+  const sheets = await X.readWorkbook(await X.toBuffer(X.scheduleWorkbook(site, s)));
+  assert.ok(sheets[0].rows.flat().some(c => /車両・備考：12\/1 車両 3 台 ゲートA/.test(String(c))));
+});

@@ -58,7 +58,7 @@ export function render(root, ctx) {
     onDone: (recs, mode, src) => {
       const n = importTasks(s, recs, mode);
       const x = readGanttExtras(src.sheets, src.si, src.head);
-      applyGanttExtras(site, s, x);
+      applyGanttExtras(site, s, x, mode);
       touch(); ctx.refreshTop?.(); ctx.render();
       toast(x.isGantt ? `${n} 件の作業を取り込みました（実績人員・天候 ${x.crew.length} 日、休工日 ${x.holidays.length} 日）。` : `${n} 件の作業を取り込みました。`);
     }

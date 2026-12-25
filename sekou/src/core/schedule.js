@@ -43,7 +43,8 @@ export function validDate(d) { return /^\d{4}-\d{2}-\d{2}$/.test(d || '') && d >
 
 function allDates(s) {
   const ds = [];
-  for (const t of s.tasks) for (const k of ['sd', 'ed', 'asd', 'aed']) if (validDate(t[k])) ds.push(t[k]);
+  // 実績の日付は、1日刻み（ガントチャート）のときだけ日の並びに入れる
+  for (const t of s.tasks) for (const k of s.unit === 'day' ? ['sd', 'ed', 'asd', 'aed'] : ['sd', 'ed']) if (validDate(t[k])) ds.push(t[k]);
   for (const c of s.crew || []) if (validDate(c.date)) ds.push(c.date);
   return ds.sort();
 }
@@ -95,6 +96,7 @@ export function scheduleWarnings(s) {
     if (!validDate(t.sd) || (t.ed && !validDate(t.ed))) { w.push(`${who}：日付が正しくありません（ガントに出ません）`); return; }
     const ed = t.ed || t.sd;
     if (ed < t.sd) { w.push(`${who}：終了日が開始日より前です`); return; }
+    if (s.unit === 'day' && validDate(t.asd) && validDate(t.aed) && t.aed < t.asd) w.push(`${who}：実績の終了日が開始日より前です（実績の棒が出ません）`);
     if (s.unit === 'hour') {
       const sm = toMin(t.st), em = toMin(t.et);
       if (ed === t.sd && !Number.isNaN(sm) && !Number.isNaN(em) && em <= sm) w.push(`${who}：終了時刻が開始時刻より前です`);
@@ -140,6 +142,7 @@ export function importTasks(s, records, mode) {
   const baseYear = +ref.slice(0, 4);
   const hasKubunCol = records.some(r => String(r.kubun ?? '').trim() !== '');
   const anyDate = records.some(r => parseDateCell(r.sd, baseYear));
+  const twoRows = records.some(r => /^[予実]/.test(String(r.yj ?? '').trim()));
   const tasks = [];
   let kubun = '';
   let prev = null; // 直前の「予定」の行の作業（次の「実績」の行を、この作業に付ける）
@@ -147,9 +150,12 @@ export function importTasks(s, records, mode) {
     const name = String(r.name ?? '').trim();
     const solo = String(r._solo ?? '').trim();
     if (/^[＜<【\[]?備考/.test(name || solo)) break;
-    // 予定・実績の2段の工程表：表の下の、人員・天候・凡例の行で終わる
-    if (/^(予定人員|実績人員|天候|凡例|入力[：:]|※)/.test(String(r.no ?? '').trim() || solo)) break;
-    if (/^実/.test(String(r.yj ?? '').trim()) && !name) {
+    // 予定・実績の2段の工程表：表の下の、人員の行で終わる。注記（※…）・天候・凡例の行は、作業にも区分にもしない
+    const lead = String(r.no ?? '').trim() || solo;
+    if (/^(予定人員|実績人員)/.test(lead)) break;
+    if (!name && /^(天候|凡例|入力[：:]|※)/.test(lead)) continue;
+    // 実績の行（作業内容が空、または上の予定の行と同じ）は、上の作業の実績にする
+    if (/^実/.test(String(r.yj ?? '').trim()) && (!name || (prev && name === prev.name))) {
       if (prev) { prev.asd = parseDateNear(r.sd, prev.sd || ref); prev.aed = parseDateNear(r.ed, prev.asd || prev.sd || ref); }
       prev = null;
       continue;
@@ -165,7 +171,8 @@ export function importTasks(s, records, mode) {
     if (!sd && !hasKubunCol && anyDate) { kubun = name; continue; }
     if (!ed && sd) ed = sd;
     // 区分の列が縦に結合されている表は、2行め以降が空になるので、上の行の区分を引き継ぐ
-    if (hasKubunCol) kubun = String(r.kubun ?? '').trim() || kubun;
+    // （予定・実績の2段の表は、行ごとに区分を持つので引き継がない。空の区分を、上の「検査・立会」などに変えないため）
+    if (hasKubunCol) kubun = String(r.kubun ?? '').trim() || (twoRows ? '' : kubun);
     prev = newTask({ kubun, name, sd, st, ed, et, tanto: String(r.tanto ?? '').trim(), memo: String(r.memo ?? '').trim(), nin: readNumber(r.nin), prog: readProgress(r.prog) });
     tasks.push(prev);
   }
@@ -241,13 +248,19 @@ export function planPeople(s, d) {
 
 // 工期・経過日数・残日数・進捗・遅延工程・次の検査（工期は現場情報。無ければ工程の最初〜最後）
 export function scheduleKpi(site, s, base = baseDate(s)) {
-  const sp = scheduleSpan(s), i = site?.info || {};
-  const from = validDate(i.from) ? i.from : sp?.from || '', to = validDate(i.to) ? i.to : sp?.to || '';
+  // 工期は、現場情報の工期と、工程の予定（開始〜終了）の両方が入る範囲
+  const i = site?.info || {};
+  const ds = [];
+  for (const t of s.tasks) { if (validDate(t.sd)) ds.push(t.sd, validDate(t.ed) && t.ed >= t.sd ? t.ed : t.sd); }
+  if (validDate(i.from)) ds.push(i.from);
+  if (validDate(i.to)) ds.push(i.to);
+  ds.sort();
+  const from = ds[0] || '', to = ds[ds.length - 1] || '';
   const k = { base, from, to, total: 0, elapsed: 0, remain: 0, plan: 0, actual: 0, diff: 0, late: 0, next: null };
   if (from && to) {
     k.total = Math.max(0, dayDiff(from, to) + 1);
     k.elapsed = Math.max(0, dayDiff(from, base < to ? base : to) + 1);
-    k.remain = Math.max(0, dayDiff(base, to));
+    k.remain = Math.min(k.total, Math.max(0, dayDiff(base, to)));
   }
   let sumN = 0, sumL = 0, sumM = 0;
   for (const t of s.tasks) {
@@ -266,8 +279,11 @@ const readNumber = v => (v === '' || v == null || !Number.isFinite(+v) ? '' : +v
 export function readProgress(v) {
   if (v === '' || v == null) return '';
   if (typeof v === 'number') return Math.round(Math.min(100, Math.max(0, v <= 1 ? v * 100 : v)));
-  const m = /(\d+(?:\.\d+)?)\s*%?/.exec(String(v).normalize('NFKC'));
-  return m ? Math.round(Math.min(100, Math.max(0, +m[1]))) : '';
+  const m = /(\d+(?:\.\d+)?)\s*(%?)/.exec(String(v).normalize('NFKC'));
+  if (!m) return '';
+  // 「0.6」のような、% のない 1 未満の小数は、割合として読む
+  const n = !m[2] && m[1].includes('.') && +m[1] <= 1 ? +m[1] * 100 : +m[1];
+  return Math.round(Math.min(100, Math.max(0, n)));
 }
 
 const nk = v => String(v ?? '').normalize('NFKC').replace(/[\s　]/g, '');
@@ -277,11 +293,13 @@ export function readGanttExtras(sheets, si, headIdx) {
   const rows = sheets[si]?.rows || [], head = rows[headIdx] || [];
   const out = { isGantt: head.some(c => /^予[\/・]?実$|^予定[\/・]実績$/.test(nk(c))), crew: [], holidays: [], info: {} };
   if (!out.isGantt) return out;
-  // 日付の行（見出しの下の数行のうち、日付が2つ以上並ぶ行）
+  // 日付の行（見出しの下の数行のうち、左の項目の列より右に、日付が並ぶ行。1日だけの工程もある）
+  let fix = 0;
+  head.forEach((c, n) => { if (/^(No|区分|作業内容|協力会社.*|担当.*|人員.*|予[\/・]?実|予定[\/・]実績|開始.*|終了.*|日数|進捗率?|状態|備考)$/i.test(nk(c))) fix = n; });
   let dates = null;
-  for (let r = headIdx; r <= headIdx + 3 && r < rows.length && !dates; r++) {
-    const ds = (rows[r] || []).map(c => (typeof c === 'string' && /^\d{4}-\d{2}-\d{2}/.test(c) ? c.slice(0, 10) : ''));
-    if (ds.filter(Boolean).length >= 2) dates = ds;
+  for (let r = headIdx + 1; r <= headIdx + 3 && r < rows.length && !dates; r++) {
+    const ds = (rows[r] || []).map((c, n) => (n > fix && typeof c === 'string' && /^\d{4}-\d{2}-\d{2}/.test(c) ? c.slice(0, 10) : ''));
+    if (ds.some(Boolean)) dates = ds;
   }
   if (dates) {
     const first = r => nk((r || []).find(c => String(c ?? '').trim() !== ''));
@@ -290,16 +308,18 @@ export function readGanttExtras(sheets, si, headIdx) {
     dates.forEach((d, c) => {
       if (!d) return;
       const p = people[c], w = String(weather[c] ?? '').trim();
-      const has = p !== '' && p != null && Number.isFinite(+p);
-      if (has || w) out.crew.push({ date: d, people: has ? +p : '', weather: w });
+      const has = p !== '' && p != null;
+      if (has || w) out.crew.push({ date: d, people: !has ? '' : Number.isFinite(+p) ? +p : String(p).trim(), weather: w });
     });
   }
-  // 会社休日・現場の休工日（国民の祝日は計算で出すので、入れない）
+  // 会社休日・現場の休工日（種別が「祝日」の行は、計算で出すので入れない。祝日と同じ日の休工日は残す）
   for (const sh of sheets) {
     if (!/休日|祝日|休工/.test(sh.name)) continue;
     for (const r of sh.rows) {
       const d = typeof r[0] === 'string' && /^\d{4}-\d{2}-\d{2}/.test(r[0]) ? r[0].slice(0, 10) : '';
-      if (d && !holidayName(d) && !out.holidays.some(h => h.date === d)) out.holidays.push({ date: d, name: String(r[1] ?? '').trim() });
+      const kind = nk(r[2]);
+      if (!d || /祝日/.test(kind) || (!kind && holidayName(d))) continue;
+      if (!out.holidays.some(h => h.date === d)) out.holidays.push({ date: d, name: String(r[1] ?? '').trim() });
     }
   }
   // 工事の項目（見出しの右で、最初に値のあるセル）
@@ -322,9 +342,11 @@ export function readGanttExtras(sheets, si, headIdx) {
 }
 
 // 読んだ中身を工程表に入れる：1日刻みにする。人員・天候は日付で合わせる。現場情報は、空の欄だけ埋める
-export function applyGanttExtras(site, s, x) {
+// 「置き換える」で取り込んだときは、前の人員・天候・休工日も入れ替える（古い日付が残って、表が間延びしないように）
+export function applyGanttExtras(site, s, x, mode = 'add') {
   if (!x?.isGantt) return;
   s.unit = 'day';
+  if (mode === 'replace') { s.crew = []; s.holidays = []; }
   s.crew = s.crew || []; s.holidays = s.holidays || [];
   for (const c of x.crew) {
     const have = s.crew.find(e => e.date === c.date);
@@ -336,4 +358,11 @@ export function applyGanttExtras(site, s, x) {
   s.holidays.sort((a, b) => (a.date || '').localeCompare(b.date || ''));
   for (const [k, v] of Object.entries(x.info)) if (site?.info && !String(site.info[k] || '').trim()) site.info[k] = v;
   s.updated = today();
+}
+
+// 日別の車両台数・備考（ガントチャートの帳票では、表の下に1行で出す）
+export function crewNote(s) {
+  const xs = (s.crew || []).filter(c => validDate(c.date) && (String(c.cars ?? '').trim() || String(c.memo ?? '').trim()))
+    .map(c => `${+c.date.slice(5, 7)}/${+c.date.slice(8, 10)}${String(c.cars ?? '').trim() ? ` 車両 ${String(c.cars).trim()} 台` : ''}${String(c.memo ?? '').trim() ? ` ${String(c.memo).trim()}` : ''}`);
+  return xs.length ? `車両・備考：${xs.join('、')}` : '';
 }
