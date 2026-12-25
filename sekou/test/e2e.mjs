@@ -396,9 +396,11 @@ assert.equal((gpdf.toString('latin1').match(/\/Type\s*\/Page[^s]/g) || []).lengt
 await closeDlg();
 ok('ガント：印刷すると、施工管理工程表が A4 横・1ページに出る');
 // Excel に出して、新しい工程表に読み戻す
+await page.fill('#schedRev', '第3版'); await page.fill('#schedAuthor', '施工管理部');
 const gX = await save(() => act('schedXlsx').click());
 const gSheets = await readWorkbook(readFileSync(gX.path));
 assert.deepEqual(gSheets.map(x => x.name), ['施工工程表', '祝日・休日']);
+assert.deepEqual([gSheets[0].rows[2][19], gSheets[0].rows[3][19]], ['第3版', '施工管理部']); // 改訂・作成者の欄
 assert.equal(gSheets[0].rows[0][0], '施工管理工程表　全体工程（ガントチャート）');
 const gBefore = (await site()).schedules.find(x => x.name === '全体工程（ガントチャート）');
 await act('schedAdd').click();

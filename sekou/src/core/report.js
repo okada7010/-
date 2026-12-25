@@ -68,10 +68,17 @@ export const PRINT_CSS = `
 .rp .gantt.gd .st-run { color: #2e75b6; background: #ddebf7; }
 .rp .gantt.gd .st-yet { color: #7f7f7f; background: #ededed; }
 .rp .kpi { display: flex; gap: 1.5mm; margin: 1.5mm 0; }
-.rp .kpi div { flex: 1; border: 1px solid #333; text-align: center; }
+.rp .kpi div { flex: 1; text-align: center; background: #f2f2f2; color: #1f3864; }
 .rp .kpi div.wide { flex: 2.2; }
 .rp .kpi span { display: block; background: #44546a; color: #fff; font-size: 8pt; font-weight: 700; }
 .rp .kpi b { display: block; font-size: 11.5pt; line-height: 1.45; }
+.rp .kpi .k-insp span { background: #7030a0; } .rp .kpi .k-insp { color: #7030a0; }
+.rp .kpi .k-navy span { background: #1f3864; } .rp .kpi .k-navy { color: #1f3864; }
+.rp .kpi .k-slate { color: #44546a; }
+.rp .kpi .k-blue span { background: #2e75b6; } .rp .kpi .k-blue { color: #2e75b6; }
+.rp .kpi .k-green span { background: #548235; } .rp .kpi .k-green { color: #548235; }
+.rp .kpi .k-brown span { background: #7f6000; } .rp .kpi .k-brown { color: #7f6000; }
+.rp .kpi .k-red span { background: #c00000; } .rp .kpi .k-red { color: #c00000; }
 .rp .kpi .bad { color: #c00000; }
 .rp .kpi .good { color: #548235; }
 .rp .legend { font-size: 8pt; margin-top: 1.5mm; display: flex; flex-wrap: wrap; gap: 1mm 4mm; align-items: center; }
@@ -173,11 +180,11 @@ export function kpiHtml(site, s) {
   const diff = Math.round(k.diff * 100);
   const cell = (label, value, cls = '') => `<div class="${cls}"><span>${label}</span><b>${value}</b></div>`;
   return `<div class="kpi">`
-    + cell('次の検査・立会', k.next ? `${fmtMD(k.next.date)}（${youbi(k.next.date)}）　${esc(k.next.name)}` : '予定なし', 'wide')
-    + cell('工期', k.total ? `${k.total}日` : '―') + cell('経過日数', k.total ? `${k.elapsed}日` : '―') + cell('残日数', k.total ? `${k.remain}日` : '―')
-    + cell('予定進捗', pct(k.plan)) + cell('実績進捗', pct(k.actual))
-    + cell('差異（実績−予定）', `<span class="${diff < 0 ? 'bad' : 'good'}" style="display:inline;background:none;font-size:inherit;color:${diff < 0 ? '#c00000' : '#548235'}">${diff > 0 ? '+' : ''}${diff}%</span>`)
-    + cell('遅延工程', `<span style="display:inline;background:none;font-size:inherit;color:${k.late ? '#c00000' : '#000'}">${k.late}件</span>`)
+    + cell('次の検査・立会', k.next ? `${fmtMD(k.next.date)}（${youbi(k.next.date)}）　${esc(k.next.name)}` : '予定なし', 'wide k-insp')
+    + cell('工期', k.total ? `${k.total}日` : '―', 'k-navy') + cell('経過日数', k.total ? `${k.elapsed}日` : '―', 'k-slate') + cell('残日数', k.total ? `${k.remain}日` : '―', 'k-slate')
+    + cell('予定進捗', pct(k.plan), 'k-blue') + cell('実績進捗', pct(k.actual), 'k-green')
+    + cell('差異（実績−予定）', `<span class="${diff < 0 ? 'bad' : 'good'}" style="display:inline;background:none;font-size:inherit;color:${diff < 0 ? '#c00000' : '#548235'}">${diff > 0 ? '+' : ''}${diff}%</span>`, 'k-brown')
+    + cell('遅延工程', `<span style="display:inline;background:none;font-size:inherit;color:${k.late ? '#c00000' : '#44546a'}">${k.late}件</span>`, 'k-red')
     + `</div>`;
 }
 
@@ -229,7 +236,7 @@ export function scheduleHtml(site, s) {
     let h = `<h1 class="gh">施工管理工程表</h1><div class="top"><div class="meta"><table class="meta2">`
       + pair('工事件名', [i.koji, s.name !== '工程表' ? s.name : ''].filter(Boolean).join('　'), '発注者', i.kyaku ? `${i.kyaku} 様` : '')
       + pair('工事場所', i.jusho, '工期', k.from && k.to ? `${fmtDate(k.from)}（${youbi(k.from)}）〜 ${fmtDate(k.to)}（${youbi(k.to)}）` : '')
-      + pair('基準日', `${fmtDate(k.base)}（${youbi(k.base)}）`, '作成', `${fmtDate(s.created)}（最終更新日 ${fmtDate(s.updated)}）${i.tanto ? `　${i.tanto}` : ''}`)
+      + pair('基準日', `${fmtDate(k.base)}（${youbi(k.base)}）`, '作成', [fmtDate(s.created), s.rev, s.author || i.tanto].map(v => String(v || '').trim()).filter(Boolean).join('　') + `（更新 ${fmtDate(s.updated)}）`)
       + `</table></div>${stamp()}</div>`;
     h += kpiHtml(site, s) + ganttTable(s) + ganttLegend();
     // 休工日は、名前が同じで日が続くものを「12/29〜12/31」とまとめる

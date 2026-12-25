@@ -773,3 +773,29 @@ test('取り込み（予定・実績の2段の表）：日付のない作業を�
   const { s2 } = await roundTrip(newSite(), s);
   assert.deepEqual(s2.tasks.map(t => [t.kubun, t.name, t.sd, t.ed, t.asd, t.aed]), s.tasks.map(t => [t.kubun, t.name, t.sd, t.ed, t.asd, t.aed]));
 });
+
+// ── Ver1.4：改訂・作成者、人員の読み取り ──
+test('ガント：改訂・作成者・作成日を工程表ごとに持ち、Excel と帳票に出る。取り込むと元に戻る', async () => {
+  assert.equal(newSchedule('工程表', 'day').rev, '第1版'); assert.equal(newSchedule('工程表', 'day').author, '');
+  assert.deepEqual([normalizeSite({ schedules: [{ name: 'x' }] }).schedules[0].rev, normalizeSite({ schedules: [{ name: 'x' }] }).schedules[0].author], ['', '']);
+  const { site, s } = ganttSite(); site.info.tanto = '岡田';
+  s.rev = '第2版'; s.author = '施工管理部'; s.created = '2026-12-01';
+  const wb = X.scheduleWorkbook(site, s), g = wb.worksheets[0];
+  assert.deepEqual([g.getCell('T2').value.toISOString().slice(0, 10), g.getCell('T3').value, g.getCell('T4').value], ['2026-12-01', '第2版', '施工管理部']);
+  assert.match(R.scheduleHtml(site, s), /第2版/); assert.match(R.scheduleHtml(site, s), /施工管理部/);
+  const s0 = ganttSample(); s0.author = ''; // 作成者が空なら、現場情報の担当者
+  assert.equal(X.scheduleWorkbook(site, s0).worksheets[0].getCell('T4').value, '岡田');
+  const sheets = await X.readWorkbook(await X.toBuffer(wb));
+  const rows = sheets[0].rows, head = findHeaderRow(rows, TASK_TARGETS);
+  const s2 = newSchedule('y', 'day');
+  importTasks(s2, mapRows(rows, head, guessMapping(rows[head], TASK_TARGETS)), 'replace');
+  S.applyGanttExtras(newSite(), s2, S.readGanttExtras(sheets, 0, head), 'replace');
+  assert.deepEqual([s2.rev, s2.author, s2.created], ['第2版', '施工管理部', '2026-12-01']);
+});
+
+test('取り込み：人員の「2人」「３名」は数として読む（「2〜3」のような幅は読まない）', () => {
+  const s = newSchedule('x', 'day');
+  importTasks(s, [{ name: 'A', sd: '2026-12-01', ed: '2026-12-02', nin: '2人' }, { name: 'B', sd: '2026-12-03', ed: '2026-12-04', nin: '３名' },
+    { name: 'C', sd: '2026-12-05', ed: '2026-12-06', nin: '2〜3' }, { name: 'D', sd: '2026-12-07', ed: '2026-12-08', nin: 1.5 }], 'replace');
+  assert.deepEqual(s.tasks.map(t => t.nin), [2, 3, '', 1.5]);
+});

@@ -79,6 +79,7 @@ export function normalizeSite(o) {
     sc.hourTo = Number.isFinite(+sc.hourTo) ? +sc.hourTo : 18;
     for (const k of ['tasks', 'notes', 'crew', 'holidays']) if (!Array.isArray(sc[k])) sc[k] = [];
     if (typeof sc.base !== 'string') sc.base = '';
+    for (const k of ['rev', 'author']) if (typeof sc[k] !== 'string') sc[k] = '';
     for (const t of sc.tasks) for (const k of ['nin', 'asd', 'aed', 'prog']) if (t && t[k] == null) t[k] = '';
   }
   for (const d of s.daily) { d.id = d.id || uid(); if (!Array.isArray(d.workers)) d.workers = []; }

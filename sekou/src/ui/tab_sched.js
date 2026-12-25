@@ -56,9 +56,10 @@ export function render(root, ctx) {
     title: '工程表の取り込み', targets: TASK_TARGETS, note: IMPORT_NOTE,
     countOf: recs => { const t = newSchedule('', s.unit); return importTasks(t, recs, 'replace'); },
     onDone: (recs, mode, src) => {
+      const fresh = !s.tasks.length; // 空の工程表への取り込みは、改訂・作成者・作成日も、読んだ内容にする
       const n = importTasks(s, recs, mode);
       const x = readGanttExtras(src.sheets, src.si, src.head);
-      applyGanttExtras(site, s, x, mode);
+      applyGanttExtras(site, s, x, fresh ? 'replace' : mode);
       touch(); ctx.refreshTop?.(); ctx.render();
       toast(x.isGantt ? `${n} 件の作業を取り込みました（実績人員・天候 ${x.crew.length} 日、休工日 ${x.holidays.length} 日）。` : `${n} 件の作業を取り込みました。`);
     }
@@ -95,12 +96,16 @@ export function render(root, ctx) {
         h('option', { value: 'day', selected: s.unit === 'day' }, '1日（ガントチャート）'), h('option', { value: 'hour', selected: s.unit === 'hour' }, '時間（短い工事）')),
       day ? [h('span', { class: 'cap' }, '基準日'),
         h('input', { type: 'date', id: 'schedBase', 'aria-label': '基準日', value: s.base || '', title: '進み具合を見る日。空欄なら今日', onchange: e => { s.base = e.target.value; touch(); drawGantt(); baseHint.textContent = hint(); } }),
-        baseHint] : null,
+        baseHint,
+        h('span', { class: 'cap' }, '改訂'),
+        h('input', { type: 'text', id: 'schedRev', 'aria-label': '改訂', value: s.rev || '', placeholder: '第1版', style: { width: '70px' }, oninput: e => { s.rev = e.target.value; touch(); } }),
+        h('span', { class: 'cap' }, '作成者'),
+        h('input', { type: 'text', id: 'schedAuthor', 'aria-label': '作成者', value: s.author || '', placeholder: site.info.tanto || '部署・氏名', title: '空欄なら、現場情報の担当者', style: { width: '120px' }, oninput: e => { s.author = e.target.value; touch(); } })] : null,
       s.unit === 'hour' ? [h('span', { class: 'cap' }, '時間帯'), hourOpt(s.hourFrom, '表示を始める時刻', 0, 23), '〜', hourOpt(s.hourTo, '表示を終える時刻', s.hourFrom + 1, 24)] : null,
-      h('div', { class: 'spacer' }),
+      h('div', { class: 'grp', style: { marginLeft: 'auto' } },
       h('button', { 'data-act': 'schedImport', onclick: doImport }, '取り込み（Excel・CSV）'),
       h('button', { 'data-act': 'schedXlsx', onclick: () => ctx.xlsx(scheduleFileName(site, s), scheduleWorkbook(site, s)) }, 'Excel'),
-      h('button', { class: 'primary', 'data-act': 'schedPrint', onclick: () => preview('工程表', scheduleHtml(site, s), { landscape: true, buttons: [{ label: 'Excel', onClick: () => ctx.xlsx(scheduleFileName(site, s), scheduleWorkbook(site, s)) }] }) }, '印刷・PDF')),
+      h('button', { class: 'primary', 'data-act': 'schedPrint', onclick: () => preview('工程表', scheduleHtml(site, s), { landscape: true, buttons: [{ label: 'Excel', onClick: () => ctx.xlsx(scheduleFileName(site, s), scheduleWorkbook(site, s)) }] }) }, '印刷・PDF'))),
     h('section', { class: 'card' }, h('h3', {}, '作業'),
       tableEdit({
         cols: day ? GANTT_COLS : TASK_COLS, rows: s.tasks,

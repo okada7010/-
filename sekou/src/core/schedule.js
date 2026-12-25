@@ -28,7 +28,7 @@ export const MAX_DAYS = 400;
 export function newSchedule(name, unit = 'hour') {
   return {
     id: uid(), name: name || '工程表', unit: unit === 'day' ? 'day' : 'hour', hourFrom: 9, hourTo: 18,
-    tasks: [], notes: [...DEFAULT_NOTES], crew: [], base: '', holidays: [], created: today(), updated: today()
+    tasks: [], notes: [...DEFAULT_NOTES], crew: [], base: '', holidays: [], rev: '第1版', author: '', created: today(), updated: today()
   };
 }
 
@@ -277,7 +277,13 @@ export function scheduleKpi(site, s, base = baseDate(s)) {
   return k;
 }
 
-const readNumber = v => (v === '' || v == null || !Number.isFinite(+v) ? '' : +v);
+// 人員などの数：数、または「2人」「３名」のような文字。「2〜3」のような幅は読まない
+function readNumber(v) {
+  if (v === '' || v == null) return '';
+  if (typeof v === 'number') return Number.isFinite(v) ? v : '';
+  const m = /^\s*(\d+(?:\.\d+)?)\s*(?:人|名)?\s*$/.exec(String(v).normalize('NFKC'));
+  return m ? +m[1] : '';
+}
 // 進捗率：Excel の % のセル（0.6）、数（60）、文字（60%）を、0〜100 の整数にする。読めなければ ''
 export function readProgress(v) {
   if (v === '' || v == null) return '';
@@ -294,7 +300,7 @@ const nk = v => String(v ?? '').normalize('NFKC').replace(/[\s　]/g, '');
 // 日ごとの実績人員・天候、会社休日（別シート）、工事の項目（工事件名・工事場所・発注者・工期）
 export function readGanttExtras(sheets, si, headIdx) {
   const rows = sheets[si]?.rows || [], head = rows[headIdx] || [];
-  const out = { isGantt: head.some(c => /^予[\/・]?実$|^予定[\/・]実績$/.test(nk(c))), crew: [], holidays: [], info: {} };
+  const out = { isGantt: head.some(c => /^予[\/・]?実$|^予定[\/・]実績$/.test(nk(c))), crew: [], holidays: [], info: {}, sched: {} };
   if (!out.isGantt) return out;
   // 日付の行（見出しの下の数行のうち、左の項目の列より右に、日付が並ぶ行。1日だけの工程もある）
   let fix = 0;
@@ -327,8 +333,19 @@ export function readGanttExtras(sheets, si, headIdx) {
   }
   // 工事の項目（見出しの右で、最初に値のあるセル）
   const LABELS = { 工事件名: 'koji', 工事名: 'koji', 工事場所: 'jusho', 発注者: 'kyaku', 工期: 'from' };
+  const SLABELS = { 作成日: 'created', 改訂: 'rev', 作成者: 'author' }; // 工程表ごとの項目
+  const isLabel = v => !!LABELS[nk(v)] || !!SLABELS[nk(v)] || /^(施工者|基準日)$/.test(nk(v));
   for (const row of rows.slice(0, headIdx)) {
     for (let c = 0; c < row.length; c++) {
+      const sk = SLABELS[nk(row[c])];
+      if (sk && !(sk in out.sched)) {
+        for (let j = c + 1; j < row.length && j <= c + 12 && !isLabel(row[j]); j++) {
+          if (String(row[j] ?? '').trim() === '') continue;
+          const v = sk === 'created' ? parseDateCell(row[j]) : String(row[j]).trim();
+          if (v) out.sched[sk] = v;
+          break;
+        }
+      }
       const k = LABELS[nk(row[c])];
       if (!k || k in out.info) continue;
       const vals = [];
@@ -360,6 +377,10 @@ export function applyGanttExtras(site, s, x, mode = 'add') {
   for (const h of x.holidays) if (!s.holidays.some(e => e.date === h.date)) s.holidays.push({ ...h });
   s.holidays.sort((a, b) => (a.date || '').localeCompare(b.date || ''));
   for (const [k, v] of Object.entries(x.info)) if (site?.info && !String(site.info[k] || '').trim()) site.info[k] = v;
+  // 改訂・作成者・作成日：置き換えのときは読んだ値に、追加のときは空の欄だけ
+  const sc = x.sched || {};
+  for (const k of ['rev', 'author']) if (sc[k] && (mode === 'replace' || !String(s[k] || '').trim())) s[k] = sc[k];
+  if (mode === 'replace' && validDate(sc.created)) s.created = sc.created;
   s.updated = today();
 }
 

@@ -93,8 +93,8 @@ export function buildGanttSheets(wb, site, s) {
   // 2〜4行め：工事の項目
   const top = [
     ['工事件名', i.koji || '', '発 注 者', i.kyaku ? `${i.kyaku} 様` : '', '作成日', xl(s.created)],
-    ['工事場所', i.jusho || '', '施 工 者', '株式会社APT', '改　訂', validDate(s.updated) && s.updated !== s.created ? xl(s.updated) : ''],
-    ['工　　期', null, '基 準 日', null, '作成者', i.tanto || '']
+    ['工事場所', i.jusho || '', '施 工 者', '株式会社APT', '改　訂', String(s.rev || '').trim()],
+    ['工　　期', null, '基 準 日', null, '作成者', String(s.author || '').trim() || i.tanto || '']
   ];
   top.forEach(([a, av, b, bv, c, cv], n) => {
     const r = 2 + n;
