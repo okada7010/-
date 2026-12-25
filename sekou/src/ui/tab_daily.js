@@ -5,7 +5,7 @@ import { dailyHtml, monthlyHtml, alMonthlyHtml } from '../core/report.js';
 import { dailyWorkbook, monthlyWorkbook, alMonthlyWorkbook } from '../core/xlsx.js';
 import { siteLabel } from '../core/model.js';
 import { today, fmtDate, fmtMD, fmtYM, youbi, safeName, clone } from '../core/util.js';
-import { linkedTasks, setDailyProgress, syncDaily } from '../core/link.js';
+import { linkedTasks, setDailyProgress, syncDaily, plannedOnDate, adoptDailyMarks } from '../core/link.js';
 import { taskStatus, baseDate, validDate } from '../core/schedule.js';
 
 const DAILY_FIELDS = [
@@ -55,7 +55,19 @@ function daily(root, ctx) {
   };
   const name = kind => `${kind}_${safeName(siteLabel(site))}_${(d.date || '').replace(/-/g, '')}`;
   // 工程表の作業（この日）：ここで入れた進捗率が、工程表の進捗率・実績の開始と終了に入る
+  adoptDailyMarks(site); // 前の版で入れた進捗率にも、日報から入れた印を付ける
   const link = h('div', { id: 'dailyLink' });
+  // 時間刻みの工程表の、この日の予定（見るだけ）
+  const plan = h('div', { id: 'dailyPlan' });
+  const drawPlan = () => {
+    plan.replaceChildren(...plannedOnDate(site, d).flatMap(({ s, rows, crew }) => [
+      h('h4', {}, `${s.name}（時間刻み）の、この日の予定`),
+      crew ? h('p', { class: 'msg' }, `入場の予定：${[crew.people !== '' && crew.people != null ? `${crew.people}人` : '', crew.cars !== '' && crew.cars != null ? `車両 ${crew.cars}台` : '', crew.memo || ''].filter(Boolean).join('　')}`) : null,
+      rows.length ? h('div', { class: 'scroll' }, h('table', { class: 'edit view' },
+        h('thead', {}, h('tr', {}, ['時間', '区分', '作業内容', '担当'].map(x => h('th', {}, x)))),
+        h('tbody', {}, rows.map(({ t, time }) => h('tr', {}, h('td', {}, time), h('td', {}, t.kubun || ''), h('td', {}, t.name), h('td', {}, t.tanto || '')))))) : null,
+    ]).filter(Boolean));
+  };
   const drawLink = () => {
     const many = site.schedules.filter(x => x.unit === 'day').length > 1;
     const rows = linkedTasks(site, d);
@@ -95,12 +107,12 @@ function daily(root, ctx) {
         d.work = d.work ? `${d.work}\n${t}` : t; ctx.save(); ctx.render();
       } }, '工程表から下書き')),
       // 作業日を直しても画面は作り直さず、上の一覧の文字だけを直す（日付をキーで打つ途中で、入力が途切れないように）
-      formGrid(DAILY_FIELDS, d, k => { if (k === 'date') syncDaily(site, d); ctx.save(); if (k === 'date') { const o = document.querySelector('#dailySel option:checked'); if (o) o.textContent = dayLabel(d); drawLink(); } })),
-    h('section', { class: 'card' }, h('h3', {}, '工程表の作業（この日）'), link),
+      formGrid(DAILY_FIELDS, d, k => { if (k === 'date') syncDaily(site, d); ctx.save(); if (k === 'date') { const o = document.querySelector('#dailySel option:checked'); if (o) o.textContent = dayLabel(d); drawLink(); drawPlan(); } })),
+    h('section', { class: 'card' }, h('h3', {}, '工程表の作業（この日）'), link, plan),
     h('section', { class: 'card' }, h('h3', {}, '作業者'),
       tableEdit({ cols: WORKER_COLS, rows: d.workers, onChange: () => { ctx.save(); drawSum(); }, newRow: () => { const last = d.workers[d.workers.length - 1]; return newWorker(last ? { company: last.company, from: last.from, to: last.to, rest: last.rest } : { company: '株式会社APT' }); }, addLabel: '作業者を追加', empty: '作業者はまだいません。' }),
       sum));
-  drawSum(); drawLink();
+  drawSum(); drawLink(); drawPlan();
 }
 
 function monthPick(ctx, extra) {

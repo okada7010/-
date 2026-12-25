@@ -267,7 +267,7 @@ export function buildGanttSheets(wb, site, s) {
   cf(`O${rW}:${LAST}${rW}`, [ex(`O${rW}="雨"`, { font: { bold: true, color: { argb: C.blue } } }), ex(`O${rW}="晴"`, { font: { bold: true, color: { argb: 'FFC55A11' } } })]);
 
   // 祝日・休日のシート
-  const hs = wb.addWorksheet('祝日・休日', { pageSetup: { paperSize: 9, orientation: 'portrait', fitToPage: true, fitToWidth: 1, fitToHeight: 0 }, views: [{ state: 'frozen', ySplit: 4, showGridLines: false }] });
+  const hs = wb.addWorksheet('祝日・休日', { pageSetup: { paperSize: 9, orientation: 'portrait', fitToPage: true, fitToWidth: 1, fitToHeight: Math.ceil((5 + hRows.length) / 50) }, views: [{ state: 'frozen', ySplit: 4, showGridLines: false }] });
   [22, 22, 11].forEach((w, n) => { hs.getColumn(n + 1).width = w; });
   const hset = (rr, c, v, st = {}) => { const cell = hs.getCell(rr, c); if (v != null) cell.value = v; cell.font = { name: FONT, size: 10, ...(st.font || {}) }; cell.alignment = { vertical: 'middle', ...(st.al || {}) }; if (st.fill) cell.fill = solid(st.fill); if (st.border) cell.border = st.border; if (st.fmt) cell.numFmt = st.fmt; };
   hset(1, 1, '祝日・休日マスタ（休工日）', { font: { size: 14, bold: true, color: { argb: C.navy } } });
@@ -280,6 +280,9 @@ export function buildGanttSheets(wb, site, s) {
     hset(rr, 3, kind || null, { al: { horizontal: 'center' }, border: BOX });
     hs.getCell(rr, 3).dataValidation = { type: 'list', allowBlank: true, showErrorMessage: false, formulae: ['"祝日,会社休日,休工日"'] };
   }
+  // 行の高さを決めて（A4 縦・この余白で、1ページ 48 行）、休日の入った行が 50 行ごとに1ページになるように縮める。
+  // こうすると、追加用の空欄 20 行を印刷の範囲に入れたままでも、最後のページが空欄だけにならない。
+  for (let rr = 1; rr <= 4 + hRows.length + 20; rr++) hs.getRow(rr).height = rr === 1 ? 22.5 : 15;
   hs.pageSetup.printArea = `A$1:C$${4 + hRows.length + 20}`;
   hs.pageSetup.printTitlesRow = '4:4';
   return wb;

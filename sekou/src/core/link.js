@@ -2,8 +2,10 @@
 //   日報 → 工程表：その日の作業者の人数と天気が「実績人員・天候」に出る（工程表に入れた値があれば、そちらが優先）。
 //                  日報で入れた進捗率が、作業の「進捗率」「実績の開始・終了」に入る（いちばん新しい日の日報が勝つ）。
 //   工程表 → 日報：その日の作業（予定がかかる作業・遅れている作業）が、日報に出る。
+//                  時間刻みの工程表は、その日の予定（作業の時間・入場人数）だけを日報に出す（進捗率・実績の欄がない様式のため）。
 import { dailyTotals } from './daily.js';
-import { validDate } from './schedule.js';
+import { validDate, tasksOnDate } from './schedule.js';
+import { fmtTime } from './util.js';
 
 const blank = v => v === '' || v == null;
 const done = t => (+t.prog || 0) >= 100;
@@ -110,3 +112,37 @@ export function dailyProgress(site, d) {
   }
   return out;
 }
+
+// 時間刻みの工程表の、その日の予定：[{ s, rows: [{ t, time }], crew: { people, cars, memo } | null }]
+export function plannedOnDate(site, d) {
+  const date = d?.date, out = [];
+  if (!validDate(date)) return out;
+  for (const s of site?.schedules || []) {
+    if (s.unit === 'day') continue;
+    const rows = tasksOnDate(s, date).filter(t => String(t.name || '').trim()).map(t => {
+      const from = t.sd === date ? fmtTime(t.st) : '', to = (t.ed || t.sd) === date ? fmtTime(t.et) : '';
+      return { t, time: from || to ? `${from}〜${to}` : '' };
+    });
+    const crew = (s.crew || []).find(c => c.date === date && [c.people, c.cars, c.memo].some(v => !blank(v))) || null;
+    if (rows.length || crew) out.push({ s, rows, crew });
+  }
+  return out;
+}
+
+// 印（byDaily）のない版で日報から入れた進捗率に、印を付ける（読み込んだあとに1回。何度呼んでも同じ）。
+//   進捗率を入れる前の値は分からないので、いまの値を「入れる前の値」とする。
+export function adoptDailyMarks(site) {
+  for (const s of site?.schedules || []) for (const t of s.tasks || []) {
+    if (!t || t.byDaily) continue;
+    const snaps = (site.daily || []).filter(x => validDate(x.date) && x.prog && x.prog[t.id] != null).sort((a, b) => a.date.localeCompare(b.date));
+    if (!snaps.length) continue;
+    const val = x => x.prog[t.id], first = snaps.find(x => val(x) > 0);
+    t.byDaily = {
+      base: +t.prog || 0,
+      prog: val(snaps[snaps.length - 1]),                             // いまの値と違えば、工程表でじかに直した値として扱う
+      asd: first && t.asd === first.date ? t.asd : '',
+      aed: snaps.some(x => x.date === t.aed && val(x) >= 100) ? t.aed : '',
+    };
+  }
+}
+

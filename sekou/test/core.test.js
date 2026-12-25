@@ -963,3 +963,57 @@ test('ガント：Excel に、実績の終了だけ入った作業の終了日�
   assert.deepEqual([t2.asd, t2.aed], ['', '2027-01-14']);
 });
 
+// ── Ver1.8：残り ──
+test('つながり：時間刻みの工程表の、その日の予定（作業と入場人数）が日報に出せる', () => {
+  const site = newSite(), hs = newSchedule('切替工事', 'hour'), ds = newSchedule('全体', 'day');
+  hs.tasks.push(newTask({ kubun: '切替', name: '旧盤の停止', sd: '2026-12-26', st: '13:00', ed: '2026-12-26', et: '15:00', tanto: 'APT' }),
+    newTask({ kubun: '準備', name: '搬入', sd: '2026-12-26', st: '08:30', ed: '2026-12-26', et: '10:00', tanto: '協力会社A' }),
+    newTask({ name: '夜間試験', sd: '2026-12-26', st: '22:00', ed: '2026-12-27', et: '02:00' }),
+    newTask({ name: '', sd: '2026-12-26', st: '09:00' }), newTask({ name: '別の日', sd: '2026-12-28', st: '09:00' }));
+  hs.crew = [{ date: '2026-12-26', people: 6, cars: 2, memo: '4t 1台' }, { date: '2026-12-28', people: 3, cars: '', memo: '' }];
+  ds.tasks.push(newTask({ name: '1日刻みの作業', sd: '2026-12-26', ed: '2026-12-26' }));
+  site.schedules.push(hs, ds);
+  const p = L.plannedOnDate(site, newDaily('2026-12-26'));
+  assert.equal(p.length, 1);                                            // 1日刻みの工程表は、進捗率の表のほうに出す
+  assert.equal(p[0].s, hs);
+  assert.deepEqual(p[0].rows.map(r => [r.time, r.t.name]), [['8:30〜10:00', '搬入'], ['13:00〜15:00', '旧盤の停止'], ['22:00〜', '夜間試験']]);
+  assert.deepEqual([p[0].crew.people, p[0].crew.cars, p[0].crew.memo], [6, 2, '4t 1台']);
+  const q = L.plannedOnDate(site, newDaily('2026-12-27'));               // 日をまたぐ作業は、次の日にも出る
+  assert.deepEqual(q[0].rows.map(r => [r.time, r.t.name]), [['〜2:00', '夜間試験']]);
+  assert.equal(q[0].crew, null);
+  assert.deepEqual(L.plannedOnDate(site, newDaily('2026-12-29')), []);
+  assert.deepEqual(L.plannedOnDate(site, newDaily('')), []);
+});
+
+test('つながり：前の版（印のない版）で日報から入れた進捗率にも、読み込んだときに印を付ける', () => {
+  const { site, s } = ganttSite();
+  const t = s.tasks.find(x => x.name === '架台・レール据付'), u = s.tasks.find(x => x.name === 'スタッカークレーン据付'), w = s.tasks.find(x => x.name === '幹線・動力配線');
+  const d1 = newDaily('2027-01-06'), d2 = newDaily('2027-01-14');
+  site.daily.push(d1, d2);
+  // 前の版が入れた状態：進捗率＝いちばん新しい日報の値、開始＝最初の日、終了＝100% の日
+  d1.prog[t.id] = 30; d2.prog[t.id] = 100; Object.assign(t, { prog: 100, asd: '2027-01-06', aed: '2027-01-14' });
+  d2.prog[u.id] = 40; Object.assign(u, { prog: 65, asd: '2027-01-12', aed: '' });   // 工程表でじかに直した値
+  L.adoptDailyMarks(site);
+  assert.deepEqual(t.byDaily, { base: 100, prog: 100, asd: '2027-01-06', aed: '2027-01-14' });
+  assert.deepEqual(u.byDaily, { base: 65, prog: 40, asd: '', aed: '' });
+  assert.equal(w.byDaily, undefined);                                   // 日報で入れていない作業には付けない
+  const before = JSON.stringify(s.tasks); L.adoptDailyMarks(site);      // 何度呼んでも同じ
+  assert.equal(JSON.stringify(s.tasks), before);
+  // 印が付いたので、作業日を直す・日報を削除すると、実績の日付が直る
+  d1.date = '2027-01-07'; L.syncDaily(site, d1);
+  assert.deepEqual([t.prog, t.asd, t.aed], [100, '2027-01-07', '2027-01-14']);
+  site.daily = [d1]; L.syncDaily(site, d2);
+  assert.deepEqual([t.prog, t.asd, t.aed], [30, '2027-01-07', '']);
+  assert.deepEqual([u.prog, u.asd, u.aed], [65, '2027-01-12', '']);     // じかに直した値は、そのまま
+});
+
+test('ガント（Excel）：休日のシートは、最後のページが空欄だけにならないページ数に収める', () => {
+  const pages = n => { const { site, s } = ganttSite(); for (let i = 0; i < n; i++) s.holidays.push({ date: addDays('2026-12-14', i), name: `休工${i}` }); return X.scheduleWorkbook(site, s).worksheets[1]; };
+  for (const n of [0, 10, 40, 90]) {
+    const hs = pages(n), filled = hs.rowCount - 20;                     // 題・見出し 4 行 ＋ 休日の行
+    assert.equal(hs.pageSetup.fitToHeight, Math.ceil((filled + 1) / 50), `n=${n}`);
+    assert.equal(hs.pageSetup.printArea, `A$1:C$${hs.rowCount}`);       // 追加用の空欄 20 行も、印刷の範囲のまま
+    for (const r of [2, 5, filled, hs.rowCount]) assert.equal(hs.getRow(r).height, 15, `n=${n} r=${r}`); // 行の高さを決めて、1ページの行数を決める
+  }
+});
+

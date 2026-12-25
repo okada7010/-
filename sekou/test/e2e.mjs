@@ -158,6 +158,8 @@ for (const w of [['株式会社APT', '試験 太郎'], ['協力工業', '協力 
 await fillLast(workers, '時間外(h)', '2');
 assert.match(await workers.locator('.cap').last().innerText(), /人員 2人.*作業時間 16h.*時間外 2h/);
 ok('日報：工程表から下書きが入り、作業者の時間が集計される');
+assert.match(await page.locator('#dailyPlan').innerText(), /（時間刻み）の、この日の予定[\s\S]*搬入・準備[\s\S]*コンベヤ据付/);
+ok('日報：時間刻みの工程表の、この日の予定（時間・作業・入場人数）が出る');
 await shot('daily');
 await act('dailyPrint').click();
 assert.match(await dlg().locator('.paper').innerText(), /作業報告書[\s\S]*2026年12月26日[\s\S]*コンベヤ据付/);
