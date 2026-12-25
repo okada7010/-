@@ -527,17 +527,68 @@ test('ガント（帳票）：予定・実績の2段、遅延の色、◆、休�
   assert.equal(hs.unit, 'hour'); assert.ok(R.ganttTable(hs).includes('gbar') && !R.ganttTable(hs).includes('gplan'));
 });
 
-test('ガント（Excel）：出した Excel を読み戻すと、作業・実績・人員・天候・休工日が元に戻る', async () => {
+test('ガント（Excel）：添付の様式（施工工程表）と同じ並び・数式・条件付き書式で出る。読み戻すと元に戻る', async () => {
   const { site, s } = ganttSite();
   const wb = X.scheduleWorkbook(site, s);
-  assert.equal(wb.worksheets[0].name, '工程表'); assert.equal(wb.worksheets[1].name, '休工日');
-  assert.equal(wb.worksheets[0].pageSetup.fitToHeight, 1);
-  // 結合したセルでも、数字の欄の大きい字・見出しの白い字が保たれる
-  const g = wb.worksheets[0];
-  assert.equal(g.getCell('E7').value, '25日'); assert.equal(g.getCell('E7').font.size, 14);
-  assert.equal(g.getCell('A7').font.color.argb, 'FFFFFFFF'); assert.equal(g.getCell('L11').font.color.argb, 'FFFFFFFF');
+  assert.deepEqual(wb.worksheets.map(w => w.name), ['施工工程表', '祝日・休日']);
+  const g = wb.worksheets[0], v = a => g.getCell(a).value, res = a => g.getCell(a).value?.result ?? ''; // 空の文字の結果は、値なしで持つ
+  const iso = d => d.toISOString().slice(0, 10);
+  // 用紙・固定・列（A〜K が項目、L〜N はかくれた計算の列、O から日付）
+  assert.deepEqual([g.pageSetup.paperSize, g.pageSetup.orientation, g.pageSetup.fitToWidth, g.pageSetup.fitToHeight, g.pageSetup.printTitlesRow], [8, 'landscape', 1, 1, '9:11']);
+  assert.deepEqual([g.views[0].xSplit, g.views[0].ySplit, g.views[0].showGridLines], [14, 11, false]);
+  assert.deepEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 15, 91].map(c => g.getColumn(c).width), [4, 9, 22, 14, 6, 4.5, 7, 7, 5, 7, 7, 2.7, 2.7]);
+  assert.deepEqual([12, 13, 14].map(c => g.getColumn(c).hidden), [true, true, true]);
+  // 題・工事の項目・押印欄
+  assert.equal(v('A1'), '施工管理工程表'); assert.equal(g.getCell('A1').font.name, 'Meiryo UI'); assert.equal(g.getCell('A1').font.size, 18);
+  assert.equal(g.getCell('BZ1').master.address, 'A1');
+  assert.deepEqual([v('CB1'), v('CF1'), v('CJ1')], ['承認', '確認', '作成']);
+  assert.deepEqual([v('A2'), v('C2'), v('F2'), v('H2'), v('A3'), v('F3'), v('A4'), v('F4'), v('O2'), v('O3'), v('O4')],
+    ['工事件名', site.info.koji, '発 注 者', `${site.info.kyaku} 様`, '工事場所', '施 工 者', '工　　期', '基 準 日', '作成日', '改　訂', '作成者']);
+  assert.deepEqual([iso(v('C4')), iso(v('D4')), iso(v('H4'))], ['2026-12-01', '2027-02-12', '2026-12-25']);
+  assert.equal(g.getCell('C2').font.color.argb, 'FF0000FF'); // 入力の欄は青字
+  // 進み具合の数字（数式。開いたときの値も入れておく）
+  assert.deepEqual([v('A6'), v('O6'), v('Z6'), v('AK6'), v('AV6'), v('BG6'), v('BR6'), v('CC6')], ['次の検査・立会', '工期', '経過日数', '残日数', '予定進捗', '実績進捗', '差異（実績−予定）', '遅延工程']);
+  assert.equal(v('O7').formula, 'IF(OR($C$4="",$D$4=""),"",$D$4-$C$4+1)'); assert.equal(g.getCell('O7').numFmt, '0"日"');
+  assert.deepEqual([res('O7'), res('Z7'), res('AK7'), Math.round(res('AV7') * 100), Math.round(res('BG7') * 100), Math.round(res('BR7') * 100), res('CC7')], [74, 25, 49, 32, 22, -10, 2]);
+  assert.equal(iso(res('A7')), '2027-01-25'); assert.equal(res('F7'), '中間検査');
+  assert.equal(g.getCell('X7').master.address, 'O7'); assert.equal(g.getCell('O7').font.size, 20);
+  // 見出し：月・日・曜日（工期の開始日からの数式）
+  assert.deepEqual([v('A9'), v('B9'), v('C9'), v('D9'), v('E9'), v('F9'), v('G9'), v('H9'), v('I9'), v('J9'), v('K9')], ['No', '区分', '作業内容', '協力会社・担当', '人員\n(人/日)', '予/実', '開始', '終了', '日数', '進捗率', '状態']);
+  assert.equal(g.getCell('A11').master.address, 'A9');
+  assert.equal(v('O10').formula, '$C$4+0'); assert.equal(iso(res('O10')), '2026-12-01'); assert.equal(iso(res('CM10')), '2027-02-15');
+  assert.deepEqual([res('O9'), res('P9'), res('O11'), res('AT9')], ['12月', '', '火', '1月']);
+  // 作業：2行1組。25 件分の枠がある（15 件＋空き 10 件）
+  assert.deepEqual([res('A12'), v('B12'), v('C12'), v('D12'), v('E12'), v('F12'), v('F13'), iso(v('G12')), iso(v('H12')), res('I12'), v('J12'), res('K12')],
+    [1, '準備工', '施工計画書・安全書類提出', 'APT 施工管理部', 1, '予定', '実績', '2026-12-01', '2026-12-04', 4, 1, '完了']);
+  assert.equal(g.getCell('J12').numFmt, '0%'); assert.equal(g.getCell('G12').numFmt, 'm/d'); assert.equal(g.getCell('C13').master.address, 'C12');
+  assert.match(v('K12').formula, /IF\(N\(J12\)>=1,"完了",IF\(AND\(G13="",\$H\$4<G12\),"未着手",IF\(OR\(\$H\$4>H12,L12\/N12-N\(J12\)>0\.2\),"遅延","進行中"\)\)\)/);
+  assert.deepEqual([res('K20'), res('K22'), res('K24'), iso(v('G21')), v('H21'), res('I21')], ['遅延', '遅延', '未着手', '2026-12-17', null, 9]);
+  assert.deepEqual([res('X16'), res('X17'), res('W16'), res('L17'), res('L13')], ['◆', '◆', '', '◆', '']); // 12/10 の着工前打合せ（予定・実績）
+  assert.deepEqual([v('F60'), v('F61'), res('A60'), v('C60'), res('K60')], ['予定', '実績', '', null, '']);
+  // 人員・天候の行、凡例、注記
+  assert.match(String(v('A62')), /^予定人員（人）/); assert.match(String(v('A63')), /^実績人員（人）/); assert.match(String(v('A64')), /^天候/);
+  assert.match(v('O62').formula, /^SUMPRODUCT\(/); assert.deepEqual([res('O62'), res('AB62'), v('O63'), v('O64'), v('V63'), v('V64')], [1, 10, 1, '晴', 2, '雨']);
+  assert.equal(v('A66'), '凡例'); assert.equal(g.getCell('B66').fill.fgColor.argb, 'FF9DC3E6'); assert.match(String(v('A67')), /^入力：青字の欄/);
+  // 棒・休みの日・状態の色は、条件付き書式
+  const cf = g.conditionalFormattings.flatMap(c => c.rules.map(r => [c.ref, r.type, (r.formulae || [])[0] || '']));
+  const has = (ref, re) => cf.some(([a, , f]) => a === ref && re.test(f));
+  assert.ok(has('O12:CM61', /^AND\(\$F12="予定".*O\$10>=\$G12,O\$10<=\$H12\)$/));
+  assert.ok(has('O12:CM61', /\$K11="遅延"/)); assert.ok(has('O12:CM61', /^O\$10=\$H\$4$/)); assert.ok(has('O12:CM61', /WEEKDAY\(O\$10\)=7.*COUNTIF\('祝日・休日'!/));
+  assert.ok(has('O10:CM11', /^O\$10=\$H\$4$/)); assert.ok(has('K12:K61', /^K12="遅延"$/));
+  assert.ok(cf.some(([a, t]) => a === 'J12:J61' && t === 'dataBar')); assert.ok(cf.some(([a, t]) => a === 'O62:CM62' && t === 'colorScale'));
+  assert.equal(g.getCell('B12').dataValidation.type, 'list');
+  // 祝日・休日のシート：期間の国民の祝日と、休工日
+  const h = wb.worksheets[1];
+  assert.deepEqual([h.getCell('A4').value, h.getCell('B4').value, h.getCell('C4').value], ['日付', '名称', '種別']);
+  const hol = []; h.eachRow((row, n) => { if (n >= 5 && row.getCell(1).value instanceof Date) hol.push([iso(row.getCell(1).value), row.getCell(2).value, row.getCell(3).value]); });
+  assert.ok(hol.some(x => x.join() === '2027-01-01,元日,祝日')); assert.ok(hol.some(x => x.join() === '2026-12-29,年末年始休暇,休工日'));
+  // 基準日が空（＝今日）の工程表は、基準日を TODAY() にする
+  const s0 = ganttSample(); s0.base = '';
+  assert.equal(X.scheduleWorkbook(site, s0).worksheets[0].getCell('H4').value.formula, 'TODAY()');
+  // 読み戻し
   const sheets = await X.readWorkbook(await X.toBuffer(wb));
   const rows = sheets[0].rows, head = findHeaderRow(rows, TASK_TARGETS), map = guessMapping(rows[head], TASK_TARGETS);
+  assert.equal(head, 8);
   const s2 = newSchedule('y', 'hour'), site2 = newSite();
   assert.equal(importTasks(s2, mapRows(rows, head, map), 'replace'), 15);
   S.applyGanttExtras(site2, s2, S.readGanttExtras(sheets, 0, head));
@@ -547,8 +598,22 @@ test('ガント（Excel）：出した Excel を読み戻すと、作業・実�
   assert.deepEqual(s2.crew.map(c => [c.date, c.people, c.weather]), [['2026-12-01', 1, '晴'], ['2026-12-08', 2, '雨']]);
   assert.deepEqual(s2.holidays, s.holidays);
   assert.deepEqual([site2.info.koji, site2.info.kyaku, site2.info.from, site2.info.to], [site.info.koji, site.info.kyaku, '2026-12-01', '2027-02-12']);
-  const flat = rows.flat().map(String);
-  for (const w of ['74日', '25日', '49日', '32%', '22%', '-10%', '2件', '遅延', '未着手', '◆']) assert.ok(flat.includes(w), w);
+});
+
+test('ガント（Excel）：作業が 25 件を超える・工期が 77 日を超える・日付のない工程表でも、枠と列が伸びて崩れない', async () => {
+  const site = newSite(); site.info.koji = 'A工事';
+  const s = newSchedule('工程表', 'day'); s.base = '2026-12-25';
+  for (let n = 0; n < 30; n++) s.tasks.push(newTask({ kubun: '据付工', name: `作業${n + 1}`, sd: addDays('2026-12-01', n * 4), ed: addDays('2026-12-01', n * 4 + 5), nin: 2, prog: 0 }));
+  const g = X.scheduleWorkbook(site, s).worksheets[0];
+  assert.equal(g.getCell('A70').value.result, 30); assert.match(String(g.getCell('A72').value), /^予定人員/);     // 30 件 → 12〜71 行
+  assert.equal(g.getCell('O10').value.result.toISOString().slice(0, 10), '2026-12-01');
+  const lastDay = g.getRow(10).cellCount; // 12/1〜4/1（122 日）→ O 列から 122 列
+  assert.equal(g.getRow(10).getCell(14 + 122).value.result.toISOString().slice(0, 10), '2027-04-01'); assert.ok(lastDay >= 136);
+  assert.ok(g.conditionalFormattings.some(c => /^O12:[A-Z]+71$/.test(c.ref)));
+  assert.match(g.getCell('O72').value.formula, /\$F\$12:\$F\$71/);
+  const e = X.scheduleWorkbook(newSite(), newSchedule('工程表', 'day')).worksheets[0];
+  assert.equal(e.getCell('F12').value, '予定'); assert.equal(e.getCell('O7').value.result, 1);
+  await X.toBuffer(X.scheduleWorkbook(newSite(), newSchedule('工程表', 'day')));
 });
 
 // ── レビューで見つかった点（Ver1.2） ──

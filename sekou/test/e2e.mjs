@@ -398,7 +398,7 @@ ok('ガント：印刷すると、施工管理工程表が A4 横・1ページ�
 // Excel に出して、新しい工程表に読み戻す
 const gX = await save(() => act('schedXlsx').click());
 const gSheets = await readWorkbook(readFileSync(gX.path));
-assert.deepEqual(gSheets.map(x => x.name), ['工程表', '休工日']);
+assert.deepEqual(gSheets.map(x => x.name), ['施工工程表', '祝日・休日']);
 assert.equal(gSheets[0].rows[0][0], '施工管理工程表　全体工程（ガントチャート）');
 const gBefore = (await site()).schedules.find(x => x.name === '全体工程（ガントチャート）');
 await act('schedAdd').click();
