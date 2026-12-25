@@ -30,7 +30,7 @@ export const PRINT_CSS = `
 .rp .gantt { table-layout: fixed; font-size: 8.5pt; }
 .rp .gantt th, .rp .gantt td { padding: .4mm .6mm; overflow: hidden; }
 .rp .gantt .slot { padding: 0; }
-.rp .gantt .bar { background: #4472c4; }
+.rp .gantt .gbar { background: #4472c4; }
 .rp .gantt .kubun td { background: #fff2cc; font-weight: 700; }
 .rp .gantt .hol { background: #eee; }
 .rp .gantt th.day { text-align: center; font-size: 8pt; }
@@ -100,7 +100,7 @@ export function ganttTable(s) {
       let cells = '';
       for (let c = 0; c < total; c++) {
         const hol = !hour && /[土日]/.test(youbi(days[c]));
-        cells += `<td class="slot${c >= a && c < b ? ' bar' : hol ? ' hol' : ''}"></td>`;
+        cells += `<td class="slot${c >= a && c < b ? ' gbar' : hol ? ' hol' : ''}"></td>`;
       }
       body += `<tr><td class="name">${esc(t.name)}${t.tanto ? `<br><small>（${esc(t.tanto)}）</small>` : ''}</td><td class="c">${when(t.sd, t.st)}</td><td class="c">${when(t.ed || t.sd, t.et)}</td>${cells}</tr>`;
     }

@@ -1,0 +1,51 @@
+// TODO（課題管理表）：入力、絞り込み、取り込み、出力
+import { h, tableEdit, toast, preview, download } from './ui.js';
+import { importTable } from './importer.js';
+import { TODO_COLS, TODO_TARGETS, newTodo, isOverdue, matchTodo, filterTodos, todoStats, importTodos } from '../core/todo.js';
+import { TODO_STATUS, TODO_BUNRUI, siteLabel } from '../core/model.js';
+import { todoHtml } from '../core/report.js';
+import { todoWorkbook } from '../core/xlsx.js';
+import { toCSV } from '../core/table.js';
+import { today, safeName } from '../core/util.js';
+
+const W = { no: 56, date: 132, place: 100, bunrui: 110, kihyo: 90, content: 280, tanto: 90, due: 132, joukyo: 220, status: 96, done: 132, memo: 160 };
+const COLS = TODO_COLS.map(c => ({
+  ...c, w: W[c.k],
+  type: c.k === 'status' ? 'select' : c.k === 'bunrui' ? 'select' : c.k === 'no' ? 'number' : c.k === 'content' || c.k === 'joukyo' ? 'area' : c.type || 'text',
+  opts: c.k === 'status' ? TODO_STATUS : c.k === 'bunrui' ? ['', ...TODO_BUNRUI] : undefined
+}));
+
+export function render(root, ctx) {
+  const site = ctx.site;
+  const f = ctx.ui.todoFilter = ctx.ui.todoFilter || { status: 'open', tanto: '', text: '' };
+  const stats = h('span', { class: 'cap' });
+  const drawStats = () => { const s = todoStats(site.todos, today()); stats.textContent = `全 ${s.total} 件　未完了 ${s.open} 件　期限切れ ${s.overdue} 件　完了 ${s.done} 件`; };
+  const shown = () => filterTodos(site.todos, f);
+  const name = ext => `課題管理表_${safeName(siteLabel(site))}_${today().replace(/-/g, '')}.${ext}`;
+  const tantos = [...new Set(site.todos.map(t => t.tanto).filter(Boolean))];
+  const table = tableEdit({
+    cols: COLS, rows: site.todos,
+    filter: t => matchTodo(t, f),
+    rowClass: t => t.status === '完了' ? 'done' : isOverdue(t, today()) ? 'overdue' : '',
+    onChange: () => { for (const t of site.todos) if (t.status === '完了' && !t.done) t.done = today(); ctx.save(); drawStats(); },
+    newRow: () => newTodo(site.todos, { date: today(), kihyo: site.info.tanto || '' }),
+    addLabel: 'TODO を追加', empty: 'TODO はまだありません。「TODO を追加」か「取り込み」で入れてください。'
+  });
+  root.append(
+    h('div', { class: 'bar' },
+      h('span', { class: 'cap' }, '表示'),
+      h('select', { id: 'todoStatus', 'aria-label': '状態で絞り込む', onchange: e => { f.status = e.target.value; table.redraw(); } },
+        [['open', '未完了だけ'], ['', 'すべて'], ...TODO_STATUS.map(s => [s, s])].map(([v, l]) => h('option', { value: v, selected: f.status === v }, l))),
+      h('select', { 'aria-label': '対応者で絞り込む', onchange: e => { f.tanto = e.target.value; table.redraw(); } },
+        h('option', { value: '' }, '対応者：全員'), tantos.map(t => h('option', { value: t, selected: f.tanto === t }, t))),
+      h('input', { type: 'search', placeholder: '言葉で探す', 'aria-label': '言葉で探す', value: f.text, oninput: e => { f.text = e.target.value; table.redraw(); } }),
+      stats,
+      h('div', { class: 'spacer' }),
+      h('button', { 'data-act': 'todoImport', onclick: () => importTable({ title: 'TODO の取り込み', targets: TODO_TARGETS, countOf: recs => importTodos({ todos: [] }, recs, 'replace'), onDone: (recs, mode) => { const n = importTodos(site, recs, mode); f.status = ''; ctx.save(); ctx.render(); toast(`${n} 件の TODO を取り込みました。`); } }) }, '取り込み（Excel・CSV）'),
+      h('button', { 'data-act': 'todoCsv', onclick: () => download(name('csv'), toCSV([TODO_COLS.map(c => c.label), ...shown().map(t => TODO_COLS.map(c => t[c.k] ?? ''))]), 'text/csv') }, 'CSV'),
+      h('button', { 'data-act': 'todoXlsx', onclick: () => ctx.xlsx(name('xlsx'), todoWorkbook(site, shown())) }, 'Excel'),
+      h('button', { class: 'primary', 'data-act': 'todoPrint', onclick: () => preview('課題管理表（TODO）', todoHtml(site, shown()), { landscape: true }) }, '印刷・PDF')),
+    h('p', { class: 'cap' }, '出力（CSV・Excel・印刷）は、いま表示している行だけを出します。期限切れは赤、完了は灰色で表示します。'),
+    h('section', { class: 'card' }, table));
+  drawStats();
+}

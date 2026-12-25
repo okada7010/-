@@ -214,7 +214,7 @@ test('帳票：空の現場でも出る・文字はエスケープされる', ()
   assert.ok(R.issueHtml(e, iss).includes('X&lt;社&gt;'));
   const s = sampleSite();
   const g = R.scheduleHtml(s, s.schedules[0]);
-  assert.ok(g.includes('1日目') && g.includes('機械工事') && g.includes('class="slot bar"'));
+  assert.ok(g.includes('1日目') && g.includes('機械工事') && g.includes('class="slot gbar"'));
   revUp(s.docs[0], { note: '直した', by: 'x' });
   const dh = R.docHtml(s, s.docs[0]);
   assert.ok(dh.includes('第2版') && dh.includes('改訂履歴') && dh.includes('直した'));

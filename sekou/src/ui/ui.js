@@ -1,0 +1,174 @@
+// 画面の部品：要素を作る、入力欄、編集できる表、ダイアログ、ファイルの出し入れ、印刷
+import { PRINT_CSS } from '../core/report.js';
+
+export function h(tag, attrs, ...kids) {
+  const el = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (v == null || v === false) continue;
+    if (k === 'class') el.className = v;
+    else if (k === 'html') el.innerHTML = v;
+    else if (k.startsWith('on')) el.addEventListener(k.slice(2), v);
+    else if (k === 'value') el.value = v;
+    else if (k === 'checked' || k === 'disabled' || k === 'selected' || k === 'hidden') el[k] = !!v;
+    else if (k === 'style' && typeof v === 'object') Object.assign(el.style, v);
+    else el.setAttribute(k, v === true ? '' : v);
+  }
+  add(el, kids);
+  return el;
+}
+function add(el, kids) {
+  for (const k of kids) {
+    if (k == null || k === false) continue;
+    if (Array.isArray(k)) add(el, k);
+    else el.append(k instanceof Node ? k : document.createTextNode(String(k)));
+  }
+}
+export function clear(el) { el.replaceChildren(); return el; }
+
+// 入力欄を1つ作る。def: {type:'text'|'date'|'time'|'number'|'area'|'select'|'month', opts, ph}
+export function control(def, value, onInput) {
+  const v = value == null ? '' : value;
+  let el;
+  if (def.type === 'area') {
+    el = h('textarea', { rows: def.rows || 2, placeholder: def.ph });
+    el.value = v;
+  } else if (def.type === 'select') {
+    // opts は、文字か [値, 見せる名前]。一覧にない今の値も、選択肢に出す（取り込んだ値を消さないため）
+    const opts = (def.opts || []).map(o => Array.isArray(o) ? o : [o, o === '' ? '—' : o]);
+    if (v !== '' && !opts.some(o => o[0] === v)) opts.push([v, v]);
+    el = h('select', {}, opts.map(o => h('option', { value: o[0] }, o[1])));
+    el.value = v;
+  } else {
+    el = h('input', { type: def.type === 'number' ? 'number' : def.type || 'text', placeholder: def.ph, step: def.type === 'number' ? 'any' : null });
+    el.value = v;
+  }
+  if (def.aria) el.setAttribute('aria-label', def.aria);
+  const ev = def.type === 'select' || def.type === 'date' || def.type === 'time' || def.type === 'month' ? 'change' : 'input';
+  el.addEventListener(ev, () => onInput(def.type === 'number' ? (el.value === '' ? '' : +el.value) : el.value));
+  return el;
+}
+
+export function field(def, obj, onChange) {
+  return h('label', { class: 'fld' + (def.type === 'area' ? ' wide' : '') },
+    h('span', { class: 'cap' }, def.label),
+    control({ ...def, aria: def.label }, obj[def.k], v => { obj[def.k] = v; onChange && onChange(def.k, v); }));
+}
+
+export function formGrid(defs, obj, onChange) {
+  return h('div', { class: 'form' }, defs.map(d => field(d, obj, onChange)));
+}
+
+// 編集できる表。cols: [{k,label,type,w,opts}]　rows は配列そのものを書き換える。
+// onChange(kind)：kind は 'cell'（文字の変更）か 'rows'（行の追加・削除・並べ替え）
+export function tableEdit({ cols, rows, onChange, newRow, filter, rowClass, addLabel = '行を追加', actions, empty = '行がありません。' }) {
+  const root = h('div', { class: 'tedit' });
+  const fire = kind => onChange && onChange(kind);
+  function draw() {
+    clear(root);
+    const shown = rows.map((r, i) => [r, i]).filter(([r]) => !filter || filter(r));
+    const table = h('table', { class: 'edit' },
+      h('thead', {}, h('tr', {}, cols.map(c => h('th', { style: c.w ? { minWidth: c.w + 'px' } : null }, c.label)), h('th', { class: 'ops' }, ''))),
+      h('tbody', {}, shown.map(([r, i]) => {
+        const tr = h('tr', { class: rowClass ? rowClass(r) : '' },
+          cols.map(c => h('td', {}, control({ ...c, aria: c.label }, r[c.k], v => { r[c.k] = v; if (rowClass) tr.className = rowClass(r); fire('cell'); }))),
+          h('td', { class: 'ops' },
+            actions ? actions(r, i) : null,
+            h('button', { title: '上へ', 'aria-label': '上へ', disabled: i === 0, onclick: () => { [rows[i - 1], rows[i]] = [rows[i], rows[i - 1]]; draw(); fire('rows'); } }, '↑'),
+            h('button', { title: '下へ', 'aria-label': '下へ', disabled: i === rows.length - 1, onclick: () => { [rows[i + 1], rows[i]] = [rows[i], rows[i + 1]]; draw(); fire('rows'); } }, '↓'),
+            h('button', { class: 'danger', title: 'この行を削除', 'aria-label': 'この行を削除', onclick: () => { rows.splice(i, 1); draw(); fire('rows'); } }, '×')));
+        return tr;
+      })));
+    root.append(h('div', { class: 'scroll' }, table));
+    if (!shown.length) root.append(h('div', { class: 'empty' }, rows.length ? '条件に合う行がありません。' : empty));
+    if (newRow) root.append(h('div', { class: 'bar' }, h('button', { onclick: () => { rows.push(newRow()); draw(); fire('rows'); const ins = root.querySelectorAll('tbody tr:last-child input, tbody tr:last-child textarea'); ins[0]?.focus(); } }, '＋ ' + addLabel)));
+  }
+  draw();
+  root.redraw = draw;
+  return root;
+}
+
+// ダイアログ。buttons: [{label, primary, danger, onClick}]　onClick が false を返すと閉じない
+export function dialog({ title, body, buttons = [{ label: '閉じる' }], wide }) {
+  const close = () => { wrap.remove(); document.removeEventListener('keydown', onKey, true); prev?.focus?.(); };
+  const prev = document.activeElement;
+  const onKey = e => { if (e.key === 'Escape' && document.querySelector('.modal:last-of-type') === wrap) { e.stopPropagation(); close(); } };
+  const foot = h('div', { class: 'foot' }, buttons.map(b => h('button', {
+    class: b.primary ? 'primary' : b.danger ? 'danger' : '',
+    onclick: async () => {
+      try { if ((await b.onClick?.()) !== false) close(); }
+      catch (e) { toast(e.message || String(e), 'err'); }
+    }
+  }, b.label)));
+  const dlg = h('div', { class: 'dlg' + (wide ? ' wide' : ''), role: 'dialog', 'aria-modal': 'true', 'aria-label': title },
+    h('div', { class: 'head' }, h('b', {}, title), h('button', { class: 'x', 'aria-label': '閉じる', onclick: close }, '×')),
+    h('div', { class: 'body' }, body), foot);
+  const wrap = h('div', { class: 'modal' }, dlg);
+  document.body.append(wrap);
+  document.addEventListener('keydown', onKey, true);
+  (dlg.querySelector('.body input, .body textarea, .body select') || foot.querySelector('button.primary') || foot.querySelector('button'))?.focus();
+  return { close, el: dlg };
+}
+
+export function confirmDlg(message, okLabel = 'OK', danger = false) {
+  return new Promise(res => {
+    let done = false;
+    const d = dialog({
+      title: '確認', body: h('p', { class: 'msg' }, message),
+      buttons: [{ label: 'やめる', onClick: () => { done = true; res(false); } }, { label: okLabel, primary: !danger, danger, onClick: () => { done = true; res(true); } }]
+    });
+    const mo = new MutationObserver(() => { if (!d.el.isConnected) { mo.disconnect(); if (!done) res(false); } });
+    mo.observe(document.body, { childList: true });
+  });
+}
+
+export function toast(msg, kind) {
+  let box = document.getElementById('toasts');
+  if (!box) { box = h('div', { id: 'toasts', 'aria-live': 'polite' }); document.body.append(box); }
+  const t = h('div', { class: 'toast' + (kind === 'err' ? ' err' : '') }, msg);
+  box.append(t);
+  while (box.children.length > 3) box.firstChild.remove();
+  setTimeout(() => t.remove(), kind === 'err' ? 8000 : 3500);
+}
+
+export function download(name, data, mime = 'application/octet-stream') {
+  const blob = data instanceof Blob ? data : new Blob([data], { type: mime });
+  const url = URL.createObjectURL(blob);
+  const a = h('a', { href: url, download: name });
+  document.body.append(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 10000);
+}
+
+export function pickFiles(accept, multiple) {
+  return new Promise(res => {
+    const inp = h('input', { type: 'file', accept, multiple, style: { display: 'none' } });
+    inp.addEventListener('change', () => { res([...inp.files]); inp.remove(); });
+    inp.addEventListener('cancel', () => { res([]); inp.remove(); });
+    document.body.append(inp);
+    inp.click();
+  });
+}
+
+// 印刷・PDF。A4 の向きを指定して、帳票だけを印刷する
+export function printHtml(html, landscape) {
+  let area = document.getElementById('printArea');
+  if (!area) { area = h('div', { id: 'printArea' }); document.body.append(area); }
+  let st = document.getElementById('pageStyle');
+  if (!st) { st = h('style', { id: 'pageStyle' }); document.head.append(st); }
+  st.textContent = `@page { size: A4 ${landscape ? 'landscape' : 'portrait'}; margin: 10mm; }`;
+  area.innerHTML = html;
+  window.print();
+}
+
+// 帳票を画面で確かめてから、印刷・PDF や Excel に出す
+export function preview(title, html, { landscape, buttons = [] } = {}) {
+  const paper = h('div', { class: 'paper' + (landscape ? ' land' : ''), html });
+  return dialog({
+    title, wide: true, body: paper,
+    buttons: [{ label: '閉じる' }, ...buttons.map(b => ({ ...b, onClick: async () => { await b.onClick(); return false; } })),
+      { label: '印刷・PDF', primary: true, onClick: () => { printHtml(html, landscape); return false; } }]
+  });
+}
+
+export function installPrintCss() {
+  document.head.append(h('style', {}, PRINT_CSS));
+}
