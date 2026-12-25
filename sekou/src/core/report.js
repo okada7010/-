@@ -1,7 +1,8 @@
 // 帳票（印刷・PDF 用の HTML）。利用者の文字はすべて esc / nl2br を通す
 import { esc, nl2br, fmtDate, fmtMD, fmtYM, fmtTime, youbi, today, num } from './util.js';
 import { INFO_FIELDS, EQUIP_COLS, DOC_GROUPS, siteLabel } from './model.js';
-import { scheduleDays, scheduleSpan, slotsPerDay, barRange, kubunList } from './schedule.js';
+import { scheduleDays, scheduleSpan, slotsPerDay, barRange, kubunList, baseDate, isMilestone, planDays, taskStatus, actualRange, dayKind, dayName, planPeople, scheduleKpi, validDate } from './schedule.js';
+import { dayDiff } from './util.js';
 import { dailyTotals, workerHours, monthlyReport, alMonthly } from './daily.js';
 import { isOverdue } from './todo.js';
 import { allRevs, revLabel } from './docs.js';
@@ -27,6 +28,7 @@ export const PRINT_CSS = `
 .rp .text { white-space: normal; min-height: 6mm; }
 .rp .box { border: 1px solid #333; padding: 1.5mm 2mm; min-height: 9mm; }
 .rp .note { font-size: 9pt; color: #333; margin-top: 2mm; }
+.rp .legend + .note, .rp .note + .note { margin-top: 1mm; font-size: 8pt; }
 .rp .gantt { table-layout: fixed; font-size: 8.5pt; }
 .rp .gantt th, .rp .gantt td { padding: .4mm .6mm; overflow: hidden; }
 .rp .gantt .slot { padding: 0; }
@@ -36,6 +38,45 @@ export const PRINT_CSS = `
 .rp .gantt th.day { text-align: center; font-size: 8pt; }
 .rp .gantt th.hr { text-align: center; font-size: 7pt; font-weight: 400; padding: 0; }
 .rp .gantt td.name { white-space: normal; }
+.rp .gantt.gd { font-size: 6.5pt; }
+.rp .gantt.gd th, .rp .gantt.gd td { padding: 0 .3mm; line-height: 1.12; vertical-align: middle; }
+.rp .gantt.gd td.c, .rp .gantt.gd td.yj, .rp .gantt.gd td.st { white-space: nowrap; padding: 0; letter-spacing: -.1pt; }
+.rp .gantt.gd th { background: #1f3864; color: #fff; text-align: center; white-space: normal; }
+.rp .gantt.gd th.mon { text-align: left; }
+.rp .gantt.gd th.gsat { background: #6fa8dc; }
+.rp .gantt.gd th.goff { background: #e06666; }
+.rp .gantt.gd th.gbase { background: #c00000; font-weight: 700; }
+.rp .gantt.gd th.hr { font-size: 5.2pt; padding: 0; letter-spacing: -.25pt; white-space: nowrap; overflow: hidden; }
+.rp .gantt.gd thead { display: table-header-group; }
+.rp .gantt.gd tr { break-inside: avoid; }
+.rp .gantt.gd td.slot { height: 2.75mm; text-align: center; font-size: 6pt; line-height: 1; color: #7030a0; overflow: visible; white-space: nowrap; border-color: #8a8a8a; padding: 0; }
+.rp .meta2 th { width: 19mm; font-size: 8.5pt; padding: .7mm 1.5mm; }
+.rp .meta2 td { font-size: 9pt; padding: .7mm 1.5mm; }
+.rp h1.gh { font-size: 14pt; margin-bottom: 1.5mm; }
+.rp .gantt.gd td.gsat, .rp .gantt.gd td.goff { background: #e7e6e6; }
+.rp .gantt.gd td.gbase { background: #fce4e4; }
+.rp .gantt.gd td.gplan { background: #9dc3e6; }
+.rp .gantt.gd td.gact { background: #548235; }
+.rp .gantt.gd td.glate { background: #f4b183; }
+.rp .gantt.gd td.yj { text-align: center; color: #555; }
+.rp .gantt.gd tr.act td { border-top-style: dotted; }
+.rp .gantt.gd tr.sum td { text-align: center; font-size: 5pt; padding: 0; white-space: nowrap; letter-spacing: -.3pt; overflow: hidden; height: 2.9mm; }
+.rp .gantt.gd tr.sum td.lab { text-align: right; background: #44546a; color: #fff; font-weight: 700; padding-right: 1mm; font-size: 6.5pt; }
+.rp .gantt.gd .st { text-align: center; font-weight: 700; }
+.rp .gantt.gd .st-done { color: #548235; background: #e2efda; }
+.rp .gantt.gd .st-late { color: #c00000; background: #fce4e4; }
+.rp .gantt.gd .st-run { color: #2e75b6; background: #ddebf7; }
+.rp .gantt.gd .st-yet { color: #7f7f7f; background: #ededed; }
+.rp .kpi { display: flex; gap: 1.5mm; margin: 1.5mm 0; }
+.rp .kpi div { flex: 1; border: 1px solid #333; text-align: center; }
+.rp .kpi div.wide { flex: 2.2; }
+.rp .kpi span { display: block; background: #44546a; color: #fff; font-size: 8pt; font-weight: 700; }
+.rp .kpi b { display: block; font-size: 11.5pt; line-height: 1.45; }
+.rp .kpi .bad { color: #c00000; }
+.rp .kpi .good { color: #548235; }
+.rp .legend { font-size: 8pt; margin-top: 1.5mm; display: flex; flex-wrap: wrap; gap: 1mm 4mm; align-items: center; }
+.rp .legend i { display: inline-block; width: 9mm; height: 3mm; border: 1px solid #999; vertical-align: middle; margin-right: 1mm; }
+.rp .gantt, .rp .kpi, .rp .legend, .rp th { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
 .rp .over { color: #c00; font-weight: 700; }
 .rp .right { text-align: right; }
 `;
@@ -74,9 +115,76 @@ export function infoHtml(site) {
 }
 
 // ── 工程表 ──
+const pct = v => `${Math.round(v * 100)}%`;
+const ST_CLASS = { 完了: 'st-done', 遅延: 'st-late', 進行中: 'st-run', 未着手: 'st-yet' };
+
+// 1日刻みの工程表：予定・実績の2段のガントチャート（区分・担当・人員・進捗率・状態、休みの日、基準日、人員・天候）
+function ganttDayTable(s, days) {
+  const base = baseDate(s);
+  const kinds = days.map(d => dayKind(s, d));
+  const kc = c => `${kinds[c] === 'off' ? ' goff' : kinds[c] === 'sat' ? ' gsat' : ''}${days[c] === base ? ' gbase' : ''}`;
+  const FIX = [['No', 1.5], ['区分', 4.6], ['作業内容', 9.6], ['協力会社・担当', 6], ['人員<br>(人/日)', 2], ['予/実', 2], ['開始', 2.4], ['終了', 2.4], ['日数', 1.6], ['進捗率', 2.6], ['状態', 2.8]];
+  const cols = `<colgroup>${FIX.map(f => `<col style="width:${f[1]}%">`).join('')}${'<col>'.repeat(days.length)}</colgroup>`;
+  const months = [];
+  for (const d of days) { const m = d.slice(0, 7); if (months.length && months[months.length - 1].m === m) months[months.length - 1].n++; else months.push({ m, n: 1 }); }
+  const head = `<tr>${FIX.map(f => `<th rowspan="3">${f[0]}</th>`).join('')}${months.map(m => `<th class="mon" colspan="${m.n}">${m.n >= 3 ? `${+m.m.slice(5)}月` : ''}</th>`).join('')}</tr>`
+    + `<tr>${days.map((d, c) => `<th class="hr${kc(c)}"${dayName(s, d) ? ` title="${esc(dayName(s, d))}"` : ''}>${+d.slice(8)}</th>`).join('')}</tr>`
+    + `<tr>${days.map((d, c) => `<th class="hr${kc(c)}">${youbi(d)}</th>`).join('')}</tr>`;
+  const idx = d => (validDate(d) ? dayDiff(days[0], d) : -1);
+  let body = '', no = 0;
+  for (const t of s.tasks) {
+    if (!String(t.name || '').trim() && !validDate(t.sd)) continue;
+    no++;
+    const ms = isMilestone(t), st = taskStatus(t, base), late = st === '遅延';
+    const p0 = idx(t.sd), p1 = idx(validDate(t.ed) ? t.ed : t.sd);
+    const ar = actualRange(t, base), a0 = ar ? idx(ar.from) : -1, a1 = ar ? idx(ar.to) : -2;
+    let plan = '', act = '';
+    for (let c = 0; c < days.length; c++) {
+      if (ms) {
+        plan += `<td class="slot${kc(c)}">${c === p0 ? '◆' : ''}</td>`;
+        act += `<td class="slot${kc(c)}">${c === a0 ? '◆' : ''}</td>`;
+      } else {
+        plan += `<td class="slot${kc(c)}${p0 >= 0 && c >= p0 && c <= p1 ? ' gplan' : ''}"></td>`;
+        act += `<td class="slot${kc(c)}${c >= a0 && c <= a1 ? ` gact${late ? ' glate' : ''}` : ''}"></td>`;
+      }
+    }
+    const adays = ar ? dayDiff(ar.from, ar.to) + 1 : '';
+    const prog = t.prog === '' || t.prog == null ? '' : `${Math.round(+t.prog) || 0}%`;
+    body += `<tr><td class="c" rowspan="2">${no}</td><td rowspan="2">${esc(t.kubun)}</td><td class="name" rowspan="2">${esc(t.name)}</td><td rowspan="2">${esc(t.tanto)}</td><td class="c" rowspan="2">${esc(t.nin)}</td>`
+      + `<td class="yj">予定</td><td class="c">${fmtMD(t.sd)}</td><td class="c">${fmtMD(validDate(t.ed) ? t.ed : t.sd)}</td><td class="c">${planDays(t) || ''}</td><td class="c" rowspan="2">${prog}</td><td class="st ${ST_CLASS[st] || ''}" rowspan="2">${st}</td>${plan}</tr>`
+      + `<tr class="act"><td class="yj">実績</td><td class="c">${fmtMD(t.asd)}</td><td class="c">${fmtMD(t.aed)}</td><td class="c">${adays}</td>${act}</tr>`;
+  }
+  const crew = new Map((s.crew || []).map(c => [c.date, c]));
+  const sum = (label, f) => `<tr class="sum"><td class="lab" colspan="${FIX.length}">${label}</td>${days.map((d, c) => `<td class="${kc(c).trim()}">${f(d)}</td>`).join('')}</tr>`;
+  body += sum('予定人員（人）', d => planPeople(s, d) || '')
+    + sum('実績人員（人）', d => esc(crew.get(d)?.people ?? ''))
+    + sum('天候', d => esc(crew.get(d)?.weather ?? ''));
+  return `<table class="gantt gd">${cols}<thead>${head}</thead><tbody>${body}</tbody></table>`;
+}
+
+export function ganttLegend() {
+  const box = (color, label) => `<span><i style="background:${color}"></i>${label}</span>`;
+  return `<div class="legend"><b>凡例</b>${box('#9dc3e6', '予定')}${box('#548235', '実績')}${box('#f4b183', '実績（遅延工程）')}${box('#e7e6e6', '休工日（土日・祝日・休工日）')}${box('#fce4e4', '基準日')}<span style="color:#7030a0">◆</span><span>検査・立会</span></div>`;
+}
+
+// 工期・経過・残り・進捗の数字（基準日の時点）
+export function kpiHtml(site, s) {
+  const k = scheduleKpi(site, s);
+  const diff = Math.round(k.diff * 100);
+  const cell = (label, value, cls = '') => `<div class="${cls}"><span>${label}</span><b>${value}</b></div>`;
+  return `<div class="kpi">`
+    + cell('次の検査・立会', k.next ? `${fmtMD(k.next.date)}（${youbi(k.next.date)}）　${esc(k.next.name)}` : '予定なし', 'wide')
+    + cell('工期', k.total ? `${k.total}日` : '―') + cell('経過日数', k.total ? `${k.elapsed}日` : '―') + cell('残日数', k.total ? `${k.remain}日` : '―')
+    + cell('予定進捗', pct(k.plan)) + cell('実績進捗', pct(k.actual))
+    + cell('差異（実績−予定）', `<span class="${diff < 0 ? 'bad' : 'good'}" style="display:inline;background:none;font-size:inherit;color:${diff < 0 ? '#c00000' : '#548235'}">${diff > 0 ? '+' : ''}${diff}%</span>`)
+    + cell('遅延工程', `<span style="display:inline;background:none;font-size:inherit;color:${k.late ? '#c00000' : '#000'}">${k.late}件</span>`)
+    + `</div>`;
+}
+
 export function ganttTable(s) {
   const days = scheduleDays(s);
   if (!days.length) return '<div class="box c">作業に開始日を入れると、ここに工程（ガント）が出ます。</div>';
+  if (s.unit === 'day') return ganttDayTable(s, days);
   const spd = slotsPerDay(s), hour = s.unit === 'hour';
   const total = days.length * spd;
   const cols = `<colgroup><col style="width:22%"><col style="width:${hour ? 8 : 6}%"><col style="width:${hour ? 8 : 6}%">${'<col>'.repeat(total)}</colgroup>`;
@@ -110,13 +218,34 @@ export function ganttTable(s) {
 
 export function scheduleHtml(site, s) {
   const i = site.info;
-  const days = scheduleDays(s);
   const sp = scheduleSpan(s);
   const span = sp ? `${fmtDate(sp.from)} 〜 ${fmtDate(sp.to)}` : period(i);
+  const notes = `<h2>＜備考欄＞</h2><div class="box">${(s.notes || []).filter(n => String(n).trim()).map(n => `・${esc(n)}`).join('<br>') || '&nbsp;'}</div>`;
+  if (s.unit === 'day') {
+    // 予定・実績のガントチャート（施工管理工程表）
+    const k = scheduleKpi(site, s);
+    const hol = (s.holidays || []).filter(x => validDate(x.date));
+    const pair = (a, av, b, bv) => `<tr><th>${a}</th><td>${esc(av)}</td><th>${b}</th><td>${esc(bv)}</td></tr>`;
+    let h = `<h1 class="gh">施工管理工程表</h1><div class="top"><div class="meta"><table class="meta2">`
+      + pair('工事件名', [i.koji, s.name !== '工程表' ? s.name : ''].filter(Boolean).join('　'), '発注者', i.kyaku ? `${i.kyaku} 様` : '')
+      + pair('工事場所', i.jusho, '工期', k.from && k.to ? `${fmtDate(k.from)}（${youbi(k.from)}）〜 ${fmtDate(k.to)}（${youbi(k.to)}）` : '')
+      + pair('基準日', `${fmtDate(k.base)}（${youbi(k.base)}）`, '作成', `${fmtDate(s.created)}（最終更新日 ${fmtDate(s.updated)}）${i.tanto ? `　${i.tanto}` : ''}`)
+      + `</table></div>${stamp()}</div>`;
+    h += kpiHtml(site, s) + ganttTable(s) + ganttLegend();
+    // 休工日は、名前が同じで日が続くものを「12/29〜12/31」とまとめる
+    const runs = [];
+    for (const x of [...hol].sort((a, b) => a.date.localeCompare(b.date))) {
+      const r = runs[runs.length - 1];
+      if (r && r.name === (x.name || '') && dayDiff(r.to, x.date) === 1) r.to = x.date; else runs.push({ from: x.date, to: x.date, name: x.name || '' });
+    }
+    if (runs.length) h += `<div class="note">休工日：${runs.map(r => `${fmtMD(r.from)}${r.to !== r.from ? `〜${fmtMD(r.to)}` : `（${youbi(r.from)}）`}${r.name ? ` ${esc(r.name)}` : ''}`).join('、')}</div>`;
+    const ns = (s.notes || []).filter(n => String(n).trim());
+    h += (ns.length ? `<div class="note"><b>＜備考欄＞</b>　${ns.map(n => `・${esc(n)}`).join('　')}</div>` : '') + `<div class="note">※工程・人員計画は予定です。施工方法・安全対策の最終判断は、施工計画書・関係法令に基づき責任者が確認してください。</div>`;
+    return sheet(h);
+  }
   let h = `<h1>工程表</h1>` + meta([['御客様名称', i.kyaku], ['工事名・作業名', [i.koji, s.name !== '工程表' ? s.name : ''].filter(Boolean).join('　')], ['工事期間', span],
     ['作成日／最終更新日', `${fmtDate(s.created)}　／　${fmtDate(s.updated)}${i.tanto ? `　　作成者：${i.tanto}` : ''}`]]);
-  h += `<div style="height:2mm"></div>` + ganttTable(s);
-  h += `<h2>＜備考欄＞</h2><div class="box">${(s.notes || []).filter(n => String(n).trim()).map(n => `・${esc(n)}`).join('<br>') || '&nbsp;'}</div>`;
+  h += `<div style="height:2mm"></div>` + ganttTable(s) + notes;
   if ((s.crew || []).length) {
     h += `<h2>入場人数・車両台数</h2>` + table([{ label: '日付' }, { label: '入場人数', cls: 'n' }, { label: '車両台数', cls: 'n' }, { label: '備考' }],
       s.crew.map(c => [`${fmtDate(c.date)}${c.date ? `（${youbi(c.date)}）` : ''}`, esc(c.people), esc(c.cars), nl2br(c.memo)]));

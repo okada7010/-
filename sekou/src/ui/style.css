@@ -108,3 +108,13 @@ table.edit tr.overdue td { background: color-mix(in srgb, var(--danger) 9%, tran
   html, body { height: auto; background: #fff; display: block; }
   #printArea { display: block; color: #000; }
 }
+
+/* 工程表（ガントチャート）：画面では、印刷より大きい文字と行の高さにする */
+#gantt .gantt.gd { font-size: 11px; }
+#gantt .gantt.gd th.hr { font-size: 10px; letter-spacing: 0; }
+#gantt .gantt.gd td.slot { height: 15px; font-size: 11px; }
+#gantt .gantt.gd tr.sum td { font-size: 10px; }
+#gantt .gantt.gd tr.sum td.lab { font-size: 11px; }
+#gantt .legend { font-size: 12px; }
+#schedKpi .kpi span { font-size: 11px; }
+#schedKpi .kpi b { font-size: 16px; }

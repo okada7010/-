@@ -69,7 +69,7 @@ export async function importTable({ title, targets, onDone, note, countOf }) {
       label: '取り込む', primary: true, onClick: () => {
         const recs = mapRows(sheets[si].rows, head, map);
         if (!recs.length) { toast('取り込む行がありません。見出しの行と列の対応を確かめてください。', 'err'); return false; }
-        onDone(recs, mode);
+        onDone(recs, mode, { sheets, si, head });
       }
     }]
   });

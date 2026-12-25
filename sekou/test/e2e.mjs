@@ -134,9 +134,12 @@ await tasks.locator('tbody tr').first().locator('[aria-label="終了日"]').fill
 ok('工程表：終了日が開始日より前だと、注意が出る');
 // 1日刻みに切り替え
 await page.selectOption('#schedUnit', 'day');
-assert.equal(await page.locator('#gantt .slot.gbar').count(), 1 + 2 + 1);
+assert.equal(await page.locator('#gantt .slot.gplan').count(), 1 + 2 + 1);
+assert.equal(await page.locator('#gantt .gantt.gd').count(), 1);
+assert.ok(await page.locator('#schedBase').isVisible());
 await page.selectOption('#schedUnit', 'hour');
-ok('工程表：1日刻みに切り替えられる');
+assert.equal(await page.locator('#schedBase').count(), 0);
+ok('工程表：1日刻み（ガントチャート）に切り替えられ、時間刻みに戻せる');
 
 // ── 日報・月報 ──
 await tab('daily');
@@ -337,6 +340,82 @@ await shot('sample_schedule');
 await tab('help');
 assert.match(await page.locator('#view').innerText(), /このツールでできること/);
 ok('サンプルの現場と、使い方が開く');
+
+// ── ガントチャート（1日刻み：予定・実績） ──
+await tab('sched');
+await page.selectOption('#schedSel', { label: '全体工程（ガントチャート）' });
+const kpiText = async () => (await page.locator('#schedKpi').innerText()).replace(/\s+/g, ' ');
+const count = sel => page.locator(`#gantt ${sel}`).count();
+assert.equal(await page.inputValue('#schedBase'), '2026-12-24');
+assert.deepEqual([await count('.st-done'), await count('.st-late'), await count('.st-run'), await count('.st-yet')], [3, 1, 0, 3]);
+assert.match(await kpiText(), /次の検査・立会 12\/28（月） 稼働立会/);
+assert.match(await kpiText(), /遅延工程 1件/);
+assert.equal((await page.locator('#gantt td.slot').allInnerTexts()).filter(t => t.trim() === '◆').length, 3); // 着工前打合せ（予定・実績）＋稼働立会（予定）
+assert.equal(await count('td.slot.glate'), 2); // 遅延の作業の実績：12/23〜基準日 12/24
+assert.equal(await count('td.slot.gact:not(.glate)'), 2 + 6); // 完了した2作業の実績：12/14〜15、12/16〜21
+assert.match(await page.locator('#gantt').innerText(), /予定人員（人）[\s\S]*実績人員（人）[\s\S]*天候[\s\S]*凡例/);
+await shot('gantt');
+ok('ガント：予定・実績の2段、状態、◆、遅延の色、進み具合の数字、人員・天候の行が出る');
+// 基準日を動かすと、状態と数字が変わる（実績の開始より前の基準日でも崩れない）
+await page.fill('#schedBase', '2026-12-22');
+await page.locator('#schedBase').dispatchEvent('change');
+assert.deepEqual([await count('.st-late'), await count('.st-run')], [0, 1]);
+assert.match(await kpiText(), /遅延工程 0件/);
+assert.equal(await count('td.slot.glate'), 0);
+await page.fill('#schedBase', '2026-12-24');
+await page.locator('#schedBase').dispatchEvent('change');
+assert.equal(await count('.st-late'), 1);
+ok('ガント：基準日を変えると、状態・遅延の数・実績の棒が変わる');
+// 進捗率を 100 にすると完了になる
+const gt = page.locator('#view section.card').first();
+await gt.locator('tbody tr').nth(3).locator('[aria-label="進捗率(%)"]').fill('100');
+await page.waitForTimeout(100);
+assert.deepEqual([await count('.st-done'), await count('.st-late')], [4, 0]);
+await gt.locator('tbody tr').nth(3).locator('[aria-label="進捗率(%)"]').fill('50');
+await page.waitForTimeout(100);
+assert.equal(await count('.st-late'), 1);
+ok('ガント：進捗率を入れると、状態がすぐ変わる');
+// 休工日を足すと、その日が休みの色になる
+const offBefore = await count('td.slot.goff');
+const hol = page.locator('#view section.card', { hasText: '休工日（会社休日・現場の休工日）' });
+await hol.locator('.bar button', { hasText: '休工日を追加' }).click();
+await fillLast(hol, '日付', '2026-12-25');
+await fillLast(hol, '名称', '現場休工');
+await page.waitForTimeout(100);
+assert.ok(await count('td.slot.goff') > offBefore);
+ok('ガント：休工日を足すと、その日が休みの色になる');
+// 印刷：施工管理工程表が、A4 横の1ページに出る
+await act('schedPrint').click();
+assert.match(await dlg().locator('.paper').innerText(), /施工管理工程表[\s\S]*工事件名[\s\S]*基準日[\s\S]*予定進捗[\s\S]*凡例[\s\S]*休工日：[\s\S]*現場休工/);
+await shot('gantt_print');
+await page.evaluate(() => { window.print = () => {}; });
+await dlgBtn('印刷・PDF');
+const gpdf = await page.pdf({ preferCSSPageSize: true, printBackground: true });
+if (out) writeFileSync(join(out, 'gantt.pdf'), gpdf);
+assert.equal((gpdf.toString('latin1').match(/\/Type\s*\/Page[^s]/g) || []).length, 1);
+await closeDlg();
+ok('ガント：印刷すると、施工管理工程表が A4 横・1ページに出る');
+// Excel に出して、新しい工程表に読み戻す
+const gX = await save(() => act('schedXlsx').click());
+const gSheets = await readWorkbook(readFileSync(gX.path));
+assert.deepEqual(gSheets.map(x => x.name), ['工程表', '休工日']);
+assert.equal(gSheets[0].rows[0][0], '施工管理工程表');
+const gBefore = (await site()).schedules.find(x => x.name === '全体工程（ガントチャート）');
+await act('schedAdd').click();
+await choose(() => act('schedImport').click(), gX.path);
+assert.match(await dlg().locator('#impCount').innerText(), /取り込む件数：7 件/);
+await dlgBtn('取り込む');
+assert.match(await toastText(), /7 件の作業を取り込みました（実績人員・天候 3 日、休工日 4 日）/);
+const gAfter = (await site()).schedules.at(-1);
+const pick = t => [t.kubun, t.name, t.tanto, String(t.nin), t.sd, t.ed, t.asd, t.aed, String(t.prog)];
+assert.deepEqual(gAfter.tasks.map(pick), gBefore.tasks.map(pick));
+assert.deepEqual(gAfter.crew.map(c => [c.date, String(c.people), c.weather]), gBefore.crew.map(c => [c.date, String(c.people), c.weather]));
+assert.deepEqual(gAfter.holidays.map(h2 => [h2.date, h2.name]).sort(), gBefore.holidays.map(h2 => [h2.date, h2.name]).sort());
+assert.equal(gAfter.unit, 'day');
+await act('schedDel').click();
+await dlgBtn('削除する');
+await page.selectOption('#schedSel', { index: 0 });
+ok('ガント：出した Excel を読み戻すと、作業・実績・進捗率・人員・天候・休工日が元に戻る');
 
 // ── レビューで見つかった点 ──
 // 作業日・工程表の名前を直しても、入力欄が作り直されない（打っている途中で入力が途切れない）

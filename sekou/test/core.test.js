@@ -358,3 +358,195 @@ test('日付：数のままの yyyymmdd、令和の書き方', () => {
   assert.equal(parseDateCell('H30.4.1'), '');
   assert.equal(parseDateCell(46382), '2026-12-26');
 });
+
+// ── Ver1.2：施工管理工程表（予定・実績のガントチャート） ──
+import JSZip from 'jszip';
+import ExcelJS from 'exceljs';
+
+// Python（openpyxl）が作る Excel と同じく、コメントを xl/comments/comment1.xml に置いたファイルにする
+async function openpyxlStyle(buf) {
+  const zip = await JSZip.loadAsync(buf);
+  const move = async (from, to) => { zip.file(to, await zip.file(from).async('uint8array')); zip.remove(from); };
+  await move('xl/comments1.xml', 'xl/comments/comment1.xml');
+  const rels = 'xl/worksheets/_rels/sheet1.xml.rels';
+  zip.file(rels, (await zip.file(rels).async('string')).replace('../comments1.xml', '/xl/comments/comment1.xml'));
+  const ct = '[Content_Types].xml';
+  zip.file(ct, (await zip.file(ct).async('string')).replace('/xl/comments1.xml', '/xl/comments/comment1.xml'));
+  return zip.generateAsync({ type: 'uint8array' });
+}
+
+test('Excel：コメントつきの、Python で作られたファイルも読める', async () => {
+  const wb = new ExcelJS.Workbook(), ws = wb.addWorksheet('工程');
+  ws.getCell('A1').value = '作業内容'; ws.getCell('B1').value = '開始';
+  ws.getCell('A2').value = '搬入'; ws.getCell('B2').value = new Date(Date.UTC(2026, 11, 26));
+  ws.getCell('B1').note = '開始日を入れる';
+  const buf = await openpyxlStyle(await wb.xlsx.writeBuffer());
+  await assert.rejects(new ExcelJS.Workbook().xlsx.load(buf)); // 部品だけでは読めないことを確かめる
+  const sheets = await X.readWorkbook(buf);
+  assert.deepEqual(sheets[0].rows, [['作業内容', '開始'], ['搬入', '2026-12-26']]);
+});
+
+import { holidayName, holidaysOfYear } from '../src/core/holidays.js';
+import * as S from '../src/core/schedule.js';
+
+test('祝日：国民の祝日・振替休日・国民の休日', () => {
+  const want = { '2026-01-01': '元日', '2026-01-12': '成人の日', '2026-03-20': '春分の日', '2026-05-06': '振替休日', '2026-07-20': '海の日', '2026-09-21': '敬老の日',
+    '2026-09-22': '国民の休日', '2026-09-23': '秋分の日', '2026-10-12': 'スポーツの日', '2027-03-21': '春分の日', '2027-03-22': '振替休日', '2027-02-23': '天皇誕生日' };
+  for (const [d, n] of Object.entries(want)) assert.equal(holidayName(d), n, d);
+  assert.equal(holidayName('2026-12-25'), '');
+  assert.equal(holidaysOfYear(2026).length, 18); assert.equal(holidaysOfYear(2027).length, 17);
+});
+
+// アップロードされた「施工管理工程表」と同じ内容（架空の現場）
+function ganttSample() {
+  const s = newSchedule('工程表', 'day');
+  const T = (kubun, name, tanto, nin, sd, ed, prog, asd = '', aed = '') => s.tasks.push(newTask({ kubun, name, tanto, nin, sd, ed, prog, asd, aed }));
+  T('準備工', '施工計画書・安全書類提出', 'APT 施工管理部', 1, '2026-12-01', '2026-12-04', 100, '2026-12-01', '2026-12-04');
+  T('準備工', '現場調査・墨出し', 'APT 施工管理部', 2, '2026-12-07', '2026-12-09', 100, '2026-12-07', '2026-12-10');
+  T('検査・立会', '着工前打合せ・KY', '発注者立会', 0, '2026-12-10', '2026-12-10', 100, '2026-12-10', '2026-12-10');
+  T('準備工', '資材搬入・仮設養生', '協力会社A', 4, '2026-12-11', '2026-12-16', 100, '2026-12-14', '2026-12-18');
+  T('撤去工', '既設コンベヤ撤去', '協力会社A', 6, '2026-12-14', '2026-12-22', 60, '2026-12-17', '');
+  T('撤去工', '既設制御盤撤去', '協力会社B（電気）', 3, '2026-12-21', '2026-12-25', 0);
+  T('据付工', '架台・レール据付', '協力会社A', 6, '2027-01-05', '2027-01-15', 0);
+  T('据付工', 'スタッカークレーン据付', 'APT・協力会社A', 8, '2027-01-12', '2027-01-22', 0);
+  T('電気工事', '幹線・動力配線', '協力会社B（電気）', 4, '2027-01-13', '2027-01-22', 0);
+  T('電気工事', '制御盤据付・結線', '協力会社B（電気）', 3, '2027-01-20', '2027-01-27', 0);
+  T('検査・立会', '中間検査', '発注者立会', 0, '2027-01-25', '2027-01-25', 0);
+  T('試運転', '単体試運転・調整', 'APT 機械制御部', 3, '2027-01-28', '2027-02-03', 0);
+  T('試運転', '総合試運転・WMS連動確認', 'APT システム部', 4, '2027-02-03', '2027-02-08', 0);
+  T('片付け', '清掃・片付け・取説', '協力会社A', 3, '2027-02-08', '2027-02-11', 0);
+  T('検査・立会', '竣工検査・引渡し', '発注者立会', 0, '2027-02-12', '2027-02-12', 0);
+  s.base = '2026-12-25';
+  s.holidays = [{ date: '2026-12-29', name: '年末年始休暇' }, { date: '2026-12-30', name: '年末年始休暇' }];
+  s.crew = [{ date: '2026-12-01', people: 1, cars: '', memo: '', weather: '晴' }, { date: '2026-12-08', people: 2, cars: '', memo: '', weather: '雨' }];
+  return s;
+}
+const ganttSite = () => { const site = newSite(); Object.assign(site.info, { kyaku: '○○物流株式会社', koji: 'B物流センター　自動倉庫更新工事', from: '2026-12-01', to: '2027-02-12' }); const s = ganttSample(); site.schedules.push(s); return { site, s }; };
+
+test('ガント：状態（完了・遅延・進行中・未着手）は、基準日と進捗率で決まる', () => {
+  const s = ganttSample();
+  assert.deepEqual(s.tasks.map(t => S.taskStatus(t, '2026-12-25')), ['完了', '完了', '完了', '完了', '遅延', '遅延', ...Array(9).fill('未着手')]);
+  assert.equal(S.taskStatus(newTask({ name: 'a', sd: '2026-12-20', ed: '2026-12-29', prog: 50, asd: '2026-12-20' }), '2026-12-25'), '進行中'); // 予定 60% に対して 50%
+  assert.equal(S.taskStatus(newTask({ name: 'a', sd: '2026-12-20', ed: '2026-12-29', prog: 30, asd: '2026-12-20' }), '2026-12-25'), '遅延');   // 20 ポイントを超える遅れ
+  assert.equal(S.taskStatus(newTask({ name: 'a' }), '2026-12-25'), '');
+  assert.equal(S.baseDate({ base: '' }), S.baseDate({}));
+});
+
+test('ガント：工期・経過日数・残日数・予定進捗・実績進捗・遅延工程・次の検査', () => {
+  const { site, s } = ganttSite();
+  const k = S.scheduleKpi(site, s);
+  assert.deepEqual([k.total, k.elapsed, k.remain, k.late], [74, 25, 49, 2]);
+  assert.equal(Math.round(k.plan * 100), 32); assert.equal(Math.round(k.actual * 100), 22); assert.equal(Math.round(k.diff * 100), -10);
+  assert.deepEqual(k.next, { date: '2027-01-25', name: '中間検査' });
+});
+
+test('ガント：予定人員は工程から数える。休みの日、実績の棒の範囲', () => {
+  const s = ganttSample();
+  assert.deepEqual(['2026-12-01', '2026-12-10', '2026-12-14', '2026-12-22', '2027-01-13'].map(d => S.planPeople(s, d)), [1, 0, 10, 9, 18]);
+  assert.deepEqual(['2026-12-05', '2026-12-06', '2026-12-29', '2027-01-01', '2027-01-11', '2026-12-25'].map(d => S.dayKind(s, d)), ['sat', 'off', 'off', 'off', 'off', '']);
+  assert.deepEqual(S.actualRange(s.tasks[3], '2026-12-25'), { from: '2026-12-14', to: '2026-12-18' });
+  assert.deepEqual(S.actualRange(s.tasks[4], '2026-12-25'), { from: '2026-12-17', to: '2026-12-25' }); // 終了が空の実績は、基準日まで
+  assert.equal(S.actualRange(s.tasks[5], '2026-12-25'), null);
+  assert.equal(scheduleDays(s).length, 74);
+});
+
+// 「施工管理工程表」の形の表（予定・実績の2段）
+const GANTT_ROWS = [
+  ['施工管理工程表'],
+  ['工事件名', '', 'B物流センター　自動倉庫更新工事', '', '', '発 注 者', '', '○○物流株式会社 様'],
+  ['工事場所', '', '○○県○○市○○町 1-2-3', '', '', '施 工 者', '', '株式会社APT'],
+  ['工　　期', '', '2026-12-01', '2027-02-12', '', '基 準 日', '', '2026-12-22'],
+  [],
+  ['No', '区分', '作業内容', '協力会社・担当', '人員\n(人/日)', '予/実', '開始', '終了', '日数', '進捗率', '状態', '', '', '', '12月', '', ''],
+  ['', '', '', '', '', '', '', '', '', '', '', '', '', '', '2026-12-01', '2026-12-02', '2026-12-03'],
+  ['', '', '', '', '', '', '', '', '', '', '', '', '', '', '火', '水', '木'],
+  [1, '準備工', '施工計画書・安全書類提出', 'APT 施工管理部', 1, '予定', '2026-12-01', '2026-12-04', 4, 1, '完了', 4, 4, 4, '', '', ''],
+  ['', '', '', '', '', '実績', '2026-12-01', '2026-12-04', 4, '', '', '', '', '', '', '', ''],
+  [2, '撤去工', '既設コンベヤ撤去', '協力会社A', 6, '予定', '2026-12-14', '2026-12-22', 9, 0.6, '遅延', 9, 5.4, 9, '', '', ''],
+  ['', '', '', '', '', '実績', '2026-12-17', '', 6, '', '', '', '', '', '', '', ''],
+  [3, '検査・立会', '中間検査', '発注者立会', 0, '予定', '2027-01-25', '2027-01-25', 1, 0, '未着手', 0, 0, 1, '', '', ''],
+  ['', '', '', '', '', '実績', '', '', '', '', '', '', '', '', '', '', ''],
+  ['', '', '', '', '', '予定', '', '', '', '', '', 0, 0, 0, '', '', ''],
+  ['', '', '', '', '', '実績', '', '', '', '', '', '', '', '', '', '', ''],
+  ['予定人員（人）※工程から自動集計', '', '', '', '', '', '', '', '', '', '', '', '', '', 1, 1, 1],
+  ['実績人員（人）※出面を入力', '', '', '', '', '', '', '', '', '', '', '', '', '', 1, '', 2],
+  ['天候（晴・曇・雨・雪）', '', '', '', '', '', '', '', '', '', '', '', '', '', '晴', '', '曇'],
+  [],
+  ['凡例', '', '予定', '', '実績', '', '', '実績（遅延工程）'],
+  ['入力：青字の欄'],
+];
+
+test('取り込み：予定・実績の2段の工程表（人員・進捗率・実績）を読む', () => {
+  const head = findHeaderRow(GANTT_ROWS, TASK_TARGETS), map = guessMapping(GANTT_ROWS[head], TASK_TARGETS);
+  assert.equal(head, 5);
+  assert.deepEqual([map.kubun, map.name, map.tanto, map.nin, map.yj, map.sd, map.ed, map.prog], [1, 2, 3, 4, 5, 6, 7, 9]);
+  const s = newSchedule('x', 'day');
+  assert.equal(importTasks(s, mapRows(GANTT_ROWS, head, map), 'replace'), 3);
+  assert.deepEqual(s.tasks.map(t => [t.kubun, t.name, t.tanto, t.nin, t.sd, t.ed, t.prog, t.asd, t.aed]), [
+    ['準備工', '施工計画書・安全書類提出', 'APT 施工管理部', 1, '2026-12-01', '2026-12-04', 100, '2026-12-01', '2026-12-04'],
+    ['撤去工', '既設コンベヤ撤去', '協力会社A', 6, '2026-12-14', '2026-12-22', 60, '2026-12-17', ''],
+    ['検査・立会', '中間検査', '発注者立会', 0, '2027-01-25', '2027-01-25', 0, '', '']]);
+  assert.equal(S.readProgress('60%'), 60); assert.equal(S.readProgress(0.6), 60); assert.equal(S.readProgress(60), 60); assert.equal(S.readProgress(1), 100); assert.equal(S.readProgress(''), '');
+});
+
+test('取り込み：実績人員・天候、会社休日、工事の項目も読む', () => {
+  const sheets = [{ name: '施工工程表', rows: GANTT_ROWS }, { name: '祝日・休日', rows: [['祝日・休日マスタ（休工日）'], [], [], ['日付', '名称', '種別'], ['2026-01-01', '元日', '祝日'], ['2026-12-29', '年末年始休暇', '会社休日'], ['2027-01-04', '現場休工', '']] }];
+  const x = S.readGanttExtras(sheets, 0, 5);
+  assert.deepEqual(x.crew, [{ date: '2026-12-01', people: 1, weather: '晴' }, { date: '2026-12-03', people: 2, weather: '曇' }]);
+  assert.deepEqual(x.holidays, [{ date: '2026-12-29', name: '年末年始休暇' }, { date: '2027-01-04', name: '現場休工' }]); // 国民の祝日は計算で出すので入れない
+  assert.deepEqual(x.info, { koji: 'B物流センター　自動倉庫更新工事', jusho: '○○県○○市○○町 1-2-3', kyaku: '○○物流株式会社', from: '2026-12-01', to: '2027-02-12' });
+  assert.equal(x.isGantt, true);
+  assert.equal(S.readGanttExtras([{ name: 'a', rows: [['作業内容', '開始日'], ['搬入', '2026-12-26']] }], 0, 0).isGantt, false);
+  // 工程表に入れる。人員と天候は日付で合わせ、現場情報は空の欄だけ埋める
+  const site = newSite(); site.info.kyaku = '既にある客先';
+  const s = newSchedule('x', 'hour'); s.crew.push({ date: '2026-12-01', people: '', cars: 2, memo: 'm' });
+  S.applyGanttExtras(site, s, x);
+  assert.equal(s.unit, 'day');
+  assert.deepEqual(s.crew, [{ date: '2026-12-01', people: 1, cars: 2, memo: 'm', weather: '晴' }, { date: '2026-12-03', people: 2, cars: '', memo: '', weather: '曇' }]);
+  assert.equal(s.holidays.length, 2); assert.equal(site.info.kyaku, '既にある客先'); assert.equal(site.info.koji, 'B物流センター　自動倉庫更新工事'); assert.equal(site.info.to, '2027-02-12');
+});
+
+test('ガント（帳票）：予定・実績の2段、遅延の色、◆、休みの日、基準日、人員・天候、進捗の数字', () => {
+  const { site, s } = ganttSite();
+  const g = R.ganttTable(s);
+  const count = re => (g.match(re) || []).length;
+  assert.equal(count(/class="slot[^"]* gplan/g), 4 + 3 + 6 + 9 + 5 + 11 + 11 + 10 + 8 + 7 + 6 + 4); // 予定の棒（検査・立会を除く日数の合計）
+  assert.equal(count(/class="slot[^"]* gact"/g), 4 + 4 + 5);       // 実績の棒（完了した3つ。検査・立会を除く）
+  assert.equal(count(/class="slot[^"]* gact glate"/g), 9);          // 遅延の工程の実績（12/17〜基準日 12/25）
+  assert.equal(count(/◆/g), 3 + 1);                                 // 検査・立会 3 つ（予定）＋ 実績 1 つ
+  assert.ok(g.includes('遅延') && g.includes('未着手') && g.includes('完了') && g.includes('60%'));
+  assert.ok(/class="[^"]*gbase/.test(g) && /class="[^"]*goff/.test(g) && /class="[^"]*gsat/.test(g));
+  assert.ok(g.includes('予定人員') && g.includes('実績人員') && g.includes('天候') && g.includes('>晴<') && g.includes('>雨<'));
+  const h = R.scheduleHtml(site, s);
+  for (const w of ['工期', '74日', '経過日数', '25日', '残日数', '49日', '予定進捗', '32%', '実績進捗', '22%', '-10%', '遅延工程', '2件', '中間検査', '年末年始休暇']) assert.ok(h.includes(w), w);
+  s.tasks[0].name = '<b>x</b>'; s.crew[0].weather = '<i>'; s.holidays[0].name = '<u>';
+  const h2 = R.scheduleHtml(site, s);
+  assert.ok(!h2.includes('<b>x</b>') && !h2.includes('<i>') && !h2.includes('<u>'));
+  // 時間刻みの工程表は、これまでどおり
+  const hs = sampleSite().schedules[0];
+  assert.equal(hs.unit, 'hour'); assert.ok(R.ganttTable(hs).includes('gbar') && !R.ganttTable(hs).includes('gplan'));
+});
+
+test('ガント（Excel）：出した Excel を読み戻すと、作業・実績・人員・天候・休工日が元に戻る', async () => {
+  const { site, s } = ganttSite();
+  const wb = X.scheduleWorkbook(site, s);
+  assert.equal(wb.worksheets[0].name, '工程表'); assert.equal(wb.worksheets[1].name, '休工日');
+  assert.equal(wb.worksheets[0].pageSetup.fitToHeight, 1);
+  // 結合したセルでも、数字の欄の大きい字・見出しの白い字が保たれる
+  const g = wb.worksheets[0];
+  assert.equal(g.getCell('E7').value, '25日'); assert.equal(g.getCell('E7').font.size, 14);
+  assert.equal(g.getCell('A7').font.color.argb, 'FFFFFFFF'); assert.equal(g.getCell('L11').font.color.argb, 'FFFFFFFF');
+  const sheets = await X.readWorkbook(await X.toBuffer(wb));
+  const rows = sheets[0].rows, head = findHeaderRow(rows, TASK_TARGETS), map = guessMapping(rows[head], TASK_TARGETS);
+  const s2 = newSchedule('y', 'hour'), site2 = newSite();
+  assert.equal(importTasks(s2, mapRows(rows, head, map), 'replace'), 15);
+  S.applyGanttExtras(site2, s2, S.readGanttExtras(sheets, 0, head));
+  const pick = t => [t.kubun, t.name, t.tanto, t.nin, t.sd, t.ed, t.prog, t.asd, t.aed];
+  assert.deepEqual(s2.tasks.map(pick), s.tasks.map(pick));
+  assert.equal(s2.unit, 'day');
+  assert.deepEqual(s2.crew.map(c => [c.date, c.people, c.weather]), [['2026-12-01', 1, '晴'], ['2026-12-08', 2, '雨']]);
+  assert.deepEqual(s2.holidays, s.holidays);
+  assert.deepEqual([site2.info.koji, site2.info.kyaku, site2.info.from, site2.info.to], [site.info.koji, site.info.kyaku, '2026-12-01', '2027-02-12']);
+  const flat = rows.flat().map(String);
+  for (const w of ['74日', '25日', '49日', '32%', '22%', '-10%', '2件', '遅延', '未着手', '◆']) assert.ok(flat.includes(w), w);
+});

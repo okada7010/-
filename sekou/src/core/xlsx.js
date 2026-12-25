@@ -1,8 +1,11 @@
 // Excel（.xlsx）の書き出しと読み込み（ExcelJS）
 import ExcelJS from 'exceljs/dist/exceljs.min.js';
+import JSZip from 'jszip';
 import { fmtDate, fmtMD, fmtYM, fmtTime, youbi, today, toMin, num } from './util.js';
 import { INFO_FIELDS, EQUIP_COLS, DOC_GROUPS } from './model.js';
-import { scheduleDays, scheduleSpan, slotsPerDay, barRange, kubunList } from './schedule.js';
+import { scheduleDays, scheduleSpan, slotsPerDay, barRange, kubunList, baseDate, isMilestone, planDays, taskStatus, actualRange, dayKind, planPeople, scheduleKpi, validDate } from './schedule.js';
+import { holidayName } from './holidays.js';
+import { dayDiff } from './util.js';
 import { dailyTotals, workerHours, monthlyReport, alMonthly } from './daily.js';
 import { TODO_COLS } from './todo.js';
 import { revLabel, issueGroup } from './docs.js';
@@ -74,8 +77,147 @@ function tableSheet(wb, name, title, metaPairs, cols, rows, landscape = true) {
 
 const basicMeta = i => [['客先名称', i.kyaku], ['工事名称', i.koji], ['現場名', i.genba]];
 
+// ── 施工管理工程表（1日刻み：予定・実績のガントチャート。A3横・1ページ） ──
+const NAVY = fill('FF1F3864'), SLATE = fill('FF44546A'), G_PLAN = fill('FF9DC3E6'), G_ACT = fill('FF548235'), G_LATE = fill('FFF4B183'),
+  G_OFF = fill('FFE7E6E6'), G_BASE = fill('FFFCE4E4'), H_SAT = fill('FF6FA8DC'), H_OFF = fill('FFE06666'), H_BASE = fill('FFC00000');
+const ST_STYLE = { 完了: ['FF548235', 'FFE2EFDA'], 遅延: ['FFC00000', 'FFFCE4E4'], 進行中: ['FF2E75B6', 'FFDDEBF7'], 未着手: ['FF7F7F7F', 'FFEDEDED'] };
+const WHITE = { color: { argb: 'FFFFFFFF' }, bold: true };
+
+function ganttWorkbook(site, s) {
+  const wb = book(), ws = addSheet(wb, '工程表', true, true);
+  ws.pageSetup.paperSize = 8; // A3
+  const i = site.info, days = scheduleDays(s), base = baseDate(s), k = scheduleKpi(site, s);
+  const F = 11, D0 = F + 1, last = Math.max(F + days.length, F + 1);
+  [4, 12, 27, 18, 6, 5, 7, 7, 5, 7, 8].forEach((w, n) => { ws.getColumn(n + 1).width = w; });
+  for (let c = D0; c <= last; c++) ws.getColumn(c).width = 2.9;
+  // 結合したセルは書式を共有するので、2つめ以降のセルにも同じ書式を付ける（別の書式を付けると、先頭のセルの字の大きさ・色が消える）
+  const LAB = { fill: SLATE, font: WHITE, alignment: { horizontal: 'center' } };
+  const lab = (r, c, v, c2) => { if (c2 > c) ws.mergeCells(r, c, r, c2); put(ws, r, c, v, LAB); for (let x = c + 1; x <= c2; x++) deco(ws, r, x, LAB); };
+  const val = (r, c, v, c2, style = {}) => { if (c2 > c) ws.mergeCells(r, c, r, c2); put(ws, r, c, v ?? '', style); for (let x = c + 1; x <= c2; x++) deco(ws, r, x, style); };
+  const dayFmt = 'yyyy/m/d';
+
+  ws.mergeCells(1, 1, 1, F);
+  const title = { font: { size: 16, ...WHITE }, fill: NAVY, border: false };
+  put(ws, 1, 1, '施工管理工程表', title);
+  for (let c = 2; c <= F; c++) deco(ws, 1, c, title);
+  ws.getRow(1).height = 26;
+  lab(2, 1, '工事件名', 2); val(2, 3, [i.koji, s.name !== '工程表' ? s.name : ''].filter(Boolean).join('　'), 5); lab(2, 6, '発注者', 7); val(2, 8, i.kyaku ? `${i.kyaku} 様` : '', F);
+  lab(3, 1, '工事場所', 2); val(3, 3, i.jusho, 5); lab(3, 6, '施工者', 7); val(3, 8, '株式会社APT', F);
+  lab(4, 1, '工期', 2); val(4, 3, xlDate(k.from) || '', 3, { numFmt: dayFmt, alignment: { horizontal: 'left' } }); val(4, 4, xlDate(k.to) || '', 5, { numFmt: dayFmt, alignment: { horizontal: 'left' } });
+  lab(4, 6, '基準日', 7); val(4, 8, xlDate(base), F, { numFmt: dayFmt, alignment: { horizontal: 'left' } });
+  lab(5, 1, '作成日', 2); val(5, 3, `${fmtDate(s.created)}（最終更新日 ${fmtDate(s.updated)}）`, 5); lab(5, 6, '作成者', 7); val(5, 8, i.tanto, F);
+
+  // 進み具合の数字（基準日の時点）
+  const big = (color = 'FF000000') => ({ font: { size: 14, bold: true, color: { argb: color } }, alignment: { horizontal: 'center' } });
+  const diff = Math.round(k.diff * 100), pct = v => `${Math.round(v * 100)}%`;
+  lab(7, 1, '工期', 2); val(7, 3, k.total ? `${k.total}日` : '―', 3, big()); lab(7, 4, '経過日数', 4); val(7, 5, k.total ? `${k.elapsed}日` : '―', 6, big()); lab(7, 7, '残日数', 8); val(7, 9, k.total ? `${k.remain}日` : '―', F, big());
+  lab(8, 1, '予定進捗', 2); val(8, 3, pct(k.plan), 3, big('FF2E75B6')); lab(8, 4, '実績進捗', 4); val(8, 5, pct(k.actual), 6, big('FF548235')); lab(8, 7, '差異', 8); val(8, 9, `${diff > 0 ? '+' : ''}${diff}%`, F, big(diff < 0 ? 'FFC00000' : 'FF548235'));
+  lab(9, 1, '遅延工程', 2); val(9, 3, `${k.late}件`, 3, big(k.late ? 'FFC00000' : 'FF000000')); lab(9, 4, '次の検査・立会', 4);
+  val(9, 5, k.next ? `${fmtDate(k.next.date)}（${youbi(k.next.date)}）　${k.next.name}` : '予定なし', F, { font: { bold: true, color: { argb: 'FF7030A0' } } });
+  for (const r of [7, 8, 9]) ws.getRow(r).height = 22;
+
+  // 見出し（3行）：左の項目、月、日、曜日
+  const h1 = 11, h2 = 12, h3 = 13;
+  const head = { fill: NAVY, font: { ...WHITE, size: 9 }, alignment: { horizontal: 'center' } };
+  ['No', '区分', '作業内容', '協力会社・担当', '人員\n(人/日)', '予/実', '開始', '終了', '日数', '進捗率', '状態'].forEach((l, n) => {
+    ws.mergeCells(h1, n + 1, h3, n + 1);
+    put(ws, h1, n + 1, l, head); deco(ws, h2, n + 1, head); deco(ws, h3, n + 1, head);
+  });
+  const small = { font: { size: 8, ...WHITE }, alignment: { horizontal: 'center' } };
+  const kinds = days.map(d => dayKind(s, d));
+  const hfill = c => (days[c] === base ? H_BASE : kinds[c] === 'off' ? H_OFF : kinds[c] === 'sat' ? H_SAT : NAVY);
+  const bfill = c => (kinds[c] ? G_OFF : days[c] === base ? G_BASE : undefined);
+  if (!days.length) for (const r of [h1, h2, h3]) put(ws, r, D0, '', { ...small, fill: NAVY });
+  let c0 = 0;
+  while (c0 < days.length) {
+    let c1 = c0;
+    while (c1 + 1 < days.length && days[c1 + 1].slice(0, 7) === days[c0].slice(0, 7)) c1++;
+    if (c1 > c0) ws.mergeCells(h1, D0 + c0, h1, D0 + c1);
+    const mon = { ...small, fill: NAVY, alignment: { horizontal: 'left', wrapText: false } };
+    put(ws, h1, D0 + c0, `${+days[c0].slice(5, 7)}月`, mon);
+    for (let c = c0 + 1; c <= c1; c++) deco(ws, h1, D0 + c, mon);
+    c0 = c1 + 1;
+  }
+  days.forEach((d, c) => {
+    put(ws, h2, D0 + c, xlDate(d), { ...small, fill: hfill(c), numFmt: 'd' });
+    put(ws, h3, D0 + c, youbi(d), { ...small, fill: hfill(c) });
+  });
+
+  let r = h3 + 1, no = 0;
+  const idx = d => (validDate(d) ? dayDiff(days[0], d) : -1);
+  const center = { alignment: { horizontal: 'center' } };
+  for (const t of s.tasks) {
+    if (!String(t.name || '').trim() && !validDate(t.sd)) continue;
+    no++;
+    const ms = isMilestone(t), st = taskStatus(t, base), late = st === '遅延';
+    const ar = actualRange(t, base);
+    [[1, no, center], [2, t.kubun, {}], [3, t.name, {}], [4, t.tanto, {}], [5, t.nin === '' || t.nin == null ? '' : (Number.isFinite(+t.nin) ? +t.nin : t.nin), center],
+      [10, t.prog === '' || t.prog == null ? '' : (Math.round(+t.prog) || 0) / 100, { numFmt: '0%', alignment: { horizontal: 'center' } }],
+      [11, st, ST_STYLE[st] ? { font: { bold: true, color: { argb: ST_STYLE[st][0] } }, fill: fill(ST_STYLE[st][1]), alignment: { horizontal: 'center' } } : center]
+    ].forEach(([c, v, style]) => { ws.mergeCells(r, c, r + 1, c); put(ws, r, c, v ?? '', style); deco(ws, r + 1, c, style); });
+    const md = { numFmt: 'm/d', alignment: { horizontal: 'center' } }, yj = { font: { size: 9, color: { argb: 'FF555555' } }, alignment: { horizontal: 'center' } };
+    put(ws, r, 6, '予定', yj); put(ws, r, 7, xlDate(t.sd) || '', md); put(ws, r, 8, xlDate(validDate(t.ed) ? t.ed : t.sd) || '', md); put(ws, r, 9, planDays(t) || '', center);
+    put(ws, r + 1, 6, '実績', yj); put(ws, r + 1, 7, xlDate(t.asd) || '', md); put(ws, r + 1, 8, xlDate(t.aed) || '', md); put(ws, r + 1, 9, ar ? dayDiff(ar.from, ar.to) + 1 : '', center);
+    const p0 = idx(t.sd), p1 = idx(validDate(t.ed) ? t.ed : t.sd), a0 = ar ? idx(ar.from) : -1, a1 = ar ? idx(ar.to) : -2;
+    const mark = { font: { size: 9, color: { argb: 'FF7030A0' } }, alignment: { horizontal: 'center' } };
+    for (let c = 0; c < days.length; c++) {
+      if (ms) {
+        put(ws, r, D0 + c, c === p0 ? '◆' : undefined, { ...mark, fill: bfill(c) });
+        put(ws, r + 1, D0 + c, c === a0 ? '◆' : undefined, { ...mark, fill: bfill(c) });
+      } else {
+        deco(ws, r, D0 + c, { fill: p0 >= 0 && c >= p0 && c <= p1 ? G_PLAN : bfill(c) });
+        deco(ws, r + 1, D0 + c, { fill: c >= a0 && c <= a1 ? (late ? G_LATE : G_ACT) : bfill(c) });
+      }
+    }
+    if (!days.length) { deco(ws, r, D0); deco(ws, r + 1, D0); }
+    r += 2;
+  }
+  // 日ごとの人員・天候
+  const crew = new Map((s.crew || []).map(c => [c.date, c]));
+  const sum = (label, f) => {
+    ws.mergeCells(r, 1, r, F);
+    const st = { fill: SLATE, font: WHITE, alignment: { horizontal: 'right' } };
+    put(ws, r, 1, label, st);
+    for (let c = 2; c <= F; c++) deco(ws, r, c, st);
+    days.forEach((d, c) => { const v = f(d); put(ws, r, D0 + c, v === '' || v == null ? undefined : v, { font: { size: 8 }, alignment: { horizontal: 'center', wrapText: false }, fill: bfill(c) }); });
+    r++;
+  };
+  sum('予定人員（人）※工程から自動集計', d => planPeople(s, d) || '');
+  sum('実績人員（人）※出面', d => { const p = crew.get(d)?.people; return p === '' || p == null ? '' : (Number.isFinite(+p) ? +p : p); });
+  sum('天候（晴・曇・雨・雪）', d => crew.get(d)?.weather || '');
+  r++;
+  // 凡例
+  put(ws, r, 1, '凡例', { font: { bold: true }, border: false });
+  // 色の見本は、幅のせまい列（予/実の列と、日の列）に置く。日数が少ないときは、左の列だけで並べる
+  const leg = { border: false, font: { size: 9 }, alignment: { wrapText: false } };
+  const wide = days.length >= 34;
+  const at = wide ? [6, 9, D0 + 1, D0 + 11, D0 + 23, D0 + 29] : [2, 4, 6, 9, 0, 0];
+  [[G_PLAN, '予定'], [G_ACT, '実績'], [G_LATE, '実績（遅延工程）'], [G_OFF, '休工日（土日・祝日・休工日）'], [G_BASE, '基準日']].forEach(([f, l], n) => {
+    if (!at[n]) return;
+    deco(ws, r, at[n], { fill: f }); put(ws, r, at[n] + 1, l, leg);
+  });
+  if (wide) { put(ws, r, at[5], '◆', { border: false, font: { color: { argb: 'FF7030A0' } }, alignment: { horizontal: 'center' } }); put(ws, r, at[5] + 1, '検査・立会', leg); }
+  r += 2;
+  ws.mergeCells(r, 1, r, last);
+  put(ws, r, 1, '＜備考欄＞', { font: { bold: true }, border: false });
+  r++;
+  for (const n of (s.notes || []).filter(x => String(x).trim())) { ws.mergeCells(r, 1, r, last); put(ws, r, 1, `・${n}`, { border: false }); r++; }
+  ws.mergeCells(r, 1, r, last);
+  put(ws, r, 1, '※工程・人員計画は予定です。施工方法・安全対策の最終判断は、施工計画書・関係法令に基づき責任者が確認してください。', { border: false, font: { size: 9, color: { argb: 'FF555555' } } });
+  ws.views = [{ state: 'frozen', xSplit: F, ySplit: h3, showGridLines: false }];
+
+  // 休工日（この工程表に入れた休工日と、期間の中の国民の祝日）
+  const rows = [];
+  for (const d of days) { const n = holidayName(d); if (n) rows.push([xlDate(d), n, '祝日']); }
+  for (const h of (s.holidays || []).filter(x => validDate(x.date))) rows.push([xlDate(h.date), h.name || '', '休工日']);
+  rows.sort((a, b) => a[0] - b[0]);
+  tableSheet(wb, '休工日', '休工日（祝日・会社休日・現場の休工日）', [['工事件名', i.koji]], [{ label: '日付', w: 16, numFmt: dayFmt }, { label: '名称', w: 30 }, { label: '種別', w: 12 }], rows, false);
+  return wb;
+}
+
 // ── 工程表（A4横・1ページ） ──
 export function scheduleWorkbook(site, s) {
+  if (s.unit === 'day') return ganttWorkbook(site, s);
   const wb = book(), ws = addSheet(wb, '工程表', true, true);
   const i = site.info, days = scheduleDays(s), spd = slotsPerDay(s), hour = s.unit === 'hour';
   const total = Math.max(days.length * spd, 1), last = 3 + total;
@@ -282,10 +424,29 @@ function cellValue(cell) {
 }
 
 // [{name, rows}]。セルは文字か数。日付は 'yyyy-MM-dd'（時刻つきは 'yyyy-MM-ddTHH:mm'）の文字にする
+// コメントと、その表示用の図（vmlDrawing）へのつながりを外した Excel を返す（表の値は変えない）
+async function dropComments(buf) {
+  const zip = await JSZip.loadAsync(buf);
+  for (const name of Object.keys(zip.files)) {
+    if (/^xl\/worksheets\/_rels\/[^/]+\.rels$/.test(name)) {
+      const x = await zip.file(name).async('string');
+      zip.file(name, x.replace(/<Relationship\b[^>]*\/(comments|vmlDrawing)"[^>]*\/>/g, ''));
+    } else if (/^xl\/worksheets\/[^/]+\.xml$/.test(name)) {
+      const x = await zip.file(name).async('string');
+      if (x.includes('<legacyDrawing')) zip.file(name, x.replace(/<legacyDrawing\b[^>]*\/>/g, ''));
+    }
+  }
+  return zip.generateAsync({ type: 'uint8array' });
+}
+
 export async function readWorkbook(buf) {
-  const wb = new ExcelJS.Workbook();
+  let wb = new ExcelJS.Workbook();
   try { await wb.xlsx.load(buf); }
-  catch { throw new Error('Excel（.xlsx）として読めません。古い形式（.xls）は、Excel で .xlsx に保存し直してから取り込んでください。'); }
+  catch {
+    // セルのコメントの置き場所が違うファイル（Python などで作られたもの）は、部品が読めない。コメントを外して読み直す
+    try { wb = new ExcelJS.Workbook(); await wb.xlsx.load(await dropComments(buf)); }
+    catch { throw new Error('Excel（.xlsx）として読めません。古い形式（.xls）は、Excel で .xlsx に保存し直してから取り込んでください。'); }
+  }
   const out = [];
   wb.eachSheet(ws => {
     const rows = [];

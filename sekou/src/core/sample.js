@@ -29,6 +29,21 @@ export function sampleSite() {
   sc.crew = [{ date: '2026-12-26', people: 6, cars: 3, memo: '' }, { date: '2026-12-27', people: 6, cars: 3, memo: '' }, { date: '2026-12-28', people: 2, cars: 1, memo: '' }];
   s.schedules.push(sc);
 
+  // 全体工程（1日刻み：予定・実績のガントチャート）
+  const g = newSchedule('全体工程（ガントチャート）', 'day');
+  const G = (kubun, name, tanto, nin, sd, ed, prog, asd = '', aed = '') => g.tasks.push(newTask({ kubun, name, tanto, nin, sd, ed, prog, asd, aed }));
+  G('準備工', '現場調査・採寸', 'APT 施工管理部', 2, '2026-12-14', '2026-12-15', 100, '2026-12-14', '2026-12-15');
+  G('準備工', '施工計画書・安全書類の提出', 'APT 施工管理部', 1, '2026-12-16', '2026-12-18', 100, '2026-12-16', '2026-12-21');
+  G('検査・立会', '着工前打合せ', '客先立会', 0, '2026-12-22', '2026-12-22', 100, '2026-12-22', '2026-12-22');
+  G('準備工', '資材の手配・搬入準備', 'サンプル工業', 2, '2026-12-21', '2026-12-24', 50, '2026-12-23', '');
+  G('機械工事', 'ワイヤの交換（取外し・取付け・張り調整）', 'サンプル工業', 6, '2026-12-26', '2026-12-27', 0);
+  G('電気・制御', '原点・位置の再学習・試運転', 'APT 機械制御部', 2, '2026-12-27', '2026-12-27', 0);
+  G('検査・立会', '稼働立会', '客先立会', 0, '2026-12-28', '2026-12-28', 0);
+  g.base = '2026-12-24';
+  g.crew = [{ date: '2026-12-14', people: 2, cars: 1, memo: '', weather: '晴' }, { date: '2026-12-15', people: 2, cars: 1, memo: '', weather: '曇' }, { date: '2026-12-23', people: 2, cars: 1, memo: '', weather: '雨' }];
+  g.holidays = [{ date: '2026-12-29', name: '年末年始休暇' }, { date: '2026-12-30', name: '年末年始休暇' }, { date: '2026-12-31', name: '年末年始休暇' }];
+  s.schedules.push(g);
+
   const d = newDaily('2026-12-26');
   Object.assign(d, { weather: '晴', naiyo: '2号機 昇降ワイヤ交換（1日目）', work: '・搬入・養生・作業準備\n・既設ワイヤの取外し\n・新しいワイヤの取付け（途中まで）', next: '・張り調整\n・位置の再学習、試運転', issues: '特になし' });
   d.workers = [newWorker({ company: '株式会社APT', name: '現場 太郎', route: '事務所〜現場（社用車）' }), newWorker({ company: '株式会社APT', name: '施工 花子', overtime: 1, to: '19:00' }), newWorker({ company: 'サンプル工業', name: '協力 一郎' })];

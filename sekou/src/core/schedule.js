@@ -1,20 +1,25 @@
 // 工程表：日の並び、棒の位置、警告、取り込み
-import { uid, today, addDays, dayDiff, toMin, safeName } from './util.js';
+import { uid, today, addDays, dayDiff, toMin, safeName, parseYmd } from './util.js';
 import { parseDateCell, parseDateNear, parseTimeCell } from './table.js';
+import { holidayName } from './holidays.js';
 
 export const DEFAULT_NOTES = [
   '作業工程は予定であり、現地の状況により前後する場合があります。'
 ];
 
 export const TASK_TARGETS = [
+  { k: 'no', label: 'No', alias: ['No.', '№', '番号', '項番'] },
   { k: 'kubun', label: '区分', alias: ['分類', '大項目', '工種'] },
   { k: 'name', label: '作業内容', alias: ['作業名', '作業項目', '項目', '内容', '工程', 'タスク'] },
+  { k: 'yj', label: '予/実', alias: ['予実', '予定/実績', '予定・実績'] },
   // 別名は、先に書いたものを優先して当てる（「日付」と「開始」がある表は、日付＝開始日、開始＝開始時刻）
   { k: 'sd', label: '開始日', alias: ['開始日時', '着手日', '日付', '月日', '作業日', '実施日', '開始', '着手', 'start'] },
   { k: 'st', label: '開始時刻', alias: ['開始時間', '開始'] },
   { k: 'ed', label: '終了日', alias: ['終了日時', '完了日', '終了', '完了', 'end'] },
   { k: 'et', label: '終了時刻', alias: ['終了時間', '終了'] },
-  { k: 'tanto', label: '担当', alias: ['担当者', '作業者', '責任者'] },
+  { k: 'tanto', label: '担当', alias: ['協力会社・担当', '担当者', '作業者', '責任者', '協力会社'] },
+  { k: 'nin', label: '人員', alias: ['人員(人/日)', '人数', '人工'] },
+  { k: 'prog', label: '進捗率', alias: ['進捗', '進捗(%)'] },
   { k: 'memo', label: '備考', alias: ['メモ', '特記', '特記事項'] }
 ];
 
@@ -23,12 +28,13 @@ const MAX_DAYS = 400;
 export function newSchedule(name, unit = 'hour') {
   return {
     id: uid(), name: name || '工程表', unit: unit === 'day' ? 'day' : 'hour', hourFrom: 9, hourTo: 18,
-    tasks: [], notes: [...DEFAULT_NOTES], crew: [], created: today(), updated: today()
+    tasks: [], notes: [...DEFAULT_NOTES], crew: [], base: '', holidays: [], created: today(), updated: today()
   };
 }
 
 export function newTask(init) {
-  return { id: uid(), kubun: '', name: '', sd: '', st: '', ed: '', et: '', tanto: '', memo: '', ...init };
+  // nin：人員（人/日）　asd・aed：実績の開始・終了　prog：進捗率（0〜100）
+  return { id: uid(), kubun: '', name: '', sd: '', st: '', ed: '', et: '', tanto: '', memo: '', nin: '', asd: '', aed: '', prog: '', ...init };
 }
 
 // 工程表に出す日の並び（作業と入場人数の、いちばん早い日〜遅い日）
@@ -37,7 +43,7 @@ export function validDate(d) { return /^\d{4}-\d{2}-\d{2}$/.test(d || '') && d >
 
 function allDates(s) {
   const ds = [];
-  for (const t of s.tasks) { if (validDate(t.sd)) ds.push(t.sd); if (validDate(t.ed)) ds.push(t.ed); }
+  for (const t of s.tasks) for (const k of ['sd', 'ed', 'asd', 'aed']) if (validDate(t[k])) ds.push(t[k]);
   for (const c of s.crew || []) if (validDate(c.date)) ds.push(c.date);
   return ds.sort();
 }
@@ -136,22 +142,32 @@ export function importTasks(s, records, mode) {
   const anyDate = records.some(r => parseDateCell(r.sd, baseYear));
   const tasks = [];
   let kubun = '';
+  let prev = null; // 直前の「予定」の行の作業（次の「実績」の行を、この作業に付ける）
   for (const r of records) {
     const name = String(r.name ?? '').trim();
     const solo = String(r._solo ?? '').trim();
     if (/^[＜<【\[]?備考/.test(name || solo)) break;
+    // 予定・実績の2段の工程表：表の下の、人員・天候・凡例の行で終わる
+    if (/^(予定人員|実績人員|天候|凡例|入力[：:]|※)/.test(String(r.no ?? '').trim() || solo)) break;
+    if (/^実/.test(String(r.yj ?? '').trim()) && !name) {
+      if (prev) { prev.asd = parseDateNear(r.sd, prev.sd || ref); prev.aed = parseDateNear(r.ed, prev.asd || prev.sd || ref); }
+      prev = null;
+      continue;
+    }
+    prev = null;
     const sd = parseDateNear(r.sd, ref);
     let ed = parseDateNear(r.ed, sd || ref);
     if (sd) ref = sd;
     const st = parseTimeCell(r.st) || (sd ? parseTimeCell(dateTimeOnly(r.sd)) : parseTimeCell(r.sd));
     const et = parseTimeCell(r.et) || (ed ? parseTimeCell(dateTimeOnly(r.ed)) : parseTimeCell(r.ed));
     // 区分の見出し：作業内容だけの行、または1つのセルだけの行（見出しが別の列に入っている表）
-    if (!name) { if (solo && !hasKubunCol && anyDate) kubun = solo; continue; }
+    if (!name) { if (solo && !hasKubunCol && anyDate && !/^\d{4}-\d{2}-\d{2}|^[日月火水木金土]$|^\d+月$/.test(solo)) kubun = solo; continue; }
     if (!sd && !hasKubunCol && anyDate) { kubun = name; continue; }
     if (!ed && sd) ed = sd;
     // 区分の列が縦に結合されている表は、2行め以降が空になるので、上の行の区分を引き継ぐ
     if (hasKubunCol) kubun = String(r.kubun ?? '').trim() || kubun;
-    tasks.push(newTask({ kubun, name, sd, st, ed, et, tanto: String(r.tanto ?? '').trim(), memo: String(r.memo ?? '').trim() }));
+    prev = newTask({ kubun, name, sd, st, ed, et, tanto: String(r.tanto ?? '').trim(), memo: String(r.memo ?? '').trim(), nin: readNumber(r.nin), prog: readProgress(r.prog) });
+    tasks.push(prev);
   }
   if (mode === 'replace') s.tasks = tasks; else s.tasks.push(...tasks);
   s.updated = today();
@@ -164,4 +180,160 @@ function dateTimeOnly(v) {
   if (typeof v === 'number') return v - Math.floor(v) > 0 ? v : '';
   const s = String(v ?? '');
   return /\d{1,2}:\d{2}|\d時/.test(s) ? s : '';
+}
+
+// ── 予定・実績のガントチャート（1日刻みの工程表） ──
+// 基準日（その日の時点で、進み具合を見る日）。入れていなければ今日
+export function baseDate(s) { return validDate(s?.base) ? s.base : today(); }
+
+// 検査・立会は、棒ではなく ◆ で出す。人員・進捗の計算にも入れる（日数ぶん）
+export function isMilestone(t) { return /検査|立会/.test(t.kubun || ''); }
+
+// 予定の日数（開始〜終了。両方の日を数える）。日付が無ければ 0
+export function planDays(t) {
+  if (!validDate(t.sd)) return 0;
+  const n = dayDiff(t.sd, validDate(t.ed) ? t.ed : t.sd) + 1;
+  return n > 0 ? n : 0;
+}
+const progOf = t => Math.min(1, Math.max(0, (Number.isFinite(+t.prog) ? +t.prog : 0) / 100));
+// 基準日の時点で、予定ではどこまで進んでいるはずか（0〜1）
+function planRatio(t, base) {
+  const n = planDays(t);
+  return n ? Math.min(1, Math.max(0, (dayDiff(t.sd, base) + 1) / n)) : 0;
+}
+
+// 状態：完了（進捗 100%）／未着手（実績の開始が無く、基準日が予定の開始より前）／
+//       遅延（基準日が予定の終了を過ぎた、または予定より 20 ポイントを超えて遅れている）／進行中
+export function taskStatus(t, base) {
+  if (!String(t.name || '').trim() || !planDays(t)) return '';
+  if (progOf(t) >= 1) return '完了';
+  if (!validDate(t.asd) && base < t.sd) return '未着手';
+  const ed = validDate(t.ed) ? t.ed : t.sd;
+  if (base > ed || planRatio(t, base) - progOf(t) > 0.2) return '遅延';
+  return '進行中';
+}
+
+// 実績の棒の範囲。終了が空なら、基準日まで。出せなければ null
+export function actualRange(t, base) {
+  if (!validDate(t.asd)) return null;
+  const to = validDate(t.aed) ? t.aed : base;
+  return to >= t.asd ? { from: t.asd, to } : null;
+}
+
+// その日の種類：'off'（日曜・祝日・休工日）、'sat'（土曜）、''（平日）
+export function dayKind(s, d) {
+  const w = parseYmd(d)?.getDay();
+  if (w === 0 || holidayName(d) || (s.holidays || []).some(h => h.date === d)) return 'off';
+  return w === 6 ? 'sat' : '';
+}
+export function dayName(s, d) { return (s.holidays || []).find(h => h.date === d)?.name || holidayName(d); }
+
+// その日の予定人員（検査・立会を除く作業の、人員の合計）
+export function planPeople(s, d) {
+  let n = 0;
+  for (const t of s.tasks) {
+    if (isMilestone(t) || !validDate(t.sd)) continue;
+    const ed = validDate(t.ed) ? t.ed : t.sd;
+    if (t.sd <= d && d <= ed && Number.isFinite(+t.nin)) n += +t.nin;
+  }
+  return n;
+}
+
+// 工期・経過日数・残日数・進捗・遅延工程・次の検査（工期は現場情報。無ければ工程の最初〜最後）
+export function scheduleKpi(site, s, base = baseDate(s)) {
+  const sp = scheduleSpan(s), i = site?.info || {};
+  const from = validDate(i.from) ? i.from : sp?.from || '', to = validDate(i.to) ? i.to : sp?.to || '';
+  const k = { base, from, to, total: 0, elapsed: 0, remain: 0, plan: 0, actual: 0, diff: 0, late: 0, next: null };
+  if (from && to) {
+    k.total = Math.max(0, dayDiff(from, to) + 1);
+    k.elapsed = Math.max(0, dayDiff(from, base < to ? base : to) + 1);
+    k.remain = Math.max(0, dayDiff(base, to));
+  }
+  let sumN = 0, sumL = 0, sumM = 0;
+  for (const t of s.tasks) {
+    const n = planDays(t);
+    if (!n || !String(t.name || '').trim()) continue;
+    sumN += n; sumL += n * planRatio(t, base); sumM += n * progOf(t);
+    if (taskStatus(t, base) === '遅延') k.late++;
+    if (isMilestone(t) && t.sd >= base && (!k.next || t.sd < k.next.date)) k.next = { date: t.sd, name: t.name };
+  }
+  if (sumN) { k.plan = sumL / sumN; k.actual = sumM / sumN; k.diff = k.actual - k.plan; }
+  return k;
+}
+
+const readNumber = v => (v === '' || v == null || !Number.isFinite(+v) ? '' : +v);
+// 進捗率：Excel の % のセル（0.6）、数（60）、文字（60%）を、0〜100 の整数にする。読めなければ ''
+export function readProgress(v) {
+  if (v === '' || v == null) return '';
+  if (typeof v === 'number') return Math.round(Math.min(100, Math.max(0, v <= 1 ? v * 100 : v)));
+  const m = /(\d+(?:\.\d+)?)\s*%?/.exec(String(v).normalize('NFKC'));
+  return m ? Math.round(Math.min(100, Math.max(0, +m[1]))) : '';
+}
+
+const nk = v => String(v ?? '').normalize('NFKC').replace(/[\s　]/g, '');
+// 予定・実績の2段の工程表（施工管理工程表）から、作業の表のほかの中身を読む：
+// 日ごとの実績人員・天候、会社休日（別シート）、工事の項目（工事件名・工事場所・発注者・工期）
+export function readGanttExtras(sheets, si, headIdx) {
+  const rows = sheets[si]?.rows || [], head = rows[headIdx] || [];
+  const out = { isGantt: head.some(c => /^予[\/・]?実$|^予定[\/・]実績$/.test(nk(c))), crew: [], holidays: [], info: {} };
+  if (!out.isGantt) return out;
+  // 日付の行（見出しの下の数行のうち、日付が2つ以上並ぶ行）
+  let dates = null;
+  for (let r = headIdx; r <= headIdx + 3 && r < rows.length && !dates; r++) {
+    const ds = (rows[r] || []).map(c => (typeof c === 'string' && /^\d{4}-\d{2}-\d{2}/.test(c) ? c.slice(0, 10) : ''));
+    if (ds.filter(Boolean).length >= 2) dates = ds;
+  }
+  if (dates) {
+    const first = r => nk((r || []).find(c => String(c ?? '').trim() !== ''));
+    const people = rows.slice(headIdx + 1).find(r => first(r).startsWith('実績人員')) || [];
+    const weather = rows.slice(headIdx + 1).find(r => first(r).startsWith('天候')) || [];
+    dates.forEach((d, c) => {
+      if (!d) return;
+      const p = people[c], w = String(weather[c] ?? '').trim();
+      const has = p !== '' && p != null && Number.isFinite(+p);
+      if (has || w) out.crew.push({ date: d, people: has ? +p : '', weather: w });
+    });
+  }
+  // 会社休日・現場の休工日（国民の祝日は計算で出すので、入れない）
+  for (const sh of sheets) {
+    if (!/休日|祝日|休工/.test(sh.name)) continue;
+    for (const r of sh.rows) {
+      const d = typeof r[0] === 'string' && /^\d{4}-\d{2}-\d{2}/.test(r[0]) ? r[0].slice(0, 10) : '';
+      if (d && !holidayName(d) && !out.holidays.some(h => h.date === d)) out.holidays.push({ date: d, name: String(r[1] ?? '').trim() });
+    }
+  }
+  // 工事の項目（見出しの右で、最初に値のあるセル）
+  const LABELS = { 工事件名: 'koji', 工事名: 'koji', 工事場所: 'jusho', 発注者: 'kyaku', 工期: 'from' };
+  for (const row of rows.slice(0, headIdx)) {
+    for (let c = 0; c < row.length; c++) {
+      const k = LABELS[nk(row[c])];
+      if (!k || k in out.info) continue;
+      const vals = [];
+      for (let j = c + 1; j < row.length && j <= c + 6 && !LABELS[nk(row[j])] && !/^(施工者|基準日|作成日|改訂|作成者)$/.test(nk(row[j])); j++) if (String(row[j] ?? '').trim() !== '') vals.push(row[j]);
+      if (!vals.length) continue;
+      if (k === 'from') {
+        const ds = vals.map(v => parseDateCell(v)).filter(Boolean);
+        if (ds[0]) out.info.from = ds[0];
+        if (ds[1]) out.info.to = ds[1];
+      } else out.info[k] = String(vals[0]).trim().replace(/[\s　]*(様|御中)$/, '');
+    }
+  }
+  return out;
+}
+
+// 読んだ中身を工程表に入れる：1日刻みにする。人員・天候は日付で合わせる。現場情報は、空の欄だけ埋める
+export function applyGanttExtras(site, s, x) {
+  if (!x?.isGantt) return;
+  s.unit = 'day';
+  s.crew = s.crew || []; s.holidays = s.holidays || [];
+  for (const c of x.crew) {
+    const have = s.crew.find(e => e.date === c.date);
+    if (have) { have.people = c.people === '' ? have.people : c.people; have.weather = c.weather || have.weather || ''; }
+    else s.crew.push({ date: c.date, people: c.people, cars: '', memo: '', weather: c.weather });
+  }
+  s.crew.sort((a, b) => (a.date || '').localeCompare(b.date || ''));
+  for (const h of x.holidays) if (!s.holidays.some(e => e.date === h.date)) s.holidays.push({ ...h });
+  s.holidays.sort((a, b) => (a.date || '').localeCompare(b.date || ''));
+  for (const [k, v] of Object.entries(x.info)) if (site?.info && !String(site.info[k] || '').trim()) site.info[k] = v;
+  s.updated = today();
 }
