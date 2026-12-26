@@ -2699,3 +2699,91 @@ test('方眼の Excel：1px ほどずつずれて並ぶ端（罫線のまん中�
   assert.equal(ws.getCell('B2').value, 'レール交換'); assert.equal(ws.getCell('B2').fill, undefined);
   assert.equal(ws.getCell('B2').border.left.style, 'thin'); assert.equal(ws.getCell('B1').border.left.style, 'thin');
 });
+
+// ── ホーム画面（Ver1.26）：開いた最初に見せる、現場の様子と「今日やること」 ──
+import { homeSummary } from '../src/core/home.js';
+import { newSite as newSiteH } from '../src/core/model.js';
+import { sampleSite as sampleSiteH } from '../src/core/sample.js';
+
+test('ホーム：工期（経過・残り・今日の位置）と、工程表の進捗（予定・実績・完了・遅れ）', () => {
+  const s = sampleSiteH();                                                        // 工期 2026-12-26〜2027-01-04（10日）
+  const h = homeSummary(s, '2026-12-28');
+  assert.deepEqual(h.period, { from: '2026-12-26', to: '2027-01-04', total: 10, elapsed: 3, remain: 7, state: 'during', pos: 0.25, startsIn: 0, overBy: 0 });
+  assert.deepEqual(h.progress, { name: '工程表', plan: 42, actual: 16, done: 2, count: 11, late: 4 });
+  // 着工前・完工後
+  assert.deepEqual(homeSummary(s, '2026-12-20').period, { from: '2026-12-26', to: '2027-01-04', total: 10, elapsed: 0, remain: 10, state: 'before', pos: 0, startsIn: 6, overBy: 0 });
+  assert.deepEqual(homeSummary(s, '2027-01-10').period, { from: '2026-12-26', to: '2027-01-04', total: 10, elapsed: 10, remain: 0, state: 'after', pos: 1, startsIn: 0, overBy: 6 });
+  assert.deepEqual(homeSummary(s, '2026-12-26').progress, { name: '工程表', plan: 16, actual: 16, done: 2, count: 11, late: 0 });
+  // 現場情報に工期が無ければ、工程表の最初〜最後
+  s.info.from = ''; s.info.to = '';
+  assert.deepEqual([homeSummary(s, '2026-12-28').period.from, homeSummary(s, '2026-12-28').period.to], ['2026-12-26', '2027-01-04']);
+  // 何も無い現場：工期なし・進捗なし
+  const e = homeSummary(newSiteH(), '2026-12-28');
+  assert.deepEqual(e.period, { from: '', to: '', total: 0, elapsed: 0, remain: 0, state: 'none', pos: 0, startsIn: 0, overBy: 0 });
+  assert.equal(e.progress, null);
+  // 進捗は、1日刻みの工程表から。無ければ、時間刻みの工程表から
+  const s2 = sampleSiteH(); s2.schedules = s2.schedules.filter(x => x.unit === 'hour');
+  assert.equal(homeSummary(s2, '2026-12-28').progress.name, '工程表（時間刻み）');
+});
+
+test('ホーム：今日の作業（工程表から。同じ作業は1行。時刻は時間刻みの工程表から）と、作業が無い日の「次の作業」', () => {
+  const s = sampleSiteH();
+  assert.deepEqual(homeSummary(s, '2026-12-26').today, [
+    { name: 'レール搬入', kubun: '機械工事', time: '9:00〜10:00', cont: false },
+    { name: 'レール交換・芯出し', kubun: '機械工事', time: '10:00〜', cont: false },
+    { name: '従動側盤解線', kubun: '電気・制御', time: '13:00〜17:00', cont: false }
+  ]);
+  assert.deepEqual(homeSummary(s, '2026-12-28').today, [
+    { name: '従動側組み換え・復旧', kubun: '機械工事', time: '', cont: true },
+    { name: '駆動側組み換え・復旧', kubun: '機械工事', time: '9:00〜', cont: false }
+  ]);
+  assert.equal(homeSummary(s, '2026-12-28').next, null);
+  const b = homeSummary(s, '2026-12-20');
+  assert.deepEqual(b.today, []);
+  assert.deepEqual([b.next.date, b.next.names], ['2026-12-26', ['レール搬入', 'レール交換・芯出し', '従動側盤解線']]);
+  assert.equal(homeSummary(s, '2027-01-10').next, null);
+});
+
+test('ホーム：日報（今日の分があるか・日報の無い作業日）、TODO（期限切れ・今日・3日以内）、最近の資料', () => {
+  const s = sampleSiteH();
+  const a = homeSummary(s, '2026-12-26');
+  assert.deepEqual([a.daily.has, a.daily.id, a.daily.count, a.daily.last, a.daily.missing], [true, s.daily[0].id, 1, '2026-12-26', []]);
+  const h = homeSummary(s, '2026-12-28');
+  assert.deepEqual([h.daily.has, h.daily.id, h.daily.count, h.daily.last, h.daily.missing], [false, '', 1, '2026-12-26', ['2026-12-27']]);
+  assert.deepEqual(homeSummary(s, '2027-01-10').daily.missing, ['2027-01-03', '2027-01-04']);   // さかのぼるのは7日まで。作業のある日だけ
+  // TODO：完了は数えない
+  assert.deepEqual([h.todo.open, h.todo.overdue, h.todo.today, h.todo.soon], [1, 1, 0, 0]);
+  assert.deepEqual(h.todo.list, [{ id: s.todos[1].id, no: 2, content: 'レールのカット場所・廃棄場所の指示をもらう', due: '2026-12-24', tanto: '現場 太郎', kind: 'overdue' }]);
+  assert.deepEqual(['2026-12-24', '2026-12-21', '2026-12-20'].map(d => { const x = homeSummary(s, d).todo; return [x.overdue, x.today, x.soon, x.list[0]?.kind || '']; }),
+    [[0, 1, 0, 'today'], [0, 0, 1, 'soon'], [0, 0, 0, '']]);
+  s.todos.push({ id: 't3', no: 3, content: '期限なし', due: '', status: '未着手', tanto: '' });
+  assert.deepEqual([homeSummary(s, '2026-12-28').todo.open, homeSummary(s, '2026-12-28').todo.list.length], [2, 1]);
+  // 最近の資料：新しい順に5件まで
+  assert.deepEqual(h.docs.map(d => [d.group, d.no, d.rev, d.date, d.status]), [['shiryo', 'KY-001', 1, '2026-12-26', '作成中'], ['shiryo', '指-001', 1, '2026-12-25', '作成中'], ['shiryo', '要-001', 1, '2026-12-22', '作成中']]);
+  assert.equal(h.docs[0].title, 'KYシート（12/26）'); assert.equal(h.docs[0].id, s.docs[2].id);
+  for (let n = 0; n < 6; n++) s.docs.push({ id: 'z' + n, group: 'zumen', type: '図面', no: 'D-' + n, title: '図' + n, status: '発行済', cur: { rev: 2, date: '2026-12-2' + n }, history: [] });
+  assert.deepEqual(homeSummary(s, '2026-12-28').docs.map(d => d.no), ['KY-001', 'D-5', '指-001', 'D-4', 'D-3']);
+});
+
+test('ホーム：「今日やること」は、急ぐものから（現場情報・工程表・今日の日報・日報の無い日・TODO・遅れ・近い検査）', () => {
+  const s = sampleSiteH();
+  const list = d => homeSummary(s, d).tasks.map(x => [x.level, x.kind, x.text, x.tab]);
+  assert.deepEqual(list('2026-12-28'), [
+    ['do', 'daily', '今日 12/28（月）の日報を書く', 'daily'],
+    ['warn', 'dailyMissing', '日報がまだ無い作業日：12/27（日）', 'daily'],
+    ['warn', 'overdue', '期限を過ぎた TODO が 1 件あります（いちばん古い期限 12/24）', 'todo'],
+    ['warn', 'late', '工程表で、遅れている作業が 4 件あります', 'sched'],
+    ['info', 'next', '1/4（月）に「本稼働立会」があります', 'sched']
+  ]);
+  assert.deepEqual(list('2026-12-26'), [['warn', 'overdue', '期限を過ぎた TODO が 1 件あります（いちばん古い期限 12/24）', 'todo']]);   // 今日の日報はある
+  assert.deepEqual(list('2026-12-24'), [['do', 'due', '今日が期限の TODO が 1 件あります', 'todo']]);
+  assert.deepEqual(list('2026-12-21'), [['info', 'soon', '3日以内に期限の TODO が 1 件あります', 'todo']]);
+  assert.deepEqual(list('2026-12-20'), []);
+  assert.deepEqual(list('2027-01-04').filter(x => x[1] === 'next'), [['info', 'next', '今日は「本稼働立会」があります', 'sched']]);
+  // 何も無い現場：まず現場情報と工程表
+  assert.deepEqual(homeSummary(newSiteH(), '2026-12-28').tasks.map(x => [x.level, x.kind, x.tab]), [['do', 'info', 'info'], ['do', 'sched', 'sched']]);
+  // 工程表が無くても、工期の中なら、今日の日報を促す
+  const p = newSiteH('試験工事'); Object.assign(p.info, { from: '2026-12-01', to: '2026-12-31' });
+  assert.deepEqual(homeSummary(p, '2026-12-28').tasks.map(x => x.kind), ['sched', 'daily']);
+  assert.deepEqual(homeSummary(p, '2027-01-05').tasks.map(x => x.kind), ['sched']);
+});

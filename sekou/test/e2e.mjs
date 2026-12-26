@@ -1768,6 +1768,109 @@ ok('保存場所が使えないブラウザでも、ファイルの取り出し�
   await cD.close();
 }
 
+// ── ホーム（Ver1.26）：開いた最初の画面。今日を 2026-12-28 に固定して確かめる ──
+{
+  const cH = await browser.newContext({ viewport: { width: 1366, height: 860 }, acceptDownloads: true, locale: 'ja-JP', timezoneId: 'Asia/Tokyo' });
+  const h = await cH.newPage();
+  h.setDefaultTimeout(6000);
+  h.on('console', m => { if (m.type() === 'error') errors.push(m.text()); });
+  h.on('pageerror', e => errors.push('pageerror: ' + e.message));
+  await h.clock.setFixedTime(new Date('2026-12-28T09:00:00+09:00'));
+  await h.goto(url); await h.waitForFunction(() => window.__sekou);
+  const hs = () => h.evaluate(() => JSON.parse(JSON.stringify(window.__sekou.ctx.site)));
+  const onTab = () => h.locator('#tabs button.on').getAttribute('data-tab');
+  const go = k => h.click(`#tabs [data-tab="${k}"]`);
+  assert.deepEqual(await h.locator('#tabs [data-tab]').evaluateAll(els => els.map(e => e.dataset.tab)), ['home', 'info', 'sched', 'daily', 'todo', 'zumen', 'shiryo', 'help']);
+  assert.ok(await h.locator('.welcome').isVisible());                       // 現場が無いあいだは、はじめの案内
+  await h.click('#top [data-act="sample"]');
+  assert.equal(await onTab(), 'home');                                      // サンプルは、ホームで開く
+  assert.equal(await h.locator('#homeSite h2').innerText(), '走行レール・車輪・昇降装置交換工事');
+  assert.match(await h.locator('#homeSite').innerText(), /サンプル物流株式会社 様/);
+  assert.equal(await h.locator('#homeState').innerText(), '3日目／全10日');
+  assert.deepEqual([await h.locator('#homeSite .gc').count(), await h.locator('#homeSite .gc.past').count(), await h.locator('#homeSite .gc.now').count(), await h.locator('#homeSite .gpin').count()], [10, 2, 1, 1]);
+  // 「今日」の印は、今日のマスの上
+  const [pinX, nowBox] = [await h.locator('#homeSite .gpin').boundingBox(), await h.locator('#homeSite .gc.now').boundingBox()];
+  assert.ok(Math.abs(pinX.x + pinX.width / 2 - (nowBox.x + nowBox.width / 2)) < 1.5, JSON.stringify([pinX, nowBox]));
+  const kpi = (await h.locator('#homeKpi').innerText()).replace(/\s+/g, ' ');
+  for (const t of [/残り 7日/, /進捗 16% ?予定 42%/, /完了した作業 2／11件/, /遅れている作業 4件/]) assert.match(kpi, t);
+  assert.deepEqual(await h.locator('#homeTasks [data-kind]').evaluateAll(els => els.map(e => e.dataset.kind)), ['daily', 'dailyMissing', 'overdue', 'late', 'next']);
+  assert.deepEqual(await h.locator('#homeWork .rows li .tx').allInnerTexts(), ['従動側組み換え・復旧', '駆動側組み換え・復旧']);
+  assert.match(await h.locator('#homeTodo').innerText(), /未完了 1 件[\s\S]*期限切れ[\s\S]*レールのカット場所/);
+  assert.equal(await h.locator('#homeDocs [data-doc]').count(), 3);
+  assert.match(await h.locator('#homeContact').innerText(), /当社担当/);
+  if (out) await h.screenshot({ path: join(out, 'v126_home_pc.png') });
+  ok('ホーム：サンプルを足すとホームで開き、工期の目盛り（今日の印）・進捗・今日やること・今日の作業・TODO・最近の資料・連絡先が出る');
+
+  // 今日の日報を書く：無ければ作って開く（前の日報から引き継ぐ）。あれば、それを開く
+  assert.equal(await h.locator('[data-act="homeDaily"]').innerText(), '今日の日報を書く');
+  await h.click('[data-act="homeDaily"]');
+  assert.equal(await onTab(), 'daily');
+  const sd = await hs();
+  assert.deepEqual(sd.daily.map(d => d.date).sort(), ['2026-12-26', '2026-12-28']);
+  const [dOld, dNew] = ['2026-12-26', '2026-12-28'].map(x => sd.daily.find(d => d.date === x));
+  assert.equal(await h.inputValue('#dailySel'), dNew.id);
+  assert.deepEqual(dNew.workers.map(w => w.name), dOld.workers.map(w => w.name)); assert.ok(dNew.workers.length > 0);
+  assert.match(await h.locator('#toasts .toast').last().innerText(), /今日の日報を作りました（12\/26（土）の日報から、設備名称と作業者を引き継いでいます）/);
+  await go('home');
+  assert.equal(await h.locator('[data-act="homeDaily"]').innerText(), '今日の日報を開く');
+  assert.deepEqual(await h.locator('#homeTasks [data-kind]').evaluateAll(els => els.map(e => e.dataset.kind)), ['dailyMissing', 'overdue', 'late', 'next']);
+  await h.click('[data-act="homeDaily"]');
+  assert.equal((await hs()).daily.length, 2);                               // 2つ目は作らない
+  assert.equal(await h.inputValue('#dailySel'), dNew.id);
+  // 写真を入れる：今日の日報の、写真の所へ
+  await h.selectOption('#dailySel', dOld.id);
+  await go('home'); await h.click('[data-act="homePhoto"]');
+  assert.equal(await onTab(), 'daily'); assert.equal(await h.inputValue('#dailySel'), dNew.id);
+  await h.waitForFunction(() => document.activeElement?.dataset?.act === 'photoAdd');
+  const vb = await h.locator('#dailyPhotos').boundingBox();
+  assert.ok(vb.y >= 0 && vb.y < 860, JSON.stringify(vb));
+  // 報告メール・工程表・行から各タブへ
+  await go('home'); await h.click('[data-act="homeReport"]');
+  assert.equal(await h.locator('.modal .head b').last().innerText(), '報告メール');
+  await h.locator('.modal .head .x').last().click();
+  await h.click('[data-act="homeSched"]'); assert.equal(await onTab(), 'sched');
+  await go('home'); await h.click('#homeTasks [data-kind="overdue"]'); assert.equal(await onTab(), 'todo');
+  await go('home'); await h.click('#homeTasks [data-kind="dailyMissing"]'); assert.equal(await onTab(), 'daily'); assert.equal((await hs()).daily.length, 2);
+  await go('home'); await h.locator('#homeDocs [data-doc]').first().click(); assert.equal(await onTab(), 'shiryo');
+  ok('ホーム：「今日の日報を書く／開く」「写真を入れる」「報告メール」「工程表を見る」と、行を押して各タブへ行ける');
+
+  // 開き直すと、ホームで開く。新しい現場は、現場情報で開き、ホームには「まず入れるもの」が出る
+  await h.evaluate(() => window.__sekou.flush());
+  await h.reload(); await h.waitForFunction(() => window.__sekou);
+  assert.equal(await onTab(), 'home'); assert.equal(await h.locator('#homeState').innerText(), '3日目／全10日');
+  await h.click('#top [data-act="newSite"]');
+  assert.equal(await onTab(), 'info');
+  await go('home');
+  assert.deepEqual(await h.locator('#homeTasks [data-kind]').evaluateAll(els => els.map(e => e.dataset.kind)), ['info', 'sched']);
+  assert.equal(await h.locator('#homeSite .gauge-none').count(), 1); assert.equal(await h.locator('#homeContact').count(), 0);
+  await h.click('#homeTasks [data-kind="info"]'); assert.equal(await onTab(), 'info');
+  ok('ホーム：開き直すとホームで開く。新しい現場は現場情報で開き、ホームには、まず入れるもの（現場情報・工程表）が出る');
+
+  // スマホの幅：上のバーは「メニュー」にたたむ。横にはみ出さない
+  await h.selectOption('#siteSel', { index: 0 });
+  await go('home');
+  assert.equal(await h.locator('#menuBtn').isVisible(), false); assert.equal(await h.locator('#top [data-act="save"]').isVisible(), true);
+  await h.setViewportSize({ width: 390, height: 800 });
+  assert.equal(await h.locator('#menuBtn').isVisible(), true); assert.equal(await h.locator('#top [data-act="save"]').isVisible(), false);
+  assert.equal(await h.locator('#siteSel').isVisible(), true);
+  const topH = (await h.locator('#top').boundingBox()).height;
+  assert.ok(topH < 110, `上のバーの高さ ${topH}`);
+  for (const k of ['home', 'info', 'sched', 'daily', 'todo', 'zumen', 'shiryo', 'help']) {
+    await go(k);
+    const over = await h.evaluate(() => [document.documentElement.scrollWidth, document.getElementById('view').scrollWidth, document.getElementById('view').clientWidth]);
+    assert.ok(over[0] <= 390 && over[1] <= over[2], `${k}：横にはみ出している ${JSON.stringify(over)}`);
+  }
+  await go('home');
+  if (out) await h.screenshot({ path: join(out, 'v126_home_sp.png') });
+  await h.click('#menuBtn');
+  assert.equal(await h.locator('#menuBtn').getAttribute('aria-expanded'), 'true');
+  for (const a of ['newSite', 'delSite', 'open', 'save', 'saveAll', 'sample', 'report']) assert.equal(await h.locator(`#top [data-act="${a}"]`).isVisible(), true, a);
+  await h.click('#menuBtn');
+  assert.equal(await h.locator('#top [data-act="save"]').isVisible(), false);
+  ok('ホーム：スマホの幅では、上のバーのボタンを「メニュー」にたたみ、どのタブも横にはみ出さない');
+  await cH.close();
+}
+
 assert.deepEqual(errors, []);
 ok('ブラウザのエラーなし');
 await browser.close();
