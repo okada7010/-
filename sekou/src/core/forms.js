@@ -16,14 +16,15 @@ export const FORMS_CSS = `
 .rp .fs, .rp .ky { font-size: 9.5pt; line-height: 1.35; color: #000; }
 .rp .fs th, .rp .fs td, .rp .ky th, .rp .ky td { border: 1px solid #000; color: #000; font-size: 9.5pt; font-weight: 400; background: none; white-space: normal; padding: .6mm 1.4mm; }
 .rp .fs-title { text-align: center; font-size: 15pt; font-weight: 700; letter-spacing: .1em; margin-bottom: 2mm; }
-.rp .fs-top { display: flex; justify-content: space-between; align-items: flex-end; gap: 8mm; margin-bottom: 2.5mm; }
-.rp .fs-meta { width: 66%; }
+/* 左の項目と右の押印欄は、上も下も同じ高さ。押印欄の左端は、下の「特記事項、安全対策」の列にそろえる */
+.rp .fs-top { display: flex; align-items: stretch; margin-bottom: 2.5mm; }
+.rp .fs-meta { width: 70%; flex: none; table-layout: fixed; }
 .rp .fs-meta th { width: 19mm; background: #e7e6e6; text-align: center; }
-.rp .fs-meta td { text-align: center; vertical-align: middle; height: 6.5mm; }
-.rp .fs-right { display: flex; flex-direction: column; align-items: flex-end; gap: 1mm; }
+.rp .fs-meta td { text-align: center; vertical-align: middle; height: 9.75mm; }
+.rp .fs-co { text-align: right; margin-bottom: .8mm; }
 .rp .fs-co, .rp .ky-co { font-weight: 700; font-size: 10pt; }
-.rp .fs-stamp { width: auto; }
-.rp .fs-stamp th { background: #e7e6e6; text-align: center; width: 24mm; }
+.rp .fs-stamp { flex: none; width: calc(30% + 1px); table-layout: fixed; margin-left: -1px; }
+.rp .fs-stamp th { background: #e7e6e6; text-align: center; height: 6.5mm; padding: 0; }
 .rp .fs-stamp td { height: 13mm; }
 .rp .fs-main { table-layout: fixed; } /* 列の幅は、様式の割合のまま（長い文字が入っても、紙の幅をはみ出さない） */
 .rp .fs-main th { background: #e7e6e6; text-align: center; vertical-align: middle; }
@@ -100,12 +101,12 @@ export function shijiHtml(site, doc, rev) {
   const block = x => `<tbody class="blk">` + (String(x.day ?? '').trim() ? `<tr class="day"><td colspan="5">${esc(x.day)}</td></tr>` : '')
     + `<tr><td class="time" colspan="2">${esc(shijiTime(x.time))}</td><td class="work" rowspan="2">${nl2br(x.work)}</td><td class="who" rowspan="2">${nl2br(x.workers)}</td><td class="safe" rowspan="2">${nl2br(x.safety)}</td></tr>`
     + `<tr><td class="leader">${esc(x.leader)}</td><td class="nin">${esc(x.nin)}<span>名</span></td></tr></tbody>`;
-  const h = `<div class="fs"><div class="fs-title">【　作　業　指　示　書　】</div>`
+  const h = `<div class="fs"><div class="fs-title">【　作　業　指　示　書　】</div><div class="fs-co">${esc(sekoshaOf(i))}</div>`
     + `<div class="fs-top"><table class="fs-meta">`
     + `<tr><th>現場名</th><td>${esc([i.kyaku, i.genba].filter(Boolean).join('　'))}</td><th>作業名</th><td>${esc(b.sagyo)}</td></tr>`
     + `<tr><th>作業日</th><td>${esc(dayW(b.date))}</td><th>作成日</th><td>${esc(fmtDate(r.date))}</td></tr></table>`
-    + `<div class="fs-right"><div class="fs-co">${esc(sekoshaOf(i))}</div><table class="fs-stamp"><tr><th>現場責任者</th><th>作 成 者</th></tr><tr>${stampCells(['現場責任者', '作 成 者'], r.by || i.tanto)}</tr></table></div></div>`
-    + `<table class="fs-main"><colgroup><col style="width:13%"><col style="width:10%"><col style="width:33%"><col style="width:26%"><col></colgroup>`
+    + `<table class="fs-stamp"><tr><th>現場責任者</th><th>作 成 者</th></tr><tr>${stampCells(['現場責任者', '作 成 者'], r.by || i.tanto)}</tr></table></div>`
+    + `<table class="fs-main"><colgroup><col style="width:11%"><col style="width:7%"><col style="width:30%"><col style="width:22%"><col></colgroup>`
     + `<thead><tr><th colspan="2">作　業　時　間</th><th rowspan="2">場所、作業内容 等</th><th rowspan="2">作　　業　　者</th><th rowspan="2">特記事項、安全対策</th></tr>`
     + `<tr><th>作業責任者</th><th>人　員</th></tr></thead>${rows.map(block).join('')}</table>`
     + (String(b.chui ?? '').trim() ? `<div class="fs-note">${nl2br(b.chui)}</div>` : '')

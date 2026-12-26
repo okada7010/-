@@ -1136,6 +1136,8 @@ if (part(3)) {
   await row('作業指示書').locator('[data-act="docPrint"]').click();
   assert.ok(await vd().locator('.paper').evaluate(e => e.classList.contains('land')));
   assert.match(await vd().locator('.paper').innerText(), /【\s*作\s*業\s*指\s*示\s*書\s*】[\s\S]*現場名[\s\S]*作業名[\s\S]*作業日[\s\S]*作成日[\s\S]*現場責任者[\s\S]*作 成 者[\s\S]*作\s*業\s*時\s*間[\s\S]*9：00 ～ 10：00[\s\S]*現場 太郎[\s\S]*5\s*名/);
+  const [fm, fst] = await vd().locator('.paper .fs').evaluate(e => ['.fs-meta', '.fs-stamp'].map(q => { const r = e.querySelector(q).getBoundingClientRect(); return [r.top, r.bottom]; }));
+  assert.ok(Math.abs(fm[0] - fst[0]) < 1 && Math.abs(fm[1] - fst[1]) < 1, `項目 ${fm} 押印欄 ${fst}`);     // 左の項目と押印欄は、上も下も同じ高さ
   assert.deepEqual(await vd().locator('.paper .fs-stamp tr:nth-child(2) td').evaluateAll(tds => tds.map(td => td.querySelector('svg.seal')?.getAttribute('aria-label') || '')), ['', '印：施工']);
   if (out) await vd().locator('.paper').screenshot({ path: join(out, 'v115_shiji.png') });
   await vd().locator('.head .x').click();

@@ -3022,3 +3022,12 @@ test('作業報告書：顧客/担当者が1行に入らないときは、「／
   assert.ok(at(hkDoc({ kokyaku: 'サンプル物流株式会社', tanto: '現場 太郎' }), '<div>サンプル物流株式会社　御中／現場 太郎　様</div>'));   // 入るときは1行
   assert.equal(HK.hkKokyaku(long.cur.body).text, 'サンプル物流株式会社　第一物流センター　御中／設備課 ご担当者　様');
 });
+
+test('作業指示書の Excel：左の項目と押印欄の上下をそろえる。長い文は、折り返した行のぶんだけ枠を高くする', () => {
+  const s = sampleSite(), d = s.docs.find(x => x.tpl === 'shiji');
+  d.cur.body.rows = [{ time: '9:00 ～ 10:00', work: 'あ'.repeat(130), leader: '現場 太郎', nin: '2' }];
+  const ws = FX.shijiWorkbook(s, d).worksheets[0];
+  for (const m of ['A3:A4', 'B3:C4', 'D3:D4', 'E3:F4', 'A5:A6', 'G4:G6', 'H4:H6']) assert.ok(ws.model.merges.includes(m), m);
+  assert.equal(ws.getCell('G3').value, '現場責任者'); assert.equal(ws.getCell('H3').value, '作 成 者');
+  assert.ok(ws.getRow(10).height + ws.getRow(11).height >= 7 * 14, '7行ぶん');
+});

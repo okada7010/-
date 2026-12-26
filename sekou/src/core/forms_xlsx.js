@@ -9,6 +9,7 @@ import { revLabel, allRevs } from './docs.js';
 import { TEMPLATES, migrateBody, KY_GYOMU } from './templates.js';
 import { shijiTime, SHIJI_KEYS } from './forms.js';
 import { stampImage } from './seal.js';
+import { zenWidth } from './houkoku.js';
 import { houkokuWorkbook } from './houkoku_xlsx.js';
 
 const K = { style: 'thin', color: { argb: 'FF000000' } }, M = { style: 'medium', color: { argb: 'FF000000' } };
@@ -17,6 +18,7 @@ const GREY = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFE7E6E6' } 
 const dayW = d => (d ? `${fmtDate(d)}（${youbi(d)}）` : '');
 const filled = (x, keys) => x && keys.some(k => String(x[k] ?? '').trim());
 const lines = v => String(v ?? '').split('\n').length;
+const wrapped = (v, zen) => String(v ?? '').split('\n').reduce((n, l) => n + Math.max(1, Math.ceil(zenWidth(l) / zen)), 0); // 欄の幅で折り返したあとの行数（zen：1行に入る全角の数）
 const formNo = (doc, r) => [doc.no, revLabel(r.rev), fmtDate(r.date)].filter(Boolean).join('　');
 
 // (r1,c1)〜(r2,c2) を結合して、値と見た目を付ける。o：{ bold, size, h（横の位置）, v（縦の位置）, fill, border（false で罫線なし・'medium' で太線）, color, underline, rot, fit（1行の欄：入りきらなければ字を縮める） }
@@ -39,21 +41,22 @@ function box(ws, r1, c1, r2, c2, v, o = {}) {
 export function shijiWorkbook(site, doc, rev, opt = {}) {
   const i = site.info, r0 = rev || doc.cur, b = migrateBody('shiji', clone(r0.body || {}));
   const wb = book(), ws = addSheet(wb, '作業指示書', true);
-  [15, 9, 24, 22, 14, 21, 18, 18].forEach((w, c) => { ws.getColumn(c + 1).width = w; });
+  [15, 9, 22, 20, 13, 19, 21.5, 21.5].forEach((w, c) => { ws.getColumn(c + 1).width = w; });
   let r = 1;
   box(ws, r, 1, r, 8, '【　作　業　指　示　書　】', { size: 16, bold: true, border: false });
   ws.getRow(r).height = 30; r++;
-  box(ws, r, 1, r, 6, sekoshaOf(i), { h: 'right', bold: true, border: false });
-  box(ws, r, 7, r, 7, '現場責任者', { fill: GREY }); box(ws, r, 8, r, 8, '作 成 者', { fill: GREY }); r++;
-  box(ws, r, 1, r, 1, '現場名', { fill: GREY }); box(ws, r, 2, r, 3, [i.kyaku, i.genba].filter(Boolean).join('　'));
-  box(ws, r, 4, r, 4, '作業名', { fill: GREY }); box(ws, r, 5, r, 6, b.sagyo);
-  box(ws, r, 7, r + 1, 7, ''); box(ws, r, 8, r + 1, 8, '');
-  const stampRow = r;
-  ws.getRow(r).height = 24; r++;
-  box(ws, r, 1, r, 1, '作業日', { fill: GREY }); box(ws, r, 2, r, 3, dayW(b.date));
-  box(ws, r, 4, r, 4, '作成日', { fill: GREY }); box(ws, r, 5, r, 6, fmtDate(r0.date));
-  ws.getRow(r).height = 24; r++;
-  stampImage(wb, ws, opt.seal, stampRow, 8, stampRow + 1, 8, 54); // 押印欄の右端に、作成者の印
+  ws.pageSetup.horizontalCentered = true;
+  box(ws, r, 1, r, 8, sekoshaOf(i), { h: 'right', bold: true, border: false }); r++;
+  // 左の項目（2段）と右の押印欄（見出し＋印）の、上と下をそろえる：4行を、左は 2＋2、右は 1＋3 に分ける
+  box(ws, r, 1, r + 1, 1, '現場名', { fill: GREY }); box(ws, r, 2, r + 1, 3, [i.kyaku, i.genba].filter(Boolean).join('　'), { fit: true });
+  box(ws, r, 4, r + 1, 4, '作業名', { fill: GREY }); box(ws, r, 5, r + 1, 6, b.sagyo, { fit: true });
+  box(ws, r + 2, 1, r + 3, 1, '作業日', { fill: GREY }); box(ws, r + 2, 2, r + 3, 3, dayW(b.date), { fit: true });
+  box(ws, r + 2, 4, r + 3, 4, '作成日', { fill: GREY }); box(ws, r + 2, 5, r + 3, 6, fmtDate(r0.date), { fit: true });
+  box(ws, r, 7, r, 7, '現場責任者', { fill: GREY }); box(ws, r, 8, r, 8, '作 成 者', { fill: GREY });
+  box(ws, r + 1, 7, r + 3, 7, ''); box(ws, r + 1, 8, r + 3, 8, '');
+  [18, 11, 14.5, 14.5].forEach((h, n) => { ws.getRow(r + n).height = h; });
+  stampImage(wb, ws, opt.seal, r + 1, 8, r + 3, 8, 48); // 押印欄の右端に、作成者の印
+  r += 4;
   ws.getRow(r).height = 8; r++;
   box(ws, r, 1, r, 2, '作　業　時　間', { fill: GREY }); box(ws, r, 3, r + 1, 4, '場所、作業内容 等', { fill: GREY });
   box(ws, r, 5, r + 1, 6, '作　　業　　者', { fill: GREY }); box(ws, r, 7, r + 1, 8, '特記事項、安全対策', { fill: GREY }); r++;
@@ -70,7 +73,7 @@ export function shijiWorkbook(site, doc, rev, opt = {}) {
   let used = 150, last = 0;               // 1ページめは、題と現場名などの行のぶんが先に入る
   for (const x of rows) {
     const day = String(x.day ?? '').trim() ? 22 : 0;
-    const tall = Math.max(40, Math.max(lines(x.work), lines(x.workers), lines(x.safety)) * 15 + 6);
+    const tall = Math.max(40, Math.max(wrapped(x.work, 20), wrapped(x.workers, 15), wrapped(x.safety, 20)) * 14 + 6);
     if (!one && last && used + day + tall > PAGE) { ws.getRow(last).addPageBreak(); used = 40; } // 次のページは、見出しの2行（毎ページに出る）から
     used += day + tall;
     if (day) { box(ws, r, 1, r, 8, x.day, { size: 11 }); ws.getRow(r).height = 22; r++; }
