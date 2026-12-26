@@ -96,7 +96,7 @@ export const TEMPLATES = {
   },
   // 作業報告書は、社内の統一フォーマット（原紙の 1回ver／2回ver）で出す（1ページ。入りきらないときは、2ページ目に続ける。houkoku.js / houkoku_xlsx.js）。作り方は「作業報告書ルール」
   houkoku: {
-    name: '作業報告書', type: '作業報告書', photos: true,   // 行が多ければ、内容の切れ目で2ページ目に続く（houkoku.js）。使用部品が5明細以上なら、最後に別紙が付く
+    name: '作業報告書', type: '作業報告書', photos: true,   // 行が多ければ、項目の区切りで2ページ目に続く（houkoku.js）。使用部品が5明細以上なら、最後に別紙が付く
     fields: [
       { k: 'hakko', label: '発行日（作成した日。作業日より前にしない）', type: 'date' }, { k: 'kanriNo', label: '管理No（分からなければ空欄）', ph: '例：E26-001' },
       { k: 'kokyaku', label: '顧客（会社名・事業所名。「御中」は自動で付く）' }, { k: 'tanto', label: '担当者（あれば。「様」は自動で付く）' },

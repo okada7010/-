@@ -51,7 +51,7 @@ export function render(root, ctx) {
   const run = t => (t.kind === 'daily' ? openDaily() : ctx.go(t.tab, t.tab === 'daily' ? { dailyMode: 'daily' } : {}));
 
   // 現場のカード
-  const kpi = (label, value, note, cls) => h('div', { class: `hk${cls ? ' ' + cls : ''}` }, h('span', {}, label), h('b', {}, value), note ? h('small', {}, note) : null);
+  const kpi = (label, value, note, cls) => h('div', { class: `hstat${cls ? ' ' + cls : ''}` }, h('span', {}, label), h('b', {}, value), note ? h('small', {}, note) : null);
   const bar = g ? h('div', { class: 'pbar', role: 'img', 'aria-label': `進捗 実績 ${g.actual}%、予定 ${g.plan}%` },
     h('span', { class: 'pfill', style: { width: `${g.actual}%` } }), h('span', { class: 'pplan', style: { left: `${g.plan}%` }, title: `予定 ${g.plan}%` })) : null;
   const hero = h('section', { class: 'hero', id: 'homeSite' },
@@ -62,9 +62,9 @@ export function render(root, ctx) {
         [i.genba, i.jusho].filter(Boolean).length ? h('p', { class: 'where' }, icon('info'), [i.koji ? i.genba : '', i.jusho].filter(Boolean).join('　')) : null),
       stateText(p) ? h('span', { class: `chip ${p.state}`, id: 'homeState' }, stateText(p)) : null),
     gauge(p),
-    h('div', { class: 'hks', id: 'homeKpi' },
+    h('div', { class: 'hstats', id: 'homeKpi' },
       kpi('残り', p.state === 'none' ? '—' : `${p.remain}日`, p.state === 'during' && p.remain === 0 ? '今日が完工日' : ''),
-      g ? h('div', { class: 'hk wide' }, h('span', {}, '進捗'), h('b', {}, `${g.actual}%`), h('small', {}, `予定 ${g.plan}%`), bar) : kpi('進捗', '—', '工程表がありません'),
+      g ? h('div', { class: 'hstat wide' }, h('span', {}, '進捗'), h('b', {}, `${g.actual}%`), h('small', {}, `予定 ${g.plan}%`), bar) : kpi('進捗', '—', '工程表がありません'),
       kpi('完了した作業', g ? `${g.done}／${g.count}件` : '—'),
       kpi('遅れている作業', g ? `${g.late}件` : '—', '', g && g.late ? 'bad' : '')));
 
@@ -108,7 +108,7 @@ export function render(root, ctx) {
   const tel = v => { const n = String(v || '').replace(/[^\d+]/g, ''); return n.length >= 9 ? `tel:${n}` : ''; };
   const contactRows = [['客先担当', i.kyakuTanto], ['客先連絡先', i.kyakuTel, tel(i.kyakuTel)], ['現場責任者', i.sekinin], ['当社担当', i.tanto], ['緊急連絡先・最寄りの病院', i.kinkyu]].filter(r => String(r[1] || '').trim());
   const contact = contactRows.length ? h('section', { class: 'card', id: 'homeContact' }, h('h3', {}, '連絡先'),
-    h('dl', { class: 'kv' }, contactRows.map(([k, v, href]) => [h('dt', {}, k), h('dd', {}, href ? h('a', { href }, icon('phone'), v) : v)])),
+    h('dl', { class: 'hkv' }, contactRows.map(([k, v, href]) => [h('dt', {}, k), h('dd', {}, href ? h('a', { href }, icon('phone'), v) : v)])),
     h('div', { class: 'bar' }, h('button', { 'data-act': 'homeToInfo', onclick: () => ctx.go('info') }, '現場情報へ'))) : null;
 
   root.append(h('div', { class: 'home' }, hero, quick,

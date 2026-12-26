@@ -1,5 +1,5 @@
 // 作業報告書（工事・部品交換）：社内の統一フォーマット（原紙の「1回ver」「2回ver」）と同じ割り付けで、A4 縦に出す。
-// 1ページに入るときは1ページ。入りきらないときは、縮めずに、内容の切れ目で区切って2ページ目を作る（2026年12月26日の指示）。
+// 1ページに入るときは1ページ。入りきらないときは、縮めずに、項目（■見出しのまとまり）の区切りで2ページ目を作る。写真が入らないときは、写真をまとめて次のページへ（2026年12月26日の指示）。
 // 作り方は、社内の「作業報告書ルール（v2・2026年12月26日）」に合わせている。
 //   ・題名は「作業報告書」。作業日が1日なら 1回ver、2日なら 2回ver
 //   ・詳細は「■ 作業内容 → ■ 作業結果 → ■ 備考 → ■ 使用部品」の順（記入が無い見出しは作らない）。
@@ -26,7 +26,7 @@ const LAY = {
 };
 const CONT = { top: 8, bottom: 57 };                                             // 2ページ目から：8〜57 行が詳細（上の 3〜5 行は2行に折り返せる高さなので、1行少ない）
 const NOTE = '（次ページへ続く）';
-const PITCH_MIN = 8, PITCH_GOOD = 12;                                           // 写真1組の行数：これより小さくはしない／ページを足すなら、ここまでは大きくする
+const PITCH_MIN = 8;                                                            // 写真1組の行数：これより小さくなるなら、写真を次のページへ送る（新しいページには、8枚でも1組 12 行で入る）
 const MARU = '①②③④⑤⑥⑦⑧⑨⑩';
 const S = v => String(v ?? '');
 const isYmd = v => /^\d{4}-\d{2}-\d{2}$/.test(S(v));
@@ -141,11 +141,11 @@ const ratioOf = p => (+p.w > 0 && +p.h > 0 ? p.w / p.h : 4 / 3);
 //   photo：{ start, pitch（1組の行数：見出し1行＋写真）, same（同じ縦横比にそろえたか）, base（そろえた縦横比）, cropped（端を切ったか）,
 //            list：[{ id, cap, p（ページ）, row（見出しの行）, col（左端の列）, w, h（px）, x（枠の左からの位置 px）}] }
 //   warns：確かめること　notes：知らせ（ページを分けた、など）
-// 文の区切り方：見出し（■）ごとのまとまりを、できるだけ分けない。
-//   ・ページの6割より下で、次のまとまりが入りきらない → まとまりの手前で区切る
-//   ・それより上、または、まとまりが1ページより長い → まとまりの途中（文と文の間）で区切り、次のページは「見出し（続き）」から
-//   ・2行以上の文は、途中で分けない（1ページより長い文だけ、行で分ける）
-// 写真：大きさは全部同じ。ページを足さずに1組 8 行以上で入れば、文の下に全部置く。入らなければ、次のページにも分ける（1組 12 行以上になる分け方のうち、文の下に置く数が多いもの）
+// 文の区切り方（2026年12月26日の指示）：ページは、項目（■見出しのまとまり）の区切りで替える。
+//   ・次の項目が、ページの残りに入りきらない → 項目の手前で区切る（項目の途中では分けない）
+//   ・1つの項目が1ページより長いときだけ、項目の途中で分ける。「◎ 2号機」のような区分があれば区分の手前、無ければ文と文の間。次のページは「見出し（続き）」から
+//   ・2行以上の文は、途中で分けない（1ページより長い文だけ、行で分ける）。区分の見出しを、ページの最後に残さない
+// 写真：大きさは全部同じ。1組 8 行以上で入れば、文の下に全部置く。入らなければ、ページをまたいで分けずに、まとめて次のページへ送る
 export function hkLayout(b, photos = b?.photos) {
   const ver = hkDays(b).length >= 2 ? 2 : 1, lay = LAY[ver], rows = [], warns = [], notes = [];
   const pages = [{ n: 1, top: lay.top, bottom: lay.bottom, more: false }];
@@ -170,19 +170,27 @@ export function hkLayout(b, photos = b?.photos) {
     p++; r = CONT.top;
   };
   const fresh = CONT.bottom - 1 - CONT.top;                                      // 新しいページに、見出しの下へ置ける行数
+  const len = its => its.reduce((n, it) => n + it.lines.length, 0);
   for (const sec of secs) {
+    // 区分：「◎」の見出しと、その下の文。「◎」より前の文・「◎」の無い項目では、文1つずつ
+    const groups = [];
+    for (const it of sec.items) { if (it.sub || !groups.length || !groups.at(-1)[0].sub) groups.push([it]); else groups.at(-1).push(it); }
     if (r + size(sec) - 1 > limit() && r > pages[p].top) {
-      const used = (r - pages[p].top) / (limit() - pages[p].top + 1), first = r + sec.items[0].lines.length <= limit();
-      if ((used >= 0.6 && size(sec) - 1 <= fresh) || !first) next();             // まとまりの手前で区切る（見出しと最初の文も入らないときも）
+      const g0 = len(groups[0]) <= fresh ? len(groups[0]) : groups[0][0].lines.length + (groups[0][0].sub && groups[0][1] ? groups[0][1].lines.length : 0);
+      if (size(sec) - 1 <= fresh || r + g0 > limit()) next();                    // 項目の手前で区切る（1ページより長い項目は、見出しと最初の区分・文が入るなら、ここから始める）
     }
     const head = more => rows.push({ p, r: r++, kind: 'head', text: more ? `${sec.title}（続き）` : sec.title });
+    const top = () => rows.at(-1).kind === 'head' && rows.at(-1).p === p;        // 見出しのすぐ下
     head(false);
-    for (const it of sec.items) {
-      const top = rows.at(-1).kind === 'head' && rows.at(-1).p === p;            // 見出しのすぐ下
-      if (r + it.lines.length - 1 > limit() && !top && it.lines.length <= fresh) { next(); head(true); }
-      it.lines.forEach((line, n) => {
-        if (r > limit()) { next(); head(true); }                                 // 1ページより長い文：行で分ける
-        rows.push({ p, r: r++, kind: it.sub ? 'sub' : n ? 'cont' : 'item', text: line });
+    for (const g of groups) {
+      if (r + len(g) - 1 > limit() && !top() && len(g) <= fresh) { next(); head(true); }   // 区分の手前で区切る
+      g.forEach((it, k) => {
+        const need = it.lines.length + (it.sub && g[k + 1] ? g[k + 1].lines.length : 0);   // 区分の見出しは、次の文と離さない
+        if (r + need - 1 > limit() && !top() && need <= fresh) { next(); head(true); }
+        it.lines.forEach((line, n) => {
+          if (r > limit()) { next(); head(true); }                               // 1ページより長い文：行で分ける
+          rows.push({ p, r: r++, kind: it.sub ? 'sub' : n ? 'cont' : 'item', text: line });
+        });
       });
     }
     r++;                                                                       // 見出しの間は1行空ける
@@ -193,15 +201,9 @@ export function hkLayout(b, photos = b?.photos) {
     const rs = ph.map(ratioOf).sort((x, y) => x - y), base = rs[Math.floor(rs.length / 2)];
     const same = rs.every(x => Math.min(x, base) / Math.max(x, base) >= 0.88); // 近い縦横比なら、端を少し切ってそろえる（引き伸ばさない）
     const full = Math.min(...(same ? [boxW / base] : ph.map(q => boxW / ratioOf(q))));   // 幅いっぱいに置いたときの高さ
-    const want = Math.ceil((full + 6) / ROW_PX) + 2;                           // そのときの1組の行数
     const here = room(pages[p], r), rest = CONT.bottom - 2 - CONT.top + 1;     // rest：新しいページに写真を置ける行数
-    let n1 = pairs, pitch = Math.floor(here.rows / pairs);                      // n1：文の下に置く組の数
-    if (pitch < PITCH_MIN) {
-      for (n1 = pairs - 1; n1 >= 0; n1--) {
-        pitch = Math.min(n1 ? Math.floor(here.rows / n1) : Infinity, Math.floor(rest / (pairs - n1)));
-        if (!n1 || pitch >= Math.min(PITCH_GOOD, want)) break;
-      }
-    }
+    let n1 = pairs, pitch = Math.floor(here.rows / pairs);                      // n1：文の下に置く組の数（全部か、0）
+    if (pitch < PITCH_MIN) { n1 = 0; pitch = Math.floor(rest / pairs); }        // 文の下に全部は入らない：分けずに、まとめて次のページへ
     const hRaw = Math.min((pitch - 2) * ROW_PX, full);
     const fit = q => (hRaw * q >= boxW - 0.5 ? { w: boxW, h: Math.floor(hRaw) } : { w: Math.floor(hRaw * q + 1e-6), h: Math.floor(hRaw) });
     pitch = Math.min(pitch, Math.ceil((hRaw + 6) / ROW_PX) + 2);
@@ -216,7 +218,7 @@ export function hkLayout(b, photos = b?.photos) {
     if (!same) warns.push('写真の縦横比が大きく違うため、同じ大きさにそろえていません（高さだけそろえています）。そろえるときは、向き・形の近い写真に替えてください。');
     photo = { start: list[0].row, pitch, same, base, cropped, list };
   }
-  if (pages.length > 1) notes.push(`詳細${pairs ? 'と写真' : ''}が1ページに入りきらないため、縮めずに、${pages.length}ページに分けて出します（2ページ目からは、上に題・顧客・設備名称・内容・作業日を付けた、詳細の続きです。1ページにするときは、文を短くするか、写真を減らします）。`);
+  if (pages.length > 1) notes.push(`詳細${pairs ? 'と写真' : ''}が1ページに入りきらないため、縮めずに、${pages.length}ページに分けて出します（ページは、項目〔■の見出しのまとまり〕の区切りで替えます。写真が文の下に入りきらないときは、写真をまとめて次のページへ送ります。2ページ目からは、上に題・顧客・設備名称・内容・作業日が付きます。1ページにするときは、文を短くするか、写真を減らします）。`);
   return { ver, top: lay.top, bottom: lay.bottom, over: 0, rows, photo, warns, notes, pages };
 }
 

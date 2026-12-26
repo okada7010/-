@@ -1721,7 +1721,7 @@ ok('保存場所が使えないブラウザでも、ファイルの取り出し�
   for (const [label, v] of [['品名', 'ガイドローラー'], ['型式', 'GR-80'], ['メーカー', 'サンプル電機'], ['数量', '8']]) await wd().locator(`.docedit table.edit tbody tr:last-child [aria-label="${label}"]`).fill(v);
   await w.waitForFunction(() => /別紙/.test(document.querySelector('#hkCheck')?.textContent || ''));
 
-  // 文が多いとき（Ver1.25）：縮めずに、内容の切れ目で2ページ目に続ける（字は欠けない。別紙は最後のページ）
+  // 文が多いとき（Ver1.25）：縮めずに、項目の区切りで2ページ目に続ける（Ver1.27）（字は欠けない。別紙は最後のページ）
   await fld('■ 作業内容').fill(Array.from({ length: 30 }, (_, n) => `${n + 1}番目の作業として、走行レールの締結金具を点検し、増し締めを行いました。`).join('\n'));
   await w.waitForFunction(() => window.__sekou.ctx.site.docs.at(-1).cur.body.sagyo.includes('30番目の作業'));
   await w.waitForFunction(() => /ページに分けて出します/.test(document.querySelector('#hkCheck')?.textContent || ''));
@@ -1746,6 +1746,10 @@ ok('保存場所が使えないブラウザでも、ファイルの取り出し�
   assert.ok(gL[0].text.trimEnd().endsWith('（次ページへ続く）')); assert.ok(gL[1].text.includes(`作業報告書（2／${nL}）`));
   const iL = gL.flatMap(g => g.imgs);
   assert.equal(iL.length, 8); assert.ok(iL.every(x => x === iL[0]) && iL[0] > 55, JSON.stringify(iL));
+  // 画面のスタイルが、帳票に当たっていない（Ver1.26 で、ホーム用の .hk が作業報告書の枠に当たり、保存の PDF のページがずれた）
+  assert.deepEqual(await wd().locator('.paper .hk').evaluateAll(els => [...new Set(els.map(e => getComputedStyle(e).padding))]), ['0px']);
+  const shH = await wd().locator('.paper .sheet').evaluateAll(els => els.map(e => Math.round(e.getBoundingClientRect().height)));
+  assert.ok(shH.slice(0, nL).every(x => Math.abs(x - shH[0]) <= 26), JSON.stringify(shH));   // 1ページ目（58 行）と2ページ目（57 行）の高さは、1行ぶんしか違わない
   if (out) for (let n = 0; n < nL; n++) await wd().locator('.paper .sheet').nth(n).screenshot({ path: join(out, `v125_houkoku_long_p${n + 1}.png`) });
   await wd().locator('.foot button', { hasText: '印刷・PDF' }).click();
   const pdfL = await w.pdf({ preferCSSPageSize: true, printBackground: true });
@@ -1844,6 +1848,10 @@ ok('保存場所が使えないブラウザでも、ファイルの取り出し�
   assert.deepEqual(await h.locator('#homeTasks [data-kind]').evaluateAll(els => els.map(e => e.dataset.kind)), ['info', 'sched']);
   assert.equal(await h.locator('#homeSite .gauge-none').count(), 1); assert.equal(await h.locator('#homeContact').count(), 0);
   await h.click('#homeTasks [data-kind="info"]'); assert.equal(await onTab(), 'info');
+  await h.selectOption('#siteSel', { index: 0 }); await go('info');
+  await h.click('#view [data-act="infoPrint"]');
+  assert.deepEqual(await h.locator('.modal .paper table.kv').evaluateAll(els => [...new Set(els.map(e => getComputedStyle(e).display))]), ['table']);   // 画面のスタイル（ホームの連絡先）が、帳票の表に当たっていない
+  await h.locator('.modal .head .x').last().click();
   ok('ホーム：開き直すとホームで開く。新しい現場は現場情報で開き、ホームには、まず入れるもの（現場情報・工程表）が出る');
 
   // スマホの幅：上のバーは「メニュー」にたたむ。横にはみ出さない
