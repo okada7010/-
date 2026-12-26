@@ -9,6 +9,7 @@ import { sekoshaOf } from './model.js';
 import { revLabel } from './docs.js';
 import { migrateBody, KY_GYOMU } from './templates.js';
 import { stampCells } from './seal.js';
+import { keepWhole } from './nobreak.js';
 
 export const FORMS_CSS = `
 /* 作業指示書・KYシート（社内の様式どおり：黒の罫線、見出しはうすい灰色） */
@@ -24,11 +25,12 @@ export const FORMS_CSS = `
 .rp .fs-stamp, .rp .ky-stamp { width: auto; }
 .rp .fs-stamp th, .rp .ky-stamp th { background: #e7e6e6; text-align: center; width: 24mm; }
 .rp .fs-stamp td { height: 13mm; }
+.rp .fs-main { table-layout: fixed; } /* 列の幅は、様式の割合のまま（長い文字が入っても、紙の幅をはみ出さない） */
 .rp .fs-main th { background: #e7e6e6; text-align: center; vertical-align: middle; }
 .rp .fs-main td { vertical-align: top; }
 .rp .fs-main thead { display: table-header-group; }
 .rp .fs-main tbody.blk { break-inside: avoid; }
-.rp .fs-main td.time { text-align: center; vertical-align: middle; letter-spacing: .12em; height: 7mm; white-space: nowrap; }
+.rp .fs-main td.time { text-align: center; vertical-align: middle; letter-spacing: .12em; height: 7mm; }
 .rp .fs-main td.leader { vertical-align: middle; text-align: center; height: 9mm; }
 .rp .fs-main td.nin { vertical-align: middle; text-align: right; white-space: nowrap; }
 .rp .fs-main td.nin span { margin-left: 2mm; }
@@ -79,7 +81,7 @@ export const FORMS_CSS = `
 const bodyOf = (key, rev) => migrateBody(key, clone(rev?.body || {}));
 const dayW = d => (d ? `${fmtDate(d)}（${youbi(d)}）` : '');
 const formNo = (doc, r) => `<div class="form-no">${esc([doc.no, revLabel(r.rev), fmtDate(r.date)].filter(Boolean).join('　'))}</div>`;
-const sheet = html => `<div class="rp"><div class="sheet">${html}</div></div>`;
+const sheet = html => keepWhole(`<div class="rp" lang="ja"><div class="sheet">${html}</div></div>`);
 const filled = (x, keys) => x && keys.some(k => String(x[k] ?? '').trim());
 
 // 作業時間「9:00〜9:30」→ 様式の書き方「9：00 ～ 9：30」。空なら、手書き用の「：　～　：」

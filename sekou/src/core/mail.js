@@ -48,6 +48,10 @@ export function reportMail(site, opt = {}) {
     out.push(to || '関係者各位', '', `お疲れ様です。${sekosha}${tanto ? ` ${tanto}` : ''}です。`);
   }
   out.push(`${koji ? `${koji}の、` : ''}${fmtDate(date)}（${youbi(date)}）の作業について、下記のとおり${kyaku ? 'ご報告いたします' : '報告します'}。`, '');
+  // 工事名称（物件名）と現場：どの工事の報告かが、本文の頭でわかるようにする（客先向けは、現場名だけ）
+  const kojiName = String(i.koji || '').trim(), genba = lines(kyaku ? [i.genba] : [i.kyaku, i.genba]).join(' ');
+  const which = lines([kojiName && `工事名称：${kojiName}`, genba && `現場：${genba}`]);
+  if (which.length) out.push(...which, '');
 
   // その日の日報（同じ作業日に2つ以上あれば、まとめる）
   const ds = (site?.daily || []).filter(d => d?.date === date);

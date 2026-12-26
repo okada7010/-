@@ -8,7 +8,10 @@ import { newDaily, newWorker, workerHours, dailyTotals, monthlyReport, draftFrom
 import { newTodo, isOverdue, filterTodos, importTodos, readStatus, todoStats, TODO_TARGETS } from '../src/core/todo.js';
 import { newDoc, autoDocNo, revUp, allRevs, newIssue, fileIdsOf, exportName } from '../src/core/docs.js';
 import { TEMPLATES, newBody, shijiRows } from '../src/core/templates.js';
-import * as R from '../src/core/report.js';
+import * as R0 from '../src/core/report.js';
+// 帳票の HTML は、折り返しの囲み（<nobr>）を外してから確かめる（文字の並び・表の形のテスト）。囲みそのものは、R0 で確かめる
+const plain = h => h.replace(/<\/?nobr>/g, '');
+const R = new Proxy(R0, { get: (t, k) => (typeof t[k] === 'function' && /Html$/.test(k) ? (...a) => plain(t[k](...a)) : t[k]) });
 import { fixtureSite } from './fixture_site.mjs'; // 中身の決まった現場（サンプルを入れ替えても、数字が変わらない）
 const hourOf = site => site.schedules.find(x => x.unit === 'hour'); // サンプルの、時間刻みの工程表
 import * as X from '../src/core/xlsx.js';
@@ -1578,7 +1581,7 @@ test('保存：これまでに作った資料の一覧（Excel・PDF）。現場
   assert.equal(by('日報_').daily, s.daily[0]);
   for (const j of jobs) {
     const html = j.html(), wb = j.wb();
-    assert.ok(html.startsWith('<div class="rp">') && !html.includes('undefined'), j.name);
+    assert.ok(html.startsWith('<div class="rp" lang="ja">') && !html.includes('undefined'), j.name);
     assert.ok((await X.toBuffer(wb)).length > 1000, j.name);
   }
   assert.match(by('日報_').html({ urls: {} }), /class="gf-title"[^>]*>(<[^>]+>)*日報/);
@@ -1725,4 +1728,94 @@ test('印（Excel）：施工管理工程表・作業指示書・KYシートの�
   const t2 = ws2.getImages()[0].range;
   assert.deepEqual([t2.tl.nativeCol, t2.tl.nativeColOff, t2.tl.nativeRow, t2.tl.nativeRowOff, t2.ext.width], [1, 0, 0, 12 * 9525, 40]);
   assert.equal(stampImage(wb2, ws2, null, 1, 1, 2, 4), false); assert.equal(stampImage(wb2, ws2, new Uint8Array(0), 1, 1, 2, 4), false);
+});
+
+// ── Ver1.19：印刷物の折り返し。日付・時刻・数量などのひとまとまりを、行の途中で切らない ──
+import { keepWhole } from '../src/core/nobreak.js';
+
+test('折り返し：日付・時刻・数量は、ひとまとまりで囲む（文字そのものは変えない）', () => {
+  const nb = s => [...keepWhole(s).matchAll(/<nobr>([^<]*)<\/nobr>/g)].map(m => m[1]);
+  // 日付（曜日つき・年つき）、時刻の範囲、短い日付の範囲
+  assert.deepEqual(nb('搬入は12/21（月）までに実施'), ['12/21（月）']);
+  assert.deepEqual(nb('2026年12月26日（土）晴'), ['2026年12月26日（土）']);
+  assert.deepEqual(nb('12月26日に搬入、2026年12月の月報、2026年度'), ['12月26日', '2026年12月', '2026年度']);
+  assert.deepEqual(nb('9:00〜17:30 作業'), ['9:00〜17:30']);
+  assert.deepEqual(nb('工期 12/26〜12/28'), ['12/26〜12/28']);
+  assert.deepEqual(nb('9:00 〜 10:00 朝礼'), ['9:00 〜 10:00']);                               // 「〜」の前後に空白があっても、短い範囲はひとまとまり
+  assert.deepEqual(nb('12/26(土)〜12/28(月)'), ['12/26(土)〜', '12/28(月)']);               // 長い範囲は、「〜」のあとでだけ分かれる
+  assert.deepEqual(nb('2026年12月26日 〜 2027年01月04日'), ['2026年12月26日 〜', '2027年01月04日']);
+  assert.deepEqual(nb('9：00 ～ 10：00'), ['9：00 ～ 10：00']);                                   // 作業指示書の時間（全角の「：」）
+  assert.deepEqual(nb('2026/12/26（土）'), ['2026/12/26（土）']);
+  // 数と単位、「第」「約」など
+  assert.deepEqual(nb('第2版　作業員5名　1日目　3台　約30分　2号機　10か所　No.3'), ['第2版', '5名', '1日目', '3台', '約30分', '2号機', '10か所']);
+  assert.deepEqual(nb('1,500円　0.5倍　100％'), ['1,500円', '0.5倍', '100％']);
+  // もともと途中で折り返さないもの（半角の英数字・記号だけ）は、囲まない
+  // 前後の括弧・句読点は、いっしょに囲む（「（」が行の終わりに、「）」「、」が行の頭に来ない）
+  assert.deepEqual(nb('搬入（12/26）、作業員5名（第2版）。「9:00〜10:30」に実施、予備は3台。'), ['（12/26）、', '5名', '（第2版）。', '「9:00〜10:30」', '3台。']);
+  assert.equal(keepWhole('(12/26), 3,500mm.'), '(12/26), 3,500mm.');                         // 半角だけなら、そのまま
+  // 番号：「-」のあとで切らない（長すぎるものは囲まない）
+  assert.deepEqual(nb('E26-999 KY-001 要-001 指-012 A-12 ABC-1234 2026-12-26 3-5名'), ['E26-999', 'KY-001', '要-001', '指-012', 'A-12', 'ABC-1234', '2026-12-26', '3-5名']);
+  assert.deepEqual(nb('ABCDEFGHIJ-0123456789-X'), []);
+  for (const s of ['12/26', '9:00', '3,500mm', '100%', '26', 'M16', 'No.3']) assert.equal(keepWhole(s), s, s);
+  // 文字は変えない（囲みを外すと、元のまま）
+  const src = '搬入は12/21（月）9:00〜10:30、作業員5名（第2版）。<br>次回：12/27（日）';
+  assert.equal(keepWhole(src).replace(/<\/?nobr>/g, ''), src);
+  assert.equal(keepWhole(''), ''); assert.equal(keepWhole(null), ''); assert.equal(keepWhole('文字だけ'), '文字だけ');
+});
+
+test('折り返し：タグの中・文字参照・印の絵には手を入れない。長い英数字には、折り返せる所を入れる', () => {
+  assert.equal(keepWhole('<td class="c12月" data-x="5名">A</td>'), '<td class="c12月" data-x="5名">A</td>');
+  assert.equal(keepWhole('<td>A &amp; B &#39;5名&#39; &lt;1日目&gt;</td>'), '<td>A &amp; B &#39;<nobr>5名</nobr>&#39; &lt;<nobr>1日目</nobr>&gt;</td>');
+  const svg = '<svg viewBox="0 0 9 9"><text x="1">第2版</text></svg>';
+  assert.equal(keepWhole(`<td>${svg}第2版</td>`), `<td>${svg}<nobr>第2版</nobr></td>`);
+  assert.equal(keepWhole('<style>.a::before{content:"5名"}</style><p>5名</p>'), '<style>.a::before{content:"5名"}</style><p><nobr>5名</nobr></p>');
+  // 長い英数字（URL など）：16文字ごとに折り返せる（欄の幅をはみ出さない）。短いものは、そのまま
+  const url = 'https://example.com/abcdefghij/klmnopqrst/uvwxyz0123456789';
+  const out = keepWhole(`<td>${url}</td>`);
+  assert.equal(out.replace(/<wbr>/g, ''), `<td>${url}</td>`);
+  assert.ok(out.split('<wbr>').every(x => x.replace(/<[^>]+>/g, '').length <= 16) && out.includes('<wbr>'));
+  assert.equal(keepWhole('<td>abcdefghijklmnopqrstuvwx</td>'), '<td>abcdefghijklmnopqrstuvwx</td>');   // 24 文字までは入れない
+});
+
+test('折り返し：帳票の全部に入っている。表の欄で、どこでも折り返す決まり（break-all）は使わない', () => {
+  const s = sampleSite(), d = s.daily[0];
+  assert.ok(!/break-all/.test(R.PRINT_CSS));
+  assert.match(R.PRINT_CSS, /\.rp \{[^}]*line-break: strict;[^}]*overflow-wrap: break-word;/);
+  assert.match(R.PRINT_CSS, /@supports \(word-break: auto-phrase\) \{ \.rp \{ word-break: auto-phrase; \} \}/);   // 日本語は文節で折り返す（Chrome・Edge）
+  assert.match(R.PRINT_CSS, /\.rp nobr \{ display: inline-block; width: max-content; max-width: 100%; white-space: inherit; \}/);   // 欄より長いときだけ、中で折り返す
+  const all = [R0.infoHtml(s), R0.scheduleHtml(s, s.schedules[0]), R0.scheduleHtml(s, s.schedules[1]), R0.dailyHtml(s, d, 'houkoku'), R0.dailyHtml(s, d, 'al'),
+    R0.monthlyHtml(s, '2026-12'), R0.todoHtml(s, s.todos), R0.ledgerHtml(s, 'shiryo'), ...s.docs.map(x => R0.docHtml(s, x))];
+  for (const h of all) {
+    assert.match(h, /^<div class="rp" lang="ja">/);
+    assert.ok(h.includes('<nobr>'), h.slice(0, 60));
+    assert.ok(!/<nobr>[^<]*<nobr>/.test(h));                                       // 二重に囲まない
+    assert.ok(!/<[^>]*<nobr>/.test(h.replace(/<svg[\s\S]*?<\/svg>/g, '')));        // タグの中に入り込まない
+  }
+  assert.ok(R0.dailyHtml(s, d, 'houkoku').includes('<nobr>2026年12月26日（土）</nobr>'));
+  assert.ok(R0.dailyHtml(s, d, 'houkoku').includes('<nobr>（9:00〜10:00）</nobr>'));   // 作業内容の時刻（括弧ごと）
+  assert.ok(R0.docHtml(s, s.docs.find(x => x.tpl === 'ky')).includes('aria-label="印：現場"'));   // 印の絵は、そのまま
+});
+
+// ── Ver1.19：報告メールの件名・本文に、工事名称（物件名）を入れる ──
+test('報告メール：件名に工事名称、本文の頭に「工事名称」「現場」の行が入る（社内向け・客先向け）', () => {
+  const s = fixtureSite();
+  Object.assign(s.info, { koji: '2号機 昇降ワイヤ交換工事', kyaku: 'サンプル物流株式会社', genba: '第一物流センター', tanto: '施工 花子', sekosha: '' });
+  s.daily[0].date = '2026-12-23';
+  const m = reportMail(s, { date: '2026-12-23', todayIso: '2026-12-23' });
+  assert.equal(m.subject, '【作業報告】2号機 昇降ワイヤ交換工事　12/23（水）');
+  assert.match(m.body, /下記のとおり報告します。\n\n工事名称：2号機 昇降ワイヤ交換工事\n現場：サンプル物流株式会社 第一物流センター\n\n■ 作業内容\n/);
+  const k = reportMail(s, { date: '2026-12-23', kind: 'kyaku', todayIso: '2026-12-23' });
+  assert.equal(k.subject, '【作業報告】2号機 昇降ワイヤ交換工事　12/23（水）');
+  assert.match(k.body, /下記のとおりご報告いたします。\n\n工事名称：2号機 昇降ワイヤ交換工事\n現場：第一物流センター\n\n■ 作業内容\n/);   // 客先向けは、現場名だけ
+  // 工事名称が空：件名は現場名、本文は「現場」の行だけ。どちらも空なら、行を出さない
+  s.info.koji = '';
+  const g = reportMail(s, { date: '2026-12-23', todayIso: '2026-12-23' });
+  assert.equal(g.subject, '【作業報告】第一物流センター　12/23（水）');
+  assert.match(g.body, /報告します。\n\n現場：サンプル物流株式会社 第一物流センター\n\n■ 作業内容\n/);
+  assert.ok(!g.body.includes('工事名称：'));
+  Object.assign(s.info, { kyaku: '', genba: '' });
+  const n = reportMail(s, { date: '2026-12-23', todayIso: '2026-12-23' });
+  assert.equal(n.subject, '【作業報告】（工事名称なし）　12/23（水）');
+  assert.match(n.body, /報告します。\n\n■ 作業内容\n/);
+  assert.ok(!/undefined|null/.test(n.subject + n.body + g.body + k.body + m.body));
 });

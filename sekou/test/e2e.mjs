@@ -910,6 +910,7 @@ ok('保存場所が使えないブラウザでも、ファイルの取り出し�
   assert.equal(await dl.locator('[aria-label="報告の対象日"]').inputValue(), dDate); // いちばん新しい日報の日
   const subj = () => dl.locator('[aria-label="報告の件名"]').inputValue(), body = () => dl.locator('[aria-label="報告の本文"]').inputValue();
   assert.match(await subj(), /^【作業報告】走行レール・車輪・昇降装置交換工事　\d+\/\d+（.）$/);
+  assert.match(await body(), /\n\n工事名称：走行レール・車輪・昇降装置交換工事\n現場：サンプル物流株式会社 第一物流センター\n\n■ 作業内容\n/);   // 本文の頭に、工事名称（物件名）と現場
   assert.match(await body(), /^関係者各位\n\nお疲れ様です。[\s\S]*■ 作業内容\n[\s\S]*■ 工程の進捗[\s\S]*未完了の TODO[\s\S]*以上、よろしくお願いします。/);
   await dl.locator('[aria-label="報告の向き"]').selectOption('kyaku');
   assert.match(await body(), /^サンプル物流株式会社\n[^\n]* 様\n\nいつもお世話になっております。/);
@@ -1144,6 +1145,46 @@ ok('保存場所が使えないブラウザでも、ファイルの取り出し�
   assert.ok(await w.locator('#dailyPhotos figure img').first().evaluate(async i => { await i.decode(); return i.naturalWidth === 1600; }));
   await cW.close();
   ok('保存：zip の「資料」フォルダに、作った資料の Excel と PDF（20 件）。写真は files に入り、開くと戻る');
+
+  // ── 折り返し：欄が混み合っても、日付・時刻・数量・番号を、行の途中で切らない ──
+  await v.evaluate(() => {
+    const st = window.__sekou.ctx.site, long = '搬入ルートの養生と立入禁止の区画を先に済ませる。フォークリフトの貸出しは12/21（月）9:00〜10:30、作業員5名（第2版 E26-999）で対応する。';
+    for (const t of st.todos) { t.content += long; t.joukyo = long; t.memo = '2026年12月26日（土）に再確認 ABC-1234'; }
+    st.daily[0].work += '\n・' + long + long; st.daily[0].next = '12/27（日）\n・' + long; st.daily[0].issues = long;
+  });
+  // 語（日付・時刻・数＋単位・番号・英数字）が、2行にまたがっていないか。またがっている語を返す
+  const broken = () => vd().locator('.paper').evaluate(root => {
+    const TOK = /[0-9A-Za-z][0-9A-Za-z\/\-.:%,]*(?:[年月日時分名人台本回件版]|（[月火水木金土日]）)*|第[0-9]+版/g, bad = [];
+    const w = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+    for (let n; (n = w.nextNode());) {
+      if (n.parentElement.closest('svg')) continue;
+      for (const m of n.nodeValue.matchAll(TOK)) {
+        if (m[0].length < 2) continue;
+        const r = document.createRange(); r.setStart(n, m.index); r.setEnd(n, m.index + m[0].length);
+        if (new Set([...r.getClientRects()].filter(x => x.width > 0).map(x => Math.round(x.top))).size > 1) bad.push(m[0]);
+      }
+    }
+    for (const e of root.querySelectorAll('nobr')) if (new Set([...e.getClientRects()].map(x => Math.round(x.top))).size > 1 || e.getBoundingClientRect().height > 22) bad.push('囲み:' + e.textContent);
+    const pr = root.getBoundingClientRect();
+    for (const t of root.querySelectorAll('table')) if (t.getBoundingClientRect().right > pr.right + 1) bad.push('表が紙の幅をはみ出す:' + t.className);
+    return bad;
+  });
+  await v.click('#tabs [data-tab="todo"]');
+  await v.click('#view [data-act="todoPrint"]');
+  await vd().locator('.paper nobr').first().waitFor();
+  assert.deepEqual(await broken(), []);
+  assert.notEqual(await vd().locator('.paper td').first().evaluate(e => getComputedStyle(e).wordBreak), 'break-all');   // どこでも折り返す決まりは使わない（文節で折り返す）
+  assert.ok(await vd().locator('.paper nobr').evaluateAll(es => es.some(e => e.textContent === '12/21（月）') && es.some(e => e.textContent === '9:00〜10:30、') && es.some(e => e.textContent === '5名') && es.some(e => e.textContent === 'E26-999）')));   // 前後の括弧・句読点ごと
+  assert.ok((await vd().locator('.paper').innerText()).includes('フォークリフトの貸出しは12/21（月）9:00〜10:30、作業員5名（第2版 E26-999）で対応する。'));   // 文字は変えない
+  if (out) await vd().locator('.paper').screenshot({ path: join(out, 'v119_todo.png') });
+  await vd().locator('button', { hasText: '閉じる' }).click();
+  await v.click('#tabs [data-tab="daily"]');
+  await v.click('#view [data-act="dailyPrint"]');
+  await vd().locator('.paper nobr').first().waitFor();
+  assert.deepEqual(await broken(), []);
+  if (out) await vd().locator('.paper').screenshot({ path: join(out, 'v119_daily.png') });
+  await vd().locator('button', { hasText: '閉じる' }).click();
+  ok('折り返し：欄が混み合っても、日付・時刻・数量・番号は行の途中で切れない（まとまりごと次の行へ）。表は紙の幅に収まる');
   await cV.close();
 }
 

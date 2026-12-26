@@ -10,16 +10,23 @@ import { TEMPLATES } from './templates.js';
 import { crewWithDaily, dailyAllProgress } from './link.js';
 import { FORMS_CSS, shijiHtml, kyHtml } from './forms.js';
 import { SEAL_CSS, stampCells } from './seal.js';
+import { keepWhole } from './nobreak.js';
 
 export const PRINT_CSS = `
 .rp { font: 9.5pt/1.45 "Meiryo UI", "Meiryo", "Yu Gothic UI", "Yu Gothic", "Hiragino Sans", "Noto Sans JP", sans-serif; color: #000; background: #fff; }
+/* 折り返し：語の途中（日付・数・英字）では切らない。行の頭に「、。）」などを置かない。欄より長い英数字だけ、やむをえず途中で折る */
+.rp { line-break: strict; overflow-wrap: break-word; word-break: normal; }
+/* 日本語は、文節の切れ目（「搬入ルートの／養生と／立入禁止の」）で折り返す。Chrome・Edge で効く（ほかのブラウザでは、上の決まりのまま） */
+@supports (word-break: auto-phrase) { .rp { word-break: auto-phrase; } }
+/* ひとまとまり（日付・時刻・数量・番号）：入りきらなければ、まとまりごと次の行へ。欄の幅より長いときだけ、中で折り返す */
+.rp nobr { display: inline-block; width: max-content; max-width: 100%; white-space: inherit; }
 .rp, .rp * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
 .rp .sheet { padding: .3mm .5mm; break-after: page; }
 .rp .sheet:last-child { break-after: auto; }
 .rp table { border-collapse: collapse; width: 100%; }
 /* 印刷：ひとまとまり（表の1行・1つの欄・写真・作業指示書の1枠）の途中で、ページを分けない（1ページより長いまとまりだけ、行の境目で分ける） */
 .rp tr { break-inside: avoid; }
-.rp th, .rp td { border: 1px solid #a6a6a6; padding: .9mm 1.6mm; vertical-align: top; text-align: left; word-break: break-all; }
+.rp th, .rp td { border: 1px solid #a6a6a6; padding: .9mm 1.6mm; vertical-align: top; text-align: left; }
 .rp th { background: #f2f2f2; font-weight: 700; font-size: 8.5pt; white-space: nowrap; text-align: center; vertical-align: middle; }
 .rp td.n, .rp th.n { text-align: right; white-space: nowrap; }
 .rp td.c, .rp th.c { text-align: center; }
@@ -208,7 +215,7 @@ const tx = v => `<div class="tx">${nl2br(v) || '&nbsp;'}</div>`;
 const form = (html, cls = '') => `<div class="fm${cls ? ` ${cls}` : ''}">${html}</div>`;
 
 const period = i => [fmtDate(i.from), fmtDate(i.to)].filter(Boolean).join(' 〜 ');
-const sheet = html => `<div class="rp"><div class="sheet">${html}</div></div>`;
+const sheet = html => keepWhole(`<div class="rp" lang="ja"><div class="sheet">${html}</div></div>`);
 const basic = i => [['客先名称', i.kyaku], ['工事名称', i.koji], ['現場名', i.genba]];
 const dayW = d => (d ? `${fmtDate(d)}（${youbi(d)}）` : '');
 
