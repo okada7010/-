@@ -3088,3 +3088,11 @@ test('Excel の升目：英数字のつながった語（ファイル名など�
   assert.equal(gridLines('あいうえお', 12, 60), 1); assert.equal(gridLines('あいうえおか', 12, 60), 2); assert.equal(gridLines('ab cd', 12, 100), 1);
   assert.equal(gridLines('1行目\n2行目', 12, 100), 2);
 });
+
+test('現場情報：施工者が空なら 株式会社APT を出す。設備概要の数量・号機はまん中', () => {
+  const s = sampleSite(); s.info.sekosha = '';
+  const h = R0.infoHtml(s);
+  assert.match(h, /<th>施工者（自社名）<\/th><td>株式会社APT<\/td>/);
+  assert.match(R0.infoHtml({ ...s, info: { ...s.info, sekosha: 'サンプル工業' } }), /<th>施工者（自社名）<\/th><td>サンプル工業<\/td>/);
+  assert.deepEqual([...h.matchAll(/<th class="([^"]*)"[^>]*>(設備の名称|数量|号機|備考)<\/th>/g)].map(m => [m[2], m[1]]), [['設備の名称', ''], ['数量', 'c'], ['号機', 'c'], ['備考', '']]);
+});

@@ -49,7 +49,7 @@ export const PRINT_CSS = `
 .rp table.list { margin-top: 2.5mm; }
 .rp table.list thead { display: table-header-group; }
 .rp table.list tr { break-inside: avoid; }
-.rp table.list td { vertical-align: middle; }
+.rp table.list td, .rp table.kv td { vertical-align: middle; }
 /* 題・項目・押印欄：作業指示書と同じ並び（題はまん中、左に項目、右に会社名と押印欄） */
 .rp .doc .gf-title { background: none; color: #000; text-align: center; font-size: 15pt; font-weight: 700; letter-spacing: .06em; line-height: 1.2; padding: 0; margin-bottom: 2mm; }
 .rp .doc .iss { margin-bottom: 0; }
@@ -276,8 +276,8 @@ export function infoHtml(site) {
   const groups = [...new Set(INFO_FIELDS.map(f => f.group))];
   let h = head('現場情報', [], { stamps: false, right: fmtDate(today()), co: sekoshaOf(i) }), b = '';
   for (const g of groups) {
-    b += sec(g, kv(INFO_FIELDS.filter(f => f.group === g).map(f => [f.label, f.type === 'date' ? fmtDate(i[f.k]) : i[f.k]])));
-    if (g === '設備') b += sec('設備概要', table(EQUIP_COLS.map(c => ({ label: c.label })), (i.equip || []).map(e => EQUIP_COLS.map(c => nl2br(e[c.k])))));
+    b += sec(g, kv(INFO_FIELDS.filter(f => f.group === g).map(f => [f.label, f.type === 'date' ? fmtDate(i[f.k]) : f.k === 'sekosha' ? sekoshaOf(i) : i[f.k]])));
+    if (g === '設備') b += sec('設備概要', table(EQUIP_COLS.map(c => ({ label: c.label, cls: c.k === 'qty' || c.k === 'goki' ? 'c' : '' })), (i.equip || []).map(e => EQUIP_COLS.map(c => nl2br(e[c.k])))));
   }
   return sheet(h + form(b));
 }
