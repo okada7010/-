@@ -344,23 +344,32 @@ ok('ページを開き直しても、内容が残っている');
 await act('sample').click();
 assert.match(await page.locator('#siteSel option:checked').innerText(), /サンプル物流株式会社/);
 await tab('sched');
-assert.ok(await page.locator('#gantt .slot.gbar').count() > 10);
-await shot('sample_schedule');
+// サンプルを開くと、まず「施工管理工程表」の形（1日刻み：予定・実績・進捗・人員）で出る
 const smp = await site();
 assert.equal(smp.info.koji, '走行レール・車輪・昇降装置交換工事');
-assert.deepEqual([smp.schedules[0].tasks.length, smp.schedules[0].crew.length, smp.schedules[0].notes.length, smp.schedules[1].tasks.length], [11, 10, 9, 14]);
-assert.equal(await page.locator('#gantt th', { hasText: '日目' }).count(), 10); // 12/26〜1/4 の 10 日
+assert.deepEqual(smp.schedules.map(x => [x.name, x.unit, x.tasks.length, x.notes.length]), [['工程表', 'day', 11, 9], ['工程表（時間刻み）', 'hour', 11, 9]]);
+assert.equal(await page.inputValue('#schedUnit'), 'day');
+assert.equal(await page.locator('#gantt .gantt.gd').count(), 1);
+assert.equal(await page.locator('#gantt .slot.gplan').count(), 18); // 予定の棒：10 作業の日数の合計（立会は ◆）
+const smpKpi = (await page.locator('#schedKpi').innerText()).replace(/\s+/g, ' ');
+assert.match(smpKpi, /次の検査・立会 1\/4（月） 本稼働立会/); assert.match(smpKpi, /工期 10日/); assert.match(smpKpi, /遅延工程 0件/);
+assert.match(await page.locator('#gantt').innerText(), /レール搬入[\s\S]*レール交換・芯出し[\s\S]*昇降装置工事[\s\S]*走行・昇降 位置学習[\s\S]*本稼働立会[\s\S]*予定人員（人）/);
+await shot('sample_schedule');
 await act('schedPrint').click();
-assert.match(await dlg().locator('.paper').innerText(), /レール交換・芯出し[\s\S]*昇降装置工事[\s\S]*走行・昇降 位置学習[\s\S]*本稼働立会[\s\S]*フォークリフトの貸出をお願いします。[\s\S]*要確認/);
+assert.match(await dlg().locator('.paper').innerText(), /施工管理工程表[\s\S]*工事件名[\s\S]*走行レール・車輪・昇降装置交換工事[\s\S]*レール交換・芯出し[\s\S]*本稼働立会[\s\S]*＜備考欄＞[\s\S]*フォークリフトの貸出をお願いします。/);
 await shot('sample_schedule_print');
 await closeDlg();
-await page.selectOption('#schedSel', { label: '全体工程（ガントチャート）' });
-assert.match((await page.locator('#schedKpi').innerText()).replace(/\s+/g, ' '), /次の検査・立会 1\/4（月） 本稼働立会/);
-assert.match((await page.locator('#schedKpi').innerText()).replace(/\s+/g, ' '), /遅延工程 1件/);
-await shot('sample_gantt');
+// 時間刻みの工程表（客先へ出す形）も入っている
+await page.selectOption('#schedSel', { label: '工程表（時間刻み）' });
+assert.equal(await page.locator('#gantt th', { hasText: '日目' }).count(), 10); // 12/26〜1/4 の 10 日
+assert.ok(await page.locator('#gantt .slot.gbar').count() > 100);
+await act('schedPrint').click();
+assert.match(await dlg().locator('.paper').innerText(), /レール交換・芯出し[\s\S]*昇降装置工事[\s\S]*走行・昇降 位置学習[\s\S]*本稼働立会[\s\S]*フォークリフトの貸出をお願いします。[\s\S]*要確認/);
+await closeDlg();
+await shot('sample_hour');
 await tab('help');
 assert.match(await page.locator('#view').innerText(), /このツールでできること/);
-ok('サンプルの現場（走行レール・車輪・昇降装置交換工事：10 日間の工程表と全体工程）と、使い方が開く');
+ok('サンプルの現場（走行レール・車輪・昇降装置交換工事）が、施工管理工程表の形で開く。時間刻みの工程表と、使い方も開く');
 // ここから下は、テスト用の決まった現場で確かめる（サンプルは消して、入れ替える）
 await act('delSite').click();
 await dlgBtn('削除する');

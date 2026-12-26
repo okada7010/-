@@ -9,6 +9,8 @@ import { newTodo, isOverdue, filterTodos, importTodos, readStatus, todoStats, TO
 import { newDoc, autoDocNo, revUp, allRevs, newIssue, fileIdsOf, exportName } from '../src/core/docs.js';
 import { TEMPLATES, newBody, shijiRows } from '../src/core/templates.js';
 import * as R from '../src/core/report.js';
+import { fixtureSite } from './fixture_site.mjs'; // 中身の決まった現場（サンプルを入れ替えても、数字が変わらない）
+const hourOf = site => site.schedules.find(x => x.unit === 'hour'); // サンプルの、時間刻みの工程表
 import * as X from '../src/core/xlsx.js';
 import * as L from '../src/core/link.js';
 import { packSite, unpackSite, zipFiles } from '../src/core/archive.js';
@@ -201,7 +203,7 @@ test('施工資料の型：下書き', () => {
   }
   const y = newBody('youryou', s);
   assert.ok(y.gaiyo.includes('サンプル物流株式会社') && y.gaiyo.includes('走行レール・車輪・昇降装置交換工事') && y.gaiyo.includes('2026年12月26日'));
-  const rows = shijiRows(s, s.schedules[0], '2026-12-27');
+  const rows = shijiRows(s, s.schedules.find(x => x.unit === 'hour'), '2026-12-27');
   assert.deepEqual(rows.map(r => r.work), ['レール交換・芯出し', '従動側組み換え・復旧', '駆動側盤解線']);
   assert.equal(rows[2].time, '9:00〜12:00');
   assert.equal(newBody('shiji', s, { date: '2026-12-27' }).rows.length, 4);
@@ -220,17 +222,17 @@ test('帳票：空の現場でも出る・文字はエスケープされる', ()
   assert.ok(R.infoHtml(e).includes('&lt;A&amp;B&gt;'));
   assert.ok(R.issueHtml(e, iss).includes('X&lt;社&gt;'));
   const s = sampleSite();
-  const g = R.scheduleHtml(s, s.schedules[0]);
+  const g = R.scheduleHtml(s, hourOf(s));
   assert.ok(g.includes('1日目') && g.includes('機械工事') && g.includes('class="slot gbar"'));
   revUp(s.docs[0], { note: '直した', by: 'x' });
   const dh = R.docHtml(s, s.docs[0]);
   assert.ok(dh.includes('第2版') && dh.includes('改訂履歴') && dh.includes('直した'));
-  s.schedules[0].unit = 'day';
-  assert.ok(R.scheduleHtml(s, s.schedules[0]).includes('2026年12月'));
+  hourOf(s).unit = 'day';
+  assert.ok(R.scheduleHtml(s, s.schedules[1]).includes('2026年12月'));
 });
 
 test('Excel：工程表の往復、TODO の往復、空でも書ける', async () => {
-  const s = sampleSite(), sc = s.schedules[0];
+  const s = sampleSite(), sc = hourOf(s);
   const sheets = await X.readWorkbook(await X.toBuffer(X.scheduleWorkbook(s, sc)));
   const rows = sheets[0].rows;
   const h = findHeaderRow(rows, TASK_TARGETS);
@@ -524,7 +526,7 @@ test('ガント（帳票）：予定・実績の2段、遅延の色、◆、休�
   const h2 = R.scheduleHtml(site, s);
   assert.ok(!h2.includes('<b>x</b>') && !h2.includes('<i>') && !h2.includes('<u>'));
   // 時間刻みの工程表は、これまでどおり
-  const hs = sampleSite().schedules[0];
+  const hs = hourOf(sampleSite());
   assert.equal(hs.unit, 'hour'); assert.ok(R.ganttTable(hs).includes('gbar') && !R.ganttTable(hs).includes('gplan'));
 });
 
@@ -1230,7 +1232,7 @@ test('全部の現場のファイル：中の1つが壊れていても、読め�
 import { reportMail, reportDates } from '../src/core/mail.js';
 
 test('報告メール（社内向け）：件名と本文に、その日の日報・工程の進捗・次回の作業・課題・TODO が入る', () => {
-  const s = sampleSite();
+  const s = fixtureSite();
   Object.assign(s.info, { koji: '2号機 昇降ワイヤ交換工事', kyaku: 'サンプル物流株式会社', tanto: '施工 花子', sekosha: '' });
   const d = s.daily[0];
   Object.assign(d, { date: '2026-12-23', weather: '晴', work: '資材の搬入\n養生', next: 'ワイヤの交換', issues: 'フォークリフトの手配が必要' });
@@ -1295,4 +1297,21 @@ test('時間刻みの工程表：日数が多いときは、日付の見出し�
   assert.match(mk(3), /<th class="day" colspan="9">1日目　12\/26（土）<\/th>/); assert.ok(!mk(3).includes('hr tight'));
   assert.match(mk(10), /<th class="day" colspan="9">1日目<br>12\/26（土）<\/th>/); assert.match(mk(10), /<th class="day" colspan="9">10日目<br>1\/4（月）<\/th>/);
   assert.match(mk(10), /<th class="hr tight">9<\/th>/);
+});
+
+test('サンプル：最初の工程表は「施工管理工程表」の形（1日刻み・予定と実績）で、受け取った工程表の作業 11 件が入っている', () => {
+  const s = sampleSite(), g = s.schedules[0], h = s.schedules[1];
+  assert.deepEqual([g.unit, g.name, h.unit, h.name], ['day', '工程表', 'hour', '工程表（時間刻み）']);
+  const names = ['レール搬入', 'レール交換・芯出し', '従動側組み換え・復旧', '駆動側組み換え・復旧', '既設レール搬出', '既設レール カット作業', '昇降装置工事', '従動側盤解線', '駆動側盤解線', '走行・昇降 位置学習', '本稼働立会'];
+  assert.deepEqual(g.tasks.map(t => t.name), names); assert.deepEqual(h.tasks.map(t => t.name), names);
+  assert.deepEqual(g.tasks.map(t => [t.sd, t.ed]), h.tasks.map(t => [t.sd, t.ed])); // 日付は、時間刻みの工程表と同じ
+  assert.deepEqual([...new Set(g.tasks.map(t => t.kubun))], ['機械工事', '電気・制御', '本稼働立会']);
+  // 予定人員（工程から自動集計）が、受け取った工程表の総人数と合う（最終日の立会は、人員に数えない）
+  assert.deepEqual(['2026-12-26', '2026-12-27', '2026-12-28', '2026-12-29', '2026-12-30', '2026-12-31', '2027-01-01', '2027-01-02', '2027-01-03', '2027-01-04'].map(d => S.planPeople(g, d)), [9, 8, 8, 8, 8, 6, 6, 6, 6, 0]);
+  assert.deepEqual(h.crew.map(c => c.people), [9, 8, 8, 8, 8, 6, 6, 6, 6, 3]);
+  const k = S.scheduleKpi(s, g);
+  assert.deepEqual([k.base, k.late, k.next.name, k.next.date], ['2026-12-26', 0, '本稼働立会', '2027-01-04']);
+  assert.equal(g.notes.length, 9); assert.deepEqual(g.notes, h.notes);
+  const html = R.scheduleHtml(s, g);
+  assert.match(html, /施工管理工程表/); assert.match(html, /レール交換・芯出し[\s\S]*本稼働立会/);
 });
