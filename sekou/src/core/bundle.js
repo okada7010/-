@@ -18,14 +18,14 @@ export function bundleJobs(site) {
     let n = safeName(name) || '名称なし';
     for (let k = 2; used.has(`${folder}/${n}`); k++) n = `${safeName(name) || '名称なし'}(${k})`;
     used.add(`${folder}/${n}`);
-    jobs.push({ folder, name: n, title: name, html: null, wb: null, landscape: false, paper: 'A4', fit: false, daily: null, ...job });
+    jobs.push({ folder, name: n, title: name, html: null, wb: null, landscape: false, paper: 'A4', fit: false, daily: null, seal: '', ...job }); // seal：Excel の押印欄に印を貼るときの、作成者の名前
   };
   const info = site.info || {};
   if (Object.values(info).some(v => (Array.isArray(v) ? v.length : String(v ?? '').trim()))) add('01_現場情報', '現場情報', { html: () => infoHtml(site), wb: () => infoWorkbook(site) });
   for (const s of site.schedules || []) {
     if (!(s.tasks || []).some(t => String(t.name || '').trim())) continue;
     const day = s.unit === 'day';
-    add('02_工程表', s.name || '工程表', { html: () => scheduleHtml(site, s), wb: () => scheduleWorkbook(site, s), landscape: true, paper: day ? 'A3' : 'A4', fit: day });
+    add('02_工程表', s.name || '工程表', { html: () => scheduleHtml(site, s), wb: o => scheduleWorkbook(site, s, { seal: o?.seal }), seal: day ? String(s.author || '').trim() || site.info.tanto || '' : '', landscape: true, paper: day ? 'A3' : 'A4', fit: day });
   }
   const daily = [...(site.daily || [])].sort((a, b) => String(a.date).localeCompare(String(b.date)));
   for (const d of daily) {
@@ -41,7 +41,7 @@ export function bundleJobs(site) {
   for (const d of site.docs || []) {
     const tpl = TEMPLATES[d.tpl];
     if (!tpl) continue; // 取り込んだファイルは、zip の files に元のまま入る
-    add('07_施工資料', [d.no, d.title || tpl.name, revLabel(d.cur.rev)].filter(Boolean).join('_'), { html: () => docHtml(site, d), wb: () => docWorkbook(site, d), landscape: !!tpl.landscape, fit: !!tpl.onePage });
+    add('07_施工資料', [d.no, d.title || tpl.name, revLabel(d.cur.rev)].filter(Boolean).join('_'), { html: () => docHtml(site, d), wb: o => docWorkbook(site, d, null, { seal: o?.seal }), seal: d.tpl === 'shiji' ? d.cur.by || site.info.tanto || '' : '', landscape: !!tpl.landscape, fit: !!tpl.onePage });
   }
   for (const x of site.issues || []) add('08_発行', `図書発行通知書_${x.no || ''}`, { html: () => issueHtml(site, x) });
   return jobs;

@@ -8,6 +8,7 @@ import { holidaysOfYear } from './holidays.js';
 import { addDays, dayDiff, youbi } from './util.js';
 import { crewWithDaily } from './link.js';
 import { sekoshaOf } from './model.js';
+import { stampImage } from './seal.js';
 
 const FONT = 'Meiryo UI';
 const C = {
@@ -28,7 +29,7 @@ const BOX = { left: side('thin'), right: side('thin'), top: side('thin'), bottom
 const xl = iso => { const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(iso || ''); return m ? new Date(Date.UTC(+m[1], +m[2] - 1, +m[3])) : null; };
 const f = (formula, result) => ({ formula, result });
 
-export function buildGanttSheets(wb, site, s) {
+export function buildGanttSheets(wb, site, s, opt = {}) {
   wb.calcProperties = { ...(wb.calcProperties || {}), fullCalcOnLoad: true }; // Excel で開いたときに、数式を計算し直す
   const i = site?.info || {}, base = baseDate(s), k = scheduleKpi(site, s);
   const tasks = s.tasks.filter(t => String(t.name || '').trim() || validDate(t.sd));
@@ -93,6 +94,8 @@ export function buildGanttSheets(wb, site, s) {
     merge(1, c1, 1, c1 + 3, l, { fill: C.pale, font: { bold: true, color: { argb: C.black } }, al: { horizontal: 'center', wrapText: true }, border: BOX });
     merge(2, c1, 4, c1 + 3, undefined, { border: BOX });
   });
+  for (let r = 2; r <= 4; r++) ws.getRow(r).height = 20;
+  stampImage(wb, ws, opt.seal, 2, last - 3, 4, last, 54); // 「作成」の欄に、作成者の印
   // 2〜4行め：工事の項目
   const top = [
     ['工事件名', i.koji || '', '発 注 者', i.kyaku ? `${i.kyaku} 様` : '', '作成日', xl(s.created)],

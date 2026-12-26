@@ -8,6 +8,7 @@ import { esc, nl2br, fmtDate, youbi, clone } from './util.js';
 import { sekoshaOf } from './model.js';
 import { revLabel } from './docs.js';
 import { migrateBody, KY_GYOMU } from './templates.js';
+import { stampCells } from './seal.js';
 
 export const FORMS_CSS = `
 /* 作業指示書・KYシート（社内の様式どおり：黒の罫線、見出しはうすい灰色） */
@@ -102,7 +103,7 @@ export function shijiHtml(site, doc, rev) {
     + `<div class="fs-top"><table class="fs-meta">`
     + `<tr><th>現場名</th><td>${esc([i.kyaku, i.genba].filter(Boolean).join('　'))}</td><th>作業名</th><td>${esc(b.sagyo)}</td></tr>`
     + `<tr><th>作業日</th><td>${esc(dayW(b.date))}</td><th>作成日</th><td>${esc(fmtDate(r.date))}</td></tr></table>`
-    + `<div class="fs-right"><div class="fs-co">${esc(sekoshaOf(i))}</div><table class="fs-stamp"><tr><th>現場責任者</th><th>作 成 者</th></tr><tr><td></td><td></td></tr></table></div></div>`
+    + `<div class="fs-right"><div class="fs-co">${esc(sekoshaOf(i))}</div><table class="fs-stamp"><tr><th>現場責任者</th><th>作 成 者</th></tr><tr>${stampCells(['現場責任者', '作 成 者'], r.by || i.tanto)}</tr></table></div></div>`
     + `<table class="fs-main"><colgroup><col style="width:13%"><col style="width:10%"><col style="width:33%"><col style="width:26%"><col></colgroup>`
     + `<thead><tr><th colspan="2">作　業　時　間</th><th rowspan="2">場所、作業内容 等</th><th rowspan="2">作　　業　　者</th><th rowspan="2">特記事項、安全対策</th></tr>`
     + `<tr><th>作業責任者</th><th>人　員</th></tr></thead>${rows.map(block).join('')}</table>`

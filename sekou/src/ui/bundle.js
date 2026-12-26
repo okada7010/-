@@ -3,6 +3,7 @@ import { bundleJobs } from '../core/bundle.js';
 import { toBuffer } from '../core/xlsx.js';
 import { htmlToPdf } from './pdfout.js';
 import { photoUrls, photoBytes } from './photo.js';
+import { sealPng } from './seal.js';
 
 // onStep(済んだ数, 全部の数, いま作っている資料の名前)
 // 返す値：{ docs: [{ path, data }], failed: [作れなかった資料の名前] }
@@ -12,6 +13,7 @@ export async function buildDocs(ctx, site, onStep = () => {}) {
   let done = 0, pdfOff = false;
   for (const j of jobs) {
     const opt = j.daily && (j.daily.photos || []).length ? { urls: await photoUrls(ctx, j.daily), bytes: await photoBytes(ctx, j.daily) } : {};
+    if (j.seal) opt.seal = await sealPng(j.seal);
     if (j.wb) {
       onStep(done, total, `${j.title}（Excel）`);
       try { docs.push({ path: `${j.folder}/${j.name}.xlsx`, data: await toBuffer(j.wb(opt)) }); }

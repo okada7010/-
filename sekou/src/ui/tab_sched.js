@@ -4,6 +4,7 @@ import { importTable } from './importer.js';
 import { newSchedule, newTask, scheduleDays, scheduleWarnings, scheduleFileName, importTasks, TASK_TARGETS, readGanttExtras, applyGanttExtras, baseDate } from '../core/schedule.js';
 import { ganttTable, scheduleHtml, kpiHtml, ganttLegend } from '../core/report.js';
 import { scheduleWorkbook } from '../core/xlsx.js';
+import { sealPng } from './seal.js';
 import { today, clone, uid } from '../core/util.js';
 import { pruneDailyProgress } from '../core/link.js';
 
@@ -110,7 +111,7 @@ export function render(root, ctx) {
       s.unit === 'hour' ? h('span', { class: 'grp' }, h('span', { class: 'cap' }, '時間帯'), hourOpt(s.hourFrom, '表示を始める時刻', 0, 23), '〜', hourOpt(s.hourTo, '表示を終える時刻', s.hourFrom + 1, 24)) : null,
       h('div', { class: 'grp', style: { marginLeft: 'auto' } },
       h('button', { 'data-act': 'schedImport', onclick: doImport }, '取り込み（Excel・CSV）'),
-      h('button', { 'data-act': 'schedXlsx', onclick: () => ctx.xlsx(scheduleFileName(site, s), scheduleWorkbook(site, s)) }, 'Excel'),
+      h('button', { 'data-act': 'schedXlsx', onclick: async () => ctx.xlsx(scheduleFileName(site, s), scheduleWorkbook(site, s, { seal: await sealPng(String(s.author || '').trim() || site.info.tanto) })) }, 'Excel'),
       h('button', { class: 'primary', 'data-act': 'schedPrint', onclick: () => preview('工程表', scheduleHtml(site, s), { landscape: true, papers: day ? ['A3', 'A4'] : undefined, fit: day, buttons: [{ label: 'Excel', onClick: () => ctx.xlsx(scheduleFileName(site, s), scheduleWorkbook(site, s)) }] }) }, '印刷・PDF'))),
     h('section', { class: 'card' }, h('h3', {}, '作業'),
       tableEdit({

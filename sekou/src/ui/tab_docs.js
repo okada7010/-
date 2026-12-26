@@ -6,6 +6,7 @@ import { newDoc, autoDocNo, revUp, allRevs, revLabel, newIssue, issueGroup, docF
 import { TEMPLATES, newBody, migrateBody } from '../core/templates.js';
 import { ledgerHtml, issueHtml, docHtml } from '../core/report.js';
 import { docWorkbook } from '../core/forms_xlsx.js';
+import { sealPng } from './seal.js';
 import { ledgerWorkbook } from '../core/xlsx.js';
 import { zipFiles } from '../core/archive.js';
 import { today, fmtDate, safeName } from '../core/util.js';
@@ -140,7 +141,7 @@ function createFromTemplate(ctx) {
 }
 
 // 型から作った資料を、画面で書く・直す
-const docXlsx = (ctx, d) => ctx.xlsx(`${safeName([d.no, d.title || d.type].filter(Boolean).join('_'))}.xlsx`, docWorkbook(ctx.site, d));
+const docXlsx = async (ctx, d) => ctx.xlsx(`${safeName([d.no, d.title || d.type].filter(Boolean).join('_'))}.xlsx`, docWorkbook(ctx.site, d, null, { seal: d.tpl === 'shiji' ? await sealPng(d.cur.by || ctx.site.info.tanto) : null }));
 
 // 型から作った資料の確認画面（作業指示書・KYシートは A4 横）
 function showDoc(site, d, r) {

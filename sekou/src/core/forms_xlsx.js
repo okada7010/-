@@ -7,6 +7,7 @@ import { sekoshaOf } from './model.js';
 import { revLabel, allRevs } from './docs.js';
 import { TEMPLATES, migrateBody, KY_GYOMU } from './templates.js';
 import { shijiTime, SHIJI_KEYS } from './forms.js';
+import { stampImage } from './seal.js';
 
 const K = { style: 'thin', color: { argb: 'FF000000' } }, M = { style: 'medium', color: { argb: 'FF000000' } };
 const BOX = { top: K, left: K, bottom: K, right: K };
@@ -33,7 +34,7 @@ function box(ws, r1, c1, r2, c2, v, o = {}) {
 }
 
 // ── 作業指示書 ──
-export function shijiWorkbook(site, doc, rev) {
+export function shijiWorkbook(site, doc, rev, opt = {}) {
   const i = site.info, r0 = rev || doc.cur, b = migrateBody('shiji', clone(r0.body || {}));
   const wb = book(), ws = addSheet(wb, '作業指示書', true);
   [15, 9, 24, 22, 14, 21, 18, 18].forEach((w, c) => { ws.getColumn(c + 1).width = w; });
@@ -45,10 +46,12 @@ export function shijiWorkbook(site, doc, rev) {
   box(ws, r, 1, r, 1, '現場名', { fill: GREY }); box(ws, r, 2, r, 3, [i.kyaku, i.genba].filter(Boolean).join('　'));
   box(ws, r, 4, r, 4, '作業名', { fill: GREY }); box(ws, r, 5, r, 6, b.sagyo);
   box(ws, r, 7, r + 1, 7, ''); box(ws, r, 8, r + 1, 8, '');
+  const stampRow = r;
   ws.getRow(r).height = 24; r++;
   box(ws, r, 1, r, 1, '作業日', { fill: GREY }); box(ws, r, 2, r, 3, dayW(b.date));
   box(ws, r, 4, r, 4, '作成日', { fill: GREY }); box(ws, r, 5, r, 6, fmtDate(r0.date));
   ws.getRow(r).height = 24; r++;
+  stampImage(wb, ws, opt.seal, stampRow, 8, stampRow + 1, 8, 54); // 「作成者」の欄に、作成者の印
   ws.getRow(r).height = 8; r++;
   box(ws, r, 1, r, 2, '作　業　時　間', { fill: GREY }); box(ws, r, 3, r + 1, 4, '場所、作業内容 等', { fill: GREY });
   box(ws, r, 5, r + 1, 6, '作　　業　　者', { fill: GREY }); box(ws, r, 7, r + 1, 8, '特記事項、安全対策', { fill: GREY }); r++;
@@ -167,8 +170,9 @@ export function kyWorkbook(site, doc, rev) {
 
 // ── そのほかの型（項目を上から順に）──
 const N = 12;
-export function docWorkbook(site, doc, rev) {
-  if (doc.tpl === 'shiji') return shijiWorkbook(site, doc, rev);
+// opt.seal：作成者の印（PNG）。作業指示書の「作成者」の欄に貼る
+export function docWorkbook(site, doc, rev, opt = {}) {
+  if (doc.tpl === 'shiji') return shijiWorkbook(site, doc, rev, opt);
   if (doc.tpl === 'ky') return kyWorkbook(site, doc, rev);
   const i = site.info, r0 = rev || doc.cur, tpl = TEMPLATES[doc.tpl], b = r0.body || {};
   const wb = book(), ws = addSheet(wb, tpl?.name || doc.type || '資料', false);

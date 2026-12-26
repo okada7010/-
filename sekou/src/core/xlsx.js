@@ -81,15 +81,16 @@ function tableSheet(wb, name, title, metaPairs, cols, rows, landscape = true) {
 const basicMeta = i => [['客先名称', i.kyaku], ['工事名称', i.koji], ['現場名', i.genba]];
 
 // ── 施工管理工程表（1日刻み：予定・実績のガントチャート。社内の様式どおり。A3横・1ページ） ──
-function ganttWorkbook(site, s) {
+function ganttWorkbook(site, s, opt) {
   const wb = book();
-  buildGanttSheets(wb, site, s);
+  buildGanttSheets(wb, site, s, opt);
   return wb;
 }
 
 // ── 工程表（A4横・1ページ） ──
-export function scheduleWorkbook(site, s) {
-  if (s.unit === 'day') return ganttWorkbook(site, s);
+// opt.seal：作成者の印（PNG）。施工管理工程表の「作成」の欄に貼る
+export function scheduleWorkbook(site, s, opt = {}) {
+  if (s.unit === 'day') return ganttWorkbook(site, s, opt);
   const wb = book(), ws = addSheet(wb, '工程表', true, true);
   const i = site.info, days = scheduleDays(s), spd = slotsPerDay(s), hour = s.unit === 'hour';
   const total = Math.max(days.length * spd, 1), last = 3 + total;
