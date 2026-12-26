@@ -40,7 +40,7 @@ export const PRINT_CSS = `
 /* 日報の写真：2枚ずつ横に並べる */
 .rp .ph { display: grid; grid-template-columns: 1fr 1fr; gap: 2mm; padding: 2mm; }
 .rp .ph figure { margin: 0; border: 1px solid #000; break-inside: avoid; }
-.rp .ph img, .rp .ph .noimg { display: block; width: 100%; height: 60mm; object-fit: contain; background: #fff; }
+.rp .ph img, .rp .ph .noimg { display: block; width: 100%; height: 57mm; object-fit: contain; background: #fff; }
 .rp .ph .noimg { display: flex; align-items: center; justify-content: center; color: #595959; font-size: 8.5pt; }
 .rp .ph figcaption { border-top: 1px solid #000; padding: .8mm 1.6mm; font-size: 8.5pt; }
 .rp .sb > .sub { padding: .8mm 2.2mm; font-size: 9pt; border-bottom: 1px solid #000; }
@@ -50,22 +50,20 @@ export const PRINT_CSS = `
 .rp table.list thead { display: table-header-group; }
 .rp table.list tr { break-inside: avoid; }
 /* 題・項目・押印欄：作業指示書と同じ並び（題はまん中、左に項目、右に会社名と押印欄） */
-.rp .doc .gf-title { background: none; color: #000; text-align: center; font-size: 15pt; font-weight: 700; letter-spacing: .06em; padding: 0; margin-bottom: 2.5mm; }
+.rp .doc .gf-title { background: none; color: #000; text-align: center; font-size: 15pt; font-weight: 700; letter-spacing: .06em; line-height: 1.2; padding: 0; margin-bottom: 2mm; }
+.rp .doc .iss { margin-bottom: 0; }
 .rp .doc .gf-title.sp { letter-spacing: .5em; text-indent: .5em; }
-.rp .doc .gf-top { align-items: flex-end; gap: 6mm; margin-bottom: 2.5mm; }
-.rp .doc .gf-meta { flex: none; }
+.rp .doc .gf-top { gap: 6mm; margin-bottom: 2.5mm; }   /* 左の項目と右の押印欄は、上も下もそろえる */
+.rp .doc .gf-meta { flex: 1; }
 .rp .doc .gf-meta td { color: #000; font-weight: 400; font-size: 9.5pt; }
 .rp .doc .gf-meta th, .rp .doc .gf-meta td { border-color: #000; height: 6.5mm; padding: .5mm 1.6mm; }
 .rp .doc .gf-meta th.lab { background: #e7e6e6; color: #000; font-weight: 400; font-size: 9pt; white-space: normal; }
 .rp .doc .gf-meta th.lab.j, .rp .sl.j span { text-align: justify; text-align-last: justify; text-justify: inter-character; }
 .rp .doc .gf-meta th.lab.j { padding: .5mm 2mm; }
-.rp .doc .dc-r { flex: none; display: flex; flex-direction: column; align-items: flex-end; gap: 1mm; }
-.rp .doc .dc-d, .rp .doc .dc-co { align-self: stretch; text-align: right; }   /* 欄の幅いっぱい（Excel で、文字の幅だけの細い列を作らない） */
-.rp .doc .dc-d { white-space: nowrap; }
-.rp .doc .dc-co { font-weight: 700; font-size: 10pt; white-space: nowrap; }
 .rp .doc .gf-stamp th, .rp .doc .gf-stamp td { border-color: #000; }
-.rp .doc .gf-stamp th { background: #e7e6e6; font-weight: 400; font-size: 8.5pt; }
-.rp .doc .gf-stamp td { width: 17mm; height: 14mm; }
+.rp .doc .gf-stamp th { background: #e7e6e6; font-weight: 400; font-size: 8.5pt; padding: 0 1mm; height: 6.5mm; }   /* 左の項目の1段めと同じ高さ */
+.rp .doc .gf-stamp td { width: 17mm; height: 100%; }   /* 残りの高さは、全部この段に */
+.rp .doc .gf-stamp tr:first-child { height: 6.5mm; }
 /* 欄（左に欄の名前、右に中身）。帳票の上から下まで、名前の列がそろう */
 .rp .fm { margin-top: 2mm; }
 .rp .sec { display: grid; grid-template-columns: 25mm minmax(0, 1fr); border: 1px solid #000; margin-top: -1px; }
@@ -223,10 +221,11 @@ export const PRINT_CSS = `
 .rp .right { text-align: right; }
 ` + FORMS_CSS + HOUKOKU_CSS + SEAL_CSS;
 
-// 題・項目・押印欄（社内の作業指示書と同じ並び）。pairs：[名前, 値, 'wide'（1行を使う）]。right：会社名の上に出す文字（日付など）。co：会社名（施工者）
+// 題・項目・押印欄（社内の作業指示書と同じ並び）。pairs：[名前, 値, 'wide'（1行を使う）]。right：会社名の左に出す文字（日付など）。co：会社名（施工者）。どちらも紙の右上に出す（工程表と同じ）
 const jl = k => (String(k).length <= 5 && !/[（(／/]/.test(k) ? ' j' : ''); // 短い名前は、欄の幅に均等に割り付ける
 // w：項目の列の幅（mm）。下の表の列の境目にそろえると、Excel の列が細かく分かれない
 // by：作成者の名前。押印欄の右端の欄に、作成者の印を入れる
+const iss = a => { const v = a.filter(Boolean); return v.length ? `<div class="iss">${v.map(x => `<span>${esc(x)}</span>`).join('　　')}</div>` : ''; };   // 紙の右上の1行
 function head(title, pairs, { stamps = ['承認', '確認', '作成'], right = '', cols = 2, by = '', co = '', w = [26] } = {}) {
   const rows = []; let cur = [];
   for (const p of pairs) {
@@ -234,10 +233,9 @@ function head(title, pairs, { stamps = ['承認', '確認', '作成'], right = '
   }
   if (cur.length) rows.push(cur);
   const tr = r => `<tr>${r.map((p, n) => `<th class="lab${jl(p[0])}">${esc(p[0])}</th><td${n === r.length - 1 && r.length < cols ? ` colspan="${(cols - r.length) * 2 + 1}"` : ''}>${nl2br(p[1])}</td>`).join('')}</tr>`;
-  return `<div class="doc"><div class="gf-title${title.length <= 6 ? ' sp' : ''}">${esc(title)}</div><div class="gf-top"><div class="gf-left">`
+  return `<div class="doc">${iss([right, co])}<div class="gf-title${title.length <= 6 ? ' sp' : ''}">${esc(title)}</div>` + (!rows.length && !stamps ? '' : '<div class="gf-top"><div class="gf-left">'
     + (rows.length ? `<table class="gf-meta"><colgroup>${[...Array(cols * 2)].map((_, n) => { const x = w[n] || (n % 2 ? 0 : 23); return x ? `<col style="width:${x}mm">` : '<col>'; }).join('')}</colgroup>${rows.map(tr).join('')}</table>` : '') + '</div>'
-    + `<div class="dc-r">${right ? `<div class="dc-d">${esc(right)}</div>` : ''}${co ? `<div class="dc-co">${esc(co)}</div>` : ''}`
-    + (stamps ? `<table class="gf-stamp"><tr>${stamps.map(l => `<th>${esc(l)}</th>`).join('')}</tr><tr>${stampCells(stamps, by)}</tr></table>` : '') + `</div></div></div>`;
+    + (stamps ? `<table class="gf-stamp"><tr>${stamps.map(l => `<th>${esc(l)}</th>`).join('')}</tr><tr>${stampCells(stamps, by)}</tr></table>` : '') + '</div>') + '</div>';
 }
 
 // cols: [{label, cls, w}]　rows: 文字の配列（HTML 済み）　empty：行が無いときの文字（無ければ、空の行を1つ出す）　foot：最後に足す行（HTML）
@@ -395,7 +393,7 @@ export function ganttTable(s, { site = null } = {}) {
 
 // 工程表の紙の右上に出す文字：改訂・会社名・発行日（印刷・PDF・Excel を出した日）
 export const issueLine = (site, s) => [String(s.rev || '').trim() && `改訂　${String(s.rev).trim()}`, sekoshaOf(site?.info || {}), `発行日　${fmtDate(today())}`].filter(Boolean);
-const issueHead = (site, s) => `<div class="iss">${issueLine(site, s).map(x => `<span>${esc(x)}</span>`).join('　　')}</div>`;
+const issueHead = (site, s) => iss(issueLine(site, s));
 export function scheduleHtml(site, s) {
   const i = site.info;
   const sp = scheduleSpan(s);

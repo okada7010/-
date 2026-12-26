@@ -3002,3 +3002,12 @@ test('工程表の印刷：日数が多いと、日付の字が重ならない�
   const h = mk(125); assert.match(h, /dense d110"/);
   assert.deepEqual([...h.matchAll(/<i>(\d+)<\/i>/g)].slice(0, 7).map(m => +m[1]), [1, 5, 10, 15, 20, 25, 1]); assert.ok(!/<th class="hr[^>]*>[日月火水木金土]</.test(h));
 });
+
+test('帳票の上の部分：会社名・日付は紙の右上の1行。左の項目と右の押印欄は同じ段に並べ、上下をそろえる', () => {
+  const site = sampleSite(), d = R.dailyHtml(site, site.daily[0], 'houkoku');
+  assert.match(d, /<div class="doc"><div class="iss"><span>株式会社APT<\/span><\/div><div class="gf-title sp">日報<\/div><div class="gf-top"><div class="gf-left"><table class="gf-meta">/);
+  assert.match(d, /<\/table><\/div><table class="gf-stamp">/);
+  assert.match(R.monthlyHtml(site, '2026-12'), /<div class="iss"><span>2026年12月分<\/span>　　<span>株式会社APT<\/span><\/div>/);
+  assert.ok(!/gf-top|gf-stamp/.test(R.infoHtml(site)));                 // 項目も押印欄もない帳票は、段を出さない
+  assert.ok(!/align-items: flex-end; gap: 6mm|dc-r/.test(R.PRINT_CSS));
+});

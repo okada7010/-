@@ -204,7 +204,13 @@ assert.match(await page.locator('#dailyPlan').innerText(), /（時間刻み）�
 ok('日報：時間刻みの工程表の、この日の予定（時間・作業・入場人数）が出る');
 await shot('daily');
 await act('dailyPrint').click();
-assert.match(await dlg().locator('.paper').innerText(), /^\s*日報[\s\S]*2026年12月26日[\s\S]*コンベヤ据付/);
+{ // 左の項目と押印欄は、上も下も同じ高さ
+  await page.waitForSelector('.modal .paper .gf-stamp');
+  const [a, b, a1, b1] = await page.evaluate(() => ['.gf-meta', '.gf-stamp', '.gf-meta tr', '.gf-stamp tr'].map(q => { const r = document.querySelector(`.modal .paper ${q}`).getBoundingClientRect(); return [r.top, r.bottom]; }));
+  assert.ok(Math.abs(a[0] - b[0]) < 1 && Math.abs(a[1] - b[1]) < 1, `項目 ${a} 押印欄 ${b}`);
+  assert.ok(Math.abs(a1[1] - b1[1]) < 1.5, `1段め：項目 ${a1} 押印欄 ${b1}`);
+}
+assert.match(await dlg().locator('.paper').innerText(), /^\s*株式会社APT\s*日報[\s\S]*2026年12月26日[\s\S]*コンベヤ据付/);
 assert.ok(!(await dlg().locator('.paper').innerText()).includes('作業報告書'));
 await shot('daily_print');
 {
