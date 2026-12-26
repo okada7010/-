@@ -1225,3 +1225,57 @@ test('全部の現場のファイル：中の1つが壊れていても、読め�
   const bad = new JSZip(); bad.file('zenbu.json', '{}'); bad.file('genba/001.zip', 'x');
   await assert.rejects(unpackAny(await bad.generateAsync({ type: 'uint8array' })), /読める現場がありません/);
 });
+
+// ── Ver1.10：報告メール ──
+import { reportMail, reportDates } from '../src/core/mail.js';
+
+test('報告メール（社内向け）：件名と本文に、その日の日報・工程の進捗・次回の作業・課題・TODO が入る', () => {
+  const s = sampleSite();
+  Object.assign(s.info, { koji: '2号機 昇降ワイヤ交換工事', kyaku: 'サンプル物流株式会社', tanto: '施工 花子', sekosha: '' });
+  const d = s.daily[0];
+  Object.assign(d, { date: '2026-12-23', weather: '晴', work: '資材の搬入\n養生', next: 'ワイヤの交換', issues: 'フォークリフトの手配が必要' });
+  const sc = s.schedules.find(x => x.unit === 'day'); sc.base = '';
+  const t = sc.tasks.find(x => x.name.includes('資材'));
+  L.setDailyProgress(s, d, t.id, 50);
+  s.todos.push({ no: 99, content: '手すりの発注', tanto: '山田', due: '2026-12-01', status: '対応中' });
+  const m = reportMail(s, { date: '2026-12-23', todayIso: '2026-12-23' });
+  assert.equal(m.subject, '【作業報告】2号機 昇降ワイヤ交換工事　12/23（水）');
+  const b = m.body;
+  assert.match(b, /^関係者各位\n\nお疲れ様です。株式会社APT 施工 花子です。\n/);
+  assert.match(b, /2026年12月23日（水）の作業について、下記のとおり報告します。/);
+  assert.match(b, /■ 作業内容\n天候：晴　作業者：\d+名（[^\n]*株式会社APT \d+名[^\n]*）[^\n]*\n資材の搬入\n養生\n/);
+  assert.match(b, /■ 工程の進捗（12\/23 時点）\n[^\n]*実績 \d+%（予定 \d+%、差 [+-−]?\d+ ポイント）/);
+  assert.match(b, /・資材[^\n]*：50%/);
+  assert.match(b, /■ 次回の作業\nワイヤの交換\n/);
+  assert.match(b, /■ 課題・連絡事項\nフォークリフトの手配が必要\n/);
+  assert.match(b, /未完了の TODO：\d+ 件（うち期限切れ \d+ 件）\n[\s\S]*・手すりの発注（対応者：山田、期限：12\/1 期限切れ）/);
+  assert.match(b, /以上、よろしくお願いします。\n\n-- \n株式会社APT\n施工 花子$/);
+  assert.ok(!/undefined|null|NaN/.test(m.subject + b));
+});
+
+test('報告メール（客先向け）：あいさつと宛先が変わり、社内の TODO・会社別の人数は入らない。宛先を入れれば、その名前になる', () => {
+  const s = sampleSite();
+  Object.assign(s.info, { koji: 'K工事', kyaku: 'サンプル物流株式会社', kyakuTanto: '設備課 佐藤', tanto: '施工 花子', sekosha: '株式会社テスト施工' });
+  s.daily[0].date = '2026-12-23'; s.daily[0].issues = '';
+  s.todos.push({ no: 99, content: '社内の宿題', tanto: '山田', due: '2026-12-01', status: '対応中' });
+  const b = reportMail(s, { date: '2026-12-23', kind: 'kyaku', todayIso: '2026-12-23' }).body;
+  assert.match(b, /^サンプル物流株式会社\n設備課 佐藤 様\n\nいつもお世話になっております。株式会社テスト施工の施工 花子です。\n/);
+  assert.match(b, /下記のとおりご報告いたします。/);
+  assert.match(b, /作業者：\d+名\n/);
+  assert.ok(!b.includes('社内の宿題') && !b.includes('TODO'));
+  assert.match(b, /以上、よろしくお願いいたします。/);
+  assert.match(reportMail(s, { date: '2026-12-23', kind: 'kyaku', to: '鈴木部長' }).body, /^サンプル物流株式会社\n鈴木部長 様\n/);
+  assert.match(reportMail(s, { date: '2026-12-23', to: '山田課長 殿' }).body, /^山田課長 殿\n/);
+});
+
+test('報告メール：日報のない日・工程表のない現場でも作れる。対象日の候補は、日報のある日（新しい順）', () => {
+  const s = sampleSite(); s.daily[0].date = '2026-12-23';
+  const b = reportMail(s, { date: '2026-12-24', todayIso: '2026-12-24' }).body;
+  assert.match(b, /■ 作業内容\nこの日の日報は、まだありません。/);
+  const e = newSite();
+  const m = reportMail(e, { date: '2026-12-24', todayIso: '2026-12-24' });
+  assert.equal(m.subject, '【作業報告】（工事名称なし）　12/24（木）');
+  assert.ok(!m.body.includes('■ 工程の進捗') && !/undefined|null|NaN/.test(m.body));
+  s.daily.push({ ...s.daily[0], id: 'x', date: '2026-12-25' }, { ...s.daily[0], id: 'y', date: '' });
+  assert.deepEqual(reportDates(s), ['2026-12-25', '2026-12-23']);
+});

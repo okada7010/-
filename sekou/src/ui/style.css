@@ -153,3 +153,9 @@ table.edit td.nw { white-space: nowrap; }
 /* 表の中の、計算して見せるだけの欄（作業者の時間など） */
 table.edit td.calc { padding: 5px 8px; white-space: nowrap; color: var(--sub); text-align: right; }
 table.edit td.calc.warn { color: var(--warn); font-weight: 700; }
+/* 報告メールのダイアログ */
+.mail { display: flex; flex-direction: column; gap: 6px; }
+.mail > input[type=text], .mail > textarea { width: 100%; box-sizing: border-box; }
+.mail textarea.mailbody { min-height: 46vh; line-height: 1.55; resize: vertical; white-space: pre-wrap; }
+.mail .grp.grow { flex: 1 1 260px; }
+.mail .grp.grow input { flex: 1 1 auto; min-width: 0; }

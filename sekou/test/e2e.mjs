@@ -843,6 +843,43 @@ ok('保存場所が使えないブラウザでも、ファイルの取り出し�
   await cR.close();
 }
 
+// ── Ver1.10：報告メール ──
+{
+  const cM = await browser.newContext({ viewport: { width: 1280, height: 800 }, locale: 'ja-JP', timezoneId: 'Asia/Tokyo', permissions: ['clipboard-read', 'clipboard-write'] });
+  const m = await cM.newPage(); m.setDefaultTimeout(6000);
+  m.on('pageerror', e => errors.push('v110 pageerror: ' + e.message));
+  await m.goto(url); await m.waitForFunction(() => window.__sekou);
+  assert.ok(await m.locator('#top [data-act="report"]').isDisabled()); // 現場がないうちは押せない
+  await m.click('[data-act="sample"]');
+  const dDate = await m.evaluate(() => window.__sekou.ctx.site.daily[0].date);
+  await m.click('#top [data-act="report"]');
+  const dl = m.locator('.modal').last();
+  assert.equal(await dl.locator('[aria-label="報告の対象日"]').inputValue(), dDate); // いちばん新しい日報の日
+  const subj = () => dl.locator('[aria-label="報告の件名"]').inputValue(), body = () => dl.locator('[aria-label="報告の本文"]').inputValue();
+  assert.match(await subj(), /^【作業報告】2号機 昇降ワイヤ交換工事　\d+\/\d+（.）$/);
+  assert.match(await body(), /^関係者各位\n\nお疲れ様です。[\s\S]*■ 作業内容\n[\s\S]*■ 工程の進捗[\s\S]*未完了の TODO[\s\S]*以上、よろしくお願いします。/);
+  await dl.locator('[aria-label="報告の向き"]').selectOption('kyaku');
+  assert.match(await body(), /^サンプル物流株式会社\n[^\n]* 様\n\nいつもお世話になっております。/);
+  assert.ok(!(await body()).includes('TODO'));
+  await dl.locator('[aria-label="報告の宛先"]').fill('設備課 佐藤');
+  assert.match(await body(), /^サンプル物流株式会社\n設備課 佐藤 様\n/);
+  await dl.locator('[aria-label="報告の対象日"]').fill('2030-01-15'); await dl.locator('[aria-label="報告の対象日"]').dispatchEvent('change');
+  assert.match(await body(), /2030年01月15日（火）[\s\S]*この日の日報は、まだありません。/);
+  await dl.locator('[aria-label="報告の本文"]').fill('手で直した本文');
+  await dl.locator('.foot button', { hasText: '本文をコピー' }).click();
+  await m.waitForFunction(() => [...document.querySelectorAll('#toasts .toast')].some(t => /本文をコピーしました/.test(t.textContent)));
+  assert.equal(await m.evaluate(() => navigator.clipboard.readText()), '手で直した本文'); // 手で直した文が、そのままコピーされる
+  await dl.locator('.foot button', { hasText: '件名をコピー' }).click();
+  await m.waitForFunction(() => [...document.querySelectorAll('#toasts .toast')].some(t => /件名をコピーしました/.test(t.textContent)));
+  assert.match(await m.evaluate(() => navigator.clipboard.readText()), /^【作業報告】/);
+  assert.equal(await m.locator('.modal').count(), 1); // コピーしても、閉じない
+  if (out) await m.screenshot({ path: join(out, 'v110_report.png') });
+  await dl.locator('.foot button', { hasText: '閉じる' }).click();
+  assert.equal(await m.locator('.modal').count(), 0);
+  ok('報告：上の「報告」で、その日の日報・工程の進捗から報告メールの件名と本文が出る（社内向け・客先向け、宛先、対象日、コピー）');
+  await cM.close();
+}
+
 assert.deepEqual(errors, []);
 ok('ブラウザのエラーなし');
 await browser.close();

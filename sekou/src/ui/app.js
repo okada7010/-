@@ -9,6 +9,7 @@ import { createSaver } from '../core/saver.js';
 import { adoptDailyMarks, pruneDailyProgress } from '../core/link.js';
 import { toBuffer } from '../core/xlsx.js';
 import { sampleSite } from '../core/sample.js';
+import { reportMail, reportDates } from '../core/mail.js';
 import * as tabInfo from './tab_info.js';
 import * as tabSched from './tab_sched.js';
 import * as tabDaily from './tab_daily.js';
@@ -95,6 +96,8 @@ function renderTop() {
       h('button', { 'data-act': 'save', class: 'primary', disabled: !site, title: 'この現場を、取り込んだファイルごと1つの zip に書き出す', onclick: saveSite }, '保存'),
       h('button', { 'data-act': 'saveAll', disabled: !store.sites.length, title: 'このブラウザにある全部の現場を、取り込んだファイルごと1つの zip に書き出す（バックアップ用）。「開く」で元に戻せます', onclick: saveAll }, '全現場を保存'),
       h('button', { 'data-act': 'sample', onclick: addSample }, 'サンプル')),
+    h('div', { class: 'grp' },
+      h('button', { 'data-act': 'report', disabled: !site, title: 'この現場の報告メールの文（件名・本文）を、日報と工程表から作って出す（送信はしません）', onclick: reportDlg }, '報告')),
     h('div', { class: 'spacer' }),
     h('span', { id: 'status', class: 'cap' }, statusText)));
   const tabs = clear(document.getElementById('tabs'));
@@ -129,6 +132,57 @@ function addSample() {
   ctx.save(); renderAll();
   toast('サンプルの現場（架空の内容）を追加しました。');
 }
+// 文字をクリップボードに入れる。入れられたら true
+async function copyText(t) {
+  try { await navigator.clipboard.writeText(t); return true; }
+  catch {
+    // クリップボードの機能が使えない開き方（古いブラウザなど）のときの、もう1つの方法
+    const ta = h('textarea', { style: 'position:fixed;left:0;top:0;opacity:0' });
+    ta.value = t; document.body.append(ta); ta.select();
+    let ok = false;
+    try { ok = document.execCommand('copy'); } catch { ok = false; }
+    ta.remove();
+    return ok;
+  }
+}
+
+// 報告：その日の日報と工程表から、報告メールの件名・本文を作って出す（送信はしない。コピーして、メールに貼る）
+function reportDlg() {
+  const site = ctx.site;
+  if (!site) return;
+  const v = { date: reportDates(site)[0] || today(), kind: 'naibu', to: '' };
+  const subject = h('input', { type: 'text', 'aria-label': '報告の件名' });
+  const body = h('textarea', { 'aria-label': '報告の本文', rows: 20, class: 'mailbody' });
+  const toIn = h('input', { type: 'text', 'aria-label': '報告の宛先', oninput: e => { v.to = e.target.value; draw(); } });
+  const hint = h('p', { class: 'cap' });
+  const draw = () => {
+    const m = reportMail(site, v);
+    subject.value = m.subject; body.value = m.body;
+    toIn.placeholder = v.kind === 'kyaku' ? `空なら、現場情報の客先担当（${site.info.kyakuTanto || 'ご担当者'}）` : '空なら「関係者各位」（例：○○部長）';
+    hint.textContent = site.daily.some(d => d.date === v.date)
+      ? '件名と本文は、ここで直せます。対象日・向き・宛先を変えると、文を作り直します（直した内容は消えます）。'
+      : 'この日の日報がありません。先に「日報・月報」で日報を入れると、作業内容・次回の作業・課題が入ります。';
+  };
+  draw();
+  const copy = async (el, name) => { toast(await copyText(el.value) ? `${name}をコピーしました。メールに貼り付けてください。` : `${name}をコピーできませんでした。欄の中を選んで、コピーしてください。`, undefined); return false; };
+  dialog({
+    title: '報告メール', wide: true,
+    body: h('div', { class: 'mail' },
+      h('div', { class: 'bar' },
+        h('span', { class: 'grp' }, h('span', { class: 'cap' }, '対象日'),
+          h('input', { type: 'date', 'aria-label': '報告の対象日', value: v.date, onchange: e => { if (e.target.value) { v.date = e.target.value; draw(); } } })),
+        h('span', { class: 'grp' }, h('span', { class: 'cap' }, '向き'),
+          h('select', { 'aria-label': '報告の向き', onchange: e => { v.kind = e.target.value; draw(); } },
+            h('option', { value: 'naibu' }, '社内向け'), h('option', { value: 'kyaku' }, '客先向け'))),
+        h('span', { class: 'grp grow' }, h('span', { class: 'cap' }, '宛先'), toIn)),
+      h('label', { class: 'cap' }, '件名'), subject,
+      h('label', { class: 'cap' }, '本文'), body,
+      hint,
+      h('p', { class: 'cap' }, 'このツールからは送信しません。コピーして、メールに貼り付けてください。送る前に、内容（特に客先向けの進捗・遅延の書き方）を確かめてください。')),
+    buttons: [{ label: '閉じる' }, { label: '件名をコピー', onClick: () => copy(subject, '件名') }, { label: '本文をコピー', primary: true, onClick: () => copy(body, '本文') }]
+  });
+}
+
 async function removeSite() {
   const s = ctx.site;
   if (!s) return;
