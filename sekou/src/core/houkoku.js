@@ -1,4 +1,5 @@
-// 作業報告書（工事・部品交換）：社内の統一フォーマット（原紙の「1回ver」「2回ver」）と同じ割り付けで、A4 縦・1ページに出す。
+// 作業報告書（工事・部品交換）：社内の統一フォーマット（原紙の「1回ver」「2回ver」）と同じ割り付けで、A4 縦に出す。
+// 1ページに入るときは1ページ。入りきらないときは、縮めずに、内容の切れ目で区切って2ページ目を作る（2026年12月26日の指示）。
 // 作り方は、社内の「作業報告書ルール（v2・2026年12月26日）」に合わせている。
 //   ・題名は「作業報告書」。作業日が1日なら 1回ver、2日なら 2回ver
 //   ・詳細は「■ 作業内容 → ■ 作業結果 → ■ 備考 → ■ 使用部品」の順（記入が無い見出しは作らない）。
@@ -6,7 +7,8 @@
 //   ・1行は全角45文字まで（長い文は、句読点などの切れ目で次の行へ送る）。英数字は半角
 //   ・外枠（3行目〜最終行）は、上・左・右・下とも太い実線。内側の線（作業者欄の点線など）は原紙のまま
 //   ・写真は、詳細の下に2枚1組（8枚まで）。上に「状況写真①　作業前」。大きさは全部同じ、最後の写真の下に2行あける
-//   ・使用部品が5明細以上のときは、詳細には「別紙参照」とだけ書き、2ページ目に別紙「部品使用明細」を付ける（2026年12月26日の指示。1ページ目は、これまでどおり1ページ）
+//   ・使用部品が5明細以上のときは、詳細には「別紙参照」とだけ書き、最後のページに別紙「部品使用明細」を付ける（2026年12月26日の指示）
+//   ・2ページ目から：上に題（「作業報告書（2／2）」）・発行日・管理No・顧客・設備名称・内容・作業日、その下に「詳細（続き）」。マス・字・外枠は1ページ目と同じ
 //   ・印刷は A4 縦・70%。原紙のマス（列 27px・行 24px）を、そのまま 0.7 倍して出す
 // ここは画面を使わない（割り付け・帳票の HTML）。Excel は houkoku_xlsx.js
 import { esc, fmtDate, toMin } from './util.js';
@@ -22,6 +24,9 @@ const LAY = {
   1: { top: 13, bottom: 58, photo: 31, workers: [[6, 27], [6, 31], [7, 27], [7, 31], [8, 27], [8, 31]] },
   2: { top: 17, bottom: 59, photo: 33, workers: [[7, 27], [7, 31], [8, 27], [8, 31], [9, 27], [9, 31], [10, 27], [10, 31]] }
 };
+const CONT = { top: 8, bottom: 57 };                                             // 2ページ目から：8〜57 行が詳細（上の 3〜5 行は2行に折り返せる高さなので、1行少ない）
+const NOTE = '（次ページへ続く）';
+const PITCH_MIN = 8, PITCH_GOOD = 12;                                           // 写真1組の行数：これより小さくはしない／ページを足すなら、ここまでは大きくする
 const MARU = '①②③④⑤⑥⑦⑧⑨⑩';
 const S = v => String(v ?? '');
 const isYmd = v => /^\d{4}-\d{2}-\d{2}$/.test(S(v));
@@ -130,47 +135,89 @@ export function hkSections(b) {
 
 const ratioOf = p => (+p.w > 0 && +p.h > 0 ? p.w / p.h : 4 / 3);
 
-// 割り付け：詳細の文を行に置き、その下に写真を置く。
-//   rows：[{ r（行）, kind：head 見出し／sub 号機などの見出し／item 文の1行目／cont 続きの行, text }]
+// 割り付け：詳細の文を行に置き、その下に写真を置く。1ページに入りきらないときは、縮めずに、次のページへ続ける。
+//   pages：[{ n（ページ）, top〜bottom（詳細の行）, more（次のページへ続く）}]。1ページ目は原紙の行（1回ver 13〜58・2回ver 17〜59）、2ページ目からは 8〜57
+//   rows：[{ p（ページ。0 から）, r（行）, kind：head 見出し／sub 号機などの見出し／item 文の1行目／cont 続きの行／note「次ページへ続く」, text }]
 //   photo：{ start, pitch（1組の行数：見出し1行＋写真）, same（同じ縦横比にそろえたか）, base（そろえた縦横比）, cropped（端を切ったか）,
-//            list：[{ id, cap, row（見出しの行）, col（左端の列）, w, h（px）, x（枠の左からの位置 px）}] }
-//   over：原紙の行数（1回ver 58・2回ver 59）で足りない行数。0 でなければ行を足し、印刷で1ページに縮める
+//            list：[{ id, cap, p（ページ）, row（見出しの行）, col（左端の列）, w, h（px）, x（枠の左からの位置 px）}] }
+//   warns：確かめること　notes：知らせ（ページを分けた、など）
+// 文の区切り方：見出し（■）ごとのまとまりを、できるだけ分けない。
+//   ・ページの6割より下で、次のまとまりが入りきらない → まとまりの手前で区切る
+//   ・それより上、または、まとまりが1ページより長い → まとまりの途中（文と文の間）で区切り、次のページは「見出し（続き）」から
+//   ・2行以上の文は、途中で分けない（1ページより長い文だけ、行で分ける）
+// 写真：大きさは全部同じ。ページを足さずに1組 8 行以上で入れば、文の下に全部置く。入らなければ、次のページにも分ける（1組 12 行以上になる分け方のうち、文の下に置く数が多いもの）
 export function hkLayout(b, photos = b?.photos) {
-  const ver = hkDays(b).length >= 2 ? 2 : 1, lay = LAY[ver], rows = [], warns = [];
-  let r = lay.top;
-  for (const sec of hkSections(b)) {
-    rows.push({ r: r++, kind: 'head', text: sec.title });
-    for (const it of sec.items) it.lines.forEach((line, n) => rows.push({ r: r++, kind: it.sub ? 'sub' : n ? 'cont' : 'item', text: line }));
+  const ver = hkDays(b).length >= 2 ? 2 : 1, lay = LAY[ver], rows = [], warns = [], notes = [];
+  const pages = [{ n: 1, top: lay.top, bottom: lay.bottom, more: false }];
+  const secs = hkSections(b), size = sec => 1 + sec.items.reduce((n, it) => n + it.lines.length, 0);
+  const ph = (Array.isArray(photos) ? photos : []).filter(p => p && p.id).slice(0, HK_PHOTO_MAX);
+  const pairs = Math.ceil(ph.length / 2);
+  let p = 0, r = lay.top;
+  // 写真の始まりの行と、1組に使える行数（ページ pg の、文の次の行 r0 から。最後の写真の下に2行あける）
+  const room = (pg, r0) => {
+    let start = pg.n === 1 ? Math.max(lay.photo, r0) : r0;
+    if (Math.floor((pg.bottom - 2 - start + 1) / pairs) < 7) start = r0;        // 7・8枚（4段）は、いつもの行からでは入らない：文のすぐ下（1行空けて）から並べる
+    return { start, rows: pg.bottom - 2 - start + 1 };
+  };
+  // 1ページに入るか（文が原紙の行に入り、写真が1組 8 行以上で入る）
+  const end = lay.top + secs.reduce((n, sec) => n + size(sec) + 1, 0);           // 文の次（1行空けた）の行
+  const one = end - 2 <= lay.bottom && (!pairs || Math.floor(room(pages[0], end).rows / pairs) >= PITCH_MIN);
+  const limit = () => pages[p].bottom - (one ? 0 : 1);                           // 分けるときは、ページの最後の行を「次ページへ続く」のために空けておく
+  const next = () => {
+    rows.push({ p, r: pages[p].bottom, kind: 'note', text: NOTE });
+    pages[p].more = true;
+    pages.push({ n: pages.length + 1, top: CONT.top, bottom: CONT.bottom, more: false });
+    p++; r = CONT.top;
+  };
+  const fresh = CONT.bottom - 1 - CONT.top;                                      // 新しいページに、見出しの下へ置ける行数
+  for (const sec of secs) {
+    if (r + size(sec) - 1 > limit() && r > pages[p].top) {
+      const used = (r - pages[p].top) / (limit() - pages[p].top + 1), first = r + sec.items[0].lines.length <= limit();
+      if ((used >= 0.6 && size(sec) - 1 <= fresh) || !first) next();             // まとまりの手前で区切る（見出しと最初の文も入らないときも）
+    }
+    const head = more => rows.push({ p, r: r++, kind: 'head', text: more ? `${sec.title}（続き）` : sec.title });
+    head(false);
+    for (const it of sec.items) {
+      const top = rows.at(-1).kind === 'head' && rows.at(-1).p === p;            // 見出しのすぐ下
+      if (r + it.lines.length - 1 > limit() && !top && it.lines.length <= fresh) { next(); head(true); }
+      it.lines.forEach((line, n) => {
+        if (r > limit()) { next(); head(true); }                                 // 1ページより長い文：行で分ける
+        rows.push({ p, r: r++, kind: it.sub ? 'sub' : n ? 'cont' : 'item', text: line });
+      });
+    }
     r++;                                                                       // 見出しの間は1行空ける
   }
-  let bottom = Math.max(lay.bottom, rows.length ? rows.at(-1).r : 0);
-  const ph = (Array.isArray(photos) ? photos : []).filter(p => p && p.id).slice(0, HK_PHOTO_MAX);
   let photo = null;
-  if (ph.length) {
+  if (pairs) {
     const boxW = 15 * COL_PX;                                                  // 左は B〜P 列、右は S〜AG 列（15 列ずつ）
-    const pairs = Math.ceil(ph.length / 2);
-    let start = Math.max(lay.photo, r);
-    if (Math.floor((bottom - 2 - start + 1) / pairs) < 7) start = r;            // 7・8枚（4段）は、いつもの行からでは入らない：文のすぐ下（1行空けて）から並べる
-    let pitch = Math.floor((bottom - 2 - start + 1) / pairs);
-    if (pitch < 7) { pitch = 7; bottom = start + pairs * 7 + 1; }               // 入りきらない：行を足す
     const rs = ph.map(ratioOf).sort((x, y) => x - y), base = rs[Math.floor(rs.length / 2)];
     const same = rs.every(x => Math.min(x, base) / Math.max(x, base) >= 0.88); // 近い縦横比なら、端を少し切ってそろえる（引き伸ばさない）
-    const maxH = (pitch - 2) * ROW_PX;
-    const hRaw = Math.min(maxH, ...(same ? [boxW / base] : ph.map(p => boxW / ratioOf(p))));
-    const size = q => (hRaw * q >= boxW - 0.5 ? { w: boxW, h: Math.floor(hRaw) } : { w: Math.floor(hRaw * q + 1e-6), h: Math.floor(hRaw) });
+    const full = Math.min(...(same ? [boxW / base] : ph.map(q => boxW / ratioOf(q))));   // 幅いっぱいに置いたときの高さ
+    const want = Math.ceil((full + 6) / ROW_PX) + 2;                           // そのときの1組の行数
+    const here = room(pages[p], r), rest = CONT.bottom - 2 - CONT.top + 1;     // rest：新しいページに写真を置ける行数
+    let n1 = pairs, pitch = Math.floor(here.rows / pairs);                      // n1：文の下に置く組の数
+    if (pitch < PITCH_MIN) {
+      for (n1 = pairs - 1; n1 >= 0; n1--) {
+        pitch = Math.min(n1 ? Math.floor(here.rows / n1) : Infinity, Math.floor(rest / (pairs - n1)));
+        if (!n1 || pitch >= Math.min(PITCH_GOOD, want)) break;
+      }
+    }
+    const hRaw = Math.min((pitch - 2) * ROW_PX, full);
+    const fit = q => (hRaw * q >= boxW - 0.5 ? { w: boxW, h: Math.floor(hRaw) } : { w: Math.floor(hRaw * q + 1e-6), h: Math.floor(hRaw) });
     pitch = Math.min(pitch, Math.ceil((hRaw + 6) / ROW_PX) + 2);
-    const list = ph.map((p, i) => {
-      const z = size(same ? base : ratioOf(p)), cap = S(p.cap).trim();
-      return { id: p.id, cap: `状況写真${MARU[i]}${cap ? `　${toHan(cap)}` : ''}`, row: start + Math.floor(i / 2) * pitch, col: i % 2 ? 19 : 2, w: z.w, h: z.h, x: Math.floor((boxW - z.w) / 2) };
+    const at = p;
+    if (n1 < pairs) next();
+    const list = ph.map((q, i) => {
+      const z = fit(same ? base : ratioOf(q)), cap = S(q.cap).trim(), k = Math.floor(i / 2);
+      return { id: q.id, cap: `状況写真${MARU[i]}${cap ? `　${toHan(cap)}` : ''}`, p: k < n1 ? at : at + 1, row: k < n1 ? here.start + k * pitch : CONT.top + (k - n1) * pitch, col: i % 2 ? 19 : 2, w: z.w, h: z.h, x: Math.floor((boxW - z.w) / 2) };
     });
     const cropped = same && rs[0] / rs.at(-1) < 0.99;
     if (cropped) warns.push('写真の縦横比が少し違うため、端を少し切って、同じ大きさにそろえました。大事な部分が切れていないか、帳票で確かめてください。');
     if (!same) warns.push('写真の縦横比が大きく違うため、同じ大きさにそろえていません（高さだけそろえています）。そろえるときは、向き・形の近い写真に替えてください。');
-    photo = { start, pitch, same, base, cropped, list };
+    photo = { start: list[0].row, pitch, same, base, cropped, list };
   }
-  const over = bottom - lay.bottom;
-  if (over > 0) warns.push(`詳細${ph.length ? 'と写真' : ''}が、原紙の行数より ${over} 行多くなっています。1ページに収めるため、全体を縮めて出します（文を短くするか、写真を減らすと、元の大きさで出ます）。`);
-  return { ver, top: lay.top, bottom, over, rows, photo, warns };
+  if (pages.length > 1) notes.push(`詳細${pairs ? 'と写真' : ''}が1ページに入りきらないため、縮めずに、${pages.length}ページに分けて出します（2ページ目からは、上に題・顧客・設備名称・内容・作業日を付けた、詳細の続きです。1ページにするときは、文を短くするか、写真を減らします）。`);
+  return { ver, top: lay.top, bottom: lay.bottom, over: 0, rows, photo, warns, notes, pages };
 }
 
 // ファイル名：【作業報告書】顧客名_K＋作業日 yyMMdd＋管理No_内容_作業日 yyyyMMdd（使えない文字は「・」。Excel と PDF は同じ名前）
@@ -208,10 +255,12 @@ export function hkChecks(b, by = '') {
   if (word.length) add('warn', `言い回し・用語：${word.map(([x, y]) => `「${x instanceof RegExp ? x.source.replace(/\(.*$/, '') : x}」は ${y}`).join('、')} にそろえます。`);
   const tr = TROUBLE.filter(x => text.includes(x));
   if (tr.length) add('warn', `「${tr.join('」「')}」は、トラブル報告書の見出しです。作業報告書では使いません（何を交換・施工し、どうなったかを書きます）。`);
-  for (const x of hkLayout(b).warns) add('warn', x);
+  const L = hkLayout(b);
+  for (const x of L.warns) add('warn', x);
+  for (const x of L.notes) add('info', x);
   const nParts = hkParts(b).length;
   if (nParts >= HK_BESSHI_MIN) {
-    add('info', `使用部品が ${nParts} 明細あります。${HK_BESSHI_MIN} 明細以上のため、詳細には「別紙参照」と書き、2ページ目に別紙「部品使用明細」を付けます（Excel は2枚目のシート）。`);
+    add('info', `使用部品が ${nParts} 明細あります。${HK_BESSHI_MIN} 明細以上のため、詳細には「別紙参照」と書き、${L.pages.length + 1}ページ目に別紙「部品使用明細」を付けます（Excel は${L.pages.length + 1}枚目のシート）。`);
     // 別紙の欄は2行まで。入りきらないものを知らせる
     hkParts(b).forEach((part, n) => { for (const [label, c1, c2, key] of PARTS_COLS) if (key && zenWidth(part[key]) > partCap(c1, c2)) add('warn', `部品使用明細の ${n + 1} 行目の「${label}」が長く、欄（2行）に入りきりません（全角${partCap(c1, c2)}文字まで）。`); });
   }
@@ -224,12 +273,30 @@ export function hkChecks(b, by = '') {
 // cells：[{ r1, c1, r2, c2, v（文字）, cls（ttl 題／l 左寄せの文／wrap 折り返す欄／fit 作業者の欄）, x（Excel に入れる値の種類）, seal（作成者）, photo, ui（原紙で MS UI Gothic の欄）}]
 // hline(r, c)：r 行目の下の線（M 太い実線／t 細い実線／d 点線／h ごく細い線／W 二重線。無ければ ''）　vline(c, r)：c 列目の右の線（c＝0 は左端）
 const RANK = 'hdtWM';
-export function hkSheet(site, doc, rev) {
-  const r0 = rev || doc.cur, b = r0?.body || {}, by = S(r0?.by || site?.info?.tanto).trim();
-  const L = hkLayout(b), ver = L.ver, two = ver === 2, bottom = L.bottom, hd = two ? 14 : 10;
+// 詳細の文・「次ページへ続く」・写真を、欄にする（1ページ目も、2ページ目からも同じ）
+function detail(cell, L, pi) {
+  for (const row of L.rows.filter(x => x.p === pi)) {
+    if (row.kind === 'head') { cell(row.r, 2, row.r, 2, '■'); cell(row.r, 3, row.r, 34, row.text, { cls: 'l' }); }
+    else if (row.kind === 'sub') cell(row.r, 3, row.r, 34, row.text, { cls: 'l' });
+    else if (row.kind === 'note') cell(row.r, 2, row.r, 33, row.text, { cls: 'r' });
+    else { if (row.kind === 'item') cell(row.r, 3, row.r, 3, '・'); cell(row.r, 4, row.r, 34, row.text, { cls: 'l' }); }
+  }
+  const photos = (L.photo?.list || []).filter(x => x.p === pi);
+  for (const p of photos) {
+    cell(p.row, p.col, p.row, p.col + 14, p.cap);
+    cell(p.row + 1, p.col, p.row + Math.ceil((p.h + 6) / ROW_PX), p.col + 14, '', { cls: 'pc', photo: p }); // 写真がかかる行まで（6px 下げて置く）
+  }
+  return photos;
+}
+const maker = () => {
   const cells = [], H = [], V = [];
-  const cell = (r1, c1, r2, c2, v = '', o = {}) => cells.push({ r1, c1, r2, c2, v: S(v), ...o });
-  const h = (r, c1, c2, s) => H.push({ r, c1, c2, s }), v = (c, r1, r2, s) => V.push({ c, r1, r2, s });
+  return { cells, H, V, cell: (r1, c1, r2, c2, v = '', o = {}) => cells.push({ r1, c1, r2, c2, v: S(v), ...o }), h: (r, c1, c2, s) => H.push({ r, c1, c2, s }), v: (c, r1, r2, s) => V.push({ c, r1, r2, s }) };
+};
+
+// 1ページ目（原紙の「1回ver」「2回ver」）
+function firstSheet(b, by, L) {
+  const ver = L.ver, two = ver === 2, bottom = L.bottom, hd = two ? 14 : 10;
+  const { cells, H, V, cell, h, v } = maker();
   const k = hkKokyaku(b), ws = hkWorkers(b, ver), days = hkDays(b);
 
   cell(1, 1, 2, 26, '作業報告書', { cls: 'ttl' });
@@ -253,15 +320,7 @@ export function hkSheet(site, doc, rev) {
     cell(r, 22, r + 1, 26, '作業時間', o); cell(r, 27, r + 1, 32, d.min == null ? '' : String(d.min), { ...o, x: { t: 'dur', min: d.min } }); cell(r, 33, r + 1, 34, '分', o);
   });
   cell(hd + 1, 1, hd + 2, 34, '詳　　　細');
-  for (const row of L.rows) {
-    if (row.kind === 'head') { cell(row.r, 2, row.r, 2, '■'); cell(row.r, 3, row.r, 34, row.text, { cls: 'l' }); }
-    else if (row.kind === 'sub') cell(row.r, 3, row.r, 34, row.text, { cls: 'l' });
-    else { if (row.kind === 'item') cell(row.r, 3, row.r, 3, '・'); cell(row.r, 4, row.r, 34, row.text, { cls: 'l' }); }
-  }
-  for (const p of L.photo?.list || []) {
-    cell(p.row, p.col, p.row, p.col + 14, p.cap);
-    cell(p.row + 1, p.col, p.row + Math.ceil((p.h + 6) / ROW_PX), p.col + 14, '', { cls: 'pc', photo: p }); // 写真がかかる行まで（6px 下げて置く）
-  }
+  const photos = detail(cell, L, 0);
 
   // 外枠：上・左・右・下とも太い実線（原紙は、作業者欄の右端が点線・上の表の外枠が細い線）
   h(2, 1, 34, 'M'); h(bottom, 1, 34, 'M'); v(0, 3, bottom, 'M'); v(34, 3, bottom, 'M');
@@ -273,14 +332,43 @@ export function hkSheet(site, doc, rev) {
   h(hd + 2, 1, 34, 'W');
   for (let r = hd + 3; r < bottom; r++) h(r, 1, 34, 'h');
   const rowPx = r => (!two && r >= 3 && r <= 10 ? 26.8 : ROW_PX);               // 原紙の行の高さ：18pt（1回ver の 3〜10 行目は 20.1pt）
-  return { ver, name: `${ver}回ver`, cls: `hk${ver}`, bottom, over: L.over, scale: scaleOf(rowPx, LAY[ver].bottom, bottom), layout: L, by, cells, ...linesOf(H, V), rowPx };
+  return { ver, name: `${ver}回ver`, cls: `hk${ver}`, bottom, over: 0, scale: 1, layout: L, photos, by, cells, ...linesOf(H, V), rowPx };
 }
+
+// 2ページ目から：上に、題（何ページ目か）・発行日・管理No・顧客・設備名称・内容・作業日。その下に、詳細の続き。
+// マス（34列）・字・外枠（太い実線）・詳細の線は、1ページ目と同じ。押印欄は1ページ目だけ
+function contSheet(b, L, pi) {
+  const pg = L.pages[pi], bottom = pg.bottom, k = hkKokyaku(b), days = hkDays(b);
+  const { cells, H, V, cell, h, v } = maker();
+  cell(1, 1, 2, 26, `作業報告書（${pg.n}／${L.pages.length}）`, { cls: 'ttl' });
+  cell(1, 27, 1, 29, '発行日'); cell(1, 30, 1, 34, fmtDate(b.hakko), { x: { t: 'date', iso: S(b.hakko) } });
+  cell(2, 27, 2, 29, '管理No'); cell(2, 30, 2, 34, hkKanriNo(b.kanriNo));
+  cell(3, 1, 3, 4, '顧客/担当者'); cell(3, 5, 3, 34, k.text, { cls: 'wrap', x: k.name && !k.tanto ? { t: 'onchu', name: k.name } : null });
+  cell(4, 1, 4, 4, '設備名称'); cell(4, 5, 4, 34, toHan(S(b.setsubi).trim()), { cls: 'wrap' });
+  cell(5, 1, 5, 4, '内容'); cell(5, 5, 5, 21, [b.naiyo, days.length > 1 ? b.naiyo2 : ''].map(x => toHan(S(x).trim())).filter(Boolean).join('　／　'), { cls: 'wrap' });
+  cell(5, 22, 5, 25, '作業日'); cell(5, 26, 5, 34, days.map(d => fmtDate(d.date)).filter(Boolean).join('、'), { cls: 'wrap' });
+  cell(6, 1, 7, 34, '詳　　　細（続き）');
+  const photos = detail(cell, L, pi);
+  h(2, 1, 34, 'M'); h(bottom, 1, 34, 'M'); v(0, 3, bottom, 'M'); v(34, 3, bottom, 'M');
+  h(3, 1, 34, 't'); h(4, 1, 34, 't'); h(5, 1, 34, 't'); h(7, 1, 34, 'W');
+  v(4, 3, 5, 't'); v(21, 5, 5, 't'); v(25, 5, 5, 't');
+  for (let r = 8; r < bottom; r++) h(r, 1, 34, 'h');
+  const rowPx = r => (r >= 3 && r <= 5 ? 36 : ROW_PX);                          // 顧客〜内容の行は、2行に折り返せる高さ
+  return { name: `${pg.n}ページ目`, cls: 'hkc', bottom, over: 0, scale: 1, photos, cells, ...linesOf(H, V), rowPx };
+}
+
+// 帳票の全部のページ：1ページ目、（入りきらないときは）2ページ目から、（使用部品が5明細以上なら）別紙「部品使用明細」
+export function hkSheets(site, doc, rev) {
+  const r0 = rev || doc.cur, b = r0?.body || {}, by = S(r0?.by || site?.info?.tanto).trim(), L = hkLayout(b);
+  return [firstSheet(b, by, L), ...L.pages.slice(1).map((_, n) => contSheet(b, L, n + 1)), hkPartsSheet(site, doc, rev)].filter(Boolean);
+}
+export const hkSheet = (site, doc, rev) => hkSheets(site, doc, rev)[0];        // 1ページ目
 
 const linesOf = (H, V) => {
   const best = list => list.reduce((a, x) => (!a || RANK.indexOf(x.s) > RANK.indexOf(a) ? x.s : a), '');
   return { hline: (r, c) => best(H.filter(x => x.r === r && x.c1 <= c && c <= x.c2)), vline: (c, r) => best(V.filter(x => x.c === c && x.r1 <= r && r <= x.r2)) };
 };
-// 行が原紙より多いとき、1ページの高さに収めるための縮尺（原紙の高さ ÷ いまの高さ。収まっていれば 1）
+// 別紙の明細が1ページより多いとき、1ページの高さに収めるための縮尺（1ページの高さ ÷ いまの高さ。収まっていれば 1）
 const sumPx = (rowPx, n) => { let y = 0; for (let r = 1; r <= n; r++) y += rowPx(r); return y; };
 const scaleOf = (rowPx, base, bottom) => (bottom > base ? +(sumPx(rowPx, base) / sumPx(rowPx, bottom)).toFixed(4) : 1);
 
@@ -313,20 +401,21 @@ export function hkPartsSheet(site, doc, rev) {
   return { name: '部品使用明細', cls: 'hkp', bottom, over: Math.max(0, parts.length - PARTS_PAGE), scale: scaleOf(rowPx, top + PARTS_PAGE, bottom), cells, ...linesOf(H, V), rowPx };
 }
 
-// 原紙の 1px を、70% で刷ったときの長さ（mm）。k：行が多いときの縮尺
+// 原紙の 1px を、70% で刷ったときの長さ（mm）。k：別紙の明細が多いときの縮尺
 const mm = (px, k = 1) => +(px * 0.7 * k * 25.4 / 96).toFixed(3);
 
 export const HOUKOKU_CSS = `
-/* 作業報告書（統一フォーマット：原紙の 34 列を、70% の大きさで）。--hk：行が原紙より多いときに、1ページに収めるための縮尺 */
+/* 作業報告書（統一フォーマット：原紙の 34 列を、70% の大きさで）。--hk：別紙の明細が多いときに、1ページに収めるための縮尺 */
 .rp .hk { --hk: 1; font-family: "ＭＳ ゴシック", "MS Gothic", "IPAGothic", "Osaka-Mono", "Noto Sans Mono CJK JP", monospace; font-size: calc(7.7pt * var(--hk)); line-height: 1.15; color: #000; }
 .rp .hk table { width: calc(${mm(HK_COLS * COL_PX)}mm * var(--hk)); margin: 0 auto; table-layout: fixed; border-collapse: collapse; }
 .rp .hk col { width: calc(${mm(COL_PX)}mm * var(--hk)); }
 .rp .hk td { border: 0 solid #000; padding: 0 calc(.4mm * var(--hk)); font-size: calc(7.7pt * var(--hk)); font-weight: 400; color: #000; background: none; text-align: center; vertical-align: middle; white-space: nowrap; overflow: hidden; }
 .rp .hk td.l { text-align: left; }
+.rp .hk td.r { text-align: right; }
 .rp .hk td.ttl { font-size: calc(15.4pt * var(--hk)); }
 .rp .hk td.wrap { white-space: normal; }
 .rp .hk td.wrap div { max-height: 2.3em; overflow: hidden; }
-.rp .hkp td.wrap { overflow-wrap: anywhere; }
+.rp .hkp td.wrap, .rp .hkc td.wrap { overflow-wrap: anywhere; }
 .rp .hk td.bb-M { border-bottom: 2px solid #000; }
 .rp .hk td.bb-t { border-bottom: 1px solid #000; }
 .rp .hk td.bb-d { border-bottom: 1px dotted #000; }
@@ -342,7 +431,7 @@ export const HOUKOKU_CSS = `
 .rp .hk svg.seal { width: calc(9mm * var(--hk)); height: calc(9mm * var(--hk)); }
 `;
 
-// 帳票の1枚（表）。sh：hkSheet / hkPartsSheet の返す値。
+// 帳票の1枚（表）。sh：hkSheets の返す値の1つ。
 // 列は、原紙の 34 列（27px ずつ）。写真があるときは、写真の左右の端にも境目を足す（写真の横まで詳細の線を引き、写真の下には線を引かない）
 function gridHtml(sh, opt = {}) {
   const k = sh.scale || 1;
@@ -386,8 +475,8 @@ function gridHtml(sh, opt = {}) {
 }
 
 // 印刷・PDF 用の帳票。opt.photos：{ 写真の id: 画像の URL（data URL）}
-// 1ページ目が作業報告書。使用部品が5明細以上なら、2ページ目に別紙「部品使用明細」（.sheet ごとにページが分かれる）
+// 1ページ目が作業報告書。入りきらないときは2ページ目から続き、使用部品が5明細以上なら、最後に別紙「部品使用明細」（.sheet ごとにページが分かれる）
 export function houkokuHtml(site, doc, rev, opt = {}) {
-  const sheets = [hkSheet(site, doc, rev), hkPartsSheet(site, doc, rev)].filter(Boolean);
+  const sheets = hkSheets(site, doc, rev);
   return keepWhole(`<div class="rp" lang="ja">${sheets.map(sh => `<div class="sheet">${gridHtml(sh, opt)}</div>`).join('')}</div>`);
 }

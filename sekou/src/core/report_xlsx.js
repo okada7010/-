@@ -1,0 +1,30 @@
+// 帳票と同じ見た目の Excel にする資料の決まり（現場情報・工程表〔時間刻み〕・日報・月報・TODO・台帳・型から作った文書）。
+//   印刷・PDF と同じ帳票（HTML）を、そのまま Excel の方眼に置く（ui/html_xlsx.js → core/grid_xlsx.js）。押印欄・作成者の印・写真も、帳票と同じ位置に入る。
+//   返す値：{ sheets: [{ name, html, landscape }], data(wb)：取り込み用のシートを足す（出した Excel を読み戻せるように）, plain()：帳票を絵にできないブラウザで出す、表だけの Excel }
+//   施工管理工程表（1日刻み）・作業指示書・KYシート・作業報告書は、様式どおりの Excel が別にある（null を返す）
+import { DOC_GROUPS } from './model.js';
+import { TEMPLATES } from './templates.js';
+import { infoHtml, scheduleHtml, dailyHtml, monthlyHtml, todoHtml, ledgerHtml, docHtml } from './report.js';
+import { infoWorkbook, scheduleWorkbook, dailyWorkbook, monthlyWorkbook, todoWorkbook, ledgerWorkbook } from './xlsx.js';
+import { docWorkbook } from './forms_xlsx.js';
+
+export const IMPORT_SHEET = '取り込み用';
+const OWN_FORM = ['shiji', 'ky', 'houkoku'];
+
+export const infoXl = site => ({ sheets: [{ name: '現場情報', html: infoHtml(site) }], data: wb => infoWorkbook(site, wb, IMPORT_SHEET), plain: () => infoWorkbook(site) });
+// 工程表：時間刻みは、帳票と同じ見た目（A4 横）＋取り込み用の表。1日刻み（施工管理工程表）は、様式どおりの Excel（null）
+export const scheduleXl = (site, s) => (s.unit === 'day' ? null
+  : { sheets: [{ name: '工程表', html: scheduleHtml(site, s), landscape: true }], data: wb => scheduleWorkbook(site, s, {}, wb, IMPORT_SHEET), plain: () => scheduleWorkbook(site, s) });
+// o：{ urls: 写真の data URL, bytes: 写真の中身 }
+export const dailyXl = (site, d, o = {}) => ({
+  sheets: [{ name: '日報', html: dailyHtml(site, d, 'houkoku', { photos: o.urls }) }, { name: '現場用日報', html: dailyHtml(site, d, 'al') }],
+  plain: () => dailyWorkbook(site, d, { photos: o.bytes })
+});
+export const monthlyXl = (site, ym) => ({ sheets: [{ name: '工事月報', html: monthlyHtml(site, ym) }], plain: () => monthlyWorkbook(site, ym) });
+export const todoXl = (site, todos) => ({ sheets: [{ name: '課題管理表', html: todoHtml(site, todos), landscape: true }], data: wb => todoWorkbook(site, todos, wb, IMPORT_SHEET), plain: () => todoWorkbook(site, todos) });
+export const ledgerXl = (site, group) => ({ sheets: [{ name: `${DOC_GROUPS[group]}台帳`, html: ledgerHtml(site, group), landscape: true }], plain: () => ledgerWorkbook(site, group) });
+export function docXl(site, doc, rev = null) {
+  const tpl = TEMPLATES[doc.tpl];
+  if (!tpl || OWN_FORM.includes(doc.tpl)) return null;
+  return { sheets: [{ name: tpl.name || doc.type || '資料', html: docHtml(site, doc, rev), landscape: !!tpl.landscape }], plain: () => docWorkbook(site, doc, rev) };
+}

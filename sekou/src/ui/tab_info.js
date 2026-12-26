@@ -4,7 +4,8 @@ import { readTableFile } from './importer.js';
 import { INFO_FIELDS, EQUIP_COLS, siteLabel, equipFromRows, equipFromJson } from '../core/model.js';
 import { labelPairs, parseDateCell } from '../core/table.js';
 import { infoHtml } from '../core/report.js';
-import { infoWorkbook } from '../core/xlsx.js';
+import { infoXl, IMPORT_SHEET } from '../core/report_xlsx.js';
+import { reportWorkbook } from './html_xlsx.js';
 import { safeName } from '../core/util.js';
 
 export function render(root, ctx) {
@@ -14,7 +15,7 @@ export function render(root, ctx) {
     h('div', { class: 'bar' },
       h('button', { 'data-act': 'infoImport', onclick: () => importInfo(ctx) }, '取り込み（Excel・CSV・JSON）'),
       h('div', { class: 'spacer' }),
-      h('button', { 'data-act': 'infoXlsx', onclick: () => ctx.xlsx(`現場情報_${safeName(siteLabel(site))}.xlsx`, infoWorkbook(site)) }, 'Excel'),
+      h('button', { 'data-act': 'infoXlsx', onclick: async () => ctx.xlsx(`現場情報_${safeName(siteLabel(site))}.xlsx`, await reportWorkbook(infoXl(site))) }, 'Excel'),
       h('button', { 'data-act': 'infoPrint', class: 'primary', onclick: () => preview('現場情報', infoHtml(site)) }, '印刷・PDF')),
     h('p', { class: 'cap' }, 'ここに入れた客先名・工事名・工期・担当は、工程表・日報・月報・施工資料の見出しに入ります。'));
   for (const g of [...new Set(INFO_FIELDS.map(f => f.group))]) {
@@ -36,7 +37,8 @@ async function importInfo(ctx) {
       for (const f of INFO_FIELDS) if (src[f.k] != null && String(src[f.k]).trim() !== '') found[f.k] = String(src[f.k]);
       equip = equipFromJson(src.equip);
     } else {
-      const sheets = await readTableFile(file);
+      const all = await readTableFile(file);
+      const sheets = all.some(s => s.name === IMPORT_SHEET) ? all.filter(s => s.name === IMPORT_SHEET) : all; // このツールで出した Excel は、取り込み用のシートを読む（1枚目は、印刷と同じ見た目の帳票）
       for (const s of sheets) { found = { ...labelPairs(s.rows, INFO_FIELDS), ...found }; if (!equip.length) equip = equipFromRows(s.rows); }
       for (const f of INFO_FIELDS) {
         if (!(f.k in found)) continue;

@@ -89,9 +89,10 @@ function ganttWorkbook(site, s, opt) {
 
 // ── 工程表（A4横・1ページ） ──
 // opt.seal：作成者の印（PNG）。施工管理工程表の「作成」の欄に貼る
-export function scheduleWorkbook(site, s, opt = {}) {
+// wb・name：時間刻みの表を、ほかのブックに「取り込み用」のシートとして足すとき（report_xlsx.js）
+export function scheduleWorkbook(site, s, opt = {}, wb = book(), name = '工程表') {
   if (s.unit === 'day') return ganttWorkbook(site, s, opt);
-  const wb = book(), ws = addSheet(wb, '工程表', true, true);
+  const ws = addSheet(wb, name, true, true);
   const i = site.info, days = scheduleDays(s), spd = slotsPerDay(s), hour = s.unit === 'hour';
   const total = Math.max(days.length * spd, 1), last = 3 + total;
   ws.getColumn(1).width = 36; ws.getColumn(2).width = hour ? 13 : 9; ws.getColumn(3).width = hour ? 13 : 9;
@@ -192,18 +193,19 @@ export function scheduleWorkbook(site, s, opt = {}) {
 }
 
 // ── TODO ──
-export function todoWorkbook(site, todos) {
-  const wb = book(), i = site.info;
+// wb・name：ほかのブックに、取り込み用のシートとして足すとき（帳票と同じ見た目の Excel の2枚目）
+export function todoWorkbook(site, todos, wb = book(), name = '課題管理表') {
+  const i = site.info;
   const widths = { no: 6, date: 12, place: 14, bunrui: 12, kihyo: 10, content: 40, tanto: 10, due: 12, joukyo: 30, status: 10, done: 12, memo: 20 };
-  tableSheet(wb, '課題管理表', '課題管理表（TODO）', [...basicMeta(i), ['更新', `${fmtDate(today())}　${i.tanto || ''}`]],
+  tableSheet(wb, name, '課題管理表（TODO）', [...basicMeta(i), ['更新', `${fmtDate(today())}　${i.tanto || ''}`]],
     TODO_COLS.map(c => ({ label: c.label, w: widths[c.k] })),
     (todos || site.todos).map(t => TODO_COLS.map(c => c.type === 'date' ? fmtDate(t[c.k]) : c.k === 'no' ? num(t.no) : t[c.k] ?? '')));
   return wb;
 }
 
 // ── 現場情報 ──
-export function infoWorkbook(site) {
-  const wb = book(), ws = addSheet(wb, '現場情報', false), i = site.info;
+export function infoWorkbook(site, wb = book(), name = '現場情報') {
+  const ws = addSheet(wb, name, false), i = site.info;
   ws.getColumn(1).width = 26; ws.getColumn(2).width = 22; ws.getColumn(3).width = 22; ws.getColumn(4).width = 34;
   ws.mergeCells(1, 1, 1, 4);
   put(ws, 1, 1, '現場情報', { font: { size: 16, bold: true }, alignment: { horizontal: 'center' }, border: false });

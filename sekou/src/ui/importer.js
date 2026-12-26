@@ -2,6 +2,7 @@
 import { h, clear, dialog, pickFiles, toast } from './ui.js';
 import { parseCSV, findHeaderRow, guessMapping, mapRows } from '../core/table.js';
 import { readWorkbook } from '../core/xlsx.js';
+import { IMPORT_SHEET } from '../core/report_xlsx.js';
 
 // ファイル → [{name, rows}]
 export async function readTableFile(file) {
@@ -30,6 +31,8 @@ export async function importTable({ title, targets, onDone, note, countOf }) {
   // 当たる項目がいちばん多いシートを最初に選ぶ
   const score = s => { const r = findHeaderRow(s.rows, targets); return Object.values(guessMapping(s.rows[r] || [], targets)).filter(i => i >= 0).length; };
   let si = sheets.reduce((b, s, i) => score(s) > score(sheets[b]) ? i : b, 0);
+  const own = sheets.findIndex(s => s.name === IMPORT_SHEET);               // このツールで出した Excel は、取り込み用のシートを先に選ぶ（1枚目は、印刷と同じ見た目の帳票）
+  if (own >= 0 && score(sheets[own]) > 0) si = own;
   let head = findHeaderRow(sheets[si].rows, targets);
   let map = guessMapping(sheets[si].rows[head] || [], targets);
   let mode = 'add';

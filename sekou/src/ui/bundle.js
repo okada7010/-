@@ -4,6 +4,7 @@ import { toBuffer } from '../core/xlsx.js';
 import { htmlToPdf } from './pdfout.js';
 import { photoUrls, photoBytes, hkPhotoBytes } from './photo.js';
 import { sealPng } from './seal.js';
+import { reportWorkbook } from './html_xlsx.js';
 
 // onStep(済んだ数, 全部の数, いま作っている資料の名前)
 // 返す値：{ docs: [{ path, data }], failed: [作れなかった資料の名前] }
@@ -17,7 +18,7 @@ export async function buildDocs(ctx, site, onStep = () => {}) {
     if (j.seal) opt.seal = await sealPng(j.seal);
     if (j.wb) {
       onStep(done, total, `${j.title}（Excel）`);
-      try { docs.push({ path: `${j.folder}/${j.name}.xlsx`, data: await toBuffer(j.wb(opt)) }); }
+      try { docs.push({ path: `${j.folder}/${j.name}.xlsx`, data: await toBuffer(j.xl ? await reportWorkbook({ ...j.xl(opt), plain: () => j.wb(opt) }) : j.wb(opt)) }); } // xl：帳票と同じ見た目の Excel
       catch { failed.push(`${j.title}（Excel）`); }
       done++;
     }

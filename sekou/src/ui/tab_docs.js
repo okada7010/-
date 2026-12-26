@@ -10,7 +10,8 @@ import { sealPng } from './seal.js';
 import { hkChecks, hkLayout, hkFileName, hkParts, HK_PHOTO_MAX, HK_BESSHI_MIN } from '../core/houkoku.js';
 import { hkDraft, hkMemo, hkDraftRows, hkApplyDraft, HK_MEMO_FORMAT } from '../core/houkoku_draft.js';
 import { addPhotos, rotatePhoto, photoUrls, hkPhotoBytes } from './photo.js';
-import { ledgerWorkbook } from '../core/xlsx.js';
+import { ledgerXl, docXl } from '../core/report_xlsx.js';
+import { reportWorkbook } from './html_xlsx.js';
 import { zipFiles } from '../core/archive.js';
 import { today, fmtDate, safeName } from '../core/util.js';
 
@@ -31,7 +32,7 @@ export function renderDocs(root, ctx, group) {
       h('button', { 'data-act': 'docIssue', title: 'チェックを付けた文書を発行する（発行の記録と、図書発行通知書を作る）', onclick: () => issue(ctx, group, sel) }, '発行'),
       h('div', { class: 'spacer' }),
       h('button', { 'data-act': 'docZip', title: 'チェックを付けた文書（なければ全部）のファイルを、種別ごとのフォルダに分けて取り出す', onclick: () => exportZip(ctx, group, sel) }, 'ファイルをまとめて取り出す'),
-      h('button', { 'data-act': 'docLedgerXlsx', onclick: () => ctx.xlsx(`${safeName(label)}台帳_${safeName(siteLabel(site))}.xlsx`, ledgerWorkbook(site, group)) }, '台帳 Excel'),
+      h('button', { 'data-act': 'docLedgerXlsx', onclick: async () => ctx.xlsx(`${safeName(label)}台帳_${safeName(siteLabel(site))}.xlsx`, await reportWorkbook(ledgerXl(site, group))) }, '台帳 Excel'),
       h('button', { 'data-act': 'docLedger', onclick: () => preview(`${label} 台帳`, ledgerHtml(site, group), { landscape: true }) }, '台帳 印刷・PDF')),
     h('p', { class: 'cap' }, group === 'zumen'
       ? '図面・仕様書のファイル（PDF・Excel・CAD など）を取り込み、番号と版を付けて管理します。直したファイルは「改訂」で入れ替えます（前の版も残ります）。図面そのものの編集は、CAD などで行ってください。'
@@ -127,7 +128,7 @@ function createFromTemplate(ctx) {
       // 工程表が2つ以上あるときだけ：下書きに引用する工程表（施工フロー・工程・その日の作業）
       ...(scheds.length > 1 ? [{ k: 'sched', label: '引用する工程表', type: 'select', opts: [['', 'すべての工程表'], ...scheds.map(s => [s.id, s.name])] }] : [])
     ], v, k => { if (k === 'tpl') { v.title = titleOf(); draw(); } }),
-    ...(v.tpl === 'houkoku' ? [h('p', { class: 'msg', id: 'hkKind' }, '作業報告書は、予定した工事・部品交換・調整の報告です（社内の統一フォーマット・1ページ。作業日が2日なら「2回ver」）。\n故障・異常の連絡を受けた突発の対応は「トラブル報告書」、年次・月次・簡易点検は「点検報告書」で、作り方が違います（この2つの型は、このツールにはまだありません）。部品を交換していても、きっかけが故障ならトラブル報告書です。点検で見つけた不具合を後日直したときは、作業報告書です。')] : []));
+    ...(v.tpl === 'houkoku' ? [h('p', { class: 'msg', id: 'hkKind' }, '作業報告書は、予定した工事・部品交換・調整の報告です（社内の統一フォーマット。1ページに入りきらないときは、内容の切れ目で2ページ目に続きます。作業日が2日なら「2回ver」）。\n故障・異常の連絡を受けた突発の対応は「トラブル報告書」、年次・月次・簡易点検は「点検報告書」で、作り方が違います（この2つの型は、このツールにはまだありません）。部品を交換していても、きっかけが故障ならトラブル報告書です。点検で見つけた不具合を後日直したときは、作業報告書です。')] : []));
   draw();
   dialog({
     title: '型から作る', body,
@@ -148,10 +149,11 @@ function createFromTemplate(ctx) {
 const docXlsx = async (ctx, d) => {
   const by = d.cur.by || ctx.site.info.tanto;
   if (d.tpl === 'houkoku') return ctx.xlsx(`${hkFileName(d.cur.body || {})}.xlsx`, docWorkbook(ctx.site, d, null, { seal: await sealPng(by), photos: await hkPhotoBytes(ctx, d.cur.body) }));
-  return ctx.xlsx(`${safeName([d.no, d.title || d.type].filter(Boolean).join('_'))}.xlsx`, docWorkbook(ctx.site, d, null, { seal: d.tpl === 'shiji' || d.tpl === 'ky' ? await sealPng(by) : null }));
+  const xl = docXl(ctx.site, d); // 型から作った文書（施工要領書など）は、印刷・PDF と同じ見た目の Excel。作業指示書・KYシートは、様式の Excel
+  return ctx.xlsx(`${safeName([d.no, d.title || d.type].filter(Boolean).join('_'))}.xlsx`, xl ? await reportWorkbook(xl) : docWorkbook(ctx.site, d, null, { seal: await sealPng(by) }));
 };
 
-// 型から作った資料の確認画面（作業指示書・KYシートは A4 横。作業報告書は、写真つきの1ページ）
+// 型から作った資料の確認画面（作業指示書・KYシートは A4 横。作業報告書は、写真つき）
 async function showDoc(ctx, d, r) {
   const site = ctx.site, tpl = TEMPLATES[d.tpl], body = (r || d.cur).body || {};
   const opt = tpl?.photos ? { photos: await photoUrls(ctx, body) } : {};
@@ -205,7 +207,7 @@ function hkCheckPart(ctx, d, b) {
     const list = hkChecks(b, d.cur.by || ctx.site.info.tanto || ''), L = hkLayout(b);
     clear(box).append(
       h('h4', {}, '渡す前の確認'),
-      h('p', {}, `様式：${L.ver}回ver（作業日が ${L.ver} 日）　A4 縦・1ページ${hkParts(b).length >= HK_BESSHI_MIN ? '＋別紙「部品使用明細」（2ページ目）' : ''}`),
+      h('p', {}, `様式：${L.ver}回ver（作業日が ${L.ver} 日）　A4 縦・${L.pages.length}ページ${hkParts(b).length >= HK_BESSHI_MIN ? `＋別紙「部品使用明細」（${L.pages.length + 1}ページ目）` : ''}`),
       h('p', {}, 'ファイル名：', h('b', {}, hkFileName(b)), '　（Excel と PDF は同じ名前）'),
       list.length ? h('ul', {}, list.map(x => h('li', { class: x.lv }, h('span', { class: 'mk' }, MARK[x.lv]), x.text))) : h('p', { class: 'fine' }, '気になる点は見つかりませんでした。'),
       h('p', { class: 'cap' }, 'メモに無いこと（原因・型式・数量・時刻・試運転をしたか）は書き足さず、分からない欄は空欄のまま出します。写真の大事な部分が切れていないか、文字が欠けていないかは、「印刷・PDF」の画面で確かめてください。安全に関わる記載は、この画面では判断しません。責任者が確かめてから渡してください。'));
@@ -300,7 +302,7 @@ function editBody(ctx, d) {
   let dlg = null;
   const reopen = () => { dlg?.close(); editBody(ctx, d); };                       // 下書きを入れたあとは、画面を作り直す
   const act = f => (check && HK_DRAFT_KEYS.includes(f.k) ? { ...f, act: hkDraftAct(ctx, b, f.k) } : f);
-  if (check) parts.push(h('p', { class: 'msg' }, '社内の統一フォーマット（作業報告書）で、A4 縦の1ページに出します。予定した工事・部品交換・調整について、「何を交換・施工し、どうなったか」を、です・ます調で書きます（原因の調査は書きません。突発の対応は、トラブル報告書です）。'),
+  if (check) parts.push(h('p', { class: 'msg' }, '社内の統一フォーマット（作業報告書）で、A4 縦に出します（1ページに入りきらないときは、縮めずに、内容の切れ目で2ページ目に続けます）。予定した工事・部品交換・調整について、「何を交換・施工し、どうなったか」を、です・ます調で書きます（原因の調査は書きません。突発の対応は、トラブル報告書です）。'),
     hkDraftBar(ctx, b, reopen));
   const simple = tpl.fields.filter(f => f.type !== 'table' && f.type !== 'area').map(act);
   if (simple.length) parts.push(formGrid(simple, b, save));

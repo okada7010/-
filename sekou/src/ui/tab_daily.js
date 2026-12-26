@@ -3,7 +3,8 @@ import { h, clear, formGrid, tableEdit, confirmDlg, toast, preview } from './ui.
 import { addPhotos, photoUrls, photoBytes } from './photo.js';
 import { WORKER_COLS, PHOTO_MAX, newDaily, newWorker, dailyTotals, draftFromSchedule, nextFromSchedule, addLines, monthlyReport, carryDaily, workerHours, isOvernight } from '../core/daily.js';
 import { dailyHtml, monthlyHtml } from '../core/report.js';
-import { dailyWorkbook, monthlyWorkbook } from '../core/xlsx.js';
+import { dailyXl, monthlyXl } from '../core/report_xlsx.js';
+import { reportWorkbook } from './html_xlsx.js';
 import { siteLabel } from '../core/model.js';
 import { today, fmtDate, fmtMD, fmtYM, youbi, safeName } from '../core/util.js';
 import { linkedTasks, setDailyProgress, syncDaily, plannedOnDate, adoptDailyMarks } from '../core/link.js';
@@ -140,7 +141,7 @@ function daily(root, ctx) {
       h('button', { 'data-act': 'dailyCopy', title: '設備名称と作業者を引き継いで、今日の日報を作る（時間外は 0 に戻します。内容・作業の文は引き継ぎません）', onclick: () => add(d) }, '作業者を引き継いで追加'),
       h('button', { class: 'danger', 'data-act': 'dailyDel', onclick: async () => { if (await confirmDlg(`${fmtDate(d.date) || '日付なし'} の日報を削除します。${Object.keys(d.prog || {}).length ? '\nこの日報で入れた進捗率は、工程表から取り消します（残りの日報の値に戻ります）。' : ''}`, '削除する', true)) { site.daily = site.daily.filter(x => x.id !== d.id); syncDaily(site, d); ctx.ui.dailyId = null; ctx.save(); ctx.render(); if ((d.photos || []).length) ctx.files.drop(d.photos.map(p => p.id)); } } }, '削除'),
       h('div', { class: 'spacer' }),
-      h('button', { 'data-act': 'dailyXlsx', onclick: async () => ctx.xlsx(`${name('日報')}.xlsx`, dailyWorkbook(site, d, { photos: await photoBytes(ctx, d) })) }, 'Excel'),
+      h('button', { 'data-act': 'dailyXlsx', onclick: async () => ctx.xlsx(`${name('日報')}.xlsx`, await reportWorkbook(dailyXl(site, d, { urls: await photoUrls(ctx, d), bytes: await photoBytes(ctx, d) }))) }, 'Excel'),
       h('button', { 'data-act': 'dailyAl', onclick: () => preview('現場用日報', dailyHtml(site, d, 'al')) }, '現場用日報'),
       h('button', { class: 'primary', 'data-act': 'dailyPrint', onclick: async () => preview('日報', dailyHtml(site, d, 'houkoku', { photos: await photoUrls(ctx, d) })) }, '日報（印刷・PDF）')),
     h('section', { class: 'card' }, h('h3', {}, '作業の内容'),
@@ -182,7 +183,7 @@ function monthly(root, ctx) {
   const m = site.monthly[ym];
   root.append(
     h('div', { class: 'bar' }, pick, h('div', { class: 'spacer' }),
-      h('button', { 'data-act': 'monthlyXlsx', onclick: () => ctx.xlsx(`工事月報_${safeName(siteLabel(site))}_${ym.replace('-', '')}.xlsx`, monthlyWorkbook(site, ym)) }, 'Excel'),
+      h('button', { 'data-act': 'monthlyXlsx', onclick: async () => ctx.xlsx(`工事月報_${safeName(siteLabel(site))}_${ym.replace('-', '')}.xlsx`, await reportWorkbook(monthlyXl(site, ym))) }, 'Excel'),
       h('button', { class: 'primary', 'data-act': 'monthlyPrint', onclick: () => preview('工事月報', monthlyHtml(site, ym)) }, '印刷・PDF')),
     h('section', { class: 'card' }, h('h3', {}, `${fmtYM(ym)} の集計（日報から自動）`),
       h('div', { class: 'stats' },
