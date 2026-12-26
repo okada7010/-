@@ -3011,3 +3011,12 @@ test('帳票の上の部分：会社名・日付は紙の右上の1行。左の�
   assert.ok(!/gf-top|gf-stamp/.test(R.infoHtml(site)));                 // 項目も押印欄もない帳票は、段を出さない
   assert.ok(!/align-items: flex-end; gap: 6mm|dc-r/.test(R.PRINT_CSS));
 });
+
+test('作業報告書：顧客/担当者が1行に入らないときは、「／」で行を分ける（「様」だけが次の行に落ちない）', () => {
+  const site = hkSite(), at = (d, p) => HK.houkokuHtml(site, d).replace(/<\/?nobr>/g, '').includes(p);
+  const long = hkDoc({ kokyaku: 'サンプル物流株式会社　第一物流センター', tanto: '設備課 ご担当者' });
+  assert.ok(at(long, '<div>サンプル物流株式会社　第一物流センター　御中／\n設備課 ご担当者　様</div>'));
+  assert.equal(houkokuWorkbook(site, long).worksheets[0].getCell('E3').value, 'サンプル物流株式会社　第一物流センター　御中／\n設備課 ご担当者　様');
+  assert.ok(at(hkDoc({ kokyaku: 'サンプル物流株式会社', tanto: '現場 太郎' }), '<div>サンプル物流株式会社　御中／現場 太郎　様</div>'));   // 入るときは1行
+  assert.equal(HK.hkKokyaku(long.cur.body).text, 'サンプル物流株式会社　第一物流センター　御中／設備課 ご担当者　様');
+});

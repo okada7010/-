@@ -98,6 +98,11 @@ export function hkKokyaku(b) {
   const name = S(b?.kokyaku).trim().replace(/[\s　]*御中$/, ''), tanto = S(b?.tanto).trim().replace(/[\s　]*様$/, '');
   return { name, tanto, text: !name ? '' : tanto ? `${name}　御中／${tanto}　様` : `${name} 御中` };
 }
+// 帳票の欄の文字：1行に入らないときは、「／」で行を分ける（「様」だけが次の行に落ちないように）。max：欄の1行に入る全角の数
+function kokyakuCell(k, max) {
+  const two = k.text.replace('　御中／', '　御中／\n');
+  return zenWidth(k.text) > max && two.split('\n').every(t => zenWidth(t) <= max) ? two : k.text;
+}
 
 // 文の欄（1行に1つ）→ [{ sub, lines }]。頭の「・」は取る（帳票で付け直す）。字下げした行は、前の行の続き。「◎」で始まる行は、号機などの見出し
 function itemsOf(text) {
@@ -304,7 +309,7 @@ function firstSheet(b, by, L) {
   cell(1, 1, 2, 26, '作業報告書', { cls: 'ttl' });
   cell(1, 27, 1, 29, '発行日'); cell(1, 30, 1, 34, fmtDate(b.hakko), { x: { t: 'date', iso: S(b.hakko) } });
   cell(2, 27, 2, 29, '管理No'); cell(2, 30, 2, 34, hkKanriNo(b.kanriNo));
-  cell(3, 1, 4, 4, '顧客/担当者'); cell(3, 5, 4, 21, k.text, { cls: 'wrap', x: k.name && !k.tanto ? { t: 'onchu', name: k.name } : null });
+  cell(3, 1, 4, 4, '顧客/担当者'); cell(3, 5, 4, 21, kokyakuCell(k, 28), { cls: 'wrap', x: k.name && !k.tanto ? { t: 'onchu', name: k.name } : null });
   cell(3, 22, 3, 26, 'ご確認印'); cell(4, 22, two ? 10 : 8, 26, '');
   cell(3, 27, two ? 5 : 4, 28, '作成'); cell(3, 29, two ? 5 : 4, 34, '', { seal: by });
   cell(5, 1, 6, 4, '設備名称'); cell(5, 5, 6, 21, toHan(S(b.setsubi).trim()), { cls: 'wrap' });
@@ -345,7 +350,7 @@ function contSheet(b, L, pi) {
   cell(1, 1, 2, 26, `作業報告書（${pg.n}／${L.pages.length}）`, { cls: 'ttl' });
   cell(1, 27, 1, 29, '発行日'); cell(1, 30, 1, 34, fmtDate(b.hakko), { x: { t: 'date', iso: S(b.hakko) } });
   cell(2, 27, 2, 29, '管理No'); cell(2, 30, 2, 34, hkKanriNo(b.kanriNo));
-  cell(3, 1, 3, 4, '顧客/担当者'); cell(3, 5, 3, 34, k.text, { cls: 'wrap', x: k.name && !k.tanto ? { t: 'onchu', name: k.name } : null });
+  cell(3, 1, 3, 4, '顧客/担当者'); cell(3, 5, 3, 34, kokyakuCell(k, 50), { cls: 'wrap', x: k.name && !k.tanto ? { t: 'onchu', name: k.name } : null });
   cell(4, 1, 4, 4, '設備名称'); cell(4, 5, 4, 34, toHan(S(b.setsubi).trim()), { cls: 'wrap' });
   cell(5, 1, 5, 4, '内容'); cell(5, 5, 5, 21, [b.naiyo, days.length > 1 ? b.naiyo2 : ''].map(x => toHan(S(x).trim())).filter(Boolean).join('　／　'), { cls: 'wrap' });
   cell(5, 22, 5, 25, '作業日'); cell(5, 26, 5, 34, days.map(d => fmtDate(d.date)).filter(Boolean).join('、'), { cls: 'wrap' });
@@ -388,7 +393,7 @@ export function hkPartsSheet(site, doc, rev) {
   cell(1, 1, 2, 26, '部品使用明細', { cls: 'ttl' });
   cell(1, 27, 1, 29, '発行日'); cell(1, 30, 1, 34, fmtDate(b.hakko), { x: { t: 'date', iso: S(b.hakko) } });
   cell(2, 27, 2, 29, '管理No'); cell(2, 30, 2, 34, hkKanriNo(b.kanriNo));
-  cell(3, 1, 3, 4, '顧客/担当者'); cell(3, 5, 3, 34, k.text, { cls: 'wrap' });
+  cell(3, 1, 3, 4, '顧客/担当者'); cell(3, 5, 3, 34, kokyakuCell(k, 50), { cls: 'wrap' });
   cell(4, 1, 4, 4, '設備名称'); cell(4, 5, 4, 34, toHan(S(b.setsubi).trim()), { cls: 'wrap' });
   cell(5, 1, 5, 4, '内容'); cell(5, 5, 5, 21, [b.naiyo, days.length > 1 ? b.naiyo2 : ''].map(x => toHan(S(x).trim())).filter(Boolean).join('　／　'), { cls: 'wrap' });
   cell(5, 22, 5, 25, '作業日'); cell(5, 26, 5, 34, days.map(d => fmtDate(d.date)).filter(Boolean).join('、'), { cls: 'wrap' });
@@ -416,7 +421,7 @@ export const HOUKOKU_CSS = `
 .rp .hk td.r { text-align: right; }
 .rp .hk td.ttl { font-size: calc(15.4pt * var(--hk)); }
 .rp .hk td.wrap { white-space: normal; }
-.rp .hk td.wrap div { max-height: 2.3em; overflow: hidden; }
+.rp .hk td.wrap div { max-height: 2.3em; overflow: hidden; white-space: pre-line; }
 .rp .hkp td.wrap, .rp .hkc td.wrap { overflow-wrap: anywhere; }
 .rp .hk td.bb-M { border-bottom: 2px solid #000; }
 .rp .hk td.bb-t { border-bottom: 1px solid #000; }
