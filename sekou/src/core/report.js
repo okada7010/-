@@ -119,7 +119,8 @@ export const PRINT_CSS = `
 .rp .gantt.gd td.c, .rp .gantt.gd td.yj, .rp .gantt.gd td.st { white-space: nowrap; padding: 0; }
 .rp .gantt.gd td.in, .rp .gantt.gd td.name { padding: 0 .8mm; }
 .rp .gantt.gd th { background: #1f3864; color: #fff; font-weight: 700; text-align: center; white-space: normal; }
-.rp .gantt.gd th.mon { text-align: left; }
+.rp .gantt.gd th small { font-size: .72em; white-space: nowrap; }   /* 「(人/」「日)」に割らない */
+.rp .gantt.gd th.mon { text-align: left; white-space: nowrap; overflow: hidden; }
 .rp .gantt.gd th.mon .mshort { display: block; overflow: hidden; white-space: nowrap; font-size: 5.2pt; letter-spacing: -.25pt; }
 .rp .gantt.gd th.gsat { background: #6fa8dc; }
 .rp .gantt.gd th.goff { background: #e06666; }
@@ -127,7 +128,7 @@ export const PRINT_CSS = `
 .rp .gantt.gd th.hr { font-size: 5.2pt; padding: 0; letter-spacing: -.25pt; white-space: nowrap; overflow: hidden; }
 .rp .gantt.gd thead { display: table-header-group; }
 .rp .gantt.gd tr { break-inside: avoid; }
-.rp .gantt.gd td.slot { height: 2.75mm; text-align: center; font-size: 6pt; line-height: 1; color: #7030a0; overflow: visible; white-space: nowrap; border-color: #d9d9d9; padding: 0; }
+.rp .gantt.gd td.slot { height: 2.75mm; text-align: center; font-size: 6pt; line-height: 1; color: #7030a0; overflow: visible; white-space: nowrap; padding: 0; }
 /* 行の高さは、1ページに入るいちばん高いものにする（r3 → roomy → mid → 何もなし。fitRows）。字と罫線のあいだを空けるため */
 .rp .gf.mid .gantt.gd { font-size: 7pt; }
 .rp .gf.mid .gantt.gd td.slot { height: 3.5mm; }
@@ -138,13 +139,18 @@ export const PRINT_CSS = `
 .rp .gf.roomy .gantt.gd tr.sum td { height: 4.4mm; font-size: 6.5pt; }
 .rp .gf.roomy .gantt.gd tr.sum td.lab { font-size: 7pt; }
 .rp .gf.roomy .gantt.gd th.hr { font-size: 6.5pt; }
+/* 日数が多いとき：90日を超えたら日付の字を小さく、110日を超えたら 1・5・10・15・20・25 日だけ出す（字が重なって読めないため） */
+.rp .gf .gantt.gd.d90 th.hr { font-size: 5.2pt; }
+.rp .gf .gantt.gd.d110 th.hr { font-size: 6pt; letter-spacing: 0; overflow: visible; border-left-color: transparent; border-right-color: transparent; }
+.rp .gf .gantt.gd.d180 td.slot, .rp .gf .gantt.gd.d180 tr.sum td:not(.lab) { border-left: 0; border-right: 0; }
+.rp .gf .gantt.gd.d180 tr.sum td:not(.lab) { font-size: 0; }   /* 1日の幅が 1mm もないので、人数・天候の字は出さない（Excel には出る） */   /* 180日を超えたら、縦のます目も消す（線で棒が隠れるため） */
+.rp .gantt.gd.d110 th.hr i { display: block; margin: 0 -3mm; font-style: normal; }
 .rp .gantt.gd td.gsat, .rp .gantt.gd td.goff { background: #e7e6e6; }
 .rp .gantt.gd td.gbase { background: #fce4e4; }
 .rp .gantt.gd td.gplan { background: #9dc3e6; }
 .rp .gantt.gd td.gact { background: #548235; }
 .rp .gantt.gd td.glate { background: #f4b183; }
 .rp .gantt.gd td.yj { text-align: center; color: #555; font-size: .92em; }
-.rp .gantt.gd tr.act td { border-top-style: dotted; }
 .rp .gantt.gd tr.sum td { text-align: center; font-size: 5pt; padding: 0; white-space: nowrap; letter-spacing: -.3pt; overflow: hidden; height: 3.3mm; }
 .rp .gantt.gd tr.sum td.lab { text-align: right; background: #44546a; color: #fff; font-weight: 700; padding-right: 1mm; font-size: 6pt; letter-spacing: 0; }
 .rp .gantt.gd .st { text-align: center; font-weight: 700; }
@@ -153,34 +159,43 @@ export const PRINT_CSS = `
 .rp .gantt.gd .st-run { color: #2e75b6; background: #ddebf7; }
 .rp .gantt.gd .st-yet { color: #7f7f7f; background: #ededed; }
 .rp .gf, .rp .gantt.gd, .rp .kpi, .rp .legend { font-family: "Meiryo UI", "Meiryo", "Yu Gothic UI", "Hiragino Sans", "Noto Sans JP", sans-serif; }
+.rp .iss { text-align: right; font-size: 8.5pt; line-height: 1.3; margin-bottom: 1mm; white-space: nowrap; }
 .rp .gf-top { display: flex; align-items: stretch; gap: 2mm; margin-bottom: 1.5mm; }
 .rp .gf-left { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 .rp .gf-title { background: #1f3864; color: #fff; font-weight: 700; font-size: 14pt; line-height: 1.3; padding: 1mm 2.5mm; }
 .rp .gf-meta { table-layout: fixed; flex: 1; }
-.rp .gf-meta th, .rp .gf-meta td { border-color: #a6a6a6; vertical-align: middle; padding: .5mm 1.5mm; height: 5mm; line-height: 1.2; }
+.rp .gf-meta th, .rp .gf-meta td { border-color: #000; vertical-align: middle; padding: .5mm 1.5mm; height: 5mm; line-height: 1.2; }
 .rp .gf-meta th.lab { background: #44546a; color: #fff; font-weight: 700; font-size: 7.5pt; text-align: center; padding: .5mm .5mm; }
-.rp .gf-meta td { color: #0000ff; font-weight: 700; font-size: 8.5pt; }
+.rp .gf-meta td { color: #000; font-weight: 700; font-size: 8.5pt; }
 .rp .gf-meta td.v3 { font-weight: 400; }
 .rp .gf-stamp { border-collapse: collapse; width: auto; }
-.rp .gf-stamp th, .rp .gf-stamp td { border-color: #a6a6a6; }
+.rp .gf-stamp th, .rp .gf-stamp td { border-color: #000; }
 .rp .gf-stamp th { background: #f2f2f2; color: #000; font-weight: 700; font-size: 7.5pt; text-align: center; padding: .6mm 1mm; height: 5mm; }
 .rp .gf-stamp td { width: 14mm; }
-.rp .gf .note { font-size: 7.5pt; color: #595959; margin-top: 1mm; }
+.rp .gf .note { font-size: 7.5pt; color: #000; margin-top: 1mm; }
 .rp .gf .note.rem { font-size: 8.5pt; color: #000; margin-top: 2.5mm; line-height: 1.45; }
 .rp .gf .note.rem .two { columns: 2; column-gap: 6mm; } .rp .gf .note.rem .two > div { break-inside: avoid; }
-.rp .gantt.gd th, .rp .gantt.gd td { border-color: #a6a6a6; }
-.rp .gantt.gd th { border-color: transparent; }
+.rp .gantt.gd th, .rp .gantt.gd td { border-color: #000; }
 .rp .gantt.gd th.hr { background: #2e75b6; font-weight: 400; }
-.rp .gantt.gd th.mon.m1 { border-left-color: #fff; }
-.rp .gantt.gd td.in { color: #0000ff; }
+/* 工程表（1日刻み）の字は黒（色を残すのは、予定・実績・状態の欄、進み具合の数字、検査・立会の ◆）。罫線も黒：外枠・見出しの下・日付の列との境は太く、表の中は細く。日付の列のます目だけ、棒が見やすいように薄い灰 */
+.rp .gf .gf-title { border: 2px solid #000; border-bottom: 0; }
+.rp .gf .gf-meta, .rp .gf .gf-stamp, .rp .gantt.gd { border: 2px solid #000; }
+.rp .gantt.gd thead tr:last-child th, .rp .gantt.gd thead th[rowspan] { border-bottom: 2px solid #000; }
+.rp .gantt.gd tr.sum:nth-last-child(3) td { border-top: 2px solid #000; }
+.rp .gantt.gd td.st { border-right: 2px solid #000; }
+.rp .gantt.gd td.slot { border-left-color: #bfbfbf; border-right-color: #bfbfbf; border-bottom-color: #bfbfbf; }
+.rp .gantt.gd tr.act td.slot { border-top-color: #bfbfbf; border-bottom-color: #000; }
+/* 上の辺は別に描く（4辺が同じ枠は、PDF で太さがそろわないため） */
+.rp .kpi > div { position: relative; border: 1px solid #000; border-top-width: 0; padding-top: 1px; }
+.rp .kpi > div::before { content: ''; position: absolute; left: -1px; right: -1px; top: 0; border-top: 1px solid #000; }
+.rp .kpi > div > span { border-bottom: 1px solid #000; }
+.rp .gf .legend i { border-color: #000; } .rp .gf .legend i::before { border-top-color: #000; }
 .rp .gantt.gd td.kb { white-space: normal; }
-.rp .gantt.gd td.ms { color: #7030a0; font-weight: 700; }
+.rp .gantt.gd td.ms { font-weight: 700; }
 .rp .gantt.gd td.yp { color: #2e75b6; }
 .rp .gantt.gd td.ya { color: #548235; }
-.rp .gantt.gd tr.sum td { border-color: #a6a6a6; }
 .rp .gantt.gd tr.sum td.pp { font-weight: 700; }
-.rp .gantt.gd tr.sum td.w-sun { color: #c55a11; font-weight: 700; }
-.rp .gantt.gd tr.sum td.w-rain { color: #2e75b6; font-weight: 700; }
+.rp .gantt.gd tr.sum td.w-sun, .rp .gantt.gd tr.sum td.w-rain { font-weight: 700; }
 .rp .kpi { display: flex; gap: 1.5mm; margin: 1.5mm 0; }
 .rp .kpi div { flex: 1; text-align: center; background: #f2f2f2; color: #1f3864; }
 .rp .kpi div.wide { flex: 2.2; }
@@ -269,13 +284,14 @@ function ganttDayTable(s, days, site = null) {
   const kc = c => `${kinds[c] === 'off' ? ' goff' : kinds[c] === 'sat' ? ' gsat' : ''}${days[c] === base ? ' gbase' : ''}`;
   // 左の項目の幅（%）：日付・進捗率・状態の字と、罫線とのあいだを空ける。日数が多いときは、日付の列に幅を回して、字を少し小さくする（dense）
   const k = days.length <= 45 ? 1 : days.length <= 60 ? 0.9 : 0.8;
-  const FIX = [['No', 2.1], ['区分', 5.6], ['作業内容', 11.5], ['協力会社<br>・担当', 7.2], ['人員<br>(人/日)', 3.6], ['予/実', 3.3], ['開始', 3.7], ['終了', 3.7], ['日数', 2.7], ['進捗率', 4], ['状態', 3.9]].map(f => [f[0], +(f[1] * k).toFixed(2)]);
+  const far = days.length > 110;
+  const FIX = [['No', 2.1], ['区分', 5.6], ['作業内容', 11.5], ['協力会社<br>・担当', 7.2], ['人員<br><small>(人/日)</small>', 3.6], ['予/実', 3.3], ['開始', 3.7], ['終了', 3.7], ['日数', 2.7], ['進捗率', 4], ['状態', 3.9]].map(f => [f[0], +(f[1] * k).toFixed(2)]);
   const cols = `<colgroup>${FIX.map(f => `<col style="width:${f[1]}%">`).join('')}${'<col>'.repeat(days.length)}</colgroup>`;
   const months = [];
   for (const d of days) { const m = d.slice(0, 7); if (months.length && months[months.length - 1].m === m) months[months.length - 1].n++; else months.push({ m, n: 1 }); }
   const head = `<tr>${FIX.map(f => `<th rowspan="3">${f[0]}</th>`).join('')}${months.map((m, n) => `<th class="mon${n ? ' m1' : ''}" colspan="${m.n}">${m.n >= 3 ? `${+m.m.slice(5)}月` : `<span class="mshort">${+m.m.slice(5)}</span>`}</th>`).join('')}</tr>`
-    + `<tr>${days.map((d, c) => `<th class="hr${kc(c)}"${dayName(s, d) ? ` title="${esc(dayName(s, d))}"` : ''}>${+d.slice(8)}</th>`).join('')}</tr>`
-    + `<tr>${days.map((d, c) => `<th class="hr${kc(c)}">${youbi(d)}</th>`).join('')}</tr>`;
+    + `<tr>${days.map((d, c) => `<th class="hr${kc(c)}"${dayName(s, d) ? ` title="${esc(dayName(s, d))}"` : ''}>${far ? (/-(01|05|10|15|20|25)$/.test(d) ? `<i>${+d.slice(8)}</i>` : '') : +d.slice(8)}</th>`).join('')}</tr>`
+    + `<tr>${days.map((d, c) => `<th class="hr${kc(c)}">${far ? '' : youbi(d)}</th>`).join('')}</tr>`;
   const idx = d => (validDate(d) ? dayDiff(days[0], d) : -1);
   let body = '', no = 0;
   for (const t of s.tasks) {
@@ -309,7 +325,7 @@ function ganttDayTable(s, days, site = null) {
   body += sum('予定人員（人）※工程から自動集計', d => planPeople(s, d) || '', () => 'pp', d => { const v = pp[days.indexOf(d)]; return v > 0 ? tint(v) : ''; })
     + sum('実績人員（人）※出面を入力', d => esc(crew.get(d)?.people ?? ''), () => 'in')
     + sum('天候（晴・曇・雨・雪）', d => esc(crew.get(d)?.weather ?? ''), d => wcls[crew.get(d)?.weather] || 'in');
-  return `<table class="gantt gd${k < 1 ? ' dense' : ''}">${cols}<thead>${head}</thead><tbody>${body}</tbody></table>`;
+  return `<table class="gantt gd${k < 1 ? ' dense' : ''}${far ? ` d110${days.length > 180 ? ' d180' : ''}` : days.length > 90 ? ' d90' : ''}">${cols}<thead>${head}</thead><tbody>${body}</tbody></table>`;
 }
 
 // 施工管理工程表の行の高さ：1ページに入るまで、1段ずつ低くする（over()：いま、はみ出しているか）
@@ -377,6 +393,9 @@ export function ganttTable(s, { site = null } = {}) {
   return `<table class="gantt">${cols}${head}${body}</table>`;
 }
 
+// 工程表の紙の右上に出す文字：改訂・会社名・発行日（印刷・PDF・Excel を出した日）
+export const issueLine = (site, s) => [String(s.rev || '').trim() && `改訂　${String(s.rev).trim()}`, sekoshaOf(site?.info || {}), `発行日　${fmtDate(today())}`].filter(Boolean);
+const issueHead = (site, s) => `<div class="iss">${issueLine(site, s).map(x => `<span>${esc(x)}</span>`).join('　　')}</div>`;
 export function scheduleHtml(site, s) {
   const i = site.info;
   const sp = scheduleSpan(s);
@@ -389,7 +408,7 @@ export function scheduleHtml(site, s) {
     const dw = d => (validDate(d) ? `${fmtDate(d)}(${youbi(d)})` : '');
     const row = (a, av, b, bv, c, cv) => `<tr><th class="lab">${a}</th><td>${esc(av)}</td><th class="lab">${b}</th><td>${esc(bv)}</td><th class="lab">${c}</th><td class="v3">${esc(cv)}</td></tr>`;
     const labels = ['承認', '確認', '作成'];
-    let h = `<div class="gf roomy r3"><div class="gf-top"><div class="gf-left"><div class="gf-title">施工管理工程表${s.name && s.name !== '工程表' ? `　${esc(s.name)}` : ''}</div>`
+    let h = `<div class="gf roomy r3">${issueHead(site, s)}<div class="gf-top"><div class="gf-left"><div class="gf-title">施工管理工程表${s.name && s.name !== '工程表' ? `　${esc(s.name)}` : ''}</div>`
       + `<table class="gf-meta"><colgroup><col style="width:8.5%"><col style="width:31%"><col style="width:8%"><col style="width:21%"><col style="width:8%"><col></colgroup>`
       + row('工事件名', i.koji, '発 注 者', i.kyaku ? `${i.kyaku} 様` : '', '作成日', fmtDate(s.created))
       + row('工事場所', i.jusho, '施 工 者', sekoshaOf(i), '改　訂', String(s.rev || '').trim())
@@ -410,8 +429,8 @@ export function scheduleHtml(site, s) {
     return sheet(h);
   }
   // 時間刻みの工程表：題の帯・項目は同じ並び。下に、備考欄と入場人数
-  let h = head(`工程表${s.name && !/^工程表/.test(s.name) ? `　${s.name}` : ''}`, [['御客様名称', i.kyaku ? `${i.kyaku} 様` : ''], ['工事期間', span], ['工事名・作業名', i.koji],
-    ['作成日／最終更新日', `${fmtDate(s.created)}　／　${fmtDate(s.updated)}`], ['作成者', String(s.author || '').trim() || i.tanto || '']], { co: sekoshaOf(i), by: String(s.author || '').trim() || i.tanto });
+  let h = issueHead(site, s) + head(`工程表${s.name && !/^工程表/.test(s.name) ? `　${s.name}` : ''}`, [['御客様名称', i.kyaku ? `${i.kyaku} 様` : ''], ['工事期間', span], ['工事名・作業名', i.koji],
+    ['作成日／最終更新日', `${fmtDate(s.created)}　／　${fmtDate(s.updated)}`], ['作成者', String(s.author || '').trim() || i.tanto || '']], { by: String(s.author || '').trim() || i.tanto });
   h += ganttTable(s);
   const ns = (s.notes || []).filter(n => String(n).trim());
   let b = sec('備考欄', `<div class="tx">${ns.map(n => `・${esc(n)}`).join('<br>') || '&nbsp;'}</div>`);

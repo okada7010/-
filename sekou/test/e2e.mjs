@@ -519,7 +519,7 @@ await page.fill('#schedRev', '第3版'); await page.fill('#schedAuthor', '施工
 const gX = await save(() => act('schedXlsx').click());
 const gSheets = await readWorkbook(readFileSync(gX.path));
 assert.deepEqual(gSheets.map(x => x.name), ['施工工程表', '祝日・休日']);
-assert.deepEqual([gSheets[0].rows[2][19], gSheets[0].rows[3][19]], ['第3版', '施工管理部']); // 改訂・作成者の欄
+assert.deepEqual([gSheets[0].rows[2][41], gSheets[0].rows[3][41]], ['第3版', '施工管理部']); // 改訂・作成者の欄
 assert.equal(gSheets[0].rows[0][0], '施工管理工程表　全体工程（ガントチャート）');
 const siteBefore = await site();
 const gBefore = siteBefore.schedules.find(x => x.name === '全体工程（ガントチャート）');

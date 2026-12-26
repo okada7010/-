@@ -156,7 +156,7 @@ export function importTasks(s, records, mode) {
     // 予定・実績の2段の工程表：表の下の、人員の行で終わる。注記（※…）・天候・凡例の行は、作業にも区分にもしない
     const lead = String(r.no ?? '').trim() || solo;
     if (/^(予定人員|実績人員)/.test(lead)) break;
-    if (!name && /^(天候|凡例|入力[：:]|※)/.test(lead)) continue;
+    if (!name && /^(天候|凡例|入力(する欄)?[：:]|※)/.test(lead)) continue;
     // 実績の行（作業内容が空、または上の予定の行と同じ）は、上の作業の実績にする
     if (/^実/.test(String(r.yj ?? '').trim()) && (!name || (prev && name === prev.name))) {
       if (prev) { prev.asd = parseDateNear(r.sd, prev.sd || ref); prev.aed = parseDateNear(r.ed, prev.asd || prev.sd || ref); }
