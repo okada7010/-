@@ -1,0 +1,6 @@
+__pycache__/
+*.log
+ai_usage.json
+usage.js
+iphone_sync_dest.txt
+stop_iphone_sync.flag
