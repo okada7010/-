@@ -77,7 +77,8 @@ async function saveThenDrop(ids) {
   return saved;
 }
 const NOT_SAVED = 'このブラウザに保存できませんでした（上の右端の表示を確かめてください）。残したい内容は「保存」「全現場を保存」でファイルにしてください。';
-function setStatus(t) { const el = document.getElementById('status'); if (el) el.textContent = t; }
+let statusText = ''; // 保存の表示（上のバーを作り直しても消えないように、持っておく）
+function setStatus(t) { statusText = t; const el = document.getElementById('status'); if (el) el.textContent = t; }
 
 function renderTop() {
   const top = clear(document.getElementById('top'));
@@ -95,7 +96,7 @@ function renderTop() {
       h('button', { 'data-act': 'saveAll', disabled: !store.sites.length, title: 'このブラウザにある全部の現場を、取り込んだファイルごと1つの zip に書き出す（バックアップ用）。「開く」で元に戻せます', onclick: saveAll }, '全現場を保存'),
       h('button', { 'data-act': 'sample', onclick: addSample }, 'サンプル')),
     h('div', { class: 'spacer' }),
-    h('span', { id: 'status', class: 'cap' }, '')));
+    h('span', { id: 'status', class: 'cap' }, statusText)));
   const tabs = clear(document.getElementById('tabs'));
   tabs.append(...TABS.map(([k, label]) => h('button', { role: 'tab', 'aria-selected': k === tab ? 'true' : 'false', class: k === tab ? 'on' : '', 'data-tab': k, onclick: () => { tab = k; renderAll(); } }, label)));
 }

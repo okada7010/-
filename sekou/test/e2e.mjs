@@ -833,6 +833,13 @@ ok('保存場所が使えないブラウザでも、ファイルの取り出し�
   assert.equal(await snap(), before0);
   assert.match(await toasts(A), /0 件/);
   ok('工程表の取り込み：作業が 0 件になる表で置き換えない（工程表と日報の進捗率は、そのまま）');
+
+  // 保存の表示：タブを切り替えても「保存済み」が消えない（保存されたのか分からなくならない）
+  await A.locator('.modal .foot button', { hasText: 'やめる' }).click(); // 0 件の取り込みのダイアログは、開いたまま残っている
+  await A.click('#tabs [data-tab="info"]'); await A.fill('[aria-label="工事概要"]', '表示の確かめ');
+  await A.waitForFunction(() => /保存済み/.test(document.getElementById('status').textContent));
+  for (const t of ['sched', 'daily', 'info']) { await A.click(`#tabs [data-tab="${t}"]`); assert.match(await A.locator('#status').textContent(), /保存済み/, `${t} タブで保存の表示が消えた`); }
+  ok('保存の表示：タブを切り替えても「保存済み」が残る');
   await cR.close();
 }
 
