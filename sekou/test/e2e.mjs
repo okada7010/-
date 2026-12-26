@@ -909,7 +909,7 @@ ok('保存場所が使えないブラウザでも、ファイルの取り出し�
   const dl = m.locator('.modal').last();
   assert.equal(await dl.locator('[aria-label="報告の対象日"]').inputValue(), dDate); // いちばん新しい日報の日
   const subj = () => dl.locator('[aria-label="報告の件名"]').inputValue(), body = () => dl.locator('[aria-label="報告の本文"]').inputValue();
-  assert.match(await subj(), /^【作業報告】走行レール・車輪・昇降装置交換工事（第一物流センター）　\d+\/\d+（.）$/);   // 件名に、工事名称（物件名）と現場名
+  assert.match(await subj(), /^【作業報告】サンプル物流株式会社 第一物流センター　走行レール・車輪・昇降装置交換工事　\d+\/\d+（.）$/);   // 件名に、会社名＋現場名と、工事名称（物件名）
   assert.match(await body(), /\n\n工事名称：走行レール・車輪・昇降装置交換工事\n現場：サンプル物流株式会社 第一物流センター\n\n■ 作業内容\n/);   // 本文の頭に、工事名称（物件名）と現場
   assert.match(await body(), /^関係者各位\n\nお疲れ様です。[\s\S]*■ 作業内容\n[\s\S]*■ 工程の進捗[\s\S]*未完了の TODO[\s\S]*以上、よろしくお願いします。/);
   await dl.locator('[aria-label="報告の向き"]').selectOption('kyaku');

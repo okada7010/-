@@ -1282,7 +1282,7 @@ test('報告メール（社内向け）：件名と本文に、その日の日�
   L.setDailyProgress(s, d, t.id, 50);
   s.todos.push({ no: 99, content: '手すりの発注', tanto: '山田', due: '2026-12-01', status: '対応中' });
   const m = reportMail(s, { date: '2026-12-23', todayIso: '2026-12-23' });
-  assert.equal(m.subject, '【作業報告】2号機 昇降ワイヤ交換工事（第一物流センター）　12/23（水）');
+  assert.equal(m.subject, '【作業報告】サンプル物流株式会社 第一物流センター　2号機 昇降ワイヤ交換工事　12/23（水）');
   const b = m.body;
   assert.match(b, /^関係者各位\n\nお疲れ様です。株式会社APT 施工 花子です。\n/);
   assert.match(b, /2026年12月23日（水）の作業について、下記のとおり報告します。/);
@@ -1797,27 +1797,31 @@ test('折り返し：帳票の全部に入っている。表の欄で、どこ�
 });
 
 // ── Ver1.19：報告メールの件名・本文に、工事名称（物件名）を入れる ──
-test('報告メール：件名に工事名称と現場名、本文の頭に「工事名称」「現場」の行が入る（社内向け・客先向け）', () => {
+test('報告メール：件名に会社名＋現場名と工事名称、本文の頭に「工事名称」「現場」の行が入る（社内向け・客先向け）', () => {
   const s = fixtureSite();
   Object.assign(s.info, { koji: '2号機 昇降ワイヤ交換工事', kyaku: 'サンプル物流株式会社', genba: '第一物流センター', tanto: '施工 花子', sekosha: '' });
   s.daily[0].date = '2026-12-23';
   const m = reportMail(s, { date: '2026-12-23', todayIso: '2026-12-23' });
-  assert.equal(m.subject, '【作業報告】2号機 昇降ワイヤ交換工事（第一物流センター）　12/23（水）');
+  assert.equal(m.subject, '【作業報告】サンプル物流株式会社 第一物流センター　2号機 昇降ワイヤ交換工事　12/23（水）');
   assert.match(m.body, /下記のとおり報告します。\n\n工事名称：2号機 昇降ワイヤ交換工事\n現場：サンプル物流株式会社 第一物流センター\n\n■ 作業内容\n/);
   const k = reportMail(s, { date: '2026-12-23', kind: 'kyaku', todayIso: '2026-12-23' });
-  assert.equal(k.subject, '【作業報告】2号機 昇降ワイヤ交換工事（第一物流センター）　12/23（水）');
+  assert.equal(k.subject, '【作業報告】サンプル物流株式会社 第一物流センター　2号機 昇降ワイヤ交換工事　12/23（水）');
   assert.match(k.body, /下記のとおりご報告いたします。\n\n工事名称：2号機 昇降ワイヤ交換工事\n現場：第一物流センター\n\n■ 作業内容\n/);   // 客先向けは、現場名だけ
-  // 工事名称が空：件名は現場名、本文は「現場」の行だけ。どちらも空なら、行を出さない
+  // 工事名称が空：件名は会社名＋現場名、本文は「現場」の行だけ。どれも空なら、行を出さない
   s.info.koji = '';
   const g = reportMail(s, { date: '2026-12-23', todayIso: '2026-12-23' });
-  assert.equal(g.subject, '【作業報告】第一物流センター　12/23（水）');
+  assert.equal(g.subject, '【作業報告】サンプル物流株式会社 第一物流センター　12/23（水）');
   assert.match(g.body, /報告します。\n\n現場：サンプル物流株式会社 第一物流センター\n\n■ 作業内容\n/);
   assert.ok(!g.body.includes('工事名称：'));
-  // 現場名が空：件名は工事名称だけ。工事名称に現場名が入っているときは、重ねない
+  // 現場名が空：件名は会社名と工事名称。工事名称に現場名が入っているときは、重ねない。会社名が空なら、現場名と工事名称
   Object.assign(s.info, { koji: '2号機 昇降ワイヤ交換工事', genba: '' });
-  assert.equal(reportMail(s, { date: '2026-12-23' }).subject, '【作業報告】2号機 昇降ワイヤ交換工事　12/23（水）');
+  assert.equal(reportMail(s, { date: '2026-12-23' }).subject, '【作業報告】サンプル物流株式会社　2号機 昇降ワイヤ交換工事　12/23（水）');
   Object.assign(s.info, { koji: '第一物流センター 2号機 昇降ワイヤ交換工事', genba: '第一物流センター' });
-  assert.equal(reportMail(s, { date: '2026-12-23' }).subject, '【作業報告】第一物流センター 2号機 昇降ワイヤ交換工事　12/23（水）');
+  assert.equal(reportMail(s, { date: '2026-12-23' }).subject, '【作業報告】サンプル物流株式会社　第一物流センター 2号機 昇降ワイヤ交換工事　12/23（水）');
+  Object.assign(s.info, { koji: '2号機 昇降ワイヤ交換工事', kyaku: '', genba: '第一物流センター' });
+  assert.equal(reportMail(s, { date: '2026-12-23' }).subject, '【作業報告】第一物流センター　2号機 昇降ワイヤ交換工事　12/23（水）');
+  Object.assign(s.info, { kyaku: '', genba: '' });
+  assert.equal(reportMail(s, { date: '2026-12-23' }).subject, '【作業報告】2号機 昇降ワイヤ交換工事　12/23（水）');
   Object.assign(s.info, { koji: '', kyaku: '', genba: '' });
   const n = reportMail(s, { date: '2026-12-23', todayIso: '2026-12-23' });
   assert.equal(n.subject, '【作業報告】（工事名称なし）　12/23（水）');

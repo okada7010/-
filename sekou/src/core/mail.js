@@ -121,8 +121,9 @@ export function reportMail(site, opt = {}) {
   }
 
   out.push(kyaku ? '以上、よろしくお願いいたします。' : '以上、よろしくお願いします。', '', '-- ', sekosha, ...lines([tanto]));
-  // 件名：工事名称（物件名）と現場名。現場名が工事名称に入っているときは、重ねない。工事名称が空なら、現場名だけ
+  // 件名：会社名（客先名）＋現場名、そのあとに工事名称（物件名）。現場名が工事名称に入っているときは、重ねない
   const site1 = String(i.genba || '').trim();
-  const title = kojiName ? (site1 && !kojiName.includes(site1) ? `${kojiName}（${site1}）` : kojiName) : site1;
+  const where = lines([i.kyaku, kojiName.includes(site1) ? '' : site1]).join(' ');
+  const title = lines([where, kojiName]).join('　');
   return { subject: `【作業報告】${title || '（工事名称なし）'}　${day}`, body: out.join('\n') };
 }
