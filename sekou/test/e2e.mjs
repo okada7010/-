@@ -776,6 +776,66 @@ ok('保存場所が使えないブラウザでも、ファイルの取り出し�
   await c9.close();
 }
 
+// ── Ver1.9：差分のレビューで見つかった点 ──
+{
+  const cR = await browser.newContext({ viewport: { width: 1280, height: 800 }, acceptDownloads: true, locale: 'ja-JP', timezoneId: 'Asia/Tokyo' });
+  const open = async () => { const q = await cR.newPage(); q.setDefaultTimeout(6000); q.on('pageerror', e => errors.push('v19r pageerror: ' + e.message)); await q.goto(url); await q.waitForFunction(() => window.__sekou); return q; };
+  const flushed = q => q.evaluate(async () => { await window.__sekou.flush(); return document.getElementById('status').textContent; });
+  const addDoc = (q, fname, text) => q.evaluate(async ([fname, text]) => {
+    const { ctx } = window.__sekou;
+    const f = await ctx.files.add(new File([text], fname, { type: 'text/plain' }));
+    ctx.site.docs.push({ id: 'd' + Math.random().toString(36).slice(2), group: 'zumen', type: '図面', no: '図-' + (ctx.site.docs.length + 1), title: fname, status: '作成中', cur: { rev: 1, date: '2026-12-01', note: '', file: f }, history: [], issues: [] });
+    ctx.save(); return f.id;
+  }, [fname, text]);
+  const hasBlob = (q, id) => q.evaluate(async id => !!(await window.__sekou.ctx.files.blob(id)), id);
+  const toasts = q => q.evaluate(() => [...document.querySelectorAll('#toasts .toast')].map(t => t.textContent).join('｜'));
+
+  // ほかのタブで変更されたあとの古いタブで、全部の現場のファイルを開いても、ブラウザにあるファイルを消さない
+  const A = await open();
+  await A.click('#top [data-act="newSite"]');
+  await addDoc(A, 'old.txt', 'OLD'); assert.match(await flushed(A), /保存済み/);
+  const [dAll] = await Promise.all([A.waitForEvent('download'), A.click('#top [data-act="saveAll"]')]);
+  const zOld = join(tmp, 'all9r.zip'); await dAll.saveAs(zOld);
+  const fNew = await addDoc(A, 'new.txt', 'NEW'); assert.match(await flushed(A), /保存済み/);
+  const B = await open();                                                                   // B は、new.txt まで知っている
+  await A.evaluate(() => { window.__sekou.ctx.site.info.biko = 'A で直した'; window.__sekou.ctx.save(); }); assert.match(await flushed(A), /保存済み/); // B は古くなった
+  { const [fc] = await Promise.all([B.waitForEvent('filechooser'), B.click('#top [data-act="open"]')]); await fc.setFiles(zOld); }
+  await B.locator('.modal .foot button', { hasText: '読み込む' }).click();
+  await B.waitForFunction(() => /ほかのタブで変更/.test(document.getElementById('status').textContent));
+  await B.waitForTimeout(300);
+  assert.ok(await hasBlob(A, fNew), '保存できなかったのに、ブラウザのファイルを消した');
+  assert.ok(!/現場を読み込みました。/.test(await toasts(B)), '保存できていないのに「読み込みました」と出した');
+  await B.close();
+  ok('全部の現場を開く：ほかのタブで変更されていて保存できないときは、ブラウザのファイルを消さず、「読み込みました」と言わない');
+
+  // 保存：同じ名前のファイルが2つあり、片方だけブラウザから無くなっていても、残っている方は現場ファイルに入る
+  await A.reload(); await A.waitForFunction(() => window.__sekou);
+  const s1 = await addDoc(A, 'same.txt', 'ONE'); const s2 = await addDoc(A, 'same.txt', 'TWO'); await flushed(A);
+  await A.evaluate(id => new Promise((res, rej) => { const rq = indexedDB.open('sekou-shiryo'); rq.onsuccess = () => { const t = rq.result.transaction('files', 'readwrite'); t.objectStore('files').delete(id); t.oncomplete = () => { rq.result.close(); res(); }; t.onerror = rej; }; rq.onerror = rej; }), s1);
+  const [dOne] = await Promise.all([A.waitForEvent('download'), A.click('#top [data-act="save"]')]);
+  const zOne = join(tmp, 'one9r.zip'); await dOne.saveAs(zOne);
+  const one = await unpackAny(readFileSync(zOne));
+  assert.ok(one.items[0].files.some(f => f.id === s2), '残っている方のファイルが、現場ファイルに入っていない');
+  ok('保存：同じ名前のファイルの片方がブラウザに無くても、残っている方は現場ファイルに入る');
+
+  // 工程表の取り込み：置き換えで作業が 0 件になる表は取り込まない（工程表も、日報の進捗率も、そのまま）
+  await A.click('#top [data-act="sample"]');
+  await A.click('#tabs [data-tab="sched"]'); await A.selectOption('#schedSel', { index: 1 });
+  const snap = () => A.evaluate(() => { const c = window.__sekou.ctx; const s = c.site.schedules.find(x => x.id === c.ui.schedId) || c.site.schedules[1]; return JSON.stringify([s.tasks.map(t => t.id), c.site.daily.map(d => d.prog)]); });
+  const before0 = await snap();
+  const csv0 = join(tmp, 'zero9r.csv'); writeFileSync(csv0, '\ufeff作業内容,開始,終了,備考\n,,,メモだけの行\n,,,もう1行\n');
+  { const [fc] = await Promise.all([A.waitForEvent('filechooser'), A.click('#view [data-act="schedImport"]')]); await fc.setFiles(csv0); }
+  await A.waitForSelector('.modal');
+  assert.match(await A.locator('#impCount').innerText(), /0 件/);
+  await A.locator('.modal input[name="impMode"]').nth(1).check();
+  await A.locator('.modal .foot button', { hasText: '取り込む' }).click();
+  await A.waitForTimeout(400);
+  assert.equal(await snap(), before0);
+  assert.match(await toasts(A), /0 件/);
+  ok('工程表の取り込み：作業が 0 件になる表で置き換えない（工程表と日報の進捗率は、そのまま）');
+  await cR.close();
+}
+
 assert.deepEqual(errors, []);
 ok('ブラウザのエラーなし');
 await browser.close();

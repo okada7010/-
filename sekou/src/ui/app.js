@@ -64,11 +64,19 @@ const ctx = {
   }
 };
 
-// いまの内容を、すぐブラウザに保存する（入力のたびの保存は、400 ミリ秒まとめてから、ここに来る）
+// いまの内容を、すぐブラウザに保存する（入力のたびの保存は、400 ミリ秒まとめてから、ここに来る）。保存できたら true
 function flush() {
   clearTimeout(saveTimer); saveTimer = null;
   return saver.flush();
 }
+// 要らなくなったファイルは、現場の一覧を保存できてから消す
+// （ほかのタブの変更・保存の失敗で一覧を保存できなかったのに、ファイルだけが消えてしまうのを防ぐ）。保存できたら true
+async function saveThenDrop(ids) {
+  const saved = await flush();
+  if (saved) { const used = new Set(store.sites.flatMap(fileIdsOf)); for (const id of ids) if (!used.has(id)) await db.delFile(id).catch(() => {}); }
+  return saved;
+}
+const NOT_SAVED = 'このブラウザに保存できませんでした（上の右端の表示を確かめてください）。残したい内容は「保存」「全現場を保存」でファイルにしてください。';
 function setStatus(t) { const el = document.getElementById('status'); if (el) el.textContent = t; }
 
 function renderTop() {
@@ -124,17 +132,19 @@ async function removeSite() {
   const s = ctx.site;
   if (!s) return;
   if (!await confirmDlg(`現場「${siteLabel(s)}」を削除します。取り込んだファイルも、このブラウザから消えます。\n残したい場合は、先に「保存」でファイルにしてください。`, '削除する', true)) return;
-  for (const id of fileIdsOf(s)) await db.delFile(id).catch(() => {});
+  const drop = fileIdsOf(s);
   store.sites = store.sites.filter(x => x.id !== s.id);
   store.cur = store.sites[0]?.id || null; ctx.ui = {};
-  ctx.save(); renderAll();
+  renderAll();
+  if (!await saveThenDrop(drop)) toast(`現場を一覧から外しましたが、${NOT_SAVED}`, 'err');
 }
 
 // 現場に取り込んだファイルを、ブラウザの保存場所から集める。missing：ブラウザに残っていなかったファイルの名前
 async function filesOf(s) {
-  const files = [], missing = [];
+  const files = [], missing = [], seen = new Set(); // 同じファイルは1回だけ（id で見分ける。名前が同じ別のファイルは、別に数える）
   for (const d of s.docs) for (const r of allRevs(d)) {
-    if (!r.file?.id || files.some(f => f.id === r.file.id) || missing.includes(r.file.name)) continue;
+    if (!r.file?.id || seen.has(r.file.id)) continue;
+    seen.add(r.file.id);
     const blob = await db.getFile(r.file.id);
     if (blob) files.push({ id: r.file.id, name: r.file.name, data: new Uint8Array(await blob.arrayBuffer()) });
     else missing.push(r.file.name);
@@ -155,13 +165,15 @@ async function saveAll() {
 }
 
 // 全部の現場のファイルを開く：同じ現場は、ファイルの内容で置き換える。ファイルに無い現場は、そのまま残す
-async function openAll(items) {
+async function openAll(items, failed = []) {
   const same = items.filter(it => store.sites.some(x => x.id === it.site.id)).length;
   const msg = `全部の現場のファイルです（${items.length} 現場）。`
+    + (failed.length ? `\nほかに ${failed.length} 現場は、壊れていて読めません（読める現場だけを読み込みます）。` : '')
     + (same ? `\nこのうち ${same} 現場は、すでにこのブラウザにあります。その現場は、いまの内容を、ファイルの内容で置き換えます。` : '')
     + '\nファイルに入っていない現場は、そのまま残ります。';
   if (!await confirmDlg(msg, '読み込む', same > 0)) return;
   let n = 0;
+  const drop = [];
   try {
     for (const { site, files } of items) {
       tidy(site);
@@ -169,8 +181,7 @@ async function openAll(items) {
       for (const f of files) await db.putFile(f.id, new Blob([f.data]));
       const k = store.sites.findIndex(x => x.id === site.id);
       if (k >= 0) {
-        const keep = new Set(fileIdsOf(site));
-        for (const id of fileIdsOf(store.sites[k])) if (!keep.has(id)) await db.delFile(id).catch(() => {});
+        drop.push(...fileIdsOf(store.sites[k]));
         store.sites[k] = site;
       } else store.sites.push(site);
       n++;
@@ -178,8 +189,9 @@ async function openAll(items) {
   } catch (e) { toast(`${n} 現場まで読み込みましたが、途中で止まりました：${e.message || e}`, 'err'); }
   if (!store.sites.some(x => x.id === store.cur)) store.cur = store.sites[0]?.id || null;
   tab = 'info'; ctx.ui = {};
-  ctx.save(); renderAll();
-  if (n === items.length) toast(`${n} 現場を読み込みました。`);
+  renderAll();
+  if (!await saveThenDrop(drop)) toast(`${n} 現場を画面に読み込みましたが、${NOT_SAVED}`, 'err');
+  else if (n === items.length) toast(failed.length ? `${n} 現場を読み込みました（${failed.length} 現場は、壊れていて読めませんでした）。` : `${n} 現場を読み込みました。`, failed.length ? 'err' : undefined);
 }
 
 async function saveSite() {
@@ -204,7 +216,7 @@ async function openSite() {
       site = normalizeSite(j.site || j);
     } else {
       const r = await unpackAny(await file.arrayBuffer());
-      if (r.kind === 'all') { await openAll(r.items); return; } // 「全現場を保存」で作ったファイル
+      if (r.kind === 'all') { await openAll(r.items, r.failed); return; } // 「全現場を保存」で作ったファイル
       ({ site, files } = r.items[0]);
     }
   } catch (e) { toast(e.message || 'ファイルを読めませんでした。', 'err'); return; }
@@ -212,6 +224,7 @@ async function openSite() {
 
   const put = async asCopy => {
     const inZip = new Map(files.map(f => [f.id, f]));
+    const drop = []; // 置き換えで要らなくなるファイル（一覧を保存できてから消す）
     if (asCopy) {
       // 別の現場として追加：id を振り直す。ファイルは、読み込んだファイルに無ければ、このブラウザにあるものを写して別に持つ
       // （元の現場と同じファイルを指したままにすると、片方を削除したときに、もう片方のファイルも消えてしまう）
@@ -228,17 +241,17 @@ async function openSite() {
         r.file.id = map.get(r.file.id);
       }
     } else {
-      // 置き換え：先に新しいファイルを書いてから、要らなくなったものだけを消す
+      // 置き換え：先に新しいファイルを書き、一覧を保存できてから、要らなくなったものだけを消す
       // （ファイルの入っていない JSON を開いたときに、ブラウザにあるファイルを消さない。途中で失敗しても、元の現場が残る）
       for (const f of files) await db.putFile(f.id, new Blob([f.data]));
       const old = store.sites.find(x => x.id === site.id);
-      const keep = new Set(fileIdsOf(site));
-      if (old) for (const id of fileIdsOf(old)) if (!keep.has(id)) await db.delFile(id).catch(() => {});
+      if (old) drop.push(...fileIdsOf(old));
       store.sites = store.sites.filter(x => x.id !== site.id);
     }
     store.sites.push(site); store.cur = site.id; tab = 'info'; ctx.ui = {};
-    ctx.save(); renderAll();
-    toast(`現場「${siteLabel(site)}」を読み込みました。`);
+    renderAll();
+    if (await saveThenDrop(drop)) toast(`現場「${siteLabel(site)}」を読み込みました。`);
+    else toast(`現場「${siteLabel(site)}」を画面に読み込みましたが、${NOT_SAVED}`, 'err');
   };
   if (store.sites.some(x => x.id === site.id)) {
     dialog({
@@ -258,9 +271,10 @@ async function boot() {
   renderAll();
   if (!db.persistent) toast('このブラウザには保存できない設定です。作ったものは「保存」でファイルにしてください。', 'err');
   // 閉じる・再読み込みの直前：まだ保存していない変更（入力から 400 ミリ秒以内・保存の途中）があれば、すぐ保存しにいき、
-  // 保存が終わる前にページが消えないように、ブラウザの「このページを離れますか」を出す（保存が済んでいれば、何も出さない）
+  // 保存が終わる前にページが消えないように、ブラウザの「このページを離れますか」を出す（保存が済んでいれば、何も出さない）。
+  // 確かめの表示が出ているあいだは保存が進まないことがある。「このページにとどまる」を選べば、保存が終わる
   window.addEventListener('beforeunload', e => {
-    if (!saveTimer && !saver.busy) return;
+    if (!saveTimer && !saver.busy && !saver.dirty) return; // dirty：保存に失敗したまま（もう一度保存を試みる）
     flush();
     if (db.persistent && !saver.conflict) { e.preventDefault(); e.returnValue = ''; }
   });

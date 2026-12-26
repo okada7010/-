@@ -58,17 +58,19 @@ export async function packAll(items) {
   return zip.generateAsync({ type: 'uint8array' });
 }
 
-// 現場ファイル（1現場）でも、全部の現場のファイルでも読む。{ kind: 'site' | 'all', items: [{ site, files }] }
+// 現場ファイル（1現場）でも、全部の現場のファイルでも読む。{ kind: 'site' | 'all', items: [{ site, files }], failed: [読めなかった現場のファイル名] }
+// 全部の現場のファイルは、中の1つが壊れていても、読める現場は読む
 export async function unpackAny(buf) {
   let zip;
   try { zip = await JSZip.loadAsync(buf); }
   catch { throw new Error('現場ファイル（zip）として読めません。このツールの「保存」で作ったファイルを選んでください。'); }
-  if (!zip.file('zenbu.json')) return { kind: 'site', items: [await unpackSite(buf)] };
-  const items = [];
+  if (!zip.file('zenbu.json')) return { kind: 'site', items: [await unpackSite(buf)], failed: [] };
+  const items = [], failed = [];
   for (const [path, entry] of Object.entries(zip.files)) {
     if (entry.dir || !/^genba\/[^/]+\.zip$/.test(path)) continue;
-    items.push(await unpackSite(await entry.async('uint8array')));
+    try { items.push(await unpackSite(await entry.async('uint8array'))); }
+    catch { failed.push(path.slice('genba/'.length)); }
   }
-  if (!items.length) throw new Error('全部の現場のファイルですが、中に現場がありません。');
-  return { kind: 'all', items };
+  if (!items.length) throw new Error(failed.length ? '全部の現場のファイルですが、中に読める現場がありません（壊れています）。' : '全部の現場のファイルですが、中に現場がありません。');
+  return { kind: 'all', items, failed };
 }

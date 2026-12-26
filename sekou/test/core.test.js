@@ -1193,3 +1193,35 @@ test('ガント（帳票）：1〜2日しか無い月も月の数字を出す。
   assert.match(html, /<th class="mon" colspan="2"><span class="mshort">12<\/span><\/th><th class="mon m1" colspan="\d+">1月<\/th>/);
   assert.match(html, /協力会社<br>・担当/);
 });
+
+// ── Ver1.9：差分のレビューで見つかった点 ──
+test('自動保存：保存できたかを返す。失敗したあとは「保存していない内容がある」になり、次に保存できたら消える', async () => {
+  let fail = true; const kv = {};
+  const db = { persistent: true, loadStore: async () => kv.store, saveStore: async s => { if (fail) throw new Error('容量'); kv.store = JSON.parse(JSON.stringify(s)); } };
+  const store = { sites: [] }; const errs = [];
+  const sv = createSaver({ db, getStore: () => store, onError: e => errs.push(e.message) });
+  assert.equal(sv.dirty, false);
+  assert.equal(await sv.flush(), false); assert.deepEqual(errs, ['容量']); assert.equal(sv.dirty, true);
+  fail = false;
+  assert.equal(await sv.flush(), true); assert.equal(sv.dirty, false);
+  kv.store.rev = 99; // ほかのタブが保存した
+  assert.equal(await sv.flush(), false); assert.equal(sv.conflict, true);
+});
+
+test('日報の進捗率の掃除：作業の id が数のデータ（手で作った JSON など）でも、残っている作業の進捗率を消さない', () => {
+  const site = { schedules: [{ tasks: [{ id: 7, name: 'n' }] }], daily: [{ date: '2026-12-01', prog: { 7: 40, 8: 10 } }] };
+  assert.equal(L.pruneDailyProgress(site), 1);
+  assert.deepEqual(site.daily[0].prog, { 7: 40 });
+});
+
+test('全部の現場のファイル：中の1つが壊れていても、読める現場は読む（読めなかった数を返す）', async () => {
+  const JSZip = (await import('jszip')).default;
+  const good = await packSite(Object.assign(newSite(), { id: 'G1' }), []);
+  const z = new JSZip(); z.file('zenbu.json', '{}'); z.file('genba/001_G1.zip', good); z.file('genba/002_X.zip', 'こわれている');
+  const r = await unpackAny(await z.generateAsync({ type: 'uint8array' }));
+  assert.equal(r.kind, 'all'); assert.deepEqual(r.items.map(x => x.site.id), ['G1']); assert.deepEqual(r.failed, ['002_X.zip']);
+  const ok2 = await unpackAny(await packAll([{ site: Object.assign(newSite(), { id: 'G2' }), files: [] }]));
+  assert.deepEqual(ok2.failed, []);
+  const bad = new JSZip(); bad.file('zenbu.json', '{}'); bad.file('genba/001.zip', 'x');
+  await assert.rejects(unpackAny(await bad.generateAsync({ type: 'uint8array' })), /読める現場がありません/);
+});

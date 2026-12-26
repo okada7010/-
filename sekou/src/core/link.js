@@ -150,7 +150,7 @@ export function adoptDailyMarks(site) {
 
 // 工程表から消えた作業（作業の削除・工程表の削除・取り込みでの置き換え）の進捗率を、日報から消す。消した数を返す
 export function pruneDailyProgress(site) {
-  const ids = new Set((site?.schedules || []).flatMap(s => (s.tasks || []).map(t => t?.id)));
+  const ids = new Set((site?.schedules || []).flatMap(s => (s.tasks || []).map(t => String(t?.id))));
   let n = 0;
   for (const d of site?.daily || []) for (const id of Object.keys(d?.prog || {})) if (!ids.has(id)) { delete d.prog[id]; n++; }
   return n;

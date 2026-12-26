@@ -57,6 +57,8 @@ export function render(root, ctx) {
     title: '工程表の取り込み', targets: TASK_TARGETS, note: IMPORT_NOTE,
     countOf: recs => { const t = newSchedule('', s.unit); return importTasks(t, recs, 'replace'); },
     onDone: (recs, mode, src) => {
+      // 作業が1件も読めない表（シート・列の対応の選び間違い）は取り込まない。置き換えると、いまの作業と、日報に入れた進捗率が消えてしまう
+      if (!importTasks(newSchedule('', s.unit), recs, 'replace')) { toast('取り込める作業が 0 件です（作業内容の列が読めていません）。工程表は、そのままです。シートと列の対応を確かめてください。', 'err'); return false; }
       const fresh = !s.tasks.length; // 空の工程表への取り込みは、改訂・作成者・作成日も、読んだ内容にする
       const n = importTasks(s, recs, mode);
       pruneDailyProgress(site); // 置き換えで消えた作業の進捗率を、日報からも消す
