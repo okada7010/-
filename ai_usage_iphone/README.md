@@ -1,6 +1,36 @@
-# AI 使用量ウィジェット（iPhone・Scriptable 用） v1.0
+# AI 使用量ウィジェット（iPhone・Scriptable 用） v1.1
 
-iPhone の [Scriptable](https://apps.apple.com/app/id1405459188)（無料）で、Claude と Gemini の使用量を見るためのスクリプトです。
+iPhone の [Scriptable](https://apps.apple.com/app/id1405459188)（無料）で、Claude と Gemini の使用量を見るためのスクリプトです。2 種類あります。
+
+| スクリプト | できること | 準備 |
+|---|---|---|
+| `ai_usage_open.js`（かんたん版） | タップすると、Claude・Gemini の公式の使用量ページが Safari で開く。数字はページで見る | iPhone だけ |
+| `ai_usage_widget.js`（数字を出す版） | 使用率やトークン量を、ウィジェットにそのまま表示する | PC での集計が必要 |
+
+## かんたん版：タップで使用量のページを開く（iPhone だけ）
+
+![見本（開くウィジェット）](preview_open.png)
+
+開くページ（どちらも、いまの値が出る公式のページ。Safari でログイン済みならそのまま見られます）
+
+| ボタン | 開くページ | 見られるもの |
+|---|---|---|
+| Claude | https://claude.ai/settings/usage （設定 → 使用量） | 5時間枠・週間枠の使用率とリセットまでの時間 |
+| Gemini | https://gemini.google.com/usage | Gemini アプリの使用量と上限 |
+
+### 導入手順
+
+1. Scriptable を開き、右上の「＋」で新しいスクリプトを作り、`ai_usage_open.js` の内容をすべて貼り付けます。名前は「AI使用量を開く」などにします。
+2. 再生ボタン（▶）で実行し、「Claude の使用量」を選んで、Safari でページが開くことを確認します（初回はログインが必要なことがあります）。
+3. ホーム画面を長押し →「編集」→「ウィジェットを追加」→ Scriptable →**中**（横長）を選んで追加します。
+4. 追加したウィジェットを長押し →「ウィジェットを編集」→ Script で、1 のスクリプトを選びます。
+
+**小**やロック画面のウィジェットは、iOS の決まりでボタンを分けられません。「ウィジェットを編集」の Parameter に `claude` か `gemini` と書くと、ウィジェット全体でそのページを開きます（空のままだと、タップで選ぶ画面が出ます）。小を 2 つ並べて、片方を `claude`、もう片方を `gemini` にする使い方もできます。
+
+ページの URL が変わったときは、スクリプト冒頭の `CFG` の `url` を書き換えます。
+
+## 数字を出す版：ウィジェットに使用量を表示する（PC での集計が必要）
+
 ホーム画面・ロック画面のウィジェットと、アプリ内の画面（開いている間は 30 秒ごとに読み直す）で表示します。
 
 ![見本](preview.png)
@@ -19,7 +49,7 @@ iPhone の [Scriptable](https://apps.apple.com/app/id1405459188)（無料）で�
 ### 表示できないもの
 
 - **金額**：定額プランのため、金額ではなく使用率とトークン量を表示します。
-- **Gemini アプリ・Google Workspace の Gemini**：使用量を取り出す手段がないため、対象外です（Gemini CLI の分だけ）。
+- **Gemini アプリ・Google Workspace の Gemini**：使用量をウィジェットに取り込む手段がないため、対象外です（Gemini CLI の分だけ）。Gemini アプリの使用量は、かんたん版で開くページ（https://gemini.google.com/usage ）で見られます。
 - **PC の電源が切れている間の値**：集計は PC で行うため、PC が止まると値は止まります（最後の値と時刻を表示）。
 
 ## しくみ
@@ -40,7 +70,8 @@ iPhone  Scriptable の ai_usage_widget.js が読んで表示
 
 | ファイル | 使う場所 | 内容 |
 |---|---|---|
-| `ai_usage_widget.js` | iPhone | Scriptable に貼り付けるスクリプト |
+| `ai_usage_open.js` | iPhone | かんたん版。Scriptable に貼り付けるスクリプト（これだけで使える） |
+| `ai_usage_widget.js` | iPhone | 数字を出す版。Scriptable に貼り付けるスクリプト |
 | `iphone_sync.py` | PC | usage.js を ai_usage.json にして書き出す（Python 標準ライブラリのみ） |
 | `iphone_sync_check.bat` | PC | 1 回だけ書き出して結果を表示（動作確認用） |
 | `iphone_sync_start.bat` / `iphone_sync_stop.bat` | PC | 常駐起動／終了 |
@@ -133,9 +164,10 @@ iCloud Drive は、PC から iPhone へ届くまでに数分かかることが�
 ## テスト（作り直すとき）
 
 ```
-node --test ai_usage_iphone/test/widget.test.mjs ai_usage_iphone/test/gas.test.mjs
+node --test ai_usage_iphone/test/widget.test.mjs ai_usage_iphone/test/open.test.mjs ai_usage_iphone/test/gas.test.mjs
 python -m unittest discover -s ai_usage_iphone/test -p "test_*.py"
-node ai_usage_iphone/test/preview.mjs ai_usage_iphone/preview.png   # 見本画像の作り直し（Playwright が必要）
+# 見本画像の作り直し（Playwright が必要）
+node ai_usage_iphone/test/preview.mjs ai_usage_iphone/preview.png ai_usage_iphone/preview_open.png
 ```
 
-テストは、Scriptable の代わりの部品（`test/scriptable_mock.mjs`）を使って PC 上で動かしています。実機の Scriptable での表示は、導入手順 3-3 の「ウィジェットの見た目を確認」で確かめてください。
+テストは、Scriptable の代わりの部品（`test/scriptable_mock.mjs`）を使って PC 上で動かしています。実機の Scriptable での表示は、数字を出す版の導入手順 3-3 の「ウィジェットの見た目を確認」で確かめてください。

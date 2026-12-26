@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 export const SCRIPT_PATH = path.join(HERE, "..", "ai_usage_widget.js");
+export const OPEN_SCRIPT_PATH = path.join(HERE, "..", "ai_usage_open.js");
 
 class Color { constructor(hex, alpha) { this.hex = hex; this.alpha = alpha === undefined ? 1 : alpha; } }
 class Size { constructor(w, h) { this.width = w; this.height = h; } }
@@ -82,7 +83,7 @@ export function makeEnv(opt = {}) {
   const files = new Map(Object.entries(opt.files || {}));    // この iPhone の中
   const icloud = new Map(Object.entries(opt.icloud || {}));  // iCloud Drive
   const keychain = new Map(Object.entries(opt.keychain || {}));
-  const out = { widget: null, shortcut: null, tables: [], timers: [], alerts: [], requests: [] };
+  const out = { widget: null, shortcut: null, tables: [], timers: [], alerts: [], requests: [], opened: [] };
 
   const fmOf = (store, root, isCloud) => ({
     joinPath: (a, b) => a + "/" + b,
@@ -125,6 +126,7 @@ export function makeEnv(opt = {}) {
     addAction(t) { this.actions.push(t); }
     addCancelAction(t) { this.cancel = t; }
     async presentAlert() { return opt.alertAnswer === undefined ? -1 : 0; }
+    async presentSheet() { return opt.sheetAnswer === undefined ? -1 : opt.sheetAnswer; }
     textFieldValue() { return opt.alertAnswer || ""; }
   }
 
@@ -150,6 +152,8 @@ export function makeEnv(opt = {}) {
     config: Object.assign({
       runsInApp: false, runsInWidget: true, runsInAccessoryWidget: false, widgetFamily: "medium",
     }, opt.config || {}),
+    Safari: { open: (url) => { out.opened.push(url); } },
+    args: { widgetParameter: opt.param === undefined ? null : opt.param },
     Script: {
       setWidget: (w) => { out.widget = w; },
       setShortcutOutput: (v) => { out.shortcut = v; },
@@ -165,10 +169,10 @@ export function makeEnv(opt = {}) {
 /** スクリプトを読み込む。opt.run が真なら main まで動かし、偽なら関数だけ取り出す */
 export async function load(opt = {}) {
   const env = makeEnv(opt);
-  const src = fs.readFileSync(SCRIPT_PATH, "utf8");
+  const src = fs.readFileSync(opt.script || SCRIPT_PATH, "utf8");
   // Scriptable はファイル全体を async の中で動かす（一番外で await が使える）
   const wrapped = "(async () => {\n" + src + "\n})()";
-  await vm.runInNewContext(wrapped, env.ctx, { filename: "ai_usage_widget.js" });
+  await vm.runInNewContext(wrapped, env.ctx, { filename: path.basename(opt.script || SCRIPT_PATH) });
   return Object.assign(env, { api: opt.run ? null : env.ctx.__AI_USAGE_TEST__.exports });
 }
 

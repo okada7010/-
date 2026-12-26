@@ -1,13 +1,14 @@
-// ウィジェットの見本を PC 上で描いて、画像にする（node test/preview.mjs [出力先.png]）
+// ウィジェットの見本を PC 上で描いて、画像にする（node test/preview.mjs [出力先.png] [開くウィジェットの出力先.png]）
 // Scriptable の代わりの部品（scriptable_mock.mjs）が記録した中身を、ブラウザで並べ直しているだけなので、
 // 文字の幅や間隔は実機と少し違う。配置の崩れや、はみ出しの見当をつけるためのもの。
 process.env.TZ = "Asia/Tokyo";
 import path from "node:path";
 import { createRequire } from "node:module";
-import { load, fixedDate, sample } from "./scriptable_mock.mjs";
+import { load, fixedDate, sample, OPEN_SCRIPT_PATH } from "./scriptable_mock.mjs";
 
 const NOW = "2026-12-26T14:35:00+09:00";
 const out = path.resolve(process.argv[2] || "preview.png");
+const outOpen = path.resolve(process.argv[3] || "preview_open.png");
 
 async function tree(data, family, now) {
   const r = await load({ Date: fixedDate(now || NOW) });
@@ -29,7 +30,17 @@ const cases = [
   { title: "大", family: "large", tree: await tree(busy, "large") },
 ];
 
-const html = `<!doctype html><meta charset="utf-8">
+async function openTree(family, param) {
+  const r = await load({ script: OPEN_SCRIPT_PATH });
+  return JSON.parse(JSON.stringify(r.api.buildWidget(family, param)));
+}
+const openCases = [
+  { title: "中（ボタンをタップすると、それぞれのページが開く）", family: "medium", tree: await openTree("medium") },
+  { title: "小（Parameter：claude）", family: "small", tree: await openTree("small", "claude") },
+  { title: "小（Parameter：gemini）", family: "small", tree: await openTree("small", "gemini") },
+];
+
+const page = (cases) => `<!doctype html><meta charset="utf-8">
 <style>
   body { margin: 0; padding: 24px; background: #0b0b0b; font-family: -apple-system, "Hiragino Sans", "Noto Sans CJK JP", sans-serif; }
   .grid { padding: 8px 0 0; display: flex; flex-wrap: wrap; gap: 24px; align-items: flex-start; width: 760px; }
@@ -75,6 +86,12 @@ function drawing(node) {
 function symbol(node) {
   const s = node.imageSize.width;
   const el = document.createElement("div");
+  if (node.image.name.indexOf("arrow") === 0) {
+    el.style.cssText = "flex:none;width:" + s + "px;height:" + s + "px;font-size:" + (s + 1) + "px;line-height:" + s
+      + "px;text-align:center;color:" + rgba(node.tintColor);
+    el.textContent = "↗";
+    return el;
+  }
   const tri = node.image.name.indexOf("triangle") >= 0;
   el.style.cssText = "flex:none;width:" + s + "px;height:" + s + "px;font-size:" + (s - 3) + "px;line-height:" + s
     + "px;text-align:center;font-weight:700;color:#191919;background:" + rgba(node.tintColor) + ";"
@@ -104,7 +121,12 @@ function render(node, parentDir) {
   el.style.flexDirection = node.dir === "h" ? "row" : "column";
   el.style.alignItems = node.dir === "v" ? "flex-start"
     : { top: "flex-start", center: "center", bottom: "flex-end" }[node.alignContent];
+  el.style.boxSizing = "border-box";
   if (node.size && node.size.width) el.style.width = node.size.width + "px";
+  if (node.size && node.size.height) el.style.height = node.size.height + "px";
+  if (node.backgroundColor) el.style.background = rgba(node.backgroundColor);
+  if (node.cornerRadius) el.style.borderRadius = node.cornerRadius + "px";
+  if (node.padding) el.style.padding = node.padding[0] + "px " + node.padding[3] + "px " + node.padding[2] + "px " + node.padding[1] + "px";
   for (const c of node.children) el.appendChild(render(c, node.dir));
   return el;
 }
@@ -130,13 +152,16 @@ for (const c of cases) {
 const require = createRequire(import.meta.url);
 const { chromium } = require("playwright");
 const browser = await chromium.launch();
-const page = await browser.newPage({ deviceScaleFactor: 2 });
-await page.setContent(html);
-const overflow = await page.$$eval(".case p", (ps) => ps.map((p) => p.textContent).filter((t) => t.includes("はみ出し")));
-await page.locator("#grid").screenshot({ path: out });
-await browser.close();
-console.log("書き出しました:", out);
-if (overflow.length) {
-  console.log("はみ出しあり:", overflow.join(" / "));
-  process.exitCode = 1;
+for (const [list, file] of [[cases, out], [openCases, outOpen]]) {
+  const tab = await browser.newPage({ deviceScaleFactor: 2 });
+  await tab.setContent(page(list));
+  const overflow = await tab.$$eval(".case p", (ps) => ps.map((p) => p.textContent).filter((t) => t.includes("はみ出し")));
+  await tab.locator("#grid").screenshot({ path: file });
+  await tab.close();
+  console.log("書き出しました:", file);
+  if (overflow.length) {
+    console.log("はみ出しあり:", overflow.join(" / "));
+    process.exitCode = 1;
+  }
 }
+await browser.close();
