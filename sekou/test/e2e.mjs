@@ -1314,7 +1314,7 @@ ok('保存場所が使えないブラウザでも、ファイルの取り出し�
   const fname = '【作業報告書】サンプル物流株式会社_K261222E26-999_地上盤タッチパネル　バックアップバッテリー交換_20261222';
   assert.ok((await wd().locator('#hkCheck').innerText()).includes(fname));
   assert.doesNotMatch(await wd().locator('#hkCheck').innerText(), /まだ入っていない項目|作業時間が空欄|管理No が空欄/);
-  // 写真：3枚（2枚目は横倒し → 回す）。説明を入れる。6枚まで
+  // 写真：3枚（2枚目は横倒し → 回す）。説明を入れる。8枚まで
   const png = async (color, pw, ph) => Buffer.from(await w.evaluate(async ([color, pw, ph]) => {
     const c = document.createElement('canvas'); c.width = pw; c.height = ph; const g = c.getContext('2d');
     g.fillStyle = color; g.fillRect(0, 0, pw, ph); g.fillStyle = '#fff'; g.fillRect(pw / 4, ph / 4, pw / 2, ph / 2); g.fillStyle = '#c00'; g.fillRect(0, 0, pw / 8, ph / 8);
@@ -1333,7 +1333,7 @@ ok('保存場所が使えないブラウザでも、ファイルの取り出し�
   await w.waitForFunction(async id => !(await window.__sekou.ctx.files.blob(id)), oldId);                           // 回す前の絵は消える
   await w.waitForFunction(() => !/縦横比/.test(document.querySelector('#hkCheck')?.textContent || ''));
   for (const [n, cap] of [[1, '作業前'], [2, '新旧バッテリー'], [3, '作業後']]) await wd().locator(`#hkPhotos [aria-label="写真${n} の説明"]`).fill(cap);
-  assert.match(await wd().locator('#hkPhotos').innerText(), /3 ／ 6 枚/);
+  assert.match(await wd().locator('#hkPhotos').innerText(), /3 ／ 8 枚/);
   if (out) await wd().screenshot({ path: join(out, 'v123_edit.png') });
 
   // 印刷・PDF：統一フォーマットの1ページ（A4 縦）。外枠は太い実線、作成欄に印、写真は同じ大きさで2枚1組
@@ -1454,6 +1454,236 @@ ok('保存場所が使えないブラウザでも、ファイルの取り出し�
   await cW.close();
 }
 
+
+// ── Ver1.24：作業報告書の下書き（一括・1項目ずつ・メモから）、写真8枚、別紙「部品使用明細」（使用部品が5明細以上）──
+{
+  const JSZip = createRequire(import.meta.url)('jszip');
+  const cD = await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: out ? 2 : 1, acceptDownloads: true, locale: 'ja-JP', timezoneId: 'Asia/Tokyo' });
+  const w = await cD.newPage();
+  w.setDefaultTimeout(8000);
+  w.on('console', m => { if (m.type() === 'error') errors.push(m.text()); });
+  w.on('pageerror', e => errors.push('pageerror: ' + e.message));
+  await w.goto(url); await w.waitForFunction(() => window.__sekou);
+  await w.click('#top [data-act="sample"]');
+  const wd = () => w.locator('.modal').last();
+  const body = () => w.evaluate(() => JSON.parse(JSON.stringify(window.__sekou.ctx.site.docs.at(-1).cur.body)));
+  const dlw = async click => { const [d] = await Promise.all([w.waitForEvent('download', { timeout: 90000 }), click()]); const f = join(tmp, 'v124_' + d.suggestedFilename()); await d.saveAs(f); return { path: f, name: d.suggestedFilename() }; };
+  const fld = label => w.locator(`.modal .docedit [aria-label^="${label}"]`).first();
+  const toastHas = re => w.waitForFunction(src => new RegExp(src).test(document.querySelector('#toasts')?.textContent || ''), re.source);
+  const pages = buf => (buf.toString('latin1').match(/\/Type\s*\/Page[^s]/g) || []).length;
+
+  // 型から作る：日報のある日（12/26）を選ぶと、日報に書いてあることが入る（一括下書きと同じ中身）
+  await w.click('#tabs [data-tab="shiryo"]');
+  await w.click('#view [data-act="docTpl"]');
+  await wd().locator('select').first().selectOption('houkoku');
+  await wd().locator('input[type=date]').fill('2026-12-26');
+  await wd().locator('.foot button', { hasText: '作る' }).click();
+  await w.waitForSelector('.docedit');
+  const WORK = 'レール搬入（9:00〜10:00）\nレール交換・芯出し（途中まで）\n従動側盤解線';
+  let b = await body();
+  assert.equal(b.naiyo, '走行レール交換（1日目）'); assert.equal(b.sagyo, WORK); assert.equal(b.sagyosha, '現場 太郎\n施工 花子\n協力 一郎');
+  assert.equal(b.start1, '09:00'); assert.equal(b.end1, '19:00');                      // その日の作業者の、いちばん早い開始と遅い終了
+  assert.equal(b.kanriNo, ''); assert.equal(b.kekka, ''); assert.equal(b.biko, ''); assert.deepEqual(b.buhin, []);   // 日報に無いことは入れない（日報の「課題・連絡事項」も入れない）
+  // 下書きの道具：一括・メモから。項目名の横の「下書き」は、もとになる情報がある項目だけ
+  assert.match(await wd().locator('#hkDraft').innerText(), /一括下書き[\s\S]*メモから下書き[\s\S]*1項目ずつ/);
+  assert.deepEqual(await wd().locator('.docedit [data-act="hkDraftOne"]').evaluateAll(els => els.map(e => e.dataset.k)),
+    ['hakko', 'kokyaku', 'tanto', 'setsubi', 'naiyo', 'start1', 'end1', 'start2', 'end2', 'naiyo2', 'sagyosha', 'sagyo']);
+
+  // 1項目ずつ：空の欄は、そのまま入る。書いてある欄は、確かめてから置き換える。同じなら何もしない
+  await fld('■ 作業内容').fill('');
+  await wd().locator('[data-act="hkDraftOne"][data-k="sagyo"]').click();
+  await w.waitForFunction(v => window.__sekou.ctx.site.docs.at(-1).cur.body.sagyo === v, WORK);
+  assert.equal(await fld('■ 作業内容').inputValue(), WORK);
+  await wd().locator('[data-act="hkDraftOne"][data-k="sagyo"]').click();
+  await toastHas(/下書きと同じです/);
+  await fld('内容（「対象').fill('手で書いた内容');
+  await w.locator('.modal .docedit [data-act="hkDraftOne"][data-k="naiyo"]').click();
+  await w.waitForFunction(() => /置き換えますか/.test([...document.querySelectorAll('.modal')].at(-1).textContent));
+  assert.match(await wd().innerText(), /今：手で書いた内容[\s\S]*下書き：走行レール交換（1日目）/);
+  await wd().locator('.foot button', { hasText: 'やめる' }).click();
+  await w.waitForFunction(() => document.querySelectorAll('.modal').length === 1);
+  assert.equal((await body()).naiyo, '手で書いた内容');                                 // やめたら、そのまま
+  await w.locator('.modal .docedit [data-act="hkDraftOne"][data-k="start2"]').click();   // 2日目は無い：入れられるものが無い
+  await toastHas(/入れられる内容がありません/);
+
+  // 一括下書き：今の内容とちがう項目だけを並べる。チェックは、空の項目だけ
+  await fld('作業者').fill(''); await fld('担当者').fill('');
+  await w.waitForFunction(() => { const x = window.__sekou.ctx.site.docs.at(-1).cur.body; return x.sagyosha === '' && x.tanto === ''; });
+  await wd().locator('[data-act="hkDraftAll"]').click();
+  await w.waitForSelector('#hkDraftList');
+  const list = () => w.locator('#hkDraftList tbody tr').evaluateAll(trs => trs.map(tr => [tr.dataset.k, tr.querySelector('input').checked]));
+  assert.deepEqual(await list(), [['tanto', true], ['naiyo', false], ['sagyosha', true]]);
+  assert.match(await w.locator('#hkDraftList tr[data-k="naiyo"]').innerText(), /内容[\s\S]*手で書いた内容[\s\S]*走行レール交換（1日目）/);
+  if (out) await wd().screenshot({ path: join(out, 'v124_draft_all.png') });
+  await wd().locator('.foot button', { hasText: 'チェックした項目に入れる' }).click();
+  await w.waitForFunction(() => document.querySelectorAll('.modal').length === 1 && !document.querySelector('#hkDraftList'));
+  b = await body();
+  assert.equal(b.sagyosha, '現場 太郎\n施工 花子\n協力 一郎'); assert.ok(b.tanto); assert.equal(b.naiyo, '手で書いた内容');
+  assert.equal(await fld('作業者').inputValue(), '現場 太郎\n施工 花子\n協力 一郎');     // 画面も書き換わっている
+  await toastHas(/2 項目に、下書きを入れました/);
+  // もう入れるものが無い（「内容」だけがちがう）：チェックを付けなければ、入らない
+  await wd().locator('[data-act="hkDraftAll"]').click();
+  await w.waitForSelector('#hkDraftList');
+  assert.deepEqual(await list(), [['naiyo', false]]);
+  await wd().locator('.foot button', { hasText: 'チェックした項目に入れる' }).click();
+  await toastHas(/チェックを付けてください/);
+  await wd().locator('.foot button', { hasText: 'やめる' }).click();
+
+  // メモから下書き：入力フォーマットを出せる。読み取って、今の内容と並べる。使用部品は5明細
+  await wd().locator('[data-act="hkDraftMemo"]').click();
+  await w.waitForSelector('#hkMemo');
+  await wd().locator('[data-act="hkMemoFmt"]').click();
+  assert.match(await w.locator('#hkMemo').inputValue(), /【作業報告書 入力フォーマット】[\s\S]*■ 管理No[\s\S]*■ 使用部品/);
+  await wd().locator('.foot button', { hasText: '読み取る' }).click();                   // 何も書いていないフォーマット
+  await toastHas(/読み取れる項目がありません/);
+  await w.locator('#hkMemo').fill([
+    '■ 管理No：ｅ２６－９９９', '■ 顧客名・事業所：サンプル物流株式会社', '■ 内容：走行レール交換', '■ 作業時間：9:00〜19:00',
+    '■ 作業結果：', '・試運転にて、異音・振動が無いことを確認しました。', '■ 備考：撤去したレールは、お客様の指示の場所に置いています。', '■ 経緯：（書かない）',
+    '■ 使用部品：', '走行レール／SR-30／サンプル工業／2／12m', 'レール締結金具／RC-12／サンプル工業／48', 'アンカーボルト／M16×150／サンプル工業／96', '車輪／WH-250／サンプル電機／4／駆動側2・従動側2', 'ガイドローラー／GR-80／サンプル電機／8'
+  ].join('\n'));
+  await wd().locator('.foot button', { hasText: '読み取る' }).click();
+  await w.waitForSelector('#hkDraftList');
+  assert.deepEqual(await list(), [['kanriNo', true], ['kokyaku', false], ['naiyo', false], ['kekka', true], ['biko', true], ['buhin', true]]);   // 開始・終了は、今と同じなので出さない
+  assert.match(await w.locator('#hkDraftList tr[data-k="buhin"]').innerText(), /走行レール／SR-30／サンプル工業／2／12m[\s\S]*ガイドローラー／GR-80／サンプル電機／8/);
+  assert.match(await w.locator('#hkDraftList tr[data-k="kanriNo"]').innerText(), /E26-999/);
+  if (out) await wd().screenshot({ path: join(out, 'v124_draft_memo.png') });
+  await w.locator('#hkDraftList thead input').check();                                   // 全部に入れる
+  assert.ok((await list()).every(([, on]) => on));
+  await wd().locator('.foot button', { hasText: 'チェックした項目に入れる' }).click();
+  await w.waitForFunction(() => document.querySelectorAll('.modal').length === 1 && !document.querySelector('#hkDraftList'));
+  b = await body();
+  assert.equal(b.kanriNo, 'E26-999'); assert.equal(b.kokyaku, 'サンプル物流株式会社'); assert.equal(b.naiyo, '走行レール交換');
+  assert.equal(b.kekka, '試運転にて、異音・振動が無いことを確認しました。'); assert.equal(b.buhin.length, 5);
+  assert.deepEqual(b.buhin[3], { name: '車輪', kata: 'WH-250', maker: 'サンプル電機', qty: '4', biko: '駆動側2・従動側2' });
+  assert.equal(await wd().locator('.docedit table.edit tbody tr').count(), 5);
+  assert.equal(await wd().locator('.docedit table.edit tbody tr:nth-child(4) [aria-label="備考"]').inputValue(), '駆動側2・従動側2');   // 使用部品に「備考」の列
+  // 渡す前の確認：別紙が付くことを知らせる
+  await fld('担当者').fill('');
+  await fld('試運転').selectOption('した');
+  await w.waitForFunction(() => /A4 縦・1ページ＋別紙「部品使用明細」（2ページ目）/.test(document.querySelector('#hkCheck')?.textContent || ''));
+  assert.match(await wd().locator('#hkCheck').innerText(), /使用部品が 5 明細あります。5 明細以上のため/);
+
+  // 写真：8枚まで
+  const png = async (color, n) => Buffer.from(await w.evaluate(async ([color, n]) => {
+    const c = document.createElement('canvas'); c.width = 800; c.height = 600; const g = c.getContext('2d');
+    g.fillStyle = color; g.fillRect(0, 0, 800, 600); g.fillStyle = '#fff'; g.font = 'bold 300px sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(String(n), 400, 320);
+    const bl = await new Promise(r => c.toBlob(r, 'image/png')); return [...new Uint8Array(await bl.arrayBuffer())];
+  }, [color, n]));
+  const files = [];
+  for (let n = 1; n <= 9; n++) { const f = join(tmp, `P_${n}.png`); writeFileSync(f, await png(['#2f6f9f', '#7a5a2a', '#3f7f4f', '#6a4c93'][n % 4], n)); files.push(f); }
+  assert.match(await wd().locator('.docedit').innerText(), /状況写真（8枚まで）/);
+  await wd().locator('#hkPhotos input[type=file]').setInputFiles(files);                  // 9枚えらんでも、8枚まで
+  await w.waitForSelector('#hkPhotos figure:nth-child(8) img');
+  await w.waitForFunction(() => window.__sekou.ctx.site.docs.at(-1).cur.body.photos.length === 8);
+  assert.match(await wd().locator('#hkPhotos').innerText(), /8 ／ 8 枚/);
+  assert.equal(await wd().locator('#hkPhotos figure').count(), 8);
+  if (out) await wd().screenshot({ path: join(out, 'v124_edit.png') });
+
+  // 印刷・PDF：1ページ目は作業報告書（写真8枚・同じ大きさ・詳細は「別紙参照」）、2ページ目が別紙「部品使用明細」
+  const fname = '【作業報告書】サンプル物流株式会社_K261226E26-999_走行レール交換_20261226';
+  assert.ok((await wd().locator('#hkCheck').innerText()).includes(fname));
+  await wd().locator('.foot button', { hasText: '印刷・PDF' }).click();
+  await w.waitForSelector('.modal .paper .hk img');
+  const paper = wd().locator('.paper');
+  const geo = await paper.evaluate(e => {
+    const mm = px => px * 25.4 / 96;
+    const sheets = [...e.querySelectorAll('.sheet')].map(sh => {
+      const t = sh.querySelector('table').getBoundingClientRect(), tds = [...sh.querySelectorAll('td')];
+      const cut = tds.filter(td => td.textContent.trim() && (td.scrollWidth > td.clientWidth + 1 || (td.firstElementChild?.tagName === 'DIV' && td.firstElementChild.scrollHeight > td.firstElementChild.clientHeight + 1))).map(td => td.textContent.trim());
+      const imgs = [...sh.querySelectorAll('td.pc img')].map(i => { const r = i.getBoundingClientRect(); return { w: Math.round(mm(r.width) * 10) / 10, h: Math.round(mm(r.height) * 10) / 10, bottom: mm(r.bottom - t.top), ok: i.complete && i.naturalWidth > 0 }; });
+      const last = tds.at(-1), cs = getComputedStyle(last);
+      return { cls: sh.querySelector('.hk').className, w: mm(t.width), h: mm(t.height), rows: sh.querySelectorAll('tr').length, cut, imgs, text: sh.innerText.replace(/\s+/g, ' '), bottom: [cs.borderBottomStyle, cs.borderBottomWidth, cs.borderRightStyle, cs.borderRightWidth] };
+    });
+    return sheets;
+  });
+  assert.equal(geo.length, 2);
+  const [g1, g2] = geo;
+  assert.equal(g1.cls, 'hk hk1'); assert.equal(g1.rows, 58); assert.ok(Math.abs(g1.w - 170) < 1.5 && g1.h <= 277 && g1.h > 250, `1ページ目 ${g1.w}×${g1.h}`);
+  assert.deepEqual(g1.cut, []);
+  assert.ok(g1.text.includes('別紙「部品使用明細」をご参照ください。（計5明細）')); assert.ok(!g1.text.includes('SR-30'));
+  assert.equal(g1.imgs.length, 8); assert.ok(g1.imgs.every(i => i.ok && i.w === g1.imgs[0].w && i.h === g1.imgs[0].h), JSON.stringify(g1.imgs));
+  assert.ok(g1.imgs[0].w > 28 && Math.abs(g1.imgs[0].w / g1.imgs[0].h - 4 / 3) < 0.02, JSON.stringify(g1.imgs[0]));   // 8枚でも、4:3 のまま（1ページに入れるので、1枚は 30×22mm ほど）
+  assert.ok(g1.h - g1.imgs[7].bottom >= 8, `写真の下の余白 ${g1.h - g1.imgs[7].bottom}`);
+  for (const n of ['①', '⑧']) assert.ok(g1.text.includes('状況写真' + n), n);
+  assert.equal(g2.cls, 'hk hkp'); assert.equal(g2.rows, 11); assert.ok(Math.abs(g2.w - 170) < 1.5 && g2.h < 277, `別紙 ${g2.w}×${g2.h}`);
+  assert.deepEqual(g2.cut, []);
+  for (const t of ['部品使用明細', '発行日', '管理No', 'E26-999', '顧客/担当者', 'サンプル物流株式会社 御中', '設備名称', '内容', '走行レール交換', '作業日', '2026年12月26日', '№', '品名', '型式', 'メーカー', '数量', '備考',
+    '走行レール', 'SR-30', 'サンプル工業', '12m', 'アンカーボルト', 'M16×150', '96', '車輪', '駆動側2・従動側2', 'ガイドローラー', 'GR-80']) assert.ok(g2.text.includes(t), t);
+  assert.ok(!g2.text.includes('作業報告書') && !g2.text.includes('ご確認印'));
+  assert.deepEqual(g2.bottom, ['solid', '2px', 'solid', '2px']);                          // 別紙も、外枠は太い実線
+  if (out) { await paper.locator('.sheet').nth(0).screenshot({ path: join(out, 'v124_houkoku_p1.png') }); await paper.locator('.sheet').nth(1).screenshot({ path: join(out, 'v124_houkoku_besshi.png') }); }
+  await w.evaluate(() => { window.print = () => {}; });
+  await wd().locator('.foot button', { hasText: '印刷・PDF' }).click();
+  const pdfW = await w.pdf({ preferCSSPageSize: true, printBackground: true });
+  if (out) writeFileSync(join(out, 'v124_houkoku_print.pdf'), pdfW);
+  assert.equal(pages(pdfW), 2);
+  await wd().locator('.head .x').click();
+
+  // Excel：1枚目「1回ver」（原紙のまま）、2枚目「部品使用明細」。写真8枚＋印
+  const hx = await dlw(() => wd().locator('.foot button', { hasText: 'Excel' }).click());
+  assert.equal(hx.name, fname + '.xlsx');
+  const hwb = new (createRequire(import.meta.url)('exceljs').Workbook)();
+  await hwb.xlsx.load(readFileSync(hx.path));
+  assert.deepEqual(hwb.worksheets.map(x => x.name), ['1回ver', '部品使用明細']);
+  const s2 = hwb.worksheets[1];
+  assert.equal(s2.getCell('A1').value, '部品使用明細'); assert.equal(s2.getCell('AD2').value, 'E26-999'); assert.equal(s2.getCell('C7').value, '走行レール'); assert.equal(s2.getCell('AB10').value, '駆動側2・従動側2');
+  assert.equal(s2.getCell('L9').value, 'M16×150'); assert.equal(s2.getCell('A11').border.bottom.style, 'medium'); assert.equal(s2.pageSetup.scale, 70); assert.match(s2.pageSetup.printArea, /A\$?1:\$?AH\$?11/);
+  const zx = await JSZip.loadAsync(readFileSync(hx.path));
+  assert.equal(Object.keys(zx.files).filter(f => /^xl\/media\/image\d+\.jpeg$/.test(f)).length, 8);
+  assert.equal(Object.keys(zx.files).filter(f => /^xl\/media\/image\d+\.png$/.test(f)).length, 1);
+  const wbXml = await zx.file('xl/workbook.xml').async('string');
+  assert.match(wbXml, /1回ver(?:'|&apos;)?!\$A\$1:\$AH\$58/); assert.match(wbXml, /部品使用明細(?:'|&apos;)?!\$A\$1:\$AH\$11/);
+  if (out) writeFileSync(join(out, fname + '.xlsx'), readFileSync(hx.path));
+
+  // 4明細に減らすと、詳細に並ぶ（別紙は付かない）
+  await wd().locator('.docedit table.edit tbody tr:last-child button[aria-label="削除"], .docedit table.edit tbody tr:last-child td.ops button').last().click();
+  await w.waitForFunction(() => window.__sekou.ctx.site.docs.at(-1).cur.body.buhin.length === 4);
+  await w.waitForFunction(() => !/別紙/.test(document.querySelector('#hkCheck')?.textContent || ''));
+  await wd().locator('.foot button', { hasText: '印刷・PDF' }).click();
+  await w.waitForSelector('.modal .paper .hk img');
+  const g4 = await wd().locator('.paper').evaluate(e => ({ n: e.querySelectorAll('.sheet').length, text: e.innerText.replace(/\s+/g, ' '), h: e.querySelector('table').getBoundingClientRect().height * 25.4 / 96 }));
+  assert.equal(g4.n, 1); assert.ok(g4.text.includes('走行レール ／ 型式：SR-30 ／ メーカー：サンプル工業 ／ 数量：2 ／ 備考：12m')); assert.ok(!g4.text.includes('別紙'));
+  await wd().locator('.head .x').click();
+  // 5明細に戻す
+  await wd().locator('.docedit button', { hasText: '行を追加' }).click();
+  for (const [label, v] of [['品名', 'ガイドローラー'], ['型式', 'GR-80'], ['メーカー', 'サンプル電機'], ['数量', '8']]) await wd().locator(`.docedit table.edit tbody tr:last-child [aria-label="${label}"]`).fill(v);
+  await w.waitForFunction(() => /別紙/.test(document.querySelector('#hkCheck')?.textContent || ''));
+
+  // 文が多いとき：1ページ目だけが縮む（1ページ＋別紙の2ページのまま。字は欠けない）
+  await fld('■ 作業内容').fill(Array.from({ length: 30 }, (_, n) => `${n + 1}番目の作業として、走行レールの締結金具を点検し、増し締めを行いました。`).join('\n'));
+  await w.waitForFunction(() => /1ページに収めるため/.test(document.querySelector('#hkCheck')?.textContent || ''));
+  await wd().locator('.foot button', { hasText: '印刷・PDF' }).click();
+  await w.waitForSelector('.modal .paper .hk img');
+  const gL = await wd().locator('.paper').evaluate(e => {
+    const mm = px => px * 25.4 / 96, hk = e.querySelector('.hk'), t = hk.querySelector('table').getBoundingClientRect();
+    const cut = [...hk.querySelectorAll('td')].filter(td => td.textContent.trim() && td.scrollWidth > td.clientWidth + 1).map(td => td.textContent.trim());
+    const p = e.querySelectorAll('.sheet')[1].querySelector('table').getBoundingClientRect();
+    return { k: parseFloat(hk.style.getPropertyValue('--hk')), w: mm(t.width), h: mm(t.height), rows: hk.querySelectorAll('tr').length, cut, pw: mm(p.width), pk: e.querySelectorAll('.sheet')[1].querySelector('.hk').style.getPropertyValue('--hk') };
+  });
+  assert.ok(gL.rows > 58 && gL.k > 0.3 && gL.k < 1, JSON.stringify(gL)); assert.ok(gL.h <= 277 && gL.h > 250, `高さ ${gL.h}`); assert.ok(Math.abs(gL.w - 170 * gL.k) < 1.5, `幅 ${gL.w}`);
+  assert.deepEqual(gL.cut, []);
+  assert.equal(gL.pk, ''); assert.ok(Math.abs(gL.pw - 170) < 1.5);                         // 別紙は縮めない
+  if (out) await wd().locator('.paper .sheet').first().screenshot({ path: join(out, 'v124_houkoku_long.png') });
+  await wd().locator('.foot button', { hasText: '印刷・PDF' }).click();
+  const pdfL = await w.pdf({ preferCSSPageSize: true, printBackground: true });
+  if (out) writeFileSync(join(out, 'v124_houkoku_long.pdf'), pdfL);
+  assert.equal(pages(pdfL), 2);
+  await wd().locator('.head .x').click();
+  await wd().locator('.foot button', { hasText: '閉じる' }).click();
+
+  // 保存：現場ファイル（zip）の PDF も、1ページ＋別紙の2ページ。Excel は2シート
+  await w.evaluate(() => window.__sekou.flush());
+  const zw = await dlw(() => w.click('#top [data-act="save"]'));
+  const zz = await JSZip.loadAsync(readFileSync(zw.path));
+  const zpdf = Buffer.from(await zz.file(`資料/07_施工資料/${fname}.pdf`).async('uint8array'));
+  assert.equal(pages(zpdf), 2);
+  if (out) writeFileSync(join(out, 'v124_houkoku_saved.pdf'), zpdf);
+  const zwb = new (createRequire(import.meta.url)('exceljs').Workbook)();
+  await zwb.xlsx.load(Buffer.from(await zz.file(`資料/07_施工資料/${fname}.xlsx`).async('uint8array')));
+  assert.deepEqual(zwb.worksheets.map(x => x.name), ['1回ver', '部品使用明細']);
+  ok('作業報告書：下書き（一括・1項目ずつ・メモから）、写真8枚、使用部品5明細以上で別紙「部品使用明細」（印刷・PDF・Excel・保存）。文が多いときは1ページ目だけ縮む');
+  await cD.close();
+}
 
 assert.deepEqual(errors, []);
 ok('ブラウザのエラーなし');

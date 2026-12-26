@@ -181,6 +181,14 @@ table.edit.view tr.done td { color: #2e7d32; }
 .photos figcaption .bar { margin: 6px 0 0; }
 
 /* 作業報告書：渡す前の確認 */
+.fld .cap.act { display: flex; align-items: flex-end; justify-content: space-between; gap: 8px; }
+.fld .cap.act button { flex: none; min-height: 0; padding: 0 8px; font-size: 11px; line-height: 1.7; color: var(--ink, inherit); }
+.hkdraft { margin: 0 0 12px; padding: 8px 10px; border: 1px solid var(--line); }
+.hkdraft .cap { flex: 1 1 320px; }
+table.hkd td { padding: 5px 7px; vertical-align: top; white-space: pre-wrap; overflow-wrap: anywhere; }
+table.hkd td.ck { width: 1%; } table.hkd td.nm { white-space: nowrap; font-weight: 600; }
+table.hkd td.now { color: var(--sub); }
+textarea.hkmemo { width: 100%; font-family: ui-monospace, "SFMono-Regular", Menlo, Consolas, "ＭＳ ゴシック", monospace; font-size: 12.5px; line-height: 1.6; }
 .hkcheck { margin: 14px 0 4px; padding: 10px 12px; border: 1px solid var(--line); border-left: 4px solid var(--accent); }
 .hkcheck h4 { margin: 0 0 6px; }
 .hkcheck p { margin: 4px 0; overflow-wrap: anywhere; }

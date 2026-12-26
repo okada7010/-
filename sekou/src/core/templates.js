@@ -1,5 +1,6 @@
 // 施工資料の型。項目は社内の実物（施工計画書・施工要領書・作業手順書・作業指示書・KYシート・作業報告書）の見出しに合わせた
 import { fmtDate, fmtTime, today } from './util.js';
+import { hkDraft } from './houkoku_draft.js';
 import { tasksOnDate, scheduleDays } from './schedule.js';
 import { sekoshaOf } from './model.js';
 
@@ -95,7 +96,7 @@ export const TEMPLATES = {
   },
   // 作業報告書は、社内の統一フォーマット（原紙の 1回ver／2回ver）で、1ページに出す（houkoku.js / houkoku_xlsx.js）。作り方は「作業報告書ルール」
   houkoku: {
-    name: '作業報告書', type: '作業報告書', onePage: true, photos: true,
+    name: '作業報告書', type: '作業報告書', photos: true,   // 1ページ目は、行が多ければ帳票そのものが縮む（houkoku.js）。使用部品が5明細以上なら、別紙が2ページ目に付く
     fields: [
       { k: 'hakko', label: '発行日（作成した日。作業日より前にしない）', type: 'date' }, { k: 'kanriNo', label: '管理No（分からなければ空欄）', ph: '例：E26-001' },
       { k: 'kokyaku', label: '顧客（会社名・事業所名。「御中」は自動で付く）' }, { k: 'tanto', label: '担当者（あれば。「様」は自動で付く）' },
@@ -108,7 +109,7 @@ export const TEMPLATES = {
       { k: 'sagyo', label: '■ 作業内容（1行に1つ。交換・補修した対象と部品。号機が複数なら「◎ 2号機」の行で分ける）', type: 'area', ph: '例：地上盤タッチパネルのバックアップバッテリーを交換しました。' },
       { k: 'kekka', label: '■ 作業結果（確認した方法と結果）', type: 'area', ph: '例：電源ON/OFFにて、バッテリーエラーが出ないことを確認しました。' },
       { k: 'biko', label: '■ 備考（経過観察、撤去品の扱い、追加の推奨など。あるときだけ）', type: 'area', ph: '例：経過観察の程お願い致します。' },
-      { k: 'buhin', label: '■ 使用部品（使っていなければ、空のまま）', type: 'table', cols: [{ k: 'name', label: '品名', w: 200 }, { k: 'kata', label: '型式', w: 190 }, { k: 'maker', label: 'メーカー', w: 150 }, { k: 'qty', label: '数量', w: 70 }] }
+      { k: 'buhin', label: '■ 使用部品（使っていなければ、空のまま。5明細以上は、別紙「部品使用明細」になる）', type: 'table', cols: [{ k: 'name', label: '品名', w: 190 }, { k: 'kata', label: '型式', w: 170 }, { k: 'maker', label: 'メーカー', w: 130 }, { k: 'qty', label: '数量', w: 70 }, { k: 'biko', label: '備考', w: 150 }] }
     ]
   },
   kanryo: {
@@ -229,15 +230,9 @@ export function newBody(key, site, opt = {}) {
     b.rounds = Array.from({ length: 2 }, () => ({ mark: '', danger: '', juten: '', taisaku: '' }));
     b.shikakusha = KY_GYOMU.map(g => ({ gyomu: g, name: '' }));
   } else if (key === 'houkoku') {
-    // 現場情報と、その日の日報（書いてあること）だけを入れる。書いていないことは足さない。管理No は自動では入れない
-    const day = (site.daily || []).find(x => x.date === date);
-    const lines = v => String(v || '').split(/\r?\n/).map(x => x.replace(/^[・･]\s*/, '').trim()).filter(Boolean).join('\n');
-    b.hakko = today() < date ? date : today();
-    b.kokyaku = [i.kyaku, i.genba].filter(Boolean).join('　'); b.tanto = i.kyakuTanto || '';
-    b.setsubi = [i.maker, i.kata].filter(Boolean).join('　'); b.naiyo = (day && day.naiyo) || i.koji || '';
+    // 現場情報と、その日の日報（書いてあること）だけを入れる。書いていないことは足さない。管理No は自動では入れない（画面の「一括下書き」と同じもの）
     b.date1 = date;
-    b.sagyosha = day ? (day.workers || []).map(w => String(w.name || '').trim()).filter(Boolean).join('\n') : i.sekinin || '';
-    b.sagyo = day ? lines(day.work) : '';
+    Object.assign(b, hkDraft(site, b));
   } else if (key === 'kanryo') {
     b.kanriNo = i.ankenNo || ''; b.setsubi = [i.maker, i.kata].filter(Boolean).join(' '); b.naiyo = i.koji || ''; b.sagyosha = i.sekinin || '';
   }

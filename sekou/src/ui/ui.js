@@ -48,10 +48,15 @@ export function control(def, value, onInput) {
   return el;
 }
 
+// def.act：{ id, label, title, onClick(set) }。項目名の横に小さいボタンを置く。set(値) で、この欄に値を入れる（画面の欄も書き換わる）
 export function field(def, obj, onChange) {
-  return h('label', { class: 'fld' + (def.type === 'area' ? ' wide' : '') },
-    h('span', { class: 'cap' }, def.label),
-    control({ ...def, aria: def.label }, obj[def.k], v => { obj[def.k] = v; onChange && onChange(def.k, v); }));
+  const put = v => { obj[def.k] = v; onChange && onChange(def.k, v); };
+  const el = control({ ...def, aria: def.label }, obj[def.k], put);
+  if (!def.act) return h('label', { class: 'fld' + (def.type === 'area' ? ' wide' : '') }, h('span', { class: 'cap' }, def.label), el);
+  // ボタンを置くときは label にしない（label の中のボタンは、項目名を押しただけで動いてしまう）。入力欄の名前は aria-label で付いている
+  const act = h('button', { type: 'button', 'data-act': def.act.id, 'data-k': def.k, title: def.act.title, 'aria-label': `${def.act.label}（${def.label}）`,
+    onclick: () => def.act.onClick(v => { el.value = v; put(v); }) }, def.act.label);
+  return h('div', { class: 'fld' + (def.type === 'area' ? ' wide' : '') }, h('span', { class: 'cap act' }, h('span', {}, def.label), act), el);
 }
 
 export function formGrid(defs, obj, onChange) {

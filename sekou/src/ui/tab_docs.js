@@ -7,7 +7,8 @@ import { TEMPLATES, newBody, migrateBody } from '../core/templates.js';
 import { ledgerHtml, issueHtml, docHtml } from '../core/report.js';
 import { docWorkbook } from '../core/forms_xlsx.js';
 import { sealPng } from './seal.js';
-import { hkChecks, hkLayout, hkFileName, HK_PHOTO_MAX } from '../core/houkoku.js';
+import { hkChecks, hkLayout, hkFileName, hkParts, HK_PHOTO_MAX, HK_BESSHI_MIN } from '../core/houkoku.js';
+import { hkDraft, hkMemo, hkDraftRows, hkApplyDraft, HK_MEMO_FORMAT } from '../core/houkoku_draft.js';
 import { addPhotos, rotatePhoto, photoUrls, hkPhotoBytes } from './photo.js';
 import { ledgerWorkbook } from '../core/xlsx.js';
 import { zipFiles } from '../core/archive.js';
@@ -204,13 +205,89 @@ function hkCheckPart(ctx, d, b) {
     const list = hkChecks(b, d.cur.by || ctx.site.info.tanto || ''), L = hkLayout(b);
     clear(box).append(
       h('h4', {}, '渡す前の確認'),
-      h('p', {}, `様式：${L.ver}回ver（作業日が ${L.ver} 日）　A4 縦・1ページ`),
+      h('p', {}, `様式：${L.ver}回ver（作業日が ${L.ver} 日）　A4 縦・1ページ${hkParts(b).length >= HK_BESSHI_MIN ? '＋別紙「部品使用明細」（2ページ目）' : ''}`),
       h('p', {}, 'ファイル名：', h('b', {}, hkFileName(b)), '　（Excel と PDF は同じ名前）'),
       list.length ? h('ul', {}, list.map(x => h('li', { class: x.lv }, h('span', { class: 'mk' }, MARK[x.lv]), x.text))) : h('p', { class: 'fine' }, '気になる点は見つかりませんでした。'),
       h('p', { class: 'cap' }, 'メモに無いこと（原因・型式・数量・時刻・試運転をしたか）は書き足さず、分からない欄は空欄のまま出します。写真の大事な部分が切れていないか、文字が欠けていないかは、「印刷・PDF」の画面で確かめてください。安全に関わる記載は、この画面では判断しません。責任者が確かめてから渡してください。'));
   };
   draw();
   return { box, draw };
+}
+
+// 作業報告書：下書き（一括・1項目ずつ・メモから）。もとにするのは、現場情報と、作業日の日報に書いてあることだけ
+const HK_DRAFT_KEYS = ['hakko', 'kokyaku', 'tanto', 'setsubi', 'naiyo', 'start1', 'end1', 'start2', 'end2', 'naiyo2', 'sagyosha', 'sagyo'];
+const HK_NO_DRAFT = '現場情報・作業日の日報に、この項目に入れられる内容がありません（作業日と、その日の日報を確かめてください）。';
+
+// 1項目ずつ：項目名の横の「下書き」
+function hkDraftAct(ctx, b, k) {
+  return {
+    id: 'hkDraftOne', label: '下書き', title: '現場情報・作業日の日報から、この項目だけ下書きを入れる',
+    onClick: async set => {
+      const v = hkDraft(ctx.site, b)[k], cur = String(b[k] ?? '').trim();
+      if (!v) { toast(HK_NO_DRAFT, 'err'); return; }
+      if (cur === v) { toast('今の内容は、下書きと同じです。'); return; }
+      if (cur && !(await confirmDlg(`今の内容を、下書きで置き換えますか？\n\n今：${cur}\n\n下書き：${v}`, '置き換える'))) return;
+      set(v);
+      toast('下書きを入れました。');
+    }
+  };
+}
+
+// 下書きの一覧（今の内容と並べて見せる）。チェックした項目にだけ入れる
+function hkDraftDlg(ctx, b, values, notes, title, reopen) {
+  const rows = hkDraftRows(TEMPLATES.houkoku.fields, b, values);
+  if (!rows.length) { toast(Object.keys(values).length ? '入れられる下書きは、今の内容と同じでした。' : HK_NO_DRAFT, Object.keys(values).length ? '' : 'err'); return; }
+  const on = new Set(rows.filter(r => r.on).map(r => r.k));
+  const show = r => v => (r.type === 'date' ? fmtDate(v) : v) || '（空欄）';
+  const all = h('input', { type: 'checkbox', 'aria-label': 'すべての項目', checked: on.size === rows.length, onchange: e => { rows.forEach(r => (e.target.checked ? on.add(r.k) : on.delete(r.k))); body.querySelectorAll('tbody input[type=checkbox]').forEach(c => { c.checked = e.target.checked; }); } });
+  const body = h('div', {},
+    h('p', { class: 'msg' }, '入れる項目に、チェックを付けてください。はじめは、まだ何も入っていない項目だけに付けてあります（入っている項目は、チェックを付けると置き換わります）。'),
+    notes.length ? h('ul', { class: 'msg' }, notes.map(n => h('li', {}, n))) : null,
+    h('table', { class: 'edit view hkd', id: 'hkDraftList' },
+      h('thead', {}, h('tr', {}, h('th', {}, all), h('th', {}, '項目'), h('th', {}, '今の内容'), h('th', {}, '下書き'))),
+      h('tbody', {}, rows.map(r => h('tr', { 'data-k': r.k },
+        h('td', { class: 'ck' }, h('input', { type: 'checkbox', 'aria-label': `${r.label} に下書きを入れる`, checked: on.has(r.k), onchange: e => { e.target.checked ? on.add(r.k) : on.delete(r.k); all.checked = on.size === rows.length; } })),
+        h('td', { class: 'nm' }, r.label), h('td', { class: 'now' }, show(r)(r.cur)), h('td', {}, show(r)(r.next)))))),
+    h('p', { class: 'cap' }, '書いていないこと（原因・型式・数量・時刻・試運転をしたか）は、下書きにも入れません。入れたあと、画面で確かめて直してください。'));
+  dialog({
+    title, wide: true, body,
+    buttons: [{ label: 'やめる' }, {
+      label: 'チェックした項目に入れる', primary: true, onClick: () => {
+        if (!on.size) { toast('入れる項目に、チェックを付けてください。', 'err'); return false; }
+        const n = hkApplyDraft(b, values, rows.map(r => r.k).filter(k => on.has(k)));
+        ctx.save(); toast(`${n} 項目に、下書きを入れました。`); reopen();
+      }
+    }]
+  });
+}
+
+// メモ（入力フォーマット）を貼って、読み取る
+function hkMemoDlg(ctx, b, reopen) {
+  const ta = h('textarea', { class: 'hkmemo', id: 'hkMemo', rows: 16, 'aria-label': 'メモ（入力フォーマット）', placeholder: HK_MEMO_FORMAT });
+  const memo = dialog({
+    title: 'メモから下書き', wide: true,
+    body: h('div', {},
+      h('p', { class: 'msg' }, '「■ 項目名：内容」の形で書いたメモを貼ると、項目ごとに読み取ります（社内の「トラブル・作業報告書 入力フォーマット」も読めます）。読み取った内容は、次の画面で確かめてから入れます。'),
+      ta,
+      h('div', { class: 'bar', style: { marginTop: '8px' } },
+        h('button', { 'data-act': 'hkMemoFmt', onclick: async () => { if (!ta.value.trim() || await confirmDlg('いまの内容を消して、入力フォーマットに置き換えますか？', '置き換える')) { ta.value = HK_MEMO_FORMAT; ta.focus(); } } }, '入力フォーマットを出す'),
+        h('span', { class: 'cap' }, '出したフォーマットに、そのまま書き込めます（コピーして、ほかの人に書いてもらうこともできます）。'))),
+    buttons: [{ label: 'やめる' }, {
+      label: '読み取る', primary: true, onClick: () => {
+        const { values, notes } = hkMemo(ta.value);
+        if (!Object.keys(values).length) { toast('読み取れる項目がありませんでした（「■ 項目名：内容」の形で書いてください）。', 'err'); return false; }
+        hkDraftDlg(ctx, b, values, notes, 'メモから下書き', () => { memo.close(); reopen(); });
+        return false;                                                              // 入れるまで、メモは開いたまま（一覧でやめても、貼ったメモが残る）
+      }
+    }]
+  });
+}
+
+function hkDraftBar(ctx, b, reopen) {
+  return h('div', { class: 'bar hkdraft', id: 'hkDraft' },
+    h('button', { 'data-act': 'hkDraftAll', onclick: () => hkDraftDlg(ctx, b, hkDraft(ctx.site, b), [], '一括下書き（現場情報・日報から）', reopen) }, '一括下書き'),
+    h('button', { 'data-act': 'hkDraftMemo', onclick: () => hkMemoDlg(ctx, b, reopen) }, 'メモから下書き'),
+    h('span', { class: 'cap' }, '一括下書き：現場情報と、作業日の日報に書いてあることを、まとめて入れます。1項目ずつ入れるときは、項目名の横の「下書き」を押します。メモから下書き：「■ 項目名：内容」の形のメモを貼って、読み取ります。'));
 }
 
 function editBody(ctx, d) {
@@ -220,11 +297,15 @@ function editBody(ctx, d) {
   const check = d.tpl === 'houkoku' ? hkCheckPart(ctx, d, b) : null;
   const save = () => { ctx.save(); check?.draw(); };
   const parts = [h('p', { class: 'cap' }, `${d.no}　${revLabel(d.cur.rev)}　入れた内容は、すぐに保存されます。版を上げるときは、一覧の「改訂」を使います。`)];
-  if (check) parts.push(h('p', { class: 'msg' }, '社内の統一フォーマット（作業報告書）で、A4 縦の1ページに出します。予定した工事・部品交換・調整について、「何を交換・施工し、どうなったか」を、です・ます調で書きます（原因の調査は書きません。突発の対応は、トラブル報告書です）。'));
-  const simple = tpl.fields.filter(f => f.type !== 'table' && f.type !== 'area');
+  let dlg = null;
+  const reopen = () => { dlg?.close(); editBody(ctx, d); };                       // 下書きを入れたあとは、画面を作り直す
+  const act = f => (check && HK_DRAFT_KEYS.includes(f.k) ? { ...f, act: hkDraftAct(ctx, b, f.k) } : f);
+  if (check) parts.push(h('p', { class: 'msg' }, '社内の統一フォーマット（作業報告書）で、A4 縦の1ページに出します。予定した工事・部品交換・調整について、「何を交換・施工し、どうなったか」を、です・ます調で書きます（原因の調査は書きません。突発の対応は、トラブル報告書です）。'),
+    hkDraftBar(ctx, b, reopen));
+  const simple = tpl.fields.filter(f => f.type !== 'table' && f.type !== 'area').map(act);
   if (simple.length) parts.push(formGrid(simple, b, save));
   for (const f of tpl.fields) {
-    if (f.type === 'area') parts.push(formGrid([{ ...f, rows: 5 }], b, save));
+    if (f.type === 'area') parts.push(formGrid([act({ ...f, rows: 5 })], b, save));
     else if (f.type === 'table') {
       b[f.k] = Array.isArray(b[f.k]) ? b[f.k] : [];
       parts.push(h('h4', {}, f.label), tableEdit({ cols: f.cols, rows: b[f.k], onChange: save, newRow: () => Object.fromEntries(f.cols.map(c => [c.k, ''])), addLabel: '行を追加' }));
@@ -232,7 +313,7 @@ function editBody(ctx, d) {
   }
   if (tpl.photos) parts.push(h('h4', {}, `状況写真（${HK_PHOTO_MAX}枚まで）`), hkPhotoPart(ctx, b, () => check?.draw()));
   if (check) parts.push(check.box);
-  dialog({
+  dlg = dialog({
     title: `${d.title || tpl.name}`, wide: true, body: h('div', { class: 'docedit' }, parts),
     buttons: [{ label: '閉じる', onClick: () => { ctx.render(); } }, { label: 'Excel', onClick: () => { docXlsx(ctx, d); return false; } }, { label: '印刷・PDF', primary: true, onClick: () => { showDoc(ctx, d); return false; } }]
   });

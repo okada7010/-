@@ -5,7 +5,8 @@
 //     B列「■」＋C列 見出し／C列「・」＋D列 本文。見出しの間は1行空ける。続きの行に「・」は付けない
 //   ・1行は全角45文字まで（長い文は、句読点などの切れ目で次の行へ送る）。英数字は半角
 //   ・外枠（3行目〜最終行）は、上・左・右・下とも太い実線。内側の線（作業者欄の点線など）は原紙のまま
-//   ・写真は、詳細の下に2枚1組。上に「状況写真①　作業前」。大きさは全部同じ、最後の写真の下に2行あける
+//   ・写真は、詳細の下に2枚1組（8枚まで）。上に「状況写真①　作業前」。大きさは全部同じ、最後の写真の下に2行あける
+//   ・使用部品が5明細以上のときは、詳細には「別紙参照」とだけ書き、2ページ目に別紙「部品使用明細」を付ける（2026年12月26日の指示。1ページ目は、これまでどおり1ページ）
 //   ・印刷は A4 縦・70%。原紙のマス（列 27px・行 24px）を、そのまま 0.7 倍して出す
 // ここは画面を使わない（割り付け・帳票の HTML）。Excel は houkoku_xlsx.js
 import { esc, fmtDate, toMin } from './util.js';
@@ -13,7 +14,8 @@ import { sealSvg } from './seal.js';
 import { keepWhole } from './nobreak.js';
 
 export const HK_COLS = 34, COL_PX = 27, ROW_PX = 24;
-export const HK_PHOTO_MAX = 6;
+export const HK_PHOTO_MAX = 8;
+export const HK_BESSHI_MIN = 5;                                                // 使用部品がこの数以上なら、別紙「部品使用明細」にする
 export const HK_SHIME = '試運転にて正常動作を確認した為、作業完了としております。';
 // 原紙の行：top〜bottom が詳細、photo が写真の始まり（文が短いとき）、workers が作業者の欄（行・列）
 const LAY = {
@@ -105,6 +107,12 @@ function itemsOf(text) {
   return items;
 }
 
+// 使用部品（記入のある行だけ。英数字は半角）
+const PART_KEYS = ['name', 'kata', 'maker', 'qty', 'biko'];
+export function hkParts(b) {
+  return (Array.isArray(b?.buhin) ? b.buhin : []).filter(p => p && PART_KEYS.some(k => S(p[k]).trim())).map(p => Object.fromEntries(PART_KEYS.map(k => [k, toHan(S(p[k]).trim())])));
+}
+
 // 詳細の見出しと文。順番は決まり：作業内容 → 作業結果 → 備考 → 使用部品（記入が無い見出しは作らない）
 export function hkSections(b) {
   const secs = [], add = (title, items) => { if (items.length) secs.push({ title, items }); };
@@ -113,10 +121,10 @@ export function hkSections(b) {
   if (b?.shiunten === 'した' && !S(b?.kekka).includes('試運転にて正常動作を確認')) kekka.push({ sub: false, lines: [HK_SHIME] }); // 試運転をしたときだけ、この文で締める
   add('作業結果', kekka);
   add('備考', itemsOf(b?.biko));
-  add('使用部品', (Array.isArray(b?.buhin) ? b.buhin : []).filter(p => p && ['name', 'kata', 'maker', 'qty'].some(k => S(p[k]).trim())).map(p => ({
-    sub: false,
-    lines: wrapZen(toHan([S(p.name).trim(), ...[['型式', p.kata], ['メーカー', p.maker], ['数量', p.qty]].filter(([, v]) => S(v).trim()).map(([k, v]) => `${k}：${S(v).trim()}`)].filter(Boolean).join('　／　')))
-  })));
+  const parts = hkParts(b);
+  add('使用部品', parts.length >= HK_BESSHI_MIN
+    ? [{ sub: false, lines: [`別紙「部品使用明細」をご参照ください。（計${parts.length}明細）`] }]
+    : parts.map(p => ({ sub: false, lines: wrapZen([p.name, ...[['型式', p.kata], ['メーカー', p.maker], ['数量', p.qty], ['備考', p.biko]].filter(([, v]) => v).map(([k, v]) => `${k}：${v}`)].filter(Boolean).join('　／　')) })));
   return secs;
 }
 
@@ -140,7 +148,9 @@ export function hkLayout(b, photos = b?.photos) {
   let photo = null;
   if (ph.length) {
     const boxW = 15 * COL_PX;                                                  // 左は B〜P 列、右は S〜AG 列（15 列ずつ）
-    const start = Math.max(lay.photo, r), pairs = Math.ceil(ph.length / 2);
+    const pairs = Math.ceil(ph.length / 2);
+    let start = Math.max(lay.photo, r);
+    if (Math.floor((bottom - 2 - start + 1) / pairs) < 7) start = r;            // 7・8枚（4段）は、いつもの行からでは入らない：文のすぐ下（1行空けて）から並べる
     let pitch = Math.floor((bottom - 2 - start + 1) / pairs);
     if (pitch < 7) { pitch = 7; bottom = start + pairs * 7 + 1; }               // 入りきらない：行を足す
     const rs = ph.map(ratioOf).sort((x, y) => x - y), base = rs[Math.floor(rs.length / 2)];
@@ -199,6 +209,12 @@ export function hkChecks(b, by = '') {
   const tr = TROUBLE.filter(x => text.includes(x));
   if (tr.length) add('warn', `「${tr.join('」「')}」は、トラブル報告書の見出しです。作業報告書では使いません（何を交換・施工し、どうなったかを書きます）。`);
   for (const x of hkLayout(b).warns) add('warn', x);
+  const nParts = hkParts(b).length;
+  if (nParts >= HK_BESSHI_MIN) {
+    add('info', `使用部品が ${nParts} 明細あります。${HK_BESSHI_MIN} 明細以上のため、詳細には「別紙参照」と書き、2ページ目に別紙「部品使用明細」を付けます（Excel は2枚目のシート）。`);
+    // 別紙の欄は2行まで。入りきらないものを知らせる
+    hkParts(b).forEach((part, n) => { for (const [label, c1, c2, key] of PARTS_COLS) if (key && zenWidth(part[key]) > partCap(c1, c2)) add('warn', `部品使用明細の ${n + 1} 行目の「${label}」が長く、欄（2行）に入りきりません（全角${partCap(c1, c2)}文字まで）。`); });
+  }
   const caps = (Array.isArray(b?.photos) ? b.photos : []).filter(p => p && p.id).slice(0, HK_PHOTO_MAX);
   if (caps.some(p => !S(p.cap).trim())) add('warn', '説明の入っていない写真があります（「作業前」「新旧部品」「作業後」のように入れます）。');
   return out;
@@ -256,28 +272,61 @@ export function hkSheet(site, doc, rev) {
   v(4, 3, hd, 't'); v(21, 3, hd, 't'); v(26, 3, two ? 10 : 8, 't'); v(28, 3, two ? 5 : 4, 't'); v(30, two ? 7 : 6, two ? 10 : 8, 'd'); v(9, hd - (two ? 3 : 1), hd, 'd');
   h(hd + 2, 1, 34, 'W');
   for (let r = hd + 3; r < bottom; r++) h(r, 1, 34, 'h');
-  const best = list => list.reduce((a, x) => (!a || RANK.indexOf(x.s) > RANK.indexOf(a) ? x.s : a), '');
-  return {
-    ver, bottom, over: L.over, layout: L, by, cells,
-    hline: (r, c) => best(H.filter(x => x.r === r && x.c1 <= c && c <= x.c2)),
-    vline: (c, r) => best(V.filter(x => x.c === c && x.r1 <= r && r <= x.r2)),
-    rowPx: r => (!two && r >= 3 && r <= 10 ? 26.8 : ROW_PX)                     // 原紙の行の高さ：18pt（1回ver の 3〜10 行目は 20.1pt）
-  };
+  const rowPx = r => (!two && r >= 3 && r <= 10 ? 26.8 : ROW_PX);               // 原紙の行の高さ：18pt（1回ver の 3〜10 行目は 20.1pt）
+  return { ver, name: `${ver}回ver`, cls: `hk${ver}`, bottom, over: L.over, scale: scaleOf(rowPx, LAY[ver].bottom, bottom), layout: L, by, cells, ...linesOf(H, V), rowPx };
 }
 
-// 原紙の 1px を、70% で刷ったときの長さ（mm）
-const mm = px => +(px * 0.7 * 25.4 / 96).toFixed(3);
+const linesOf = (H, V) => {
+  const best = list => list.reduce((a, x) => (!a || RANK.indexOf(x.s) > RANK.indexOf(a) ? x.s : a), '');
+  return { hline: (r, c) => best(H.filter(x => x.r === r && x.c1 <= c && c <= x.c2)), vline: (c, r) => best(V.filter(x => x.c === c && x.r1 <= r && r <= x.r2)) };
+};
+// 行が原紙より多いとき、1ページの高さに収めるための縮尺（原紙の高さ ÷ いまの高さ。収まっていれば 1）
+const sumPx = (rowPx, n) => { let y = 0; for (let r = 1; r <= n; r++) y += rowPx(r); return y; };
+const scaleOf = (rowPx, base, bottom) => (bottom > base ? +(sumPx(rowPx, base) / sumPx(rowPx, bottom)).toFixed(4) : 1);
+
+// 別紙「部品使用明細」（使用部品が5明細以上のとき。無ければ null）。割り付けは、1ページ目と同じマス（34列）・同じ字・同じ外枠
+const PARTS_COLS = [['№', 1, 2, ''], ['品名', 3, 11, 'name'], ['型式', 12, 19, 'kata'], ['メーカー', 20, 24, 'maker'], ['数量', 25, 27, 'qty'], ['備考', 28, 34, 'biko']];
+const partCap = (c1, c2) => Math.floor(((c2 - c1 + 1) * COL_PX - 5) / 14.667) * 2;   // 欄に入る文字数（全角。11pt の字で2行）
+const PARTS_PAGE = 34;                                                          // 1ページに入る明細の数（これを超えたら、縮めて1ページに収める）
+export function hkPartsSheet(site, doc, rev) {
+  const r0 = rev || doc.cur, b = r0?.body || {}, parts = hkParts(b);
+  if (parts.length < HK_BESSHI_MIN) return null;
+  const cells = [], H = [], V = [];
+  const cell = (r1, c1, r2, c2, v = '', o = {}) => cells.push({ r1, c1, r2, c2, v: S(v), ...o });
+  const h = (r, c1, c2, s) => H.push({ r, c1, c2, s }), v = (c, r1, r2, s) => V.push({ c, r1, r2, s });
+  const k = hkKokyaku(b), days = hkDays(b), top = 6, bottom = top + parts.length;
+  cell(1, 1, 2, 26, '部品使用明細', { cls: 'ttl' });
+  cell(1, 27, 1, 29, '発行日'); cell(1, 30, 1, 34, fmtDate(b.hakko), { x: { t: 'date', iso: S(b.hakko) } });
+  cell(2, 27, 2, 29, '管理No'); cell(2, 30, 2, 34, hkKanriNo(b.kanriNo));
+  cell(3, 1, 3, 4, '顧客/担当者'); cell(3, 5, 3, 34, k.text, { cls: 'wrap' });
+  cell(4, 1, 4, 4, '設備名称'); cell(4, 5, 4, 34, toHan(S(b.setsubi).trim()), { cls: 'wrap' });
+  cell(5, 1, 5, 4, '内容'); cell(5, 5, 5, 21, [b.naiyo, days.length > 1 ? b.naiyo2 : ''].map(x => toHan(S(x).trim())).filter(Boolean).join('　／　'), { cls: 'wrap' });
+  cell(5, 22, 5, 25, '作業日'); cell(5, 26, 5, 34, days.map(d => fmtDate(d.date)).filter(Boolean).join('、'), { cls: 'wrap' });
+  for (const [label, c1, c2] of PARTS_COLS) cell(top, c1, top, c2, label);
+  parts.forEach((p, n) => { for (const [, c1, c2, key] of PARTS_COLS) cell(top + 1 + n, c1, top + 1 + n, c2, key ? p[key] : String(n + 1), key ? { cls: key === 'qty' ? 'wrap' : 'wrap l' } : {}); });
+  h(2, 1, 34, 'M'); h(bottom, 1, 34, 'M'); v(0, 3, bottom, 'M'); v(34, 3, bottom, 'M');   // 外枠は太い実線
+  h(3, 1, 34, 't'); h(4, 1, 34, 't'); h(5, 1, 34, 'W'); h(top, 1, 34, 't');
+  for (let r = top + 1; r < bottom; r++) h(r, 1, 34, 't');
+  v(4, 3, 5, 't'); v(21, 5, 5, 't'); v(25, 5, 5, 't');
+  for (const [, , c2] of PARTS_COLS.slice(0, -1)) v(c2, top, bottom, 't');
+  const rowPx = r => (r <= 2 ? ROW_PX : r === top ? 26 : 36);                 // 顧客〜内容と明細の行は、2行に折り返せる高さ
+  return { name: '部品使用明細', cls: 'hkp', bottom, over: Math.max(0, parts.length - PARTS_PAGE), scale: scaleOf(rowPx, top + PARTS_PAGE, bottom), cells, ...linesOf(H, V), rowPx };
+}
+
+// 原紙の 1px を、70% で刷ったときの長さ（mm）。k：行が多いときの縮尺
+const mm = (px, k = 1) => +(px * 0.7 * k * 25.4 / 96).toFixed(3);
 
 export const HOUKOKU_CSS = `
-/* 作業報告書（統一フォーマット：原紙の 34 列を、70% の大きさで） */
-.rp .hk { font-family: "ＭＳ ゴシック", "MS Gothic", "IPAGothic", "Osaka-Mono", "Noto Sans Mono CJK JP", monospace; font-size: 7.7pt; line-height: 1.15; color: #000; }
-.rp .hk table { width: ${mm(HK_COLS * COL_PX)}mm; margin: 0 auto; table-layout: fixed; border-collapse: collapse; }
-.rp .hk col { width: ${mm(COL_PX)}mm; }
-.rp .hk td { border: 0 solid #000; padding: 0 .4mm; font-size: 7.7pt; font-weight: 400; color: #000; background: none; text-align: center; vertical-align: middle; white-space: nowrap; overflow: hidden; }
+/* 作業報告書（統一フォーマット：原紙の 34 列を、70% の大きさで）。--hk：行が原紙より多いときに、1ページに収めるための縮尺 */
+.rp .hk { --hk: 1; font-family: "ＭＳ ゴシック", "MS Gothic", "IPAGothic", "Osaka-Mono", "Noto Sans Mono CJK JP", monospace; font-size: calc(7.7pt * var(--hk)); line-height: 1.15; color: #000; }
+.rp .hk table { width: calc(${mm(HK_COLS * COL_PX)}mm * var(--hk)); margin: 0 auto; table-layout: fixed; border-collapse: collapse; }
+.rp .hk col { width: calc(${mm(COL_PX)}mm * var(--hk)); }
+.rp .hk td { border: 0 solid #000; padding: 0 calc(.4mm * var(--hk)); font-size: calc(7.7pt * var(--hk)); font-weight: 400; color: #000; background: none; text-align: center; vertical-align: middle; white-space: nowrap; overflow: hidden; }
 .rp .hk td.l { text-align: left; }
-.rp .hk td.ttl { font-size: 15.4pt; }
+.rp .hk td.ttl { font-size: calc(15.4pt * var(--hk)); }
 .rp .hk td.wrap { white-space: normal; }
 .rp .hk td.wrap div { max-height: 2.3em; overflow: hidden; }
+.rp .hkp td.wrap { overflow-wrap: anywhere; }
 .rp .hk td.bb-M { border-bottom: 2px solid #000; }
 .rp .hk td.bb-t { border-bottom: 1px solid #000; }
 .rp .hk td.bb-d { border-bottom: 1px dotted #000; }
@@ -289,14 +338,14 @@ export const HOUKOKU_CSS = `
 .rp .hk td.bl-M { border-left: 2px solid #000; }
 .rp .hk td.pc { vertical-align: top; padding: 0; }
 .rp .hk td.pc img, .rp .hk td.pc .noimg { display: block; margin-left: auto; margin-right: auto; object-fit: cover; }
-.rp .hk td.pc .noimg { display: flex; align-items: center; justify-content: center; color: #595959; font-size: 7pt; white-space: normal; }
-.rp .hk svg.seal { width: 9mm; height: 9mm; }
+.rp .hk td.pc .noimg { display: flex; align-items: center; justify-content: center; color: #595959; font-size: calc(7pt * var(--hk)); white-space: normal; }
+.rp .hk svg.seal { width: calc(9mm * var(--hk)); height: calc(9mm * var(--hk)); }
 `;
 
-// 印刷・PDF 用の帳票。opt.photos：{ 写真の id: 画像の URL（data URL）}
+// 帳票の1枚（表）。sh：hkSheet / hkPartsSheet の返す値。
 // 列は、原紙の 34 列（27px ずつ）。写真があるときは、写真の左右の端にも境目を足す（写真の横まで詳細の線を引き、写真の下には線を引かない）
-export function houkokuHtml(site, doc, rev, opt = {}) {
-  const sh = hkSheet(site, doc, rev);
+function gridHtml(sh, opt = {}) {
+  const k = sh.scale || 1;
   const px = x => (x.photo ? [(x.c1 - 1) * COL_PX + x.photo.x, (x.c1 - 1) * COL_PX + x.photo.x + x.photo.w] : [(x.c1 - 1) * COL_PX, x.c2 * COL_PX]); // 欄の左右の端（px）
   const xs = [...new Set([...Array.from({ length: HK_COLS + 1 }, (_, n) => n * COL_PX), ...sh.cells.flatMap(px)])].sort((a, b) => a - b);
   const N = xs.length - 1, at = new Map(), used = new Set();                    // N：列の数。j 番目の列は xs[j]〜xs[j+1]
@@ -310,10 +359,10 @@ export function houkokuHtml(site, doc, rev, opt = {}) {
   const bc = (side, s) => (s ? `${side}-${s}` : '');
   const td = (x, j1, j2) => {
     const cls = [x.cls, bc('bb', sh.hline(x.r2, colOf(j1))), bc('br', right(j2, x.r1)), j1 === 0 ? bc('bl', sh.vline(0, x.r1)) : ''].filter(Boolean).join(' ');
-    let inner = x.cls === 'wrap' ? `<div>${esc(x.v)}</div>` : esc(x.v);
+    let inner = /\bwrap\b/.test(x.cls || '') ? `<div>${esc(x.v)}</div>` : esc(x.v);
     if (x.seal != null) inner = sealSvg(x.seal);
     if (x.photo) {
-      const p = x.photo, url = opt.photos?.[p.id], box = `width:${mm(p.w)}mm;height:${mm(p.h)}mm;margin-top:${mm(6)}mm`;
+      const p = x.photo, url = opt.photos?.[p.id], box = `width:${mm(p.w, k)}mm;height:${mm(p.h, k)}mm;margin-top:${mm(6, k)}mm`;
       inner = url ? `<img src="${esc(url)}" alt="" style="${box}">` : `<div class="noimg" style="${box}">（写真のファイルが見つかりません）</div>`;
     }
     return `<td${cls ? ` class="${cls}"` : ''}${x.r2 > x.r1 ? ` rowspan="${x.r2 - x.r1 + 1}"` : ''}${j2 > j1 ? ` colspan="${j2 - j1 + 1}"` : ''}>${inner}</td>`;
@@ -330,8 +379,15 @@ export function houkokuHtml(site, doc, rev, opt = {}) {
       tds += td({ r1: r, r2: r, v: '' }, j, e);
       j = e + 1;
     }
-    rows += `<tr style="height:${mm(sh.rowPx(r))}mm">${tds}</tr>`;
+    rows += `<tr style="height:${mm(sh.rowPx(r), k)}mm">${tds}</tr>`;
   }
-  const cols = Array.from({ length: N }, (_, j) => (xs[j + 1] - xs[j] === COL_PX ? '<col>' : `<col style="width:${mm(xs[j + 1] - xs[j])}mm">`)).join('');
-  return keepWhole(`<div class="rp" lang="ja"><div class="sheet"><div class="hk hk${sh.ver}"><table><colgroup>${cols}</colgroup>${rows}</table></div></div></div>`);
+  const cols = Array.from({ length: N }, (_, j) => (xs[j + 1] - xs[j] === COL_PX ? '<col>' : `<col style="width:${mm(xs[j + 1] - xs[j], k)}mm">`)).join('');
+  return `<div class="hk ${sh.cls}"${k < 1 ? ` style="--hk:${k}"` : ''}><table><colgroup>${cols}</colgroup>${rows}</table></div>`;
+}
+
+// 印刷・PDF 用の帳票。opt.photos：{ 写真の id: 画像の URL（data URL）}
+// 1ページ目が作業報告書。使用部品が5明細以上なら、2ページ目に別紙「部品使用明細」（.sheet ごとにページが分かれる）
+export function houkokuHtml(site, doc, rev, opt = {}) {
+  const sheets = [hkSheet(site, doc, rev), hkPartsSheet(site, doc, rev)].filter(Boolean);
+  return keepWhole(`<div class="rp" lang="ja">${sheets.map(sh => `<div class="sheet">${gridHtml(sh, opt)}</div>`).join('')}</div>`);
 }
