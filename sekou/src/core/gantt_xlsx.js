@@ -17,7 +17,7 @@ const C = {
 };
 const FIX_W = [4, 9, 22, 14, 6, 4.5, 7, 7, 5, 7, 7];   // A〜K
 const D0 = 15;                                         // 日付の最初の列（O）
-const MIN_DAYS = 77, MIN_SLOTS = 25, R0 = 12;          // 日付の列・作業の枠の、最小の数（様式と同じ）。作業の最初の行
+const MIN_DAYS = 77, R0 = 12;                          // 日付の列の、最小の数（様式と同じ）。作業の最初の行
 const KUBUN = ['準備工', '撤去工', '据付工', '電気工事', '配管工事', '試運転', '検査・立会', '片付け', 'その他'];
 const DATE_FMT = '[$-411]yyyy"年"mm"月"dd"日"(aaa)'; // 文書の日付は「yyyy年MM月dd日」
 
@@ -41,7 +41,8 @@ export function buildGanttSheets(wb, site, s) {
   const allD = dayDiff(start, end) + 1, cut = allD > MAX_DAYS;    // 画面と同じく、日付の列は 400 日まで
   const nD = Math.max(MIN_DAYS, Math.min(allD, MAX_DAYS)), last = D0 + nD - 1;
   const dayAt = n => addDays(start, n), col = n => colName(D0 + n), LAST = colName(last);
-  const slots = Math.max(MIN_SLOTS, tasks.length), rEnd = R0 + slots * 2 - 1;
+  // 作業の枠は、作業の数だけ（空の枠は出さない）。作業が少ないときは、行を高くする
+  const slots = Math.max(1, tasks.length), rEnd = R0 + slots * 2 - 1, RH = slots <= 14 ? 16.5 : 13.5;
   const rP = rEnd + 1, rA = rEnd + 2, rW = rEnd + 3, rL = rEnd + 5;
   const rng = c => `$${c}$${R0}:$${c}$${rEnd}`, rng1 = c => `$${c}$${R0 + 1}:$${c}$${rEnd + 1}`; // rng1：1行下（実績の行）にずらした範囲
 
@@ -198,7 +199,7 @@ export function buildGanttSheets(wb, site, s) {
       set(r, D0 + d, f(`IF(AND($L${q}="◆",${a}$10=$G${r}),"◆","")`, ms && d === p0 ? '◆' : ''), { ...mark, border: dTop });
       set(q, D0 + d, f(`IF(AND($L${q}="◆",${a}$10=$G${q}),"◆","")`, ms && d === a0 ? '◆' : ''), { ...mark, border: dBot });
     }
-    ws.getRow(r).height = 13.5; ws.getRow(q).height = 13.5;
+    ws.getRow(r).height = RH; ws.getRow(q).height = RH;
     ws.getCell(r, 2).dataValidation = { type: 'list', allowBlank: true, showErrorMessage: false, formulae: [kubunList1] };
     ws.getCell(r, 10).dataValidation = { type: 'decimal', operator: 'between', allowBlank: true, showErrorMessage: true, errorTitle: '進捗率', error: '0〜100% で入れてください。', formulae: [0, 1] };
   }

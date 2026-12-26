@@ -560,25 +560,25 @@ test('ガント（Excel）：添付の様式（施工工程表）と同じ並び
   assert.equal(g.getCell('A11').master.address, 'A9');
   assert.equal(v('O10').formula, '$C$4+0'); assert.equal(iso(res('O10')), '2026-12-01'); assert.equal(iso(res('CM10')), '2027-02-15');
   assert.deepEqual([res('O9'), res('P9'), res('O11'), res('AT9')], ['12月', '', '火', '1月']);
-  // 作業：2行1組。25 件分の枠がある（15 件＋空き 10 件）
+  // 作業：2行1組。枠は作業の数だけ（15 件 → 12〜41 行。空の枠は出さない）
   assert.deepEqual([res('A12'), v('B12'), v('C12'), v('D12'), v('E12'), v('F12'), v('F13'), iso(v('G12')), iso(v('H12')), res('I12'), v('J12'), res('K12')],
     [1, '準備工', '施工計画書・安全書類提出', 'APT 施工管理部', 1, '予定', '実績', '2026-12-01', '2026-12-04', 4, 1, '完了']);
   assert.equal(g.getCell('J12').numFmt, '0%'); assert.equal(g.getCell('G12').numFmt, 'm/d'); assert.equal(g.getCell('C13').master.address, 'C12');
   assert.match(v('K12').formula, /IF\(N\(J12\)>=1,"完了",IF\(AND\(G13="",\$H\$4<G12\),"未着手",IF\(OR\(\$H\$4>H12,ROUND\(L12\/N12-N\(J12\),9\)>0\.2\),"遅延","進行中"\)\)\)/);
   assert.deepEqual([res('K20'), res('K22'), res('K24'), iso(v('G21')), v('H21'), res('I21')], ['遅延', '遅延', '未着手', '2026-12-17', null, 9]);
   assert.deepEqual([res('X16'), res('X17'), res('W16'), res('L17'), res('L13')], ['◆', '◆', '', '◆', '']); // 12/10 の着工前打合せ（予定・実績）
-  assert.deepEqual([v('F60'), v('F61'), res('A60'), v('C60'), res('K60')], ['予定', '実績', '', null, '']);
+  assert.deepEqual([v('F40'), v('F41'), res('A40')], ['予定', '実績', 15]); assert.ok(!v('F42') || !/^(予定|実績)$/.test(String(v('F42'))));
   // 人員・天候の行、凡例、注記
-  assert.match(String(v('A62')), /^予定人員（人）/); assert.match(String(v('A63')), /^実績人員（人）/); assert.match(String(v('A64')), /^天候/);
-  assert.match(v('O62').formula, /^SUMPRODUCT\(/); assert.deepEqual([res('O62'), res('AB62'), v('O63'), v('O64'), v('V63'), v('V64')], [1, 10, 1, '晴', 2, '雨']);
-  assert.equal(v('A66'), '凡例'); assert.equal(g.getCell('B66').fill.fgColor.argb, 'FF9DC3E6'); assert.match(String(v('A67')), /^入力：青字の欄/);
+  assert.match(String(v('A42')), /^予定人員（人）/); assert.match(String(v('A43')), /^実績人員（人）/); assert.match(String(v('A44')), /^天候/);
+  assert.match(v('O42').formula, /^SUMPRODUCT\(/); assert.deepEqual([res('O42'), res('AB42'), v('O43'), v('O44'), v('V43'), v('V44')], [1, 10, 1, '晴', 2, '雨']);
+  assert.equal(v('A46'), '凡例'); assert.equal(g.getCell('B46').fill.fgColor.argb, 'FF9DC3E6'); assert.match(String(v('A47')), /^入力：青字の欄/);
   // 棒・休みの日・状態の色は、条件付き書式
   const cf = g.conditionalFormattings.flatMap(c => c.rules.map(r => [c.ref, r.type, (r.formulae || [])[0] || '']));
   const has = (ref, re) => cf.some(([a, , f]) => a === ref && re.test(f));
-  assert.ok(has('O12:CM61', /^AND\(\$F12="予定".*O\$10>=\$G12,O\$10<=\$H12\)$/));
-  assert.ok(has('O12:CM61', /\$K11="遅延"/)); assert.ok(has('O12:CM61', /^O\$10=\$H\$4$/)); assert.ok(has('O12:CM61', /WEEKDAY\(O\$10\)=7.*COUNTIF\('祝日・休日'!/));
-  assert.ok(has('O10:CM11', /^O\$10=\$H\$4$/)); assert.ok(has('K12:K61', /^K12="遅延"$/));
-  assert.ok(cf.some(([a, t]) => a === 'J12:J61' && t === 'dataBar')); assert.ok(cf.some(([a, t]) => a === 'O62:CM62' && t === 'colorScale'));
+  assert.ok(has('O12:CM41', /^AND\(\$F12="予定".*O\$10>=\$G12,O\$10<=\$H12\)$/));
+  assert.ok(has('O12:CM41', /\$K11="遅延"/)); assert.ok(has('O12:CM41', /^O\$10=\$H\$4$/)); assert.ok(has('O12:CM41', /WEEKDAY\(O\$10\)=7.*COUNTIF\('祝日・休日'!/));
+  assert.ok(has('O10:CM11', /^O\$10=\$H\$4$/)); assert.ok(has('K12:K41', /^K12="遅延"$/));
+  assert.ok(cf.some(([a, t]) => a === 'J12:J41' && t === 'dataBar')); assert.ok(cf.some(([a, t]) => a === 'O42:CM42' && t === 'colorScale'));
   assert.equal(g.getCell('B12').dataValidation.type, 'list');
   // 祝日・休日のシート：期間の国民の祝日と、休工日
   const h = wb.worksheets[1];
@@ -603,7 +603,7 @@ test('ガント（Excel）：添付の様式（施工工程表）と同じ並び
   assert.deepEqual([site2.info.koji, site2.info.kyaku, site2.info.from, site2.info.to], [site.info.koji, site.info.kyaku, '2026-12-01', '2027-02-12']);
 });
 
-test('ガント（Excel）：作業が 25 件を超える・工期が 77 日を超える・日付のない工程表でも、枠と列が伸びて崩れない', async () => {
+test('ガント（Excel）：作業が多い・工期が 77 日を超える・日付のない工程表でも、枠と列が伸びて崩れない', async () => {
   const site = newSite(); site.info.koji = 'A工事';
   const s = newSchedule('工程表', 'day'); s.base = '2026-12-25';
   for (let n = 0; n < 30; n++) s.tasks.push(newTask({ kubun: '据付工', name: `作業${n + 1}`, sd: addDays('2026-12-01', n * 4), ed: addDays('2026-12-01', n * 4 + 5), nin: 2, prog: 0 }));
@@ -735,7 +735,7 @@ test('ガント（Excel）：「次の検査・立会」の数式は、作業内
   s.tasks.push(newTask({ kubun: '検査', name: '後の検査', sd: '2027-01-20', ed: '2027-01-20' }));
   const g = X.scheduleWorkbook(newSite(), s).worksheets[0];
   assert.equal(g.getCell('A7').value.result.toISOString().slice(0, 10), '2027-01-20'); assert.equal(g.getCell('F7').value.result, '後の検査');
-  assert.match(g.getCell('A7').value.formula, /\$N\$12:\$N\$61,">0"/); assert.match(g.getCell('F7').value.formula, /\(\$N\$12:\$N\$61>0\)/);
+  assert.match(g.getCell('A7').value.formula, /\$N\$12:\$N\$15,">0"/); assert.match(g.getCell('F7').value.formula, /\(\$N\$12:\$N\$15>0\)/);
 });
 
 test('ガント（Excel）：日付のない工程表は、工期を空欄にする（今日の日付を工期にしない）。読み戻しても工期が入らない', async () => {
@@ -820,12 +820,15 @@ test('ガント（帳票）：印刷・PDF も Excel の様式と同じ並び（
   assert.ok(/<td class="in name"/.test(g) && /<td class="in c kb ms"/.test(g) && /class="in c pg"[^>]*60%/.test(g));
   s.name = '工程表';
   assert.match(R.scheduleHtml(site, s), /<div class="gf-title">施工管理工程表<\/div>/);
-  // 作業の枠は、様式と同じく 25 まで空の枠を出す（作業が 25 を超えたら、その数だけ）。画面のガントチャートには、空の枠を出さない
+  // 作業の枠は、作業の数だけ（下に空の枠を出さない）。作業が少ないときは、行を高くする（class="gf roomy"）
   const slots = x => (x.match(/class="yj yp"/g) || []).length;
-  assert.equal(slots(R.scheduleHtml(site, s)), 25); assert.equal((R.scheduleHtml(site, s).match(/<tr class="pad">/g) || []).length, 10);
+  assert.equal(slots(R.scheduleHtml(site, s)), 15); assert.ok(!R.scheduleHtml(site, s).includes('class="pad"'));
   assert.equal(slots(R.ganttTable(s)), 15);
-  for (let n = 0; n < 15; n++) s.tasks.push(newTask({ name: `追加${n}`, sd: '2026-12-10', ed: '2026-12-11' }));
-  assert.equal(slots(R.scheduleHtml(site, s)), 30); assert.ok(!R.scheduleHtml(site, s).includes('<tr class="pad">'));
+  assert.ok(!R.scheduleHtml(site, s).includes('class="gf roomy"'));
+  s.tasks.length = 14;
+  assert.ok(R.scheduleHtml(site, s).includes('class="gf roomy"'));
+  for (let n = 0; n < 16; n++) s.tasks.push(newTask({ name: `追加${n}`, sd: '2026-12-10', ed: '2026-12-11' }));
+  assert.equal(slots(R.scheduleHtml(site, s)), 30);
 });
 
 // ── Ver1.6：工程表と日報のつながり ──
@@ -843,7 +846,7 @@ test('つながり：日報の人数と天気が、工程表の実績人員・�
   assert.ok(/>曇</.test(R.ganttTable(s, { site })) && !/>曇</.test(R.ganttTable(s)));
   assert.ok(/>曇</.test(R.scheduleHtml(site, s)));
   const g = X.scheduleWorkbook(site, s).worksheets[0];
-  const col = d => 15 + dayDiff('2026-12-01', d), rA = 12 + 25 * 2 + 1;
+  const col = d => 15 + dayDiff('2026-12-01', d), rA = 12 + s.tasks.length * 2 + 1;
   assert.deepEqual([g.getCell(rA, col('2026-12-22')).value, g.getCell(rA + 1, col('2026-12-22')).value, g.getCell(rA, col('2026-12-23')).value, g.getCell(rA + 1, col('2026-12-23')).value], [2, '雪', 5, '曇']);
   // 時間刻みの工程表（入場人数は予定の数）には、つなげない
   const hs = newSchedule('短い工事', 'hour'); hs.crew = [];
@@ -943,7 +946,7 @@ test('つながり：作業報告書に、その日に入れた作業ごとの�
   assert.ok(!/工程の進捗/.test(R.dailyHtml(site, d, 'houkoku')));
   L.setDailyProgress(site, d, t.id, 30);
   const html = R.dailyHtml(site, d, 'houkoku');
-  assert.match(html, /<h2>工程の進捗<\/h2>[\s\S]*据付工[\s\S]*架台・レール据付[\s\S]*1\/5〜1\/15[\s\S]*30%/);
+  assert.match(html, /<span>工程の進捗<\/span>[\s\S]*据付工[\s\S]*架台・レール据付[\s\S]*1\/5〜1\/15[\s\S]*30%/);
   assert.ok(html.indexOf('工程の進捗') > html.indexOf('本日の作業内容') && html.indexOf('工程の進捗') < html.indexOf('次回作業'));
   assert.ok(!/工程の進捗/.test(R.dailyHtml(site, d, 'al')));           // 現場用日報（作業者の時間の表）には出さない
   s.tasks = s.tasks.filter(x => x !== t);                               // 工程表から消えた作業は出さない
@@ -1125,7 +1128,7 @@ test('ガント（Excel）：予定人員の行は、休日で 0 人の日を灰
   const off = rules.find(r => r.type === 'expression' && r.ref === scale.ref);
   assert.ok(off, '予定人員の行だけに掛かる式の規則がある');
   assert.ok(off.priority < scale.priority);
-  assert.match(off.formulae[0], /^AND\(.*WEEKDAY.*,O62=0\)$/);
+  assert.match(off.formulae[0], /^AND\(.*WEEKDAY.*,O42=0\)$/);
   assert.match(ws.getCell('C4').note, /この日から並びます/);
   s.crew.push({ date: '2026-11-20', people: 2, cars: '', memo: '', weather: '' }); // 工期より前に出面がある
   const ws2 = X.scheduleWorkbook(site, s).worksheets[0];
@@ -1229,7 +1232,7 @@ test('全部の現場のファイル：中の1つが壊れていても、読め�
 });
 
 // ── Ver1.10：報告メール ──
-import { reportMail, reportDates } from '../src/core/mail.js';
+import { mailtoUrl, reportMail, reportDates } from '../src/core/mail.js';
 
 test('報告メール（社内向け）：件名と本文に、その日の日報・工程の進捗・次回の作業・課題・TODO が入る', () => {
   const s = fixtureSite();
@@ -1314,4 +1317,18 @@ test('サンプル：最初の工程表は「施工管理工程表」の形（1�
   assert.equal(g.notes.length, 9); assert.deepEqual(g.notes, h.notes);
   const html = R.scheduleHtml(s, g);
   assert.match(html, /施工管理工程表/); assert.match(html, /レール交換・芯出し[\s\S]*本稼働立会/);
+});
+
+test('報告メール：メールアプリで開く URL（mailto）。宛先はアドレスの形のものだけ、改行は CRLF、長すぎるときは本文を入れない', () => {
+  const m = mailtoUrl({ to: 'a.b@example.co.jp, 佐藤様 ; c+d@example.com', subject: '【作業報告】A工事　12/26（土）', body: '1行め\n2行め & 3=4' });
+  assert.equal(m.url, `mailto:a.b@example.co.jp,c+d@example.com?subject=${encodeURIComponent('【作業報告】A工事　12/26（土）')}&body=${encodeURIComponent('1行め\r\n2行め & 3=4')}`);
+  assert.deepEqual([m.body, m.to], [true, ['a.b@example.co.jp', 'c+d@example.com']]);
+  assert.ok(!/[\s&]3=4/.test(m.url) && !m.url.includes('佐藤'));                       // 記号・日本語は、そのままでは入らない
+  // 宛先なし・本文なしでも開ける
+  assert.equal(mailtoUrl({ subject: 'x' }).url, 'mailto:?subject=x&body=');
+  assert.deepEqual(mailtoUrl({ to: 'x@y, <script>@a.b, a@b.c' }).to, ['a@b.c']);
+  // 長い本文（日本語は1文字が9文字になる）：本文を入れず、宛先と件名だけ
+  const long = mailtoUrl({ to: 'a@b.co.jp', subject: '件名', body: 'あ'.repeat(300) });
+  assert.deepEqual([long.body, long.url], [false, `mailto:a@b.co.jp?subject=${encodeURIComponent('件名')}`]);
+  assert.equal(mailtoUrl({ subject: '件名', body: 'あ'.repeat(300) }, 5000).body, true);
 });

@@ -433,8 +433,9 @@ assert.equal(await page.inputValue('#paperSel'), 'A3');
 const g3 = await pdfOf();
 if (out) writeFileSync(join(out, 'gantt.pdf'), g3.buf);
 assert.deepEqual([g3.pages, g3.w, g3.h], [1, 1191, 842]);
-const padRows = await page.locator('#printArea tr.pad').count();
-assert.ok(padRows > 0 && padRows % 2 === 0 && padRows <= 36, `空の枠 ${padRows}`); // 空の枠は、1ページに入る分だけ（作業 7 つなので、25 までは入らない）
+// 作業の枠は作業の数だけ（下に空の枠を出さない）。作業が少ないので、行は高め
+assert.equal(await page.locator('#printArea tr.pad').count(), 0);
+assert.equal(await page.locator('#printArea .gantt.gd td.yp').count(), await page.evaluate(() => window.__sekou.ctx.site.schedules.find(x => x.name === '全体工程（ガントチャート）').tasks.length));
 await page.selectOption('#paperSel', 'A4');
 const g4 = await pdfOf();
 if (out) writeFileSync(join(out, 'gantt_a4.pdf'), g4.buf);
@@ -897,6 +898,14 @@ ok('保存場所が使えないブラウザでも、ファイルの取り出し�
   await dl.locator('[aria-label="報告の対象日"]').fill('2030-01-15'); await dl.locator('[aria-label="報告の対象日"]').dispatchEvent('change');
   assert.match(await body(), /2030年01月15日（火）[\s\S]*この日の日報は、まだありません。/);
   await dl.locator('[aria-label="報告の本文"]').fill('手で直した本文');
+  // メールアプリで開く：宛先・件名・本文の入った mailto を開く（このテストでは、開く代わりに URL を受け取る）
+  await m.evaluate(() => { document.addEventListener('click', e => { const a = e.target.closest?.('a[href^="mailto:"]'); if (a) { window.__mailto = a.getAttribute('href'); e.preventDefault(); } }, true); });
+  await dl.locator('[aria-label="報告のメールアドレス"]').fill('sato@example.co.jp');
+  await dl.locator('.foot button', { hasText: 'メールアプリで開く' }).click();
+  await m.waitForFunction(() => window.__mailto);
+  assert.equal(await m.evaluate(() => window.__mailto), `mailto:sato@example.co.jp?subject=${encodeURIComponent(await subj())}&body=${encodeURIComponent('手で直した本文')}`);
+  await m.waitForFunction(() => [...document.querySelectorAll('#toasts .toast')].some(t => /メールアプリを開きました。内容を確かめてから/.test(t.textContent)));
+  assert.equal(await m.locator('.modal').count(), 1); // 画面は閉じない（続けてコピーもできる）
   await dl.locator('.foot button', { hasText: '本文をコピー' }).click();
   await m.waitForFunction(() => [...document.querySelectorAll('#toasts .toast')].some(t => /本文をコピーしました/.test(t.textContent)));
   assert.equal(await m.evaluate(() => navigator.clipboard.readText()), '手で直した本文'); // 手で直した文が、そのままコピーされる

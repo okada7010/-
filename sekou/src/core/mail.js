@@ -12,6 +12,17 @@ const lines = a => a.map(x => String(x ?? '').trim()).filter(Boolean);
 const withSama = n => (/(様|殿|各位|御中|さん)\s*$/.test(n) ? n : `${n} 様`);
 
 // 対象日の候補：日報のある日（新しい順）
+// メールアプリで開くための mailto: の URL。
+// to：メールアドレス（空白・カンマ・セミコロン区切りで複数。アドレスの形でないものは捨てる）
+// 長い URL は開けないメールアプリがあるので、max 文字を超えるときは本文を入れない（body: false。本文は呼ぶ側でコピーして貼り付けてもらう）
+export function mailtoUrl({ to = '', subject = '', body = '' } = {}, max = 2000) {
+  const addrs = String(to).split(/[\s,;、，；]+/).filter(a => /^[A-Za-z0-9._+-]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+$/.test(a));
+  const enc = encodeURIComponent;
+  const head = `mailto:${addrs.join(',')}?subject=${enc(String(subject))}`;
+  const full = `${head}&body=${enc(String(body).replace(/\r?\n/g, '\r\n'))}`;
+  return full.length <= max ? { url: full, body: true, to: addrs } : { url: head, body: false, to: addrs };
+}
+
 export function reportDates(site) {
   return [...new Set((site?.daily || []).map(d => d?.date).filter(validDate))].sort().reverse();
 }

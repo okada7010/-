@@ -10,34 +10,74 @@ import { TEMPLATES } from './templates.js';
 import { crewWithDaily, dailyProgress } from './link.js';
 
 export const PRINT_CSS = `
-.rp { font: 10.5pt/1.5 "Yu Gothic", "游ゴシック", "Meiryo", "Hiragino Sans", sans-serif; color: #000; background: #fff; }
-.rp .sheet { padding: 2mm 0; break-after: page; }
+.rp { font: 9.5pt/1.45 "Meiryo UI", "Meiryo", "Yu Gothic UI", "Yu Gothic", "Hiragino Sans", "Noto Sans JP", sans-serif; color: #000; background: #fff; }
+.rp, .rp * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+.rp .sheet { padding: .3mm .5mm; break-after: page; }
 .rp .sheet:last-child { break-after: auto; }
-.rp h1 { font-size: 16pt; text-align: center; margin: 0 0 3mm; letter-spacing: .2em; }
-.rp h2 { font-size: 11pt; margin: 4mm 0 1.5mm; border-left: 4px solid #333; padding-left: 2mm; }
 .rp table { border-collapse: collapse; width: 100%; }
-.rp th, .rp td { border: 1px solid #333; padding: 1mm 1.5mm; vertical-align: top; text-align: left; word-break: break-all; }
-.rp th { background: #e8ecf1; font-weight: 600; white-space: nowrap; }
+.rp th, .rp td { border: 1px solid #a6a6a6; padding: .9mm 1.6mm; vertical-align: top; text-align: left; word-break: break-all; }
+.rp th { background: #f2f2f2; font-weight: 700; font-size: 8.5pt; white-space: nowrap; text-align: center; vertical-align: middle; }
 .rp td.n, .rp th.n { text-align: right; white-space: nowrap; }
 .rp td.c, .rp th.c { text-align: center; }
-.rp .top { display: flex; justify-content: space-between; align-items: flex-start; gap: 4mm; margin-bottom: 2mm; }
-.rp .top .meta { flex: 1; }
-.rp .stamp { border-collapse: collapse; width: auto; }
-.rp .stamp th { padding: .5mm 2mm; font-size: 8.5pt; text-align: center; }
-.rp .stamp td { width: 17mm; height: 15mm; }
-.rp .meta th { width: 30mm; }
-.rp .text { white-space: normal; min-height: 6mm; }
-.rp .box { border: 1px solid #333; padding: 1.5mm 2mm; min-height: 9mm; }
-.rp .note { font-size: 9pt; color: #333; margin-top: 2mm; }
+.rp td.none { text-align: center; color: #595959; }
+.rp tr.tot td { background: #f2f2f2; font-weight: 700; }
+/* 一覧の帳票（TODO・台帳・月報の明細など）：見出しの行は、工程表と同じ紺 */
+.rp table.list { margin-top: 2mm; }
+.rp table.list > thead > tr > th, .rp table.list > tbody > tr > th { background: #1f3864; color: #fff; border-color: #1f3864; }
+.rp table.list th + th { border-left-color: #8497b8; }
+.rp table.list thead { display: table-header-group; }
+.rp table.list tr { break-inside: avoid; }
+/* 題の帯・項目・押印欄は、施工管理工程表と同じ並び（.gf-top）。ほかの帳票では、値は黒字 */
+.rp .doc .gf-title { display: flex; align-items: baseline; justify-content: space-between; gap: 6mm; }
+.rp .doc .gf-title small { font-size: 9.5pt; font-weight: 400; white-space: nowrap; }
+.rp .doc .gf-meta td { color: #000; font-weight: 400; font-size: 9.5pt; height: 6mm; }
+.rp .doc .gf-meta th.lab { font-size: 8pt; height: 6mm; white-space: normal; }
+.rp .doc .gf-meta th.lab.j, .rp .sl.j span { text-align: justify; text-align-last: justify; text-justify: inter-character; }
+.rp .doc .gf-meta th.lab.j { padding: .5mm 2mm; }
+.rp .doc .gf-stamp { align-self: flex-start; }
+.rp .doc .gf-stamp td { width: 17mm; height: 17mm; }
+/* 欄（左に欄の名前、右に中身）。帳票の上から下まで、名前の列がそろう */
+.rp .fm { margin-top: 2mm; }
+.rp .sec { display: grid; grid-template-columns: 25mm minmax(0, 1fr); border: 1px solid #a6a6a6; margin-top: -1px; }
+.rp .sl { background: #e4e9f1; color: #1f3864; font-weight: 700; font-size: 8.5pt; line-height: 1.3; padding: 1.2mm 1.8mm; display: flex; align-items: center; justify-content: center; text-align: center; }
+.rp .sl span { display: block; width: 100%; }
+.rp .sl.tall { align-items: flex-start; padding-top: 2mm; }
+.rp .sec { break-inside: avoid; }
+.rp .sb { border-left: 1px solid #a6a6a6; min-width: 0; }
+.rp .sb > .tx { padding: 1.4mm 2.2mm; min-height: 12mm; }
+.rp .sb > table { border-style: hidden; }
+.rp .sb > .sum { padding: .8mm 2.2mm; border-top: 1px solid #a6a6a6; background: #f2f2f2; font-weight: 700; }
+/* 章立ての文書（施工要領書など）は、欄の名前を上に置く */
+.rp .fm.top .sec { display: block; margin-top: 2mm; break-inside: auto; }
+.rp .fm.top .sl { justify-content: flex-start; text-align: left; font-size: 9.5pt; padding: .9mm 2.2mm; border-bottom: 1px solid #a6a6a6; break-after: avoid; }
+.rp .fm.top .sb { border-left: none; }
+.rp .fm.top .sl.j span { text-align: left; text-align-last: auto; }
+.rp .fm.top .sb > .tx { min-height: 8mm; }
+.rp table.kv { margin-top: 2mm; }
+.rp table.kv th { width: 34mm; text-align: left; white-space: normal; background: #e4e9f1; color: #1f3864; }
+.rp .sb > table.kv { margin-top: 0; } .rp .sb > table.kv th { background: #f2f2f2; color: #000; }
+/* 送付状の宛先と発行者 */
+.rp .addr { display: flex; justify-content: space-between; align-items: flex-end; gap: 8mm; margin: 5mm 0 3mm; }
+.rp .addr .to { font-size: 13pt; font-weight: 700; border-bottom: 1px solid #000; padding: 0 6mm 1mm 1mm; }
+.rp .addr .from { text-align: right; line-height: 1.5; }
+.rp .lead { margin: 0 0 1mm; }
+.rp .box { border: 1px solid #a6a6a6; padding: 1.5mm 2mm; min-height: 9mm; }
+.rp .note { font-size: 8.5pt; color: #333; margin-top: 2mm; }
 .rp .legend + .note, .rp .note + .note { margin-top: 1mm; font-size: 8pt; }
 .rp .gantt { table-layout: fixed; font-size: 8.5pt; }
 .rp .gantt th, .rp .gantt td { padding: .4mm .6mm; overflow: hidden; }
 .rp .gantt .slot { padding: 0; }
-.rp .gantt .gbar { background: #4472c4; }
-.rp .gantt .kubun td { background: #fff2cc; font-weight: 700; }
-.rp .gantt .hol { background: #eee; }
+.rp .gantt { margin-top: 2mm; }
+.rp .gantt th { background: #1f3864; color: #fff; border-color: #1f3864; }
+.rp .gantt th + th { border-left-color: #8497b8; }
+.rp .gantt .gbar { background: #5b9bd5; }
+.rp .gantt .kubun td { background: #e4e9f1; color: #1f3864; font-weight: 700; }
+.rp .gantt .hol { background: #e7e6e6; }
+.rp .gantt th.hr.hol { background: #6fa8dc; }
 .rp .gantt th.day { text-align: center; font-size: 8pt; }
-.rp .gantt th.hr { text-align: center; font-size: 7pt; font-weight: 400; padding: 0; }
+.rp .gantt th.hr { text-align: center; font-size: 7pt; font-weight: 400; padding: 0; background: #2e75b6; border-color: #2e75b6; border-left-color: #8fb8dd; }
+.rp .gantt td.slot { border-color: #d9d9d9; }
+.rp .gantt.gd { margin-top: 0; }
 .rp .gantt th.hr.tight { font-size: 5.2pt; letter-spacing: -.3pt; white-space: nowrap; }
 .rp .gantt th.day { line-height: 1.25; }
 .rp .gantt td.name { white-space: normal; }
@@ -54,9 +94,12 @@ export const PRINT_CSS = `
 .rp .gantt.gd thead { display: table-header-group; }
 .rp .gantt.gd tr { break-inside: avoid; }
 .rp .gantt.gd td.slot { height: 2.75mm; text-align: center; font-size: 6pt; line-height: 1; color: #7030a0; overflow: visible; white-space: nowrap; border-color: #d9d9d9; padding: 0; }
-.rp .meta2 th { width: 19mm; font-size: 8.5pt; padding: .7mm 1.5mm; }
-.rp .meta2 td { font-size: 9pt; padding: .7mm 1.5mm; }
-.rp h1.gh { font-size: 14pt; margin-bottom: 1.5mm; }
+/* 作業が少ない工程表は、行を高く・字を大きくする（空の枠は出さない） */
+.rp .gf.roomy .gantt.gd { font-size: 7.5pt; }
+.rp .gf.roomy .gantt.gd td.slot { height: 4.2mm; font-size: 7pt; }
+.rp .gf.roomy .gantt.gd tr.sum td { height: 4.4mm; font-size: 6.5pt; }
+.rp .gf.roomy .gantt.gd tr.sum td.lab { font-size: 7pt; }
+.rp .gf.roomy .gantt.gd th.hr { font-size: 6.5pt; }
 .rp .gantt.gd td.gsat, .rp .gantt.gd td.goff { background: #e7e6e6; }
 .rp .gantt.gd td.gbase { background: #fce4e4; }
 .rp .gantt.gd td.gplan { background: #9dc3e6; }
@@ -99,7 +142,6 @@ export const PRINT_CSS = `
 .rp .gantt.gd tr.sum td.pp { font-weight: 700; }
 .rp .gantt.gd tr.sum td.w-sun { color: #c55a11; font-weight: 700; }
 .rp .gantt.gd tr.sum td.w-rain { color: #2e75b6; font-weight: 700; }
-.rp .gf-meta, .rp .gf-title, .rp .gf-stamp { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
 .rp .kpi { display: flex; gap: 1.5mm; margin: 1.5mm 0; }
 .rp .kpi div { flex: 1; text-align: center; background: #f2f2f2; color: #1f3864; }
 .rp .kpi div.wide { flex: 2.2; }
@@ -116,42 +158,54 @@ export const PRINT_CSS = `
 .rp .kpi .good { color: #548235; }
 .rp .legend { font-size: 8pt; margin-top: 1.5mm; display: flex; flex-wrap: wrap; gap: 1mm 4mm; align-items: center; }
 .rp .legend i { display: inline-block; width: 9mm; height: 3mm; border: 1px solid #999; vertical-align: middle; margin-right: 1mm; }
-.rp .gantt, .rp .kpi, .rp .legend, .rp th { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
 .rp .over { color: #c00; font-weight: 700; }
 .rp .right { text-align: right; }
 `;
 
-const stamp = (labels = ['承認', '確認', '作成']) =>
-  `<table class="stamp"><tr>${labels.map(l => `<th>${esc(l)}</th>`).join('')}</tr><tr>${labels.map(() => '<td></td>').join('')}</tr></table>`;
-
-const meta = pairs => `<table class="meta">${pairs.map(([k, v]) => `<tr><th>${esc(k)}</th><td>${nl2br(v)}</td></tr>`).join('')}</table>`;
-
-function top(title, pairs, stamps) {
-  return `<h1>${esc(title)}</h1><div class="top"><div class="meta">${meta(pairs)}</div>${stamps === false ? '' : stamp(stamps)}</div>`;
+// 題の帯・項目・押印欄（施工管理工程表と同じ並び）。pairs：[名前, 値, 'wide'（1行を使う）]。right：題の帯の右に出す文字（日付・番号など）
+const jl = k => (String(k).length <= 5 && !/[（(／/]/.test(k) ? ' j' : ''); // 短い名前は、欄の幅に均等に割り付ける
+function head(title, pairs, { stamps = ['承認', '確認', '作成'], right = '', cols = 2 } = {}) {
+  const rows = []; let cur = [];
+  for (const p of pairs) {
+    if (p[2] === 'wide') { if (cur.length) { rows.push(cur); cur = []; } rows.push([p]); } else { cur.push(p); if (cur.length === cols) { rows.push(cur); cur = []; } }
+  }
+  if (cur.length) rows.push(cur);
+  const tr = r => `<tr>${r.map((p, n) => `<th class="lab${jl(p[0])}">${esc(p[0])}</th><td${n === r.length - 1 && r.length < cols ? ` colspan="${(cols - r.length) * 2 + 1}"` : ''}>${nl2br(p[1])}</td>`).join('')}</tr>`;
+  return `<div class="gf-top doc"><div class="gf-left"><div class="gf-title"><span>${esc(title)}</span>${right ? `<small>${esc(right)}</small>` : ''}</div>`
+    + `<table class="gf-meta"><colgroup>${`<col style="width:${cols === 3 ? 28 : 25}mm"><col>`.repeat(cols)}</colgroup>${rows.map(tr).join('')}</table></div>`
+    + (stamps ? `<table class="gf-stamp"><tr>${stamps.map(l => `<th>${esc(l)}</th>`).join('')}</tr><tr>${stamps.map(() => '<td></td>').join('')}</tr></table>` : '') + `</div>`;
 }
 
-// cols: [{label, cls, w}]　rows: 文字の配列（HTML 済み）
-function table(cols, rows, empty = '（記入なし）') {
+// cols: [{label, cls, w}]　rows: 文字の配列（HTML 済み）　cls：'list'＝一覧の帳票（紺の見出し）　foot：最後に足す行（HTML）
+function table(cols, rows, empty = '（記入なし）', { cls = '', foot = '' } = {}) {
   const head = `<tr>${cols.map(c => `<th class="${c.cls || ''}"${c.w ? ` style="width:${c.w}"` : ''}>${esc(c.label)}</th>`).join('')}</tr>`;
   const body = rows.length ? rows.map(r => `<tr>${r.map((v, i) => `<td class="${cols[i].cls || ''}">${v}</td>`).join('')}</tr>`).join('')
-    : `<tr><td colspan="${cols.length}" class="c">${esc(empty)}</td></tr>`;
-  return `<table>${head}${body}</table>`;
+    : `<tr><td colspan="${cols.length}" class="none">${esc(empty)}</td></tr>`;
+  return `<table${cls ? ` class="${cls}"` : ''}><thead>${head}</thead><tbody>${body}${foot}</tbody></table>`;
 }
+const list = (cols, rows, empty, foot) => table(cols, rows, empty, { cls: 'list', foot: foot ? `<tr class="tot"><td colspan="${cols.length}">${foot}</td></tr>` : '' });
+const kv = pairs => `<table class="kv">${pairs.map(([k, v]) => `<tr><th>${esc(k)}</th><td>${nl2br(v)}</td></tr>`).join('')}</table>`;
+// 欄：左に名前、右に中身（文・表）
+// 行の多い表（ページをまたぐことがある）は、名前を上に寄せる
+const sec = (label, body) => `<div class="sec"><div class="sl${jl(label)}${(body.match(/<tr/g) || []).length > 14 ? ' tall' : ''}"><span>${esc(label)}</span></div><div class="sb">${body}</div></div>`;
+const tx = v => `<div class="tx">${nl2br(v) || '&nbsp;'}</div>`;
+const form = (html, cls = '') => `<div class="fm${cls ? ` ${cls}` : ''}">${html}</div>`;
 
 const period = i => [fmtDate(i.from), fmtDate(i.to)].filter(Boolean).join(' 〜 ');
 const sheet = html => `<div class="rp"><div class="sheet">${html}</div></div>`;
 const basic = i => [['客先名称', i.kyaku], ['工事名称', i.koji], ['現場名', i.genba]];
+const dayW = d => (d ? `${fmtDate(d)}（${youbi(d)}）` : '');
 
 // ── 現場情報 ──
 export function infoHtml(site) {
   const i = site.info;
   const groups = [...new Set(INFO_FIELDS.map(f => f.group))];
-  let h = `<h1>現場情報</h1><div class="right">作成日：${fmtDate(today())}</div>`;
+  let h = head('現場情報', [['客先名称', i.kyaku], ['工事名称', i.koji]], { stamps: false, right: `作成日　${fmtDate(today())}` }), b = '';
   for (const g of groups) {
-    h += `<h2>${esc(g)}</h2>` + meta(INFO_FIELDS.filter(f => f.group === g).map(f => [f.label, f.type === 'date' ? fmtDate(i[f.k]) : i[f.k]]));
-    if (g === '設備') h += `<h2>設備概要</h2>` + table(EQUIP_COLS.map(c => ({ label: c.label })), (i.equip || []).map(e => EQUIP_COLS.map(c => nl2br(e[c.k]))));
+    b += sec(g, kv(INFO_FIELDS.filter(f => f.group === g).map(f => [f.label, f.type === 'date' ? fmtDate(i[f.k]) : i[f.k]])));
+    if (g === '設備') b += sec('設備概要', table(EQUIP_COLS.map(c => ({ label: c.label })), (i.equip || []).map(e => EQUIP_COLS.map(c => nl2br(e[c.k])))));
   }
-  return sheet(h);
+  return sheet(h + form(b));
 }
 
 // ── 工程表 ──
@@ -159,9 +213,8 @@ const pct = v => `${Math.round(v * 100)}%`;
 const ST_CLASS = { 完了: 'st-done', 遅延: 'st-late', 進行中: 'st-run', 未着手: 'st-yet' };
 
 // 1日刻みの工程表：予定・実績の2段のガントチャート（区分・担当・人員・進捗率・状態、休みの日、基準日、人員・天候）
-// minSlots：作業の枠の最小の数（印刷では、様式と同じ 25。足りない分は空の枠を出す）
 // site：渡すと、日報の人数・天気を「実績人員・天候」に足す
-function ganttDayTable(s, days, minSlots = 0, site = null) {
+function ganttDayTable(s, days, site = null) {
   const base = baseDate(s);
   const kinds = days.map(d => dayKind(s, d));
   const kc = c => `${kinds[c] === 'off' ? ' goff' : kinds[c] === 'sat' ? ' gsat' : ''}${days[c] === base ? ' gbase' : ''}`;
@@ -197,11 +250,6 @@ function ganttDayTable(s, days, minSlots = 0, site = null) {
       + `<td class="yj yp">予定</td><td class="in c">${fmtMD(t.sd)}</td><td class="in c">${fmtMD(validDate(t.ed) ? t.ed : t.sd)}</td><td class="c">${planDays(t) || ''}</td><td class="in c pg" rowspan="2"${bar}>${prog}</td><td class="st ${ST_CLASS[st] || ''}" rowspan="2">${st}</td>${plan}</tr>`
       + `<tr class="act"><td class="yj ya">実績</td><td class="in c">${fmtMD(t.asd)}</td><td class="in c">${fmtMD(t.aed)}</td><td class="c">${adays}</td>${act}</tr>`;
   }
-  if (no < minSlots) {
-    const e = days.map((d, c) => `<td class="slot${kc(c)}"></td>`).join('');
-    body += (`<tr class="pad">${'<td rowspan="2"></td>'.repeat(5)}<td class="yj yp">予定</td><td></td><td></td><td></td><td rowspan="2"></td><td rowspan="2"></td>${e}</tr>`
-      + `<tr class="pad act"><td class="yj ya">実績</td><td></td><td></td><td></td>${e}</tr>`).repeat(minSlots - no);
-  }
   const crew = new Map((site ? crewWithDaily(site, s) : (s.crew || [])).map(c => [c.date, c]));
   const sum = (label, f, cls = () => '', st = () => '') => `<tr class="sum"><td class="lab" colspan="${FIX.length}">${label}</td>${days.map((d, c) => `<td class="${`${kc(c)} ${cls(d)}`.trim()}"${st(d)}>${f(d)}</td>`).join('')}</tr>`;
   const pp = days.map(d => planPeople(s, d) || 0), ppMax = Math.max(0, ...pp);
@@ -232,10 +280,10 @@ export function kpiHtml(site, s) {
     + `</div>`;
 }
 
-export function ganttTable(s, { minSlots = 0, site = null } = {}) {
+export function ganttTable(s, { site = null } = {}) {
   const days = scheduleDays(s);
   if (!days.length) return '<div class="box c">作業に開始日を入れると、ここに工程（ガント）が出ます。</div>';
-  if (s.unit === 'day') return ganttDayTable(s, days, minSlots, site);
+  if (s.unit === 'day') return ganttDayTable(s, days, site);
   const spd = slotsPerDay(s), hour = s.unit === 'hour';
   const total = days.length * spd;
   const cols = `<colgroup><col style="width:22%"><col style="width:${hour ? 8 : 6}%"><col style="width:${hour ? 8 : 6}%">${'<col>'.repeat(total)}</colgroup>`;
@@ -272,7 +320,6 @@ export function scheduleHtml(site, s) {
   const i = site.info;
   const sp = scheduleSpan(s);
   const span = sp ? `${fmtDate(sp.from)} 〜 ${fmtDate(sp.to)}` : period(i);
-  const notes = `<h2>＜備考欄＞</h2><div class="box">${(s.notes || []).filter(n => String(n).trim()).map(n => `・${esc(n)}`).join('<br>') || '&nbsp;'}</div>`;
   if (s.unit === 'day') {
     // 予定・実績のガントチャート（施工管理工程表）
     const k = scheduleKpi(site, s);
@@ -281,13 +328,14 @@ export function scheduleHtml(site, s) {
     const dw = d => (validDate(d) ? `${fmtDate(d)}(${youbi(d)})` : '');
     const row = (a, av, b, bv, c, cv) => `<tr><th class="lab">${a}</th><td>${esc(av)}</td><th class="lab">${b}</th><td>${esc(bv)}</td><th class="lab">${c}</th><td class="v3">${esc(cv)}</td></tr>`;
     const labels = ['承認', '確認', '作成'];
-    let h = `<div class="gf"><div class="gf-top"><div class="gf-left"><div class="gf-title">施工管理工程表${s.name && s.name !== '工程表' ? `　${esc(s.name)}` : ''}</div>`
+    const nTask = s.tasks.filter(t => String(t.name || '').trim() || validDate(t.sd)).length;
+    let h = `<div class="gf${nTask <= 14 ? ' roomy' : ''}"><div class="gf-top"><div class="gf-left"><div class="gf-title">施工管理工程表${s.name && s.name !== '工程表' ? `　${esc(s.name)}` : ''}</div>`
       + `<table class="gf-meta"><colgroup><col style="width:8.5%"><col style="width:31%"><col style="width:8%"><col style="width:21%"><col style="width:8%"><col></colgroup>`
       + row('工事件名', i.koji, '発 注 者', i.kyaku ? `${i.kyaku} 様` : '', '作成日', fmtDate(s.created))
       + row('工事場所', i.jusho, '施 工 者', sekoshaOf(i), '改　訂', String(s.rev || '').trim())
       + row('工　　期', k.from && k.to ? `${dw(k.from)} ～ ${dw(k.to)}` : '', '基 準 日', dw(k.base), '作成者', String(s.author || '').trim() || i.tanto || '')
       + `</table></div><table class="gf-stamp"><tr>${labels.map(l => `<th>${l}</th>`).join('')}</tr><tr>${labels.map(() => '<td></td>').join('')}</tr></table></div>`;
-    h += kpiHtml(site, s) + ganttTable(s, { minSlots: 25, site }) + ganttLegend();
+    h += kpiHtml(site, s) + ganttTable(s, { site }) + ganttLegend();
     // 休工日は、名前が同じで日が続くものを「12/29〜12/31」とまとめる
     const runs = [];
     for (const x of [...hol].sort((a, b) => a.date.localeCompare(b.date))) {
@@ -301,70 +349,74 @@ export function scheduleHtml(site, s) {
       + `<div class="note rem"><b>＜備考欄＞</b>${ns.map(n => `<br>・${esc(n)}`).join('')}${cars ? `<br>${esc(cars)}` : ''}</div></div>`;
     return sheet(h);
   }
-  let h = `<h1>工程表</h1>` + meta([['御客様名称', i.kyaku], ['工事名・作業名', [i.koji, s.name !== '工程表' ? s.name : ''].filter(Boolean).join('　')], ['工事期間', span],
-    ['作成日／最終更新日', `${fmtDate(s.created)}　／　${fmtDate(s.updated)}${i.tanto ? `　　作成者：${i.tanto}` : ''}`]]);
-  h += `<div style="height:2mm"></div>` + ganttTable(s) + notes;
+  // 時間刻みの工程表：題の帯・項目は同じ並び。下に、備考欄と入場人数
+  let h = head(`工程表${s.name && !/^工程表/.test(s.name) ? `　${s.name}` : ''}`, [['御客様名称', i.kyaku ? `${i.kyaku} 様` : ''], ['工事期間', span], ['工事名・作業名', i.koji],
+    ['作成日／最終更新日', `${fmtDate(s.created)}　／　${fmtDate(s.updated)}`], ['施工者', sekoshaOf(i)], ['作成者', String(s.author || '').trim() || i.tanto || '']]);
+  h += ganttTable(s);
+  const ns = (s.notes || []).filter(n => String(n).trim());
+  let b = sec('備考欄', `<div class="tx">${ns.map(n => `・${esc(n)}`).join('<br>') || '&nbsp;'}</div>`);
   if ((s.crew || []).length) {
-    h += `<h2>入場人数・車両台数</h2>` + table([{ label: '日付' }, { label: '入場人数', cls: 'n' }, { label: '車両台数', cls: 'n' }, { label: '備考' }],
-      s.crew.map(c => [`${fmtDate(c.date)}${c.date ? `（${youbi(c.date)}）` : ''}`, esc(c.people), esc(c.cars), nl2br(c.memo)]));
+    b += sec('入場人数・車両台数', table([{ label: '日付', w: '42mm' }, { label: '入場人数', cls: 'n', w: '22mm' }, { label: '車両台数', cls: 'n', w: '22mm' }, { label: '備考' }],
+      s.crew.map(c => [dayW(c.date), esc(c.people), esc(c.cars), nl2br(c.memo)])));
   }
-  return sheet(h);
+  return sheet(h + form(b));
 }
 
 // ── 日報 ──
 export function dailyHtml(site, d, kind) {
   const i = site.info, t = dailyTotals(d);
   if (kind === 'al') {
-    const h = top('現場用日報', [['作業日', `${fmtDate(d.date)}${d.date ? `（${youbi(d.date)}）` : ''}`], ['プロジェクトNo.', i.ankenNo], ['現場名', [i.kyaku, i.genba].filter(Boolean).join('　')], ['作業内容', d.naiyo || i.koji]], ['承認', '担当'])
-      + table([{ label: '会社' }, { label: '氏名' }, { label: '作業時間', cls: 'c' }, { label: '時間(h)', cls: 'n' }, { label: '時間外(h)', cls: 'n' }, { label: '通勤経路' }, { label: '交通費', cls: 'n' }, { label: '宿泊' }, { label: '出張手当', cls: 'n' }, { label: '確認', w: '14mm' }],
-        (d.workers || []).map(w => [esc(w.company), esc(w.name), `${fmtTime(w.from)}〜${fmtTime(w.to)}`, workerHours(w), num(w.overtime) || '', esc(w.route), num(w.fare) ? num(w.fare).toLocaleString() : '', esc(w.stay), num(w.allowance) ? num(w.allowance).toLocaleString() : '', '']))
-      + `<div class="note">合計：${t.people}人　${t.hours}時間　時間外 ${t.overtime}時間　交通費 ${t.fare.toLocaleString()}円　出張手当 ${t.allowance.toLocaleString()}円</div>`;
+    const h = head('現場用日報', [['作業日', dayW(d.date)], ['プロジェクトNo.', i.ankenNo], ['現場名', [i.kyaku, i.genba].filter(Boolean).join('　')], ['作業内容', d.naiyo || i.koji]], { stamps: ['承認', '担当'] })
+      + list([{ label: '会社' }, { label: '氏名' }, { label: '作業時間', cls: 'c' }, { label: '時間(h)', cls: 'n' }, { label: '時間外(h)', cls: 'n' }, { label: '通勤経路' }, { label: '交通費', cls: 'n' }, { label: '宿泊' }, { label: '出張手当', cls: 'n' }, { label: '確認', w: '14mm' }],
+        (d.workers || []).map(w => [esc(w.company), esc(w.name), `${fmtTime(w.from)}〜${fmtTime(w.to)}`, workerHours(w), num(w.overtime) || '', esc(w.route), num(w.fare) ? num(w.fare).toLocaleString() : '', esc(w.stay), num(w.allowance) ? num(w.allowance).toLocaleString() : '', '']),
+        undefined, `合計：${t.people}人　${t.hours}時間　時間外 ${t.overtime}時間　交通費 ${t.fare.toLocaleString()}円　出張手当 ${t.allowance.toLocaleString()}円`);
     return sheet(h);
   }
   const prog = dailyProgress(site, d); // その日に入れた、工程表の作業の進捗率
-  const h = top('作業報告書', [['発行日', `${fmtDate(d.date)}${d.date ? `（${youbi(d.date)}）` : ''}　天気：${d.weather || ''}`], ['顧客', i.kyaku], ['設備名称', d.setsubi || [i.maker, i.kata].filter(Boolean).join(' ')], ['内容', d.naiyo || i.koji], ['作成', i.tanto]], ['ご確認', '作成'])
-    + `<h2>本日の人員</h2>` + table([{ label: '会社' }, { label: '人数', cls: 'n' }, { label: '作業者' }],
+  const h = head('作業報告書', [['発行日', dayW(d.date)], ['天気', d.weather], ['顧客', i.kyaku ? `${i.kyaku} 様` : ''], ['作成', [sekoshaOf(i), i.tanto].filter(Boolean).join('　')], ['設備名称', d.setsubi || [i.maker, i.kata].filter(Boolean).join(' '), 'wide'], ['内容', d.naiyo || i.koji, 'wide']],
+    { stamps: ['ご確認', '作成'] });
+  const b = sec('本日の人員', table([{ label: '会社', w: '34%' }, { label: '人数', cls: 'n', w: '16mm' }, { label: '作業者' }],
       Object.entries(t.byCompany).map(([c, n]) => [esc(c), n, esc((d.workers || []).filter(w => (String(w.company || '').trim() || '（会社名なし）') === c).map(w => w.name).filter(Boolean).join('、'))]))
-    + `<div class="note">計 ${t.people}人</div>`
-    + `<h2>本日の作業内容</h2><div class="box">${nl2br(d.work) || '&nbsp;'}</div>`
-    + (prog.length ? `<h2>工程の進捗</h2>` + table([{ label: '区分', w: '28mm' }, { label: '作業内容' }, { label: '予定', cls: 'c', w: '34mm' }, { label: '進捗率', cls: 'n', w: '20mm' }],
-      prog.map(({ t, prog: p }) => [esc(t.kubun), esc(t.name), validDate(t.sd) ? `${fmtMD(t.sd)}${validDate(t.ed) && t.ed !== t.sd ? `〜${fmtMD(t.ed)}` : ''}` : '', `${p}%`])) : '')
-    + `<h2>次回作業</h2><div class="box">${nl2br(d.next) || '&nbsp;'}</div>`
-    + `<h2>課題等</h2><div class="box">${nl2br(d.issues) || '&nbsp;'}</div>`;
-  return sheet(h);
+      + `<div class="sum">計 ${t.people}人</div>`)
+    + sec('本日の作業内容', tx(d.work))
+    + (prog.length ? sec('工程の進捗', table([{ label: '区分', w: '28mm' }, { label: '作業内容' }, { label: '予定', cls: 'c', w: '30mm' }, { label: '進捗率', cls: 'n', w: '18mm' }],
+      prog.map(({ t, prog: p }) => [esc(t.kubun), esc(t.name), validDate(t.sd) ? `${fmtMD(t.sd)}${validDate(t.ed) && t.ed !== t.sd ? `〜${fmtMD(t.ed)}` : ''}` : '', `${p}%`]))) : '')
+    + sec('次回作業', tx(d.next))
+    + sec('課題等', tx(d.issues));
+  return sheet(h + form(b));
 }
 
 // ── 月報（工事） ──
 export function monthlyHtml(site, ym) {
   const i = site.info, r = monthlyReport(site, ym), m = site.monthly?.[ym] || {};
-  const h = top('工事月報', [['対象月', fmtYM(ym)], ...basic(i), ['工期', period(i)], ['作成', `${i.tanto || ''}　　作成日：${fmtDate(today())}`]])
-    + `<h2>集計</h2>` + table([{ label: '稼働日数', cls: 'n' }, { label: '延べ人数（人日）', cls: 'n' }, { label: '作業時間(h)', cls: 'n' }, { label: '時間外(h)', cls: 'n' }], [[r.workDays, r.manDays, r.hours, r.overtime]])
-    + `<h2>会社別の延べ人数</h2>` + table([{ label: '会社' }, { label: '延べ人数（人日）', cls: 'n' }], Object.entries(r.byCompany).map(([c, n]) => [esc(c), n]))
-    + `<h2>作業者別</h2>` + table([{ label: '会社' }, { label: '氏名' }, { label: '日数', cls: 'n' }, { label: '時間(h)', cls: 'n' }, { label: '時間外(h)', cls: 'n' }, { label: '交通費', cls: 'n' }],
-      r.byPerson.map(p => [esc(p.company), esc(p.name), p.days, p.hours, p.overtime, p.fare ? p.fare.toLocaleString() : '']))
-    + `<h2>日ごとの作業</h2>` + table([{ label: '日付', w: '26mm' }, { label: '天気', w: '12mm' }, { label: '人数', cls: 'n', w: '12mm' }, { label: '作業内容' }, { label: '課題等' }],
-      r.rows.map(x => [`${fmtMD(x.date)}（${youbi(x.date)}）`, esc(x.weather), x.people, nl2br(x.work), nl2br(x.issues)]), 'この月の日報はありません')
-    + `<h2>所見・進み具合</h2><div class="box">${nl2br(m.shoken) || '&nbsp;'}</div>`
-    + `<h2>翌月の予定</h2><div class="box">${nl2br(m.yotei) || '&nbsp;'}</div>`;
-  return sheet(h);
+  const h = head('工事月報', [['客先名称', i.kyaku], ['現場名', i.genba], ['工事名称', i.koji, 'wide'], ['工期', period(i), 'wide'], ['作成', i.tanto], ['作成日', fmtDate(today())]], { right: `対象月　${fmtYM(ym)}` });
+  const b = sec('集計', table([{ label: '稼働日数', cls: 'c' }, { label: '延べ人数（人日）', cls: 'c' }, { label: '作業時間(h)', cls: 'c' }, { label: '時間外(h)', cls: 'c' }], [[r.workDays, r.manDays, r.hours, r.overtime]]))
+    + sec('会社別の延べ人数', table([{ label: '会社' }, { label: '延べ人数（人日）', cls: 'n', w: '40mm' }], Object.entries(r.byCompany).map(([c, n]) => [esc(c), n])))
+    + sec('作業者別', table([{ label: '会社' }, { label: '氏名' }, { label: '日数', cls: 'n' }, { label: '時間(h)', cls: 'n' }, { label: '時間外(h)', cls: 'n' }, { label: '交通費', cls: 'n' }],
+      r.byPerson.map(p => [esc(p.company), esc(p.name), p.days, p.hours, p.overtime, p.fare ? p.fare.toLocaleString() : ''])))
+    + sec('日ごとの作業', table([{ label: '日付', w: '22mm' }, { label: '天気', w: '11mm', cls: 'c' }, { label: '人数', cls: 'n', w: '11mm' }, { label: '作業内容' }, { label: '課題等', w: '26%' }],
+      r.rows.map(x => [`${fmtMD(x.date)}（${youbi(x.date)}）`, esc(x.weather), x.people, nl2br(x.work), nl2br(x.issues)]), 'この月の日報はありません'))
+    + sec('所見・進み具合', tx(m.shoken))
+    + sec('翌月の予定', tx(m.yotei));
+  return sheet(h + form(b));
 }
 
 // ── AL月報（氏名ごと、全現場） ──
 export function alMonthlyHtml(sites, name, ym) {
   const r = alMonthly(sites, name, ym);
-  const h = top('月報', [['年月', fmtYM(ym)], ['氏名', name]], ['承認', '担当'])
-    + table([{ label: '日付', w: '24mm' }, { label: '現場・案件名' }, { label: '案件No' }, { label: '作業時間', cls: 'c' }, { label: '時間(h)', cls: 'n' }, { label: '時間外(h)', cls: 'n' }, { label: '通勤経路' }, { label: '交通費', cls: 'n' }, { label: '宿泊' }, { label: '出張手当', cls: 'n' }],
+  const h = head('月報', [['年月', fmtYM(ym)], ['氏名', name]], { stamps: ['承認', '担当'] })
+    + list([{ label: '日付', w: '24mm' }, { label: '現場・案件名' }, { label: '案件No' }, { label: '作業時間', cls: 'c' }, { label: '時間(h)', cls: 'n' }, { label: '時間外(h)', cls: 'n' }, { label: '通勤経路' }, { label: '交通費', cls: 'n' }, { label: '宿泊' }, { label: '出張手当', cls: 'n' }],
       r.rows.map(x => [`${fmtMD(x.date)}（${youbi(x.date)}）`, esc(x.genba), esc(x.ankenNo), `${fmtTime(x.from)}〜${fmtTime(x.to)}`, x.hours, x.overtime || '', esc(x.route), x.fare ? x.fare.toLocaleString() : '', esc(x.stay), x.allowance ? x.allowance.toLocaleString() : '']),
-      'この月の記録はありません')
-    + `<div class="note">合計：出勤 ${r.totals.days}日　${r.totals.hours}時間　時間外 ${r.totals.overtime}時間　交通費 ${r.totals.fare.toLocaleString()}円　宿泊 ${r.totals.stays}回　出張手当 ${r.totals.allowance.toLocaleString()}円</div>`;
+      'この月の記録はありません',
+      `合計：出勤 ${r.totals.days}日　${r.totals.hours}時間　時間外 ${r.totals.overtime}時間　交通費 ${r.totals.fare.toLocaleString()}円　宿泊 ${r.totals.stays}回　出張手当 ${r.totals.allowance.toLocaleString()}円`);
   return sheet(h);
 }
 
 // ── TODO ──
 export function todoHtml(site, todos) {
   const i = site.info, td = today();
-  const h = `<h1>課題管理表（TODO）</h1>` + meta([...basic(i), ['更新', `${fmtDate(td)}　${i.tanto || ''}`]]) + `<div style="height:2mm"></div>`
-    + table([{ label: 'No.', cls: 'n', w: '9mm' }, { label: '起票日', w: '17mm' }, { label: '場所' }, { label: '分類' }, { label: '起票者' }, { label: '内容' }, { label: '対応者' }, { label: '期限', w: '17mm' }, { label: '対応状況' }, { label: '状態', w: '14mm' }, { label: '完了日', w: '17mm' }, { label: '備考' }],
+  const h = head('課題管理表（TODO）', [...basic(i), ['更新', `${fmtDate(td)}　${i.tanto || ''}`]], { stamps: false, cols: 3, right: `${todos.length} 件` })
+    + list([{ label: 'No.', cls: 'n', w: '9mm' }, { label: '起票日', w: '17mm' }, { label: '場所' }, { label: '分類' }, { label: '起票者' }, { label: '内容' }, { label: '対応者' }, { label: '期限', w: '17mm' }, { label: '対応状況' }, { label: '状態', w: '14mm' }, { label: '完了日', w: '17mm' }, { label: '備考' }],
       todos.map(t => [esc(t.no), fmtMD(t.date), esc(t.place), esc(t.bunrui), esc(t.kihyo), nl2br(t.content), esc(t.tanto),
         `<span class="${isOverdue(t, td) ? 'over' : ''}">${fmtMD(t.due)}</span>`, nl2br(t.joukyo), esc(t.status), fmtMD(t.done), nl2br(t.memo)]), 'TODO はありません');
   return sheet(h);
@@ -373,8 +425,8 @@ export function todoHtml(site, todos) {
 // ── 文書の台帳 ──
 export function ledgerHtml(site, group) {
   const i = site.info, docs = site.docs.filter(d => d.group === group);
-  const h = `<h1>${esc(DOC_GROUPS[group])} 台帳</h1>` + meta([...basic(i), ['作成日', fmtDate(today())]]) + `<div style="height:2mm"></div>`
-    + table([{ label: '番号' }, { label: '種別' }, { label: '名称' }, { label: '版', cls: 'c' }, { label: '日付' }, { label: '改訂の内容' }, { label: '状態' }, { label: '発行日' }, { label: 'ファイル' }],
+  const h = head(`${DOC_GROUPS[group]} 台帳`, [...basic(i), ['作成日', fmtDate(today())]], { stamps: false, cols: 3, right: `${docs.length} 件` })
+    + list([{ label: '番号' }, { label: '種別' }, { label: '名称' }, { label: '版', cls: 'c' }, { label: '日付' }, { label: '改訂の内容' }, { label: '状態' }, { label: '発行日' }, { label: 'ファイル' }],
       docs.map(d => [esc(d.no), esc(d.type), esc(d.title), esc(revLabel(d.cur.rev)), fmtDate(d.cur.date), nl2br(d.cur.note), esc(d.status), fmtDate(d.cur.issued), esc(d.cur.file?.name || (d.tpl ? '（このツールで作成）' : ''))]), '登録された文書はありません');
   return sheet(h);
 }
@@ -382,37 +434,35 @@ export function ledgerHtml(site, group) {
 // ── 発行の送付状 ──
 export function issueHtml(site, issue) {
   const i = site.info;
-  const h = `<h1>図書発行通知書</h1><div class="right">発行番号：${esc(issue.no)}　　発行日：${fmtDate(issue.date)}</div>`
-    + `<p style="font-size:12pt;margin:3mm 0">${esc(issue.to)}　御中</p>`
-    + `<div class="right">${esc(sekoshaOf(i))}<br>${esc(issue.by || i.tanto)}</div>`
-    + `<p>下記の図書を発行しますので、ご査収ください。</p>` + meta([['工事名称', i.koji], ['現場名', i.genba], ['発行の目的', issue.purpose]])
-    + `<div style="height:2mm"></div>`
-    + table([{ label: 'No.', cls: 'n', w: '9mm' }, { label: '番号' }, { label: '種別' }, { label: '名称' }, { label: '版', cls: 'c' }, { label: 'ファイル' }],
+  const h = head('図書発行通知書', [['発行番号', issue.no], ['発行日', fmtDate(issue.date)], ['工事名称', i.koji], ['現場名', i.genba], ['発行の目的', issue.purpose, 'wide']], { stamps: false })
+    + `<div class="addr"><div class="to">${esc(issue.to)}　御中</div><div class="from">${esc(sekoshaOf(i))}<br>${esc(issue.by || i.tanto)}</div></div>`
+    + `<p class="lead">下記の図書を発行しますので、ご査収ください。</p>`
+    + list([{ label: 'No.', cls: 'n', w: '9mm' }, { label: '番号' }, { label: '種別' }, { label: '名称' }, { label: '版', cls: 'c' }, { label: 'ファイル' }],
       (issue.items || []).map((x, n) => [n + 1, esc(x.no), esc(x.type), esc(x.title), esc(revLabel(x.rev)), esc(x.fileName)]), '対象の文書はありません')
-    + `<h2>備考</h2><div class="box">${nl2br(issue.memo) || '&nbsp;'}</div>`;
+    + form(sec('備考', tx(issue.memo)));
   return sheet(h);
 }
 
 // ── 施工資料（型から作った文書） ──
 export function docHtml(site, doc, rev) {
   const i = site.info, r = rev || doc.cur, tpl = TEMPLATES[doc.tpl], b = r.body || {};
-  let h = top(doc.title || tpl?.name || doc.type, [['文書番号', `${doc.no || ''}　　${revLabel(r.rev)}　　${fmtDate(r.date)}`], ...basic(i), ['工期', period(i)], ['作成', `${sekoshaOf(i)}　${r.by || i.tanto || ''}`]]);
-  let pend = [];
-  const flush = () => { if (pend.length) { h += meta(pend); pend = []; } };
+  let h = head(doc.title || tpl?.name || doc.type, [['文書番号', `${doc.no || ''}　　${revLabel(r.rev)}　　${fmtDate(r.date)}`, 'wide'], ['客先名称', i.kyaku], ['現場名', i.genba], ['工事名称', i.koji, 'wide'], ['工期', period(i), 'wide'], ['作成', `${sekoshaOf(i)}　${r.by || i.tanto || ''}`, 'wide']]);
+  let pend = [], body = '';
+  const flush = () => { if (pend.length) { body += kv(pend); pend = []; } };
   for (const f of tpl?.fields || []) {
     const v = b[f.k];
     if (f.type === 'table') {
       flush();
-      h += `<h2>${esc(f.label)}</h2>` + table(f.cols.map(c => ({ label: c.label })), (v || []).map(row => f.cols.map(c => nl2br(row[c.k]))));
+      body += sec(f.label, table(f.cols.map(c => ({ label: c.label })), (v || []).map(row => f.cols.map(c => nl2br(row[c.k])))));
     } else if (f.type === 'area') {
       flush();
-      h += `<h2>${esc(f.label)}</h2><div class="box">${nl2br(v) || '&nbsp;'}</div>`;
+      body += sec(f.label, tx(v));
     } else pend.push([f.label, f.type === 'date' ? fmtDate(v) : v]);
   }
   flush();
-  h += `<h2>改訂履歴</h2>` + table([{ label: '版', cls: 'c', w: '16mm' }, { label: '日付', w: '34mm' }, { label: '改訂の内容' }, { label: '担当', w: '28mm' }],
-    allRevs(doc).filter(x => x.rev <= r.rev).map(x => [esc(revLabel(x.rev)), fmtDate(x.date), nl2br(x.note), esc(x.by)]));
-  return sheet(h);
+  body += sec('改訂履歴', table([{ label: '版', cls: 'c', w: '16mm' }, { label: '日付', w: '34mm' }, { label: '改訂の内容' }, { label: '担当', w: '28mm' }],
+    allRevs(doc).filter(x => x.rev <= r.rev).map(x => [esc(revLabel(x.rev)), fmtDate(x.date), nl2br(x.note), esc(x.by)])));
+  return sheet(h + form(body, 'top'));
 }
 
 export { siteLabel };

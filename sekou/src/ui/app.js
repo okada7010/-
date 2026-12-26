@@ -9,7 +9,7 @@ import { createSaver } from '../core/saver.js';
 import { adoptDailyMarks, pruneDailyProgress } from '../core/link.js';
 import { toBuffer } from '../core/xlsx.js';
 import { sampleSite } from '../core/sample.js';
-import { reportMail, reportDates } from '../core/mail.js';
+import { reportMail, reportDates, mailtoUrl } from '../core/mail.js';
 import * as tabInfo from './tab_info.js';
 import * as tabSched from './tab_sched.js';
 import * as tabDaily from './tab_daily.js';
@@ -112,7 +112,7 @@ function renderTab() {
       h('h2', {}, 'はじめに'),
       h('p', {}, '現場を1つ作ると、その現場の現場情報・工程表・日報・月報・TODO・図面仕様書・施工資料を、ここでまとめて扱えます。'),
       h('div', { class: 'bar' }, h('button', { class: 'primary', onclick: addSite }, '新しい現場を作る'), h('button', { onclick: addSample }, 'サンプルの現場で試す'), h('button', { onclick: openSite }, '現場ファイルを開く')),
-      h('p', { class: 'cap' }, 'データは、この PC のブラウザの中にだけ保存されます（外へは送りません）。大事な現場は「保存」でファイルにして、会社の所定の場所に置いてください。')));
+      h('p', { class: 'cap' }, 'データは、この PC のブラウザの中にだけ保存されます（外へは送りません。ブラウザを閉じても残ります）。大事な現場は「保存」でファイルにして、会社の所定の場所に置いてください。')));
     return;
   }
   try { t[2](root, ctx); }
@@ -177,6 +177,7 @@ function reportDlg() {
   const body = h('textarea', { 'aria-label': '報告の本文', rows: 20, class: 'mailbody' });
   const toIn = h('input', { type: 'text', 'aria-label': '報告の宛先', oninput: e => { v.to = e.target.value; draw(); } });
   const fromIn = h('input', { type: 'text', 'aria-label': '報告の送信者', value: v.from, placeholder: '空なら、現場情報の当社担当', oninput: e => { v.from = e.target.value; setSender(v.from); draw(); } });
+  const addrIn = h('input', { type: 'text', inputmode: 'email', 'aria-label': '報告のメールアドレス', placeholder: '空でもよい（メールアプリで入れる）。複数は「,」で区切る' });
   const hint = h('p', { class: 'cap' });
   const draw = () => {
     const m = reportMail(site, v);
@@ -188,6 +189,17 @@ function reportDlg() {
   };
   draw();
   const copy = async (el, name) => { toast(await copyText(el.value) ? `${name}をコピーしました。メールに貼り付けてください。` : `${name}をコピーできませんでした。欄の中を選んで、コピーしてください。`, undefined); return false; };
+  // 既定のメールアプリ（Outlook など）で、新しいメールを開く。送るのは、メールアプリの「送信」
+  const openMail = async () => {
+    const m = mailtoUrl({ to: addrIn.value, subject: subject.value, body: body.value });
+    const copied = await copyText(body.value); // 本文はコピーもしておく（メールに入らなかったときに、貼り付けられる）
+    const a = h('a', { href: m.url, style: 'display:none' });
+    document.body.append(a); a.click(); a.remove();
+    if (addrIn.value.trim() && !m.to.length) toast('メールアドレスの形でないので、宛先は入れていません。メールアプリで入れてください。', 'err');
+    toast(m.body ? 'メールアプリを開きました。内容を確かめてから、メールアプリで送信してください。'
+      : copied ? 'メールアプリを開きました（宛先・件名）。本文は長いので、コピーしてあります。メールの本文に貼り付けてください（Ctrl+V）。'
+        : 'メールアプリを開きました（宛先・件名）。本文は長いので入っていません。「本文をコピー」で貼り付けてください。');
+  };
   dialog({
     title: '報告メール', wide: true,
     body: h('div', { class: 'mail' },
@@ -199,11 +211,12 @@ function reportDlg() {
             h('option', { value: 'naibu' }, '社内向け'), h('option', { value: 'kyaku' }, '客先向け'))),
         h('span', { class: 'grp grow' }, h('span', { class: 'cap' }, '宛先'), toIn),
         h('span', { class: 'grp grow' }, h('span', { class: 'cap' }, '送信者'), fromIn)),
+      h('div', { class: 'bar' }, h('span', { class: 'grp grow' }, h('span', { class: 'cap' }, '送り先のメールアドレス'), addrIn)),
       h('label', { class: 'cap' }, '件名'), subject,
       h('label', { class: 'cap' }, '本文'), body,
       hint,
-      h('p', { class: 'cap' }, 'このツールからは送信しません。コピーして、メールに貼り付けてください。送る前に、内容（特に客先向けの進捗・遅延の書き方）を確かめてください。')),
-    buttons: [{ label: '閉じる' }, { label: '件名をコピー', onClick: () => copy(subject, '件名') }, { label: '本文をコピー', primary: true, onClick: () => copy(body, '本文') }]
+      h('p', { class: 'cap' }, '「メールアプリで開く」を押すと、この PC の既定のメールアプリ（Outlook など）で、宛先・件名・本文の入った新しいメールが開きます。本文が長いときは、宛先と件名だけが入り、本文はコピーされるので貼り付けてください。このツールからは送信しません。送る前に、内容（特に客先向けの進捗・遅延の書き方）を確かめてください。')),
+    buttons: [{ label: '閉じる' }, { label: '件名をコピー', onClick: () => copy(subject, '件名') }, { label: '本文をコピー', onClick: () => copy(body, '本文') }, { label: 'メールアプリで開く', primary: true, onClick: async () => { await openMail(); return false; } }]
   });
 }
 
@@ -346,6 +359,7 @@ async function boot() {
   installPrintCss();
   try {
     const s = await db.loadStore();
+    db.keep(); // ブラウザに「このページのデータは勝手に消さない」ように頼む（断られても、そのまま使える）
     if (s && Array.isArray(s.sites)) { store = s; saver.setBase(s.rev); store.sites = store.sites.map(x => tidy(normalizeSite(x))); if (!store.sites.some(x => x.id === store.cur)) store.cur = store.sites[0]?.id || null; }
   } catch (e) { console.error(e); }
   renderAll();

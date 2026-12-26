@@ -41,7 +41,7 @@ input[type=text], input[type=search], input[type=number], input[type=date], inpu
 ::placeholder { color: var(--sub); opacity: .75; }
 textarea { resize: vertical; line-height: 1.45; }
 h2 { font-size: 17px; margin: 0 0 8px; }
-h3 { font-size: 13.5px; margin: 0 0 10px; padding-left: 8px; border-left: 4px solid var(--mark); line-height: 1.3; }
+h3 { font-size: 13px; margin: 0 0 10px; line-height: 1.3; }
 h4 { font-size: 12.5px; margin: 14px 0 6px; color: var(--sub); }
 
 /* 題の帯（帳票の1行め） */
@@ -67,10 +67,15 @@ h4 { font-size: 12.5px; margin: 14px 0 6px; color: var(--sub); }
 #view { flex: 1; overflow: auto; padding: 12px 14px 60px; min-height: 0; }
 
 .bar { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin: 0 0 8px; }
-.card { background: var(--panel); border: 1px solid var(--line); border-radius: 3px; padding: 12px; margin: 0 0 12px; }
+.card { background: var(--panel); border: 1px solid var(--line); padding: 12px; margin: 0 0 12px; }
+/* 欄の名前は、帳票の項目と同じ帯（灰青に白字）で、欄の上の辺に付ける */
+.card > h3:first-child { margin: -12px -12px 12px; padding: 5px 12px; background: var(--slate); color: #fff; font-weight: 700; letter-spacing: .04em; }
+.card .msg { color: var(--sub); font-size: 12px; }
 .card > .bar:last-child, .tedit > .bar { margin: 8px 0 0; }
-.welcome { background: var(--panel); border: 1px solid var(--line); border-top: 6px solid var(--navy); border-radius: 3px; padding: 20px 22px; max-width: 760px; }
-.welcome p { margin: 0 0 12px; }
+.welcome { background: var(--panel); border: 1px solid var(--line); padding: 0 0 16px; max-width: 760px; }
+.welcome > h2 { margin: 0 0 14px; padding: 7px 16px; background: var(--navy); color: #fff; font-size: 14px; letter-spacing: .04em; }
+.welcome > :not(h2) { margin-left: 16px; margin-right: 16px; }
+.welcome p { margin-top: 0; margin-bottom: 12px; }
 .empty { color: var(--sub); padding: 14px 4px; }
 .form { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 8px 12px; }
 .fld { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
@@ -80,8 +85,10 @@ h4 { font-size: 12.5px; margin: 14px 0 6px; color: var(--sub); }
 .seg button { border: none; border-radius: 0; padding: 5px 16px; }
 .seg button + button { border-left: 1px solid var(--line); }
 .stats { display: flex; gap: 8px; flex-wrap: wrap; margin: 0 0 10px; }
-.stat { background: var(--field); border: 1px solid var(--line); border-top: 3px solid var(--slate); border-radius: 2px; padding: 5px 14px; display: flex; flex-direction: column; min-width: 96px; }
-.stat b { font-size: 18px; }
+/* 集計の数字は、工程表の「進み具合の数字」と同じ形（上に名前の帯、下に数字） */
+.stat { background: var(--field); display: flex; flex-direction: column; min-width: 112px; text-align: center; }
+.stat .cap { background: var(--slate); color: #fff; font-weight: 700; font-size: 11px; padding: 1px 10px; }
+.stat b { font-size: 19px; line-height: 1.5; padding: 0 12px; }
 .warns { margin-top: 8px; } .warnline { color: var(--warn); font-size: 12px; }
 
 .scroll { overflow-x: auto; max-width: 100%; }
@@ -116,8 +123,8 @@ table.edit tr.overdue td { background: color-mix(in srgb, var(--danger) 9%, tran
 .radios { display: flex; gap: 18px; margin-top: 10px; flex-wrap: wrap; }
 .imp .form { margin-bottom: 10px; } .imp table.map { margin-bottom: 10px; }
 #toasts { position: fixed; left: 16px; bottom: 16px; display: flex; flex-direction: column; gap: 6px; z-index: 80; pointer-events: none; }
-.toast { background: var(--navy); color: #fff; padding: 8px 14px; border-radius: 3px; border-left: 4px solid #9dc3e6; box-shadow: var(--shadow); max-width: 440px; }
-.toast.err { background: #8f1414; border-left-color: #ffc9c9; }
+.toast { background: var(--navy); color: #fff; padding: 8px 14px; box-shadow: var(--shadow); max-width: 440px; }
+.toast.err { background: #8f1414; }
 .help ul { margin: 0; padding-left: 20px; } .help li { margin: 3px 0; } .help { max-width: 900px; }
 
 /* 帳票の見た目（画面のプレビュー）。紙は、明るい色に固定する */

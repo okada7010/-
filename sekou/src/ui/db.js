@@ -28,6 +28,8 @@ async function tx(store, mode, fn) {
   });
 }
 
+// 保存場所が足りなくなったときに、ブラウザがこのページのデータを自動で消さないように頼む（許可されたら true）
+export async function keep() { try { return !!(await navigator.storage?.persist?.()); } catch { return false; } }
 export async function loadStore() { return tx('kv', 'readonly', s => s ? s.get('store') : { result: mem.kv.get('store') }); }
 export async function saveStore(store) {
   const data = JSON.parse(JSON.stringify(store));
