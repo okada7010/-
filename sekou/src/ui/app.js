@@ -1,4 +1,5 @@
 // 施工管理資料ツール：画面の土台（現場の切り替え、タブ、保存と読み込み）
+import { enter, slidePill } from './motion.js';
 import { h, clear, dialog, confirmDlg, toast, download, pickFiles, installPrintCss } from './ui.js';
 import * as db from './db.js';
 import { newStore, newSite, normalizeSite, siteLabel } from '../core/model.js';
@@ -115,7 +116,7 @@ function renderTop() {
             store.sites.length ? store.sites.map(s => h('option', { value: s.id, selected: s.id === store.cur }, siteLabel(s))) : h('option', { value: '' }, '（現場がありません）'))),
         h('button', { 'data-act': 'newSite', title: '新しい現場を作る', onclick: addSite }, '新しい現場'))));
   const tabs = clear(document.getElementById('tabs'));
-  tabs.append(...TABS.map(([k, label]) => h('button', { role: 'tab', 'aria-selected': k === tab ? 'true' : 'false', class: k === tab ? 'on' : '', 'data-tab': k, title: folded ? label : null, onclick: () => { tab = k; renderAll(); } },
+  tabs.append(...TABS.map(([k, label]) => h('button', { role: 'tab', 'aria-selected': k === tab ? 'true' : 'false', class: k === tab ? 'on' : '', 'data-tab': k, title: folded ? label : null, onclick: () => { const from = document.querySelector('#tabs .on')?.getBoundingClientRect(); tab = k; renderAll(); slidePill(from, document.querySelector('#tabs .on')); } },
     icon(k), h('span', { class: 'tl' }, label), h('span', { class: 'mark', hidden: true }))));
   drawMarks();
   tabs.querySelector('.on')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
@@ -162,7 +163,7 @@ function renderTab() {
   try { t[2](root, ctx); }
   catch (e) { console.error(e); root.append(h('div', { class: 'empty' }, `画面を表示できませんでした：${e.message}`)); }
 }
-function renderAll() { renderTop(); renderTab(); }
+function renderAll() { renderTop(); renderTab(); enter(view()); }
 
 // 現場を1つ足して、開く
 function pushSite(s, to = 'info') {

@@ -29,6 +29,8 @@ const url = 'file://' + join(here, '..', 'index.html');
 const tmp = mkdtempSync(join(tmpdir(), 'sekou-e2e-'));
 
 const browser = await chromium.launch();
+// 画面の動きは、動きのテストでだけ見る（ほかのテストは「視覚効果を減らす」設定で流す）
+const openCtx = browser.newContext.bind(browser); browser.newContext = o => openCtx({ reducedMotion: 'reduce', ...o });
 const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: out ? 2 : 1, acceptDownloads: true, locale: 'ja-JP', timezoneId: 'Asia/Tokyo' });
 const page = await ctx.newPage();
 page.setDefaultTimeout(6000);
@@ -1911,7 +1913,7 @@ if (part(4)) {
   await go('home');
   const box = sel => h.locator(sel).boundingBox();
   const [sb, tb, vw] = [await box('#side'), await box('#top'), await box('#view')];
-  assert.ok(sb.x === 0 && sb.height === 860 && tb.x === sb.width && vw.x === sb.width && vw.y >= tb.y + tb.height - 1, JSON.stringify([sb, tb, vw]));
+  assert.ok(sb.x === 14 && sb.height === 832 && tb.x === sb.x + sb.width + 14 && vw.x === tb.x && vw.y >= tb.y + tb.height - 1, JSON.stringify([sb, tb, vw]));
   assert.equal(await h.locator('#pageName').innerText(), 'ホーム');
   assert.match(await h.locator('#siteName').innerText(), /サンプル物流株式会社/);
   const mark = async k => { const m = h.locator(`#tabs [data-tab="${k}"] .mark`); return (await m.isVisible()) ? [await m.innerText(), await m.getAttribute('class')] : null; };
@@ -1946,12 +1948,12 @@ if (part(4)) {
   if (out) await h.screenshot({ path: join(out, 'v129_sched.png') });
   // たたむ：絵だけの細い帯になり、開き直しても覚えている
   await h.click('#foldBtn');
-  assert.equal((await box('#side')).width, 60); assert.equal((await box('#view')).x, 60);
+  assert.equal((await box('#side')).width, 64); assert.equal((await box('#view')).x, 92);
   assert.equal(await h.locator('#tabs [data-tab="sched"]').getAttribute('title'), '工程表'); assert.equal(await h.locator('#foldBtn').getAttribute('aria-label'), 'メニューを広げる');
   await go('todo'); assert.equal(await onTab(), 'todo');
   if (out) await h.screenshot({ path: join(out, 'v129_fold.png') });
   await h.evaluate(() => window.__sekou.flush()); await h.reload(); await h.waitForFunction(() => window.__sekou);
-  assert.equal((await box('#side')).width, 60);
+  assert.equal((await box('#side')).width, 64);
   await h.click('#foldBtn'); assert.equal((await box('#side')).width, 228);
   // 低い画面でも、いちばん下のボタンまで届く
   await h.setViewportSize({ width: 1280, height: 560 });
@@ -1983,6 +1985,110 @@ if (part(4)) {
   assert.equal(await h.locator('#side [data-act="open"]').isVisible(), false);
   ok('ホーム：スマホの幅では、メニューが上に移り、現場ファイルのボタンを「メニュー」にたたみ、どのタブも横にはみ出さない');
   await cH.close();
+}
+
+// Ver1.37：すりガラスの画面。背景の絵のいちばん明るい所・暗い所のどちらに重なっても、文字が読める（コントラスト 4.5 以上）
+if (part(3)) {
+  const measure = () => {
+    const cv = document.createElement('canvas').getContext('2d', { willReadFrequently: true });
+    const memo = new Map();
+    const rgba = c => { if (!memo.has(c)) memo.set(c, read(c)); return memo.get(c); };
+    const read = c => { cv.canvas.width = cv.canvas.height = 1; cv.clearRect(0, 0, 1, 1); cv.fillStyle = c; cv.fillRect(0, 0, 1, 1); const d = cv.getImageData(0, 0, 1, 1).data; return [d[0], d[1], d[2], d[3] / 255]; };
+    const over = (f, b) => [0, 1, 2].map(i => f[i] * f[3] + b[i] * (1 - f[3]));
+    const lum = c => { const [r, g, b] = c.map(v => { v /= 255; return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; }); return 0.2126 * r + 0.7152 * g + 0.0722 * b; };
+    const ratio = (a, b) => { const [x, y] = [lum(a), lum(b)].sort((p, q) => q - p); return (x + 0.05) / (y + 0.05); };
+    const base = window.__bg.map(c => over(rgba(getComputedStyle(document.documentElement).getPropertyValue('--veil').trim()), c));   // 背景の絵（明・暗）に、暗い画面のときの幕を重ねた色
+    const bad = new Map(); let count = 0;
+    const w = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+    for (let n; (n = w.nextNode());) {
+      const el = n.parentElement;
+      if (!n.data.trim() || el.closest('script, style, svg, option, select, .paper, .rp, #toasts, #printArea, .sr, :disabled')) continue;
+      const r = el.getBoundingClientRect(); if (!r.width || !r.height || getComputedStyle(el).visibility === 'hidden') continue;
+      const chain = []; for (let e = el; e && e !== document.body; e = e.parentElement) chain.push(e);
+      if (chain.some(e => getComputedStyle(e).display === 'none')) continue;
+      chain.reverse(); const cols = base.map(b => chain.reduce((a, e) => over(rgba(getComputedStyle(e, '::before').position === 'absolute' && e.matches('#tabs .on') ? getComputedStyle(e, '::before').backgroundColor : getComputedStyle(e).backgroundColor), a), b));
+      const fg = rgba(getComputedStyle(el).color), min = Math.min(...cols.map(c => ratio(over(fg, c), c)));
+      count++; if (min < 4.5) bad.set(`${el.tagName.toLowerCase()}.${el.className}「${n.data.trim().slice(0, 14)}」`, +min.toFixed(2));
+    }
+    return { bad: [...bad].slice(0, 25), count };
+  };
+  await Promise.all([['light', 1366], ['dark', 1366], ['light', 390], ['dark', 390]].map(async ([colorScheme, width]) => {
+    const c = await browser.newContext({ viewport: { width, height: 860 }, colorScheme, locale: 'ja-JP', timezoneId: 'Asia/Tokyo' });
+    const g = await c.newPage(); g.setDefaultTimeout(6000);
+    g.on('pageerror', e => errors.push('pageerror: ' + e.message));
+    await g.clock.setFixedTime(new Date('2026-12-28T09:00:00+09:00'));
+    await g.goto(url); await g.waitForFunction(() => window.__sekou);
+    const range = await g.evaluate(async () => {                                   // 背景の絵の、いちばん暗い所と明るい所
+      const src = /url\("(data:image\/webp[^"]+)"\)/.exec(getComputedStyle(document.body).backgroundImage)?.[1]; if (!src) return null;
+      const im = new Image(); im.src = src; await im.decode();
+      const cv = document.createElement('canvas'); cv.width = im.width; cv.height = im.height; const x = cv.getContext('2d'); x.drawImage(im, 0, 0);
+      const d = x.getImageData(0, 0, im.width, im.height).data; let lo = [255, 255, 255], hi = [0, 0, 0]; const l = c => c[0] * 0.21 + c[1] * 0.72 + c[2] * 0.07;
+      for (let i = 0; i < d.length; i += 4) { const c = [d[i], d[i + 1], d[i + 2]]; if (l(c) < l(lo)) lo = c; if (l(c) > l(hi)) hi = c; }
+      window.__bg = [lo, hi]; return window.__bg;
+    });
+    assert.ok(range, '背景に、絵が入っている');
+    const first = await g.evaluate(measure); assert.deepEqual(first.bad, [], `はじめの画面 ${colorScheme} ${width}`);
+    await g.evaluate(() => document.querySelector('#side [data-act="sample"]').click());
+    for (const k of ['home', 'sched', 'daily', 'shiryo', 'zumen', 'todo', 'info', 'help']) {
+      await g.click(`#tabs [data-tab="${k}"]`);
+      const r = await g.evaluate(measure);
+      assert.ok(r.count > 20, `${k}：文字を ${r.count} か所しか調べていない`);
+      assert.deepEqual(r.bad, [], `${k} ${colorScheme} ${width}：読みにくい文字`);
+    }
+    if (width > 1000) {
+      await g.click('#tabs [data-tab="home"]');
+      const a = await g.evaluate(() => ['#side', '.home .hero', '.card'].map(q => +(/[\d.]+(?=\))/.exec(getComputedStyle(document.querySelector(q)).backgroundColor)?.[0])));
+      assert.ok(a.every(v => v > 0.5 && v < 1), `枠は、背景が透ける ${a}`);
+      await g.click('#tabs [data-tab="sched"]');
+      const td = await g.evaluate(() => getComputedStyle(document.querySelector('.gcard td.stick')).backgroundColor);
+      assert.match(td, /^rgb\(/, '左に固定する列は、下の棒が透けない');
+    }
+    await c.close();
+  }));
+  ok('画面（すりガラス）：明るい設定・暗い設定、パソコン・スマホの幅で、背景のどこに重なっても文字が読める');
+}
+
+// Ver1.37：動き。画面を切り替えたときだけ、枠が順に出て、数字が数え上がる。入力の途中の描き直しでは動かない
+if (part(3)) {
+  const open = async reducedMotion => {
+    const c = await browser.newContext({ viewport: { width: 1366, height: 860 }, reducedMotion, locale: 'ja-JP', timezoneId: 'Asia/Tokyo' });
+    const g = await c.newPage(); g.setDefaultTimeout(6000); g.on('pageerror', e => errors.push('pageerror: ' + e.message));
+    await g.goto(url); await g.waitForFunction(() => window.__sekou);
+    await g.evaluate(s => window.__sekou.addSite(s), FIX);
+    return g;
+  };
+  // 切り替えたその瞬間の、動いている物。ios は、枠ごとの待ち時間
+  const click = (g, k) => g.evaluate(t => {
+    const kpi = () => [...document.querySelectorAll('#homeKpi b')].map(b => b.textContent);
+    document.querySelector(`#tabs [data-tab="${t}"]`).click();
+    const run = document.getAnimations().filter(a => a.effect.target?.closest?.('#view, #tabs'));
+    return new Promise(res => requestAnimationFrame(() => requestAnimationFrame(() => res({ n: run.length, cards: run.filter(a => a.effect.target.matches('.hero, .card')).map(a => a.effect.getTiming().delay), pill: run.some(a => a.effect.pseudoElement === '::before'), end: Math.max(0, ...run.map(a => a.effect.getComputedTiming().endTime)), kpi: kpi() }))));
+  }, k);
+  const g = await open('no-preference');
+  await g.waitForTimeout(1800);
+  await click(g, 'sched'); await g.waitForTimeout(1800);
+  const a = await click(g, 'home');
+  assert.ok(a.cards.length >= 3 && a.cards.every((d, i) => !i || d > a.cards[i - 1]), `枠は、順に出る ${a.cards}`);
+  assert.equal(a.pill, true, 'メニューの白い札が動く'); assert.ok(a.end <= 1900, `動きは2秒以内に終わる ${a.end}`);
+  await g.waitForTimeout(1900);
+  const kpi = () => g.locator('#homeKpi b').allTextContents();
+  const last = await kpi();
+  assert.notDeepEqual(a.kpi, last, '数字は、数え上がる');
+  assert.equal(await g.evaluate(() => document.getAnimations().length), 0, '終わったら、何も動いていない');
+  assert.equal(await g.evaluate(() => { window.__sekou.ctx.render(); return document.getAnimations().length; }), 0, '描き直しでは、動かない');
+  assert.deepEqual(await kpi(), last, '数え終わりの数字は、もとの数字と同じ');
+  // 印刷：画面の背景の絵と、まわりのあきは、紙に出さない
+  await g.emulateMedia({ media: 'print' });
+  assert.deepEqual(await g.evaluate(() => { const c = getComputedStyle(document.body); return [c.backgroundImage, c.backgroundColor, c.padding]; }), ['none', 'rgb(255, 255, 255)', '0px']);
+  await g.emulateMedia({ media: 'screen' });
+  // 動いている間も、押せる
+  await click(g, 'todo'); await g.evaluate(() => document.querySelector('#view button').click()); 
+  await g.context().close();
+  const q = await open('reduce'); await click(q, 'sched');
+  const b = await click(q, 'home');
+  assert.equal(b.n, 0, '「視覚効果を減らす」設定では、動かない'); assert.deepEqual(b.kpi, last);
+  await q.context().close();
+  ok('画面の動き：切り替えたときだけ、枠・数字・棒が順に出て、2秒以内に終わる。入力の描き直しや「視覚効果を減らす」設定では動かない');
 }
 
 assert.deepEqual(errors, []);

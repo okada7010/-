@@ -1,4 +1,5 @@
 // 画面の部品：要素を作る、入力欄、編集できる表、ダイアログ、ファイルの出し入れ、印刷
+import { leave } from './motion.js';
 import { PRINT_CSS, fitRows } from '../core/report.js';
 
 export function h(tag, attrs, ...kids) {
@@ -169,7 +170,7 @@ export function toast(msg, kind) {
   const t = h('div', { class: 'toast' + (kind === 'err' ? ' err' : '') }, msg);
   box.append(t);
   while (box.children.length > 3) box.firstChild.remove();
-  setTimeout(() => t.remove(), kind === 'err' ? 8000 : 3500);
+  setTimeout(() => leave(t), kind === 'err' ? 8000 : 3500);
 }
 
 export function download(name, data, mime = 'application/octet-stream') {

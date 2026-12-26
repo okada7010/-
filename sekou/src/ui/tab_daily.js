@@ -24,7 +24,7 @@ export function render(root, ctx) {
   const mode = ctx.ui.dailyMode || 'daily';
   root.append(h('div', { class: 'seg', role: 'tablist' },
     [['daily', '日報'], ['monthly', '月報']].map(([k, label]) =>
-      h('button', { class: k === mode ? 'on' : '', 'data-seg': k, onclick: () => { ctx.ui.dailyMode = k; ctx.render(); } }, label))));
+      h('button', { role: 'tab', 'aria-selected': k === mode ? 'true' : 'false', class: k === mode ? 'on' : '', 'data-seg': k, onclick: () => { ctx.ui.dailyMode = k; ctx.render(); } }, label))));
   const body = h('div', {});
   root.append(body);
   if (mode === 'monthly') monthly(body, ctx);

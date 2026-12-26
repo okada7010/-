@@ -14,7 +14,9 @@ const result = await build({
   legalComments: 'none', charset: 'utf8'
 });
 const js = result.outputFiles[0].text.replaceAll('__VER__', VER).replace(/<\/script/gi, '<\\/script');
-const css = readFileSync(join(here, 'src/ui/style.css'), 'utf8');
+// 背景の絵（倉庫の通路。もとの図は src/ui/bg.svg）は、HTML の中に入れる（1つのファイルで動くように）
+const css = readFileSync(join(here, 'src/ui/style.css'), 'utf8')
+  .replace('url(bg.webp)', () => `url("data:image/webp;base64,${readFileSync(join(here, 'src/ui/bg.webp')).toString('base64')}")`);
 const html = readFileSync(join(here, 'src/ui/index.template.html'), 'utf8')
   .replaceAll('__VER__', VER)
   .replace('/*__CSS__*/', () => css)
