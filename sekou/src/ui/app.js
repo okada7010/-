@@ -146,14 +146,36 @@ async function copyText(t) {
   }
 }
 
+// 送信者（報告メールのあいさつと署名に出す名前）。このブラウザに覚えておく（現場ファイルには入れない。現場情報の当社担当は変えない）
+const senderOf = site => String(store.sender || '').trim() || String(site?.info?.tanto || '').trim();
+function setSender(name) { store.sender = String(name || '').trim(); ctx.save(); }
+
+// 「保存」のあと：送信者を入れて、報告メールの本文を作る（作らないときは、閉じる）
+function senderDlg() {
+  const site = ctx.site;
+  if (!site) return;
+  const inp = h('input', { type: 'text', 'aria-label': '送信者', value: senderOf(site), placeholder: '空なら、現場情報の当社担当',
+    onkeydown: e => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); e.target.closest('.dlg')?.querySelector('.foot button.primary')?.click(); } } });
+  dialog({
+    title: '送信者',
+    body: h('div', { class: 'mail' },
+      h('p', { class: 'msg' }, '報告メールを作るときは、送信者（メールを送る人の名前）を入れて、「メール本文を作る」を押してください。'),
+      h('label', { class: 'cap' }, '送信者'), inp,
+      h('p', { class: 'cap' }, '入れた名前は、このブラウザが覚えます（次からは、入った状態で出ます）。メールを作らないときは「閉じる」。')),
+    buttons: [{ label: '閉じる' }, { label: 'メール本文を作る', primary: true, onClick: () => { setSender(inp.value); setTimeout(reportDlg, 0); } }]
+  });
+  inp.focus(); inp.select();
+}
+
 // 報告：その日の日報と工程表から、報告メールの件名・本文を作って出す（送信はしない。コピーして、メールに貼る）
 function reportDlg() {
   const site = ctx.site;
   if (!site) return;
-  const v = { date: reportDates(site)[0] || today(), kind: 'naibu', to: '' };
+  const v = { date: reportDates(site)[0] || today(), kind: 'naibu', to: '', from: senderOf(site) };
   const subject = h('input', { type: 'text', 'aria-label': '報告の件名' });
   const body = h('textarea', { 'aria-label': '報告の本文', rows: 20, class: 'mailbody' });
   const toIn = h('input', { type: 'text', 'aria-label': '報告の宛先', oninput: e => { v.to = e.target.value; draw(); } });
+  const fromIn = h('input', { type: 'text', 'aria-label': '報告の送信者', value: v.from, placeholder: '空なら、現場情報の当社担当', oninput: e => { v.from = e.target.value; setSender(v.from); draw(); } });
   const hint = h('p', { class: 'cap' });
   const draw = () => {
     const m = reportMail(site, v);
@@ -174,7 +196,8 @@ function reportDlg() {
         h('span', { class: 'grp' }, h('span', { class: 'cap' }, '向き'),
           h('select', { 'aria-label': '報告の向き', onchange: e => { v.kind = e.target.value; draw(); } },
             h('option', { value: 'naibu' }, '社内向け'), h('option', { value: 'kyaku' }, '客先向け'))),
-        h('span', { class: 'grp grow' }, h('span', { class: 'cap' }, '宛先'), toIn)),
+        h('span', { class: 'grp grow' }, h('span', { class: 'cap' }, '宛先'), toIn),
+        h('span', { class: 'grp grow' }, h('span', { class: 'cap' }, '送信者'), fromIn)),
       h('label', { class: 'cap' }, '件名'), subject,
       h('label', { class: 'cap' }, '本文'), body,
       hint,
@@ -258,7 +281,8 @@ async function saveSite() {
     download(`${safeName(siteLabel(s))}_${today().replace(/-/g, '')}.zip`, buf, 'application/zip');
     if (missing.length) toast(`現場ファイルを書き出しましたが、${missing.length} 件のファイルがこのブラウザに残っておらず、入っていません：${missing.slice(0, 5).join('、')}${missing.length > 5 ? ' ほか' : ''}`, 'err');
     else toast('現場ファイルを書き出しました。');
-  } catch (e) { toast(`保存できませんでした：${e.message}`, 'err'); }
+  } catch (e) { toast(`保存できませんでした：${e.message}`, 'err'); return; }
+  senderDlg(); // 保存のあと：送信者を入れて、報告メールの本文を作れる
 }
 
 async function openSite() {

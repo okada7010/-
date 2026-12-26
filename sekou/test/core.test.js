@@ -1279,3 +1279,13 @@ test('報告メール：日報のない日・工程表のない現場でも作�
   s.daily.push({ ...s.daily[0], id: 'x', date: '2026-12-25' }, { ...s.daily[0], id: 'y', date: '' });
   assert.deepEqual(reportDates(s), ['2026-12-25', '2026-12-23']);
 });
+
+test('報告メール：送信者を入れると、あいさつと署名がその名前になる（空なら、現場情報の当社担当）', () => {
+  const s = sampleSite(); Object.assign(s.info, { tanto: '施工 花子', sekosha: '' });
+  const d = s.daily[0].date;
+  const a = reportMail(s, { date: d, from: '岡田 太郎' }).body;
+  assert.match(a, /お疲れ様です。株式会社APT 岡田 太郎です。/); assert.match(a, /-- \n株式会社APT\n岡田 太郎$/); assert.ok(!a.includes('施工 花子です'));
+  const k = reportMail(s, { date: d, from: ' 岡田 太郎 ', kind: 'kyaku' }).body;
+  assert.match(k, /いつもお世話になっております。株式会社APTの岡田 太郎です。/);
+  assert.match(reportMail(s, { date: d, from: '  ' }).body, /株式会社APT 施工 花子です。[\s\S]*\n施工 花子$/);
+});

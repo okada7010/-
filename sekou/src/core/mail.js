@@ -16,14 +16,15 @@ export function reportDates(site) {
   return [...new Set((site?.daily || []).map(d => d?.date).filter(validDate))].sort().reverse();
 }
 
-// opt: { date: 対象日, kind: 'naibu'（社内向け）|'kyaku'（客先向け）, to: 宛先（空なら、社内は「関係者各位」、客先は現場情報の客先担当）, todayIso }
+// opt: { date: 対象日, kind: 'naibu'（社内向け）|'kyaku'（客先向け）, to: 宛先（空なら、社内は「関係者各位」、客先は現場情報の客先担当）,
+//        from: 送信者（空なら、現場情報の当社担当）, todayIso }
 export function reportMail(site, opt = {}) {
   const i = site?.info || {};
   const date = validDate(opt.date) ? opt.date : today();
   const kyaku = opt.kind === 'kyaku';
   const to = String(opt.to || '').trim();
   const todayIso = opt.todayIso || today();
-  const sekosha = sekoshaOf(i), tanto = String(i.tanto || '').trim();
+  const sekosha = sekoshaOf(i), tanto = String(opt.from || '').trim() || String(i.tanto || '').trim(); // 送信者（あいさつと署名に出す名前）
   const koji = String(i.koji || '').trim() || String(i.genba || '').trim();
   const day = `${fmtMD(date)}（${youbi(date)}）`;
   const out = [];

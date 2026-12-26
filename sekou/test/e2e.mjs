@@ -306,6 +306,7 @@ ok('施工資料：型から作って書ける。作業指示書に工程表の�
 await page.evaluate(() => window.__sekou.flush());
 const before = await site();
 const zip = await save(() => act('save').click());
+await dlgBtn('閉じる'); // 保存のあとに出る「送信者」のダイアログ（メールを作らないときは、閉じる）
 const un = await unpackSite(readFileSync(zip.path));
 assert.equal(un.files.length, 3);
 await act('delSite').click();
@@ -814,6 +815,7 @@ ok('保存場所が使えないブラウザでも、ファイルの取り出し�
   await A.evaluate(id => new Promise((res, rej) => { const rq = indexedDB.open('sekou-shiryo'); rq.onsuccess = () => { const t = rq.result.transaction('files', 'readwrite'); t.objectStore('files').delete(id); t.oncomplete = () => { rq.result.close(); res(); }; t.onerror = rej; }; rq.onerror = rej; }), s1);
   const [dOne] = await Promise.all([A.waitForEvent('download'), A.click('#top [data-act="save"]')]);
   const zOne = join(tmp, 'one9r.zip'); await dOne.saveAs(zOne);
+  await A.locator('.modal .foot button', { hasText: '閉じる' }).click(); // 保存のあとの「送信者」のダイアログ
   const one = await unpackAny(readFileSync(zOne));
   assert.ok(one.items[0].files.some(f => f.id === s2), '残っている方のファイルが、現場ファイルに入っていない');
   ok('保存：同じ名前のファイルの片方がブラウザに無くても、残っている方は現場ファイルに入る');
@@ -878,6 +880,53 @@ ok('保存場所が使えないブラウザでも、ファイルの取り出し�
   assert.equal(await m.locator('.modal').count(), 0);
   ok('報告：上の「報告」で、その日の日報・工程の進捗から報告メールの件名と本文が出る（社内向け・客先向け、宛先、対象日、コピー）');
   await cM.close();
+}
+
+// ── Ver1.11：保存のあとに送信者を入れて、メール本文を作る ──
+{
+  const cS = await browser.newContext({ viewport: { width: 1280, height: 800 }, acceptDownloads: true, locale: 'ja-JP', timezoneId: 'Asia/Tokyo' });
+  const q = await cS.newPage(); q.setDefaultTimeout(6000);
+  q.on('pageerror', e => errors.push('v111 pageerror: ' + e.message));
+  await q.goto(url); await q.waitForFunction(() => window.__sekou);
+  await q.click('[data-act="sample"]');
+  const md = () => q.locator('.modal').last();
+  const saveNow = async () => { const [d] = await Promise.all([q.waitForEvent('download'), q.click('#top [data-act="save"]')]); return d.suggestedFilename(); };
+  // 保存 → 送信者（初めは、現場情報の当社担当）→ メール本文
+  const zname = await saveNow();
+  assert.match(zname, /\.zip$/);
+  assert.equal(await md().locator('[role="dialog"]').getAttribute('aria-label'), '送信者');
+  assert.equal(await md().locator('input[aria-label="送信者"]').inputValue(), '施工 花子');
+  await md().locator('input[aria-label="送信者"]').fill('岡田 太郎');
+  await md().locator('.foot button', { hasText: 'メール本文を作る' }).click();
+  await q.waitForSelector('[aria-label="報告の本文"]');
+  assert.equal(await q.locator('.modal').count(), 1); // 送信者のダイアログは閉じて、報告メールだけが出ている
+  const body = () => q.locator('[aria-label="報告の本文"]').inputValue();
+  assert.match(await body(), /お疲れ様です。株式会社APT 岡田 太郎です。[\s\S]*-- \n株式会社APT\n岡田 太郎$/);
+  assert.equal(await q.locator('[aria-label="報告の送信者"]').inputValue(), '岡田 太郎');
+  await q.locator('[aria-label="報告の送信者"]').fill('岡田 次郎');
+  assert.match(await body(), /株式会社APT 岡田 次郎です。/); // 報告メールの画面でも直せる
+  await md().locator('.foot button', { hasText: '閉じる' }).click();
+  // 入れた送信者は覚えている（次の保存・「報告」・読み直したあと）。現場情報の当社担当は変えない
+  await q.click('#top [data-act="report"]');
+  assert.equal(await q.locator('[aria-label="報告の送信者"]').inputValue(), '岡田 次郎');
+  await md().locator('.foot button', { hasText: '閉じる' }).click();
+  await q.evaluate(() => window.__sekou.flush());
+  await q.reload(); await q.waitForFunction(() => window.__sekou);
+  assert.equal(await q.evaluate(() => window.__sekou.ctx.site.info.tanto), '施工 花子');
+  await saveNow();
+  assert.equal(await md().locator('input[aria-label="送信者"]').inputValue(), '岡田 次郎');
+  if (out) await q.screenshot({ path: join(out, 'v111_sender.png') });
+  // メールを作らないときは、閉じるだけ
+  await md().locator('.foot button', { hasText: '閉じる' }).click();
+  assert.equal(await q.locator('.modal').count(), 0);
+  // 送信者を空にして作ると、現場情報の当社担当になる
+  await saveNow();
+  await md().locator('input[aria-label="送信者"]').fill('');
+  await md().locator('.foot button', { hasText: 'メール本文を作る' }).click();
+  await q.waitForSelector('[aria-label="報告の本文"]');
+  assert.match(await body(), /株式会社APT 施工 花子です。/);
+  ok('保存のあと：送信者を入れて、メール本文を作れる（送信者は覚えている。作らないときは閉じるだけ）');
+  await cS.close();
 }
 
 assert.deepEqual(errors, []);
