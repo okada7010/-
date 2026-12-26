@@ -19,7 +19,7 @@ const filled = (x, keys) => x && keys.some(k => String(x[k] ?? '').trim());
 const lines = v => String(v ?? '').split('\n').length;
 const formNo = (doc, r) => [doc.no, revLabel(r.rev), fmtDate(r.date)].filter(Boolean).join('　');
 
-// (r1,c1)〜(r2,c2) を結合して、値と見た目を付ける。o：{ bold, size, h（横の位置）, v（縦の位置）, fill, border（false で罫線なし・'medium' で太線）, color, underline, rot }
+// (r1,c1)〜(r2,c2) を結合して、値と見た目を付ける。o：{ bold, size, h（横の位置）, v（縦の位置）, fill, border（false で罫線なし・'medium' で太線）, color, underline, rot, fit（1行の欄：入りきらなければ字を縮める） }
 function box(ws, r1, c1, r2, c2, v, o = {}) {
   if (r1 !== r2 || c1 !== c2) ws.mergeCells(r1, c1, r2, c2);
   const b = o.border === 'medium' ? { top: M, left: K, bottom: M, right: K } : BOX;
@@ -31,7 +31,7 @@ function box(ws, r1, c1, r2, c2, v, o = {}) {
   const cell = ws.getCell(r1, c1);
   cell.value = v ?? '';
   cell.font = { ...FONT, size: o.size || 10, bold: !!o.bold, ...(o.color ? { color: { argb: o.color } } : {}), ...(o.underline ? { underline: true } : {}) };
-  cell.alignment = { vertical: o.v || 'middle', horizontal: o.h || 'center', wrapText: true, ...(o.rot ? { textRotation: o.rot } : {}) };
+  cell.alignment = { vertical: o.v || 'middle', horizontal: o.h || 'center', ...(o.fit ? { shrinkToFit: true } : { wrapText: true }), ...(o.rot ? { textRotation: o.rot } : {}) };
   return cell;
 }
 
@@ -89,6 +89,7 @@ export function shijiWorkbook(site, doc, rev, opt = {}) {
 export function kyWorkbook(site, doc, rev, opt = {}) {
   const i = site.info, r0 = rev || doc.cur, b = migrateBody('ky', clone(r0.body || {}));
   const wb = book(), ws = addSheet(wb, 'KYシート', true, true);
+  ws.pageSetup.horizontalCentered = true;
   [5, 10, 14, 10, 12, 21, 5, 10, 14, 9, 9, 14, 12].forEach((w, c) => { ws.getColumn(c + 1).width = w; });
   const L = { fill: null, bold: true };
   const pick = (v, a) => (v === a ? `（${a}）` : a);
@@ -109,13 +110,13 @@ export function kyWorkbook(site, doc, rev, opt = {}) {
   box(ws, r, 10, r + 1, 11, ''); box(ws, r, 12, r + 1, 12, ''); box(ws, r, 13, r + 1, 13, '');
   ws.getRow(r).height = H; ws.getRow(r + 1).height = H;
   stampImage(wb, ws, opt.seal, r, 13, r + 1, 13, 44); // 押印欄の右端に、作成者の印
-  box(ws, r, 1, r, 2, '客　先　名', L); box(ws, r, 3, r, 6, i.kyaku); r++;
-  box(ws, r, 1, r, 2, '工 事 名 称', L); box(ws, r, 3, r, 6, i.koji); r++;
-  box(ws, r, 1, r, 2, '作 業 場 所', L); box(ws, r, 3, r, 4, b.basho); box(ws, r, 5, r, 5, '作業年月日', L); box(ws, r, 6, r, 6, dayW(b.date), { size: 9 }); r++;
-  box(ws, r, 1, r, 2, '作業指揮者', L); box(ws, r, 3, r, 4, b.shiki); box(ws, r, 5, r, 5, '協力会社', L); box(ws, r, 6, r, 6, b.kaisha, { size: 9 });
+  box(ws, r, 1, r, 2, '客　先　名', L); box(ws, r, 3, r, 6, i.kyaku, { fit: true }); r++;
+  box(ws, r, 1, r, 2, '工 事 名 称', L); box(ws, r, 3, r, 6, i.koji, { fit: true }); r++;
+  box(ws, r, 1, r, 2, '作 業 場 所', L); box(ws, r, 3, r, 4, b.basho, { fit: true }); box(ws, r, 5, r, 5, '作業年月日', L); box(ws, r, 6, r, 6, dayW(b.date), { size: 9, fit: true }); r++;
+  box(ws, r, 1, r, 2, '作業指揮者', L); box(ws, r, 3, r, 4, b.shiki, { fit: true }); box(ws, r, 5, r, 5, '協力会社', L); box(ws, r, 6, r, 6, b.kaisha, { size: 9, fit: true });
   box(ws, r, 7, r, 13, `労災番号：${b.rousai ?? ''}`, { h: 'left', bold: true, size: 9, border: false }); r++;
   box(ws, r, 1, r + 4, 2, '本日の\n\n作業内容', L);
-  work5.forEach((w, n) => box(ws, r + n, 3, r + n, 6, w));
+  work5.forEach((w, n) => box(ws, r + n, 3, r + n, 6, w, { fit: true }));
   box(ws, r, 7, r, 9, 'ヒアリハット確認'); box(ws, r, 10, r, 10, pick(b.hiyari, '有')); box(ws, r, 11, r, 11, pick(b.hiyari, '無')); box(ws, r, 12, r, 13, b.hiyariMemo, { h: 'left' });
   box(ws, r + 1, 7, r + 1, 9, '昼礼実施'); box(ws, r + 1, 10, r + 1, 10, pick(b.chuurei, '有')); box(ws, r + 1, 11, r + 1, 11, pick(b.chuurei, '無')); box(ws, r + 1, 12, r + 1, 13, b.chuureiMemo, { h: 'left' });
   box(ws, r + 2, 7, r + 2, 9, '監督→協力会社(作業者)', { bold: true });

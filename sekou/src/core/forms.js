@@ -22,8 +22,8 @@ export const FORMS_CSS = `
 .rp .fs-meta td { text-align: center; vertical-align: middle; height: 6.5mm; }
 .rp .fs-right { display: flex; flex-direction: column; align-items: flex-end; gap: 1mm; }
 .rp .fs-co, .rp .ky-co { font-weight: 700; font-size: 10pt; }
-.rp .fs-stamp, .rp .ky-stamp { width: auto; }
-.rp .fs-stamp th, .rp .ky-stamp th { background: #e7e6e6; text-align: center; width: 24mm; }
+.rp .fs-stamp { width: auto; }
+.rp .fs-stamp th { background: #e7e6e6; text-align: center; width: 24mm; }
 .rp .fs-stamp td { height: 13mm; }
 .rp .fs-main { table-layout: fixed; } /* 列の幅は、様式の割合のまま（長い文字が入っても、紙の幅をはみ出さない） */
 .rp .fs-main th { background: #e7e6e6; text-align: center; vertical-align: middle; }
@@ -39,41 +39,40 @@ export const FORMS_CSS = `
 .rp .fs-note { margin-top: 1.5mm; }
 .rp .form-no { margin-top: 1mm; text-align: right; font-size: 7.5pt; color: #595959; }
 
-.rp .ky-a { display: flex; align-items: stretch; }
-.rp .ky-l { width: 54%; flex: none; }
-.rp .ky-title { text-align: center; font-size: 15pt; font-weight: 700; letter-spacing: .08em; height: 10.5mm; }
+/* KYシート：左右を同じ表の同じ行に並べる（左半分と右半分で、段の高さがずれない）。左右の境目は、どの段も紙のまん中 */
+.rp .ky table { table-layout: fixed; }
+.rp .ky th, .rp .ky td { padding: .35mm 1.4mm; }
+.rp .ky-hd { display: flex; align-items: flex-end; height: 9mm; padding-bottom: 1mm; }
+.rp .ky-title { width: 50%; text-align: center; font-size: 15pt; font-weight: 700; letter-spacing: .08em; }
 .rp .ky-title span { border-bottom: 1px solid #000; padding: 0 2mm; }
-.rp .ky-r { flex: 1; min-width: 0; display: flex; flex-direction: column; margin-left: -1px; }
-.rp .ky-rt { flex: 1; display: flex; justify-content: space-between; align-items: flex-end; gap: 3mm; padding-left: 2mm; }
-.rp .ky-ro { font-weight: 700; font-size: 9pt; padding-bottom: .8mm; }
-.rp .ky-st { display: flex; flex-direction: column; align-items: flex-end; gap: .6mm; padding-bottom: 1.5mm; }
-.rp .ky-stamp th { width: 21mm; font-weight: 700; font-size: 8.5pt; }
-.rp .ky-stamp td { height: 11mm; }
+.rp .ky-co { flex: 1; text-align: right; }
 .rp .ky tr { height: 5.1mm; }
 .rp .ky th { font-weight: 700; text-align: center; vertical-align: middle; }
 .rp .ky td { vertical-align: middle; }
-.rp .ky th.j { text-align: justify; text-align-last: justify; text-justify: inter-character; padding: .6mm 2mm; }
+.rp .ky th.j { text-align: justify; text-align-last: justify; text-justify: inter-character; padding: .35mm 2mm; }
 .rp .ky td.c, .rp .ky th.c { text-align: center; }
-.rp .ky-t1 th.lab { width: 19%; } .rp .ky-t1 th.lab2 { width: 17%; }
-.rp .ky-t2 td.kan { vertical-align: top; height: 15.3mm; }
-.rp .ky-t2 td.kan b { display: inline-block; border: 1px solid #000; border-width: 0 1px 1px 0; margin: -.6mm 2mm 0 -1.4mm; padding: .7mm 3mm; }
-.rp .ky .yn { text-align: center; width: 12mm; }
+.rp .ky th.sh { background: #e7e6e6; font-size: 8.5pt; }
+.rp .ky td.st { text-align: center; padding: 0; }
+.rp .ky td.st svg { height: 10mm; }
+.rp .ky td.gap { border: 0; }
+.rp .ky td.ro { border: 0; font-weight: 700; font-size: 9pt; vertical-align: bottom; }
+.rp .ky-t2, .rp .ky-rr { margin-top: -1px; }
+.rp .ky-t2 td.kan { vertical-align: top; }
+.rp .ky .yn { text-align: center; padding: 0; }
 .rp .ky .on { display: inline-block; border: 1.4px solid #000; border-radius: 50%; min-width: 5.2mm; line-height: 4.6mm; }
-.rp .ky-rr { margin-top: -1px; }
-.rp .ky-rr th.rl { width: 4%; font-size: 11pt; }
+.rp .ky-rr th.rl { font-size: 11pt; padding: 0; }
 .rp .ky-rr th.rt { font-size: 10pt; height: 8.4mm; line-height: 1.25; }
 .rp .ky-rr th.rt small { display: block; font-weight: 400; font-size: 8pt; }
-.rp .ky-rr th.mk { width: 6%; white-space: nowrap; font-size: 7.5pt; padding: 0; } .rp .ky-rr td.mk { text-align: center; font-size: 11pt; padding: 0; }
+.rp .ky-rr th.mk { white-space: nowrap; font-size: 7.5pt; padding: 0; } .rp .ky-rr td.mk { text-align: center; font-size: 11pt; padding: 0; }
 .rp .ky-rr tr.goal th, .rp .ky-rr tr.goal td { height: 10mm; border-top-width: 2px; border-bottom-width: 2px; }
 .rp .ky-rr tr.goal td.one { font-size: 13pt; text-align: center; }
-.rp .ky-b { display: flex; justify-content: space-between; align-items: flex-start; margin-top: 2mm; }
-.rp .ky-b1 { width: 50%; } .rp .ky-b2 { width: 46%; }
-.rp .ky-b1 th.v { width: 8%; line-height: 1.2; padding: 0; }
-.rp .ky-b1 th.g { width: 30%; font-size: 9pt; }
-.rp .ky-b1 tr.hi { height: 10.2mm; }
-.rp .ky-b2 th.t { font-weight: 400; font-size: 8.5pt; width: 17%; }
-.rp .ky-b2 td.t { text-align: center; padding: 0; font-size: 8.5pt; white-space: nowrap; }
-.rp .ky-b2 td.t span { display: inline-block; min-width: 9mm; }
+.rp .ky-b { margin-top: 2mm; }
+.rp .ky-b tr { height: 5.7mm; } /* 作業者名は直筆なので、少し高く */
+.rp .ky-b th.v { line-height: 1.2; padding: 0; }
+.rp .ky-b th.g { font-size: 9pt; }
+.rp .ky-b th.t { font-weight: 400; font-size: 8.5pt; }
+.rp .ky-b td.t { text-align: center; padding: 0; font-size: 8.5pt; white-space: nowrap; }
+.rp .ky-b td.t span { display: inline-block; min-width: 9mm; }
 .rp .ky-flow { text-align: center; font-size: 11pt; margin-top: .6mm; }
 `;
 
@@ -120,6 +119,7 @@ export function kyHtml(site, doc, rev) {
   const i = site.info, r = rev || doc.cur, b = bodyOf('ky', r);
   const lines = String(b.sagyo ?? '').split(/\r?\n/).map(x => x.trim()).filter(Boolean);
   const work = [...lines.slice(0, 4), lines.slice(4).join('　')]; // 様式は5行。6つめからは、5行めに続ける
+  while (work.length < 5) work.splice(-1, 0, '');
   const rounds = (Array.isArray(b.rounds) ? b.rounds : []).filter(x => filled(x, ['mark', 'danger', 'juten', 'taisaku']));
   while (rounds.length < 6) rounds.push({});
   let duty = (Array.isArray(b.shikakusha) ? b.shikakusha : []).filter(x => filled(x, ['gyomu', 'name']));
@@ -128,18 +128,18 @@ export function kyHtml(site, doc, rev) {
   const yn = v => `<td class="yn">${pick(v, '有')}</td><td class="yn">${pick(v, '無')}</td>`;
   const tai = '<td class="t"><span>良</span><span>悪</span></td>'; // 直筆の欄：丸は付けない
 
-  const t1 = `<table class="ky-t1">`
-    + `<tr><th class="lab j">客先名</th><td class="c" colspan="3">${esc(i.kyaku)}</td></tr>`
-    + `<tr><th class="lab j">工事名称</th><td class="c" colspan="3">${esc(i.koji)}</td></tr>`
-    + `<tr><th class="lab j">作業場所</th><td class="c">${esc(b.basho)}</td><th class="lab2">作業年月日</th><td class="c">${esc(dayW(b.date))}</td></tr>`
-    + `<tr><th class="lab j">作業指揮者</th><td class="c">${esc(b.shiki)}</td><th class="lab2">協力会社</th><td class="c">${esc(b.kaisha)}</td></tr>`
-    + work.map((w, n) => `<tr>${n === 0 ? `<th class="lab" rowspan="5">本日の<br><br>作業内容</th>` : ''}<td class="c" colspan="3">${esc(w)}</td></tr>`).join('')
-    + `</table>`;
-  const t2 = `<table class="ky-t2"><colgroup><col style="width:34%"><col><col><col style="width:42%"></colgroup>`
-    + `<tr><td class="c">ヒアリハット確認</td>${yn(b.hiyari)}<td>${esc(b.hiyariMemo)}</td></tr>`
-    + `<tr><td class="c">昼礼実施</td>${yn(b.chuurei)}<td>${esc(b.chuureiMemo)}</td></tr>`
-    + `<tr><td class="kan" colspan="4"><b>監督→協力会社(作業者)</b>${nl2br(b.kantoku)}</td></tr></table>`;
-  const rr = `<table class="ky-rr">`
+  const cols = (...w) => `<colgroup>${w.map(x => `<col style="width:${x}%">`).join('')}</colgroup>`; // 左半分・右半分とも、合わせて 50% ずつ
+  const st = stampCells(['確認', '現場責任者', '作業責任者'], r.by || i.tanto).replace(/<td>/g, '<td class="st" rowspan="2">');
+  const t1 = `<table class="ky-t1">${cols(9.5, 18, 8.5, 14, 26.9, 7.7, 7.7, 7.7)}`
+    + `<tr><th class="j">客先名</th><td class="c" colspan="3">${esc(i.kyaku)}</td><td class="gap" rowspan="3"></td><th class="sh j">確認</th><th class="sh">現場責任者</th><th class="sh">作業責任者</th></tr>`
+    + `<tr><th class="j">工事名称</th><td class="c" colspan="3">${esc(i.koji)}</td>${st}</tr>`
+    + `<tr><th class="j">作業場所</th><td class="c">${esc(b.basho)}</td><th>作業年月日</th><td class="c">${esc(dayW(b.date))}</td></tr>`
+    + `<tr><th class="j">作業指揮者</th><td class="c">${esc(b.shiki)}</td><th>協力会社</th><td class="c">${esc(b.kaisha)}</td><td class="ro" colspan="4">労災番号：${esc(b.rousai)}</td></tr></table>`;
+  const right = [`<td class="c">ヒアリハット確認</td>${yn(b.hiyari)}<td>${esc(b.hiyariMemo)}</td>`, `<td class="c">昼礼実施</td>${yn(b.chuurei)}<td>${esc(b.chuureiMemo)}</td>`,
+    `<th>監督→協力会社(作業者)</th><td class="kan" colspan="3" rowspan="3">${nl2br(b.kantoku)}</td>`, '<td rowspan="2"></td>', ''];
+  const t2 = `<table class="ky-t2">${cols(9.5, 40.5, 17, 4.4, 4.4, 24.2)}`
+    + work.map((w, n) => `<tr>${n === 0 ? '<th rowspan="5">本日の<br><br>作業内容</th>' : ''}<td class="c">${esc(w)}</td>${right[n]}</tr>`).join('') + `</table>`;
+  const rr = `<table class="ky-rr">${cols(3.5, 6, 40.5, 3.5, 6, 40.5)}`
     + `<tr><th class="rl" rowspan="${rounds.length + 2}">１Ｒ</th><th class="rt" colspan="2">【どんな危険がひそんでいるか？】<small>（　『・・・なので（だから）　・・・になる』のように記入）</small></th>`
     + `<th class="rl" rowspan="${rounds.length + 2}">３Ｒ</th><th class="rt" colspan="2">【危険に対してどうする】<small>（２Rで絞り込んだ◎印を解消するための対策を記入）</small></th></tr>`
     + `<tr><th class="mk">危険項目</th><th>危険・有害要因の特定</th><th class="mk">重点項目</th><th>危険・有害要因の防止策</th></tr>`
@@ -148,18 +148,14 @@ export function kyHtml(site, doc, rev) {
     + `<th class="rl">４Ｒ</th><th class="rt" colspan="2">【私たちはこうする】<small>（３Rから最重点実施項目をしぼり、区分欄に◎印をつける）</small></th></tr>`
     + `<tr class="goal"><th colspan="2">チーム<br>行動目標</th><td>${esc(b.mokuhyo)}</td><th colspan="2">ワンポイント</th><td class="one">『　${esc(b.onepoint) || '　　　　　　　　　　'}　』 ： 指差唱和</td></tr>`
     + `</table>`;
-  // 本日の指名業務：様式では、最初の「高所作業者」が2行ぶん
-  const b1 = `<table class="ky-b1">${Array.from({ length: Math.max(duty.length, nRow) }, (_, n) => {
-    const x = duty[n] || {};
-    return `<tr${n === 0 ? ' class="hi"' : ''}>${n === 0 ? `<th class="v" rowspan="${Math.max(duty.length, nRow)}">${[...'本日の指名業務'].join('<br>')}</th>` : ''}<th class="g">${esc(x.gyomu)}</th><td>${nl2br(x.name)}</td></tr>`;
-  }).join('')}</table>`;
-  const b2 = `<table class="ky-b2"><tr><th>作業者名</th><th class="t">体調状況</th><th>作業者名</th><th class="t">体調状況</th></tr>`
-    + Array.from({ length: nRow }, () => `<tr><td></td>${tai}<td></td>${tai}</tr>`).join('')
+  // 本日の指名業務（左。様式では、最初の「高所作業者」が2行ぶん）と、作業者名・体調状況（右）
+  const g = (x, span) => `<th class="g"${span}>${esc(x?.gyomu)}</th><td${span}>${nl2br(x?.name)}</td>`;
+  const bt = `<table class="ky-b">${cols(3.5, 14.5, 22, 10, 17, 8, 17, 8)}`
+    + `<tr><th class="v" rowspan="${nRow + 1}">${[...'本日の指名業務'].join('<br>')}</th>${g(duty[0], ' rowspan="2"')}<td class="gap" rowspan="${nRow + 1}"></td><th>作業者名</th><th class="t">体調状況</th><th>作業者名</th><th class="t">体調状況</th></tr>`
+    + Array.from({ length: nRow }, (_, n) => `<tr>${n ? g(duty[n], '') : ''}<td class="w"></td>${tai}<td class="w"></td>${tai}</tr>`).join('')
     + `</table>`;
-  const h = `<div class="ky"><div class="ky-a"><div class="ky-l"><div class="ky-title"><span>Ｋ Ｙ （危険予知）シート</span></div>${t1}</div>`
-    + `<div class="ky-r"><div class="ky-rt"><div class="ky-ro">労災番号：${esc(b.rousai)}</div>`
-    + `<div class="ky-st"><div class="ky-co">${esc(sekoshaOf(i))}</div><table class="ky-stamp"><tr><th class="j">確認</th><th>現場責任者</th><th>作業責任者</th></tr><tr>${stampCells(['確認', '現場責任者', '作業責任者'], r.by || i.tanto)}</tr></table></div></div>${t2}</div></div>`
-    + rr + `<div class="ky-b">${b1}${b2}</div>`
+  const h = `<div class="ky"><div class="ky-hd"><div class="ky-title"><span>Ｋ Ｙ （危険予知）シート</span></div><div class="ky-co">${esc(sekoshaOf(i))}</div></div>`
+    + t1 + t2 + rr + bt
     + `<div class="ky-flow">挨拶→体調確認→資格所確認→監督から一言→作業者から→各KY開始</div>` + formNo(doc, r) + `</div>`;
   return sheet(h);
 }

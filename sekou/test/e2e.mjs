@@ -1144,9 +1144,14 @@ if (part(3)) {
   const kyText = await vd().locator('.paper').innerText();
   assert.match(kyText, /Ｋ Ｙ （危険予知）シート[\s\S]*労災番号[\s\S]*ヒアリハット確認[\s\S]*１Ｒ[\s\S]*３Ｒ[\s\S]*２Ｒ[\s\S]*４Ｒ[\s\S]*ワンポイント[\s\S]*足元ヨシ[\s\S]*作業者名[\s\S]*体調状況[\s\S]*各KY開始/);
   // 作業者名・体調状況：直筆の欄。名前も丸も出ない
-  assert.deepEqual(await vd().locator('.paper .ky-b2 tr td:nth-child(odd)').allInnerTexts().then(a => [...new Set(a.map(x => x.trim()))]), ['']);
-  assert.equal(await vd().locator('.paper .ky-b2 .on').count(), 0);
-  assert.deepEqual(await vd().locator('.paper .ky-stamp tr:nth-child(2) td').evaluateAll(tds => tds.map(td => td.querySelector('svg.seal')?.getAttribute('aria-label') || '')), ['', '', '印：現場']); // 押印欄の右端に、作成者の印（サンプルの KYシートは、現場 太郎が作成）
+  assert.deepEqual(await vd().locator('.paper .ky-b td.w').allInnerTexts().then(a => [...new Set(a.map(x => x.trim()))]), ['']);
+  assert.equal(await vd().locator('.paper .ky-b .on').count(), 0);
+  // 左右の段がそろう：左の行の下端と、右の行の下端が同じ。左右の境目は、どの表も同じ位置
+  const kyRect = t => vd().locator('.paper .ky').evaluate((e, t) => { const c = [...e.querySelectorAll('th, td')].find(x => x.textContent.trim().startsWith(t)).getBoundingClientRect(); return [c.left, c.top, c.bottom].map(Math.round); }, t);
+  const [k1, k2, k3, k4, k5, k6, k7] = [await kyRect('客先名'), await kyRect('確認'), await kyRect('レール搬入'), await kyRect('ヒアリハット確認'), await kyRect('３Ｒ'), await kyRect('高 所 作 業 者'), await kyRect('作業者名')];
+  assert.deepEqual(k1.slice(1), k2.slice(1)); assert.deepEqual(k3.slice(1), k4.slice(1)); assert.equal(k6[1], k7[1]);
+  assert.ok(Math.abs(k4[0] - k5[0]) <= 1 && Math.abs(k4[0] - k7[0]) <= 1, `${k4} ${k5} ${k7}`);
+  assert.deepEqual(await vd().locator('.paper .ky-t1 td.st').evaluateAll(tds => tds.map(td => td.querySelector('svg.seal')?.getAttribute('aria-label') || '')), ['', '', '印：現場']); // 押印欄の右端に、作成者の印（サンプルの KYシートは、現場 太郎が作成）
   // A4 横の1枚に収まる高さ（余白をのぞいて 190mm）
   assert.ok(await vd().locator('.paper .ky').evaluate(e => e.getBoundingClientRect().height * 25.4 / 96) <= 190);
   if (out) await vd().locator('.paper').screenshot({ path: join(out, 'v115_ky.png') });

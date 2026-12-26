@@ -1445,7 +1445,7 @@ test('KYシート：様式の並びで出る。作業者名・体調状況は直
   for (const w of ['Ｋ Ｙ （危険予知）シート', '客先名', '工事名称', '作業場所', '作業年月日', '作業指揮者', '協力会社', '労災番号：', 'ヒアリハット確認', '昼礼実施', '監督→協力会社(作業者)',
     '【どんな危険がひそんでいるか？】', '【危険に対してどうする】', '【これが危険のポイントだ】', '【私たちはこうする】', '危険・有害要因の特定', '危険・有害要因の防止策', 'ワンポイント', '指差唱和',
     '作業者名', '体調状況', '挨拶→体調確認→資格所確認→監督から一言→作業者から→各KY開始', ...KY_GYOMU]) assert.ok(html.includes(w), w);
-  assert.match(html, /<th class="j">確認<\/th><th>現場責任者<\/th><th>作業責任者<\/th>/);
+  assert.match(html, /<th class="sh j">確認<\/th><th class="sh">現場責任者<\/th><th class="sh">作業責任者<\/th>/);
   assert.match(html, /<td class="c">2026年12月26日（土）<\/td>/);
   assert.match(html, /<td class="mk">◎<\/td><td>レールを運ぶとき、足元の段差に気づかず、つまずいて転ぶ<\/td><td class="mk">◎<\/td>/);
   assert.match(html, /ヒアリハット確認<\/td><td class="yn"><span class="">有<\/span><\/td><td class="yn"><span class="on">無<\/span><\/td>/);   // 選んだほうに丸
@@ -1454,14 +1454,15 @@ test('KYシート：様式の並びで出る。作業者名・体調状況は直
   assert.equal((html.match(/<td class="mk">/g) || []).length, 12);          // 1R・3R は、様式どおり6行（空の行も出す）
   // 作業者名・体調状況：7行、どの行も空欄で、丸も付かない（前の版で入れた名前があっても出さない）
   d.cur.body.sagyosha = [{ name: '現場 太郎', taicho: '良' }];
-  const h2 = R.docHtml(s, d), tbl = h2.slice(h2.indexOf('class="ky-b2"'), h2.indexOf('class="ky-flow"'));
-  assert.equal((tbl.match(/<tr><td><\/td><td class="t"><span>良<\/span><span>悪<\/span><\/td><td><\/td><td class="t"><span>良<\/span><span>悪<\/span><\/td><\/tr>/g) || []).length, 7);
+  const h2 = R.docHtml(s, d), tbl = h2.slice(h2.indexOf('class="ky-b"'), h2.indexOf('class="ky-flow"'));
+  assert.equal((tbl.match(/<td class="w"><\/td><td class="t"><span>良<\/span><span>悪<\/span><\/td><td class="w"><\/td><td class="t"><span>良<\/span><span>悪<\/span><\/td><\/tr>/g) || []).length, 7);
   assert.ok(!tbl.includes('現場 太郎') && !tbl.includes('class="on"'));
   assert.ok(!TEMPLATES.ky.fields.some(f => f.k === 'sagyosha'));             // 画面でも入れない
   assert.ok(TEMPLATES.ky.landscape && TEMPLATES.ky.onePage && TEMPLATES.shiji.landscape);
-  // 作業内容は5行まで。6つめからは5行めに続ける
+  // 作業内容は、いつも5行（足りない行は空欄）。6つめからは5行めに続ける
+  assert.equal((html.slice(html.indexOf('class="ky-t2"'), html.indexOf('class="ky-rr"')).match(/<tr>/g) || []).length, 5);
   d.cur.body.sagyo = 'a\nb\nc\nd\ne\nf';
-  assert.match(R.docHtml(s, d), /<td class="c" colspan="3">e　f<\/td>/);
+  assert.match(R.docHtml(s, d), /<td class="c">e　f<\/td>/);
 });
 
 test('KYシート：下書き（作業場所・指揮者・協力会社・その日の作業・指名業務）。労災番号は前の KYシートから引き継ぐ', () => {
@@ -1672,7 +1673,8 @@ test('印：名前から印の文字を決める（姓。空白がなければ4�
 
 test('印：どの帳票も、押印欄の右端の欄にだけ入る（ほかの欄は空欄のまま）', () => {
   const s = sampleSite(), d = s.daily[0];
-  const cells = html => { const t = /<table class="(?:gf|fs|ky)-stamp">([\s\S]*?)<\/table>/.exec(html)[1]; const [h, b] = t.split('</tr><tr>'); return [[...h.matchAll(/<th[^>]*>([^<]*)<\/th>/g)].map(m => m[1]), [...b.matchAll(/<td>([\s\S]*?)<\/td>/g)].map(m => (/aria-label="印：([^"]+)"/.exec(m[1]) || [, ''])[1])]; };
+  const cells = html => { if (html.includes('<td class="st"')) return [[...html.matchAll(/<th class="sh[^>]*>([^<]*)<\/th>/g)].map(m => m[1]), [...html.matchAll(/<td class="st"[^>]*>([\s\S]*?)<\/td>/g)].map(m => (/aria-label="印：([^"]+)"/.exec(m[1]) || [, ''])[1])];   // KYシート：押印欄は、上の表の中
+    const t = /<table class="(?:gf|fs)-stamp">([\s\S]*?)<\/table>/.exec(html)[1]; const [h, b] = t.split('</tr><tr>'); return [[...h.matchAll(/<th[^>]*>([^<]*)<\/th>/g)].map(m => m[1]), [...b.matchAll(/<td>([\s\S]*?)<\/td>/g)].map(m => (/aria-label="印：([^"]+)"/.exec(m[1]) || [, ''])[1])]; };
   assert.deepEqual(cells(R.dailyHtml(s, d, 'houkoku')), [['ご確認', '作成'], ['', '施工']]);
   assert.deepEqual(cells(R.dailyHtml(s, d, 'al')), [['承認', '担当'], ['', '施工']]);
   assert.deepEqual(cells(R.monthlyHtml(s, '2026-12')), [['承認', '確認', '作成'], ['', '', '施工']]);
