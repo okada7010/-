@@ -4,11 +4,24 @@ import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 import { readFileSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
+import { inflateSync } from 'node:zlib';
 import assert from 'node:assert/strict';
 import { readWorkbook } from '../src/core/xlsx.js';
 import { unpackSite, unpackAny } from '../src/core/archive.js';
 import { crewWithDaily } from '../src/core/link.js';
 import { fixtureSite } from './fixture_site.mjs';
+
+// PDF の中の描画命令（圧縮を解いたもの）。絵（JPEG など）の中身は除く
+const pdfOps = buf => {
+  const t = buf.toString('latin1'), out = [];
+  for (const m of t.matchAll(/<<([^>]*(?:>(?!>)[^>]*)*)>>\s*stream\r?\n/g)) {
+    if (/\/Subtype\s*\/Image|\/FontFile|\/Type\s*\/XRef|\/Type\s*\/ObjStm/.test(m[1])) continue;
+    const len = /\/Length (\d+)/.exec(m[1]); if (!len) continue;
+    const raw = buf.subarray(m.index + m[0].length, m.index + m[0].length + +len[1]);
+    try { out.push(/FlateDecode/.test(m[1]) ? inflateSync(raw).toString('latin1') : raw.toString('latin1')); } catch { /* 描画命令ではない */ }
+  }
+  return out.join('\n');
+};
 const { chromium } = createRequire(import.meta.url)('playwright');
 const here = dirname(fileURLToPath(import.meta.url));
 const out = process.argv[2] || null;
@@ -187,6 +200,20 @@ await act('dailyPrint').click();
 assert.match(await dlg().locator('.paper').innerText(), /^\s*日報[\s\S]*2026年12月26日[\s\S]*コンベヤ据付/);
 assert.ok(!(await dlg().locator('.paper').innerText()).includes('作業報告書'));
 await shot('daily_print');
+{
+  // 罫線：印刷の PDF では、全部「塗りの長方形」で出る（4辺が同じ枠を「線の長方形」で描かせない。PDF を見る倍率で、枠だけ太くぼやけるため）
+  await page.evaluate(() => { window.print = () => {}; });
+  await dlgBtn('印刷・PDF');
+  const ops = pdfOps(await page.pdf({ preferCSSPageSize: true, printBackground: true }));
+  assert.ok((ops.match(/ re\nf\n/g) || []).length > 80, '罫線がある');
+  assert.equal((ops.match(/ re\nS\n/g) || []).length, 0, '線の長方形はない');
+  // 枠の位置と大きさは、4辺の罫線のときと同じ（欄どうしは 1px 重なって並ぶ）
+  const g = await page.evaluate(() => [...document.querySelectorAll('.paper .fm:not(.top) .sec')].filter(e => e.getBoundingClientRect().height > 0).slice(0, 3).map(e => { const r = e.getBoundingClientRect(), b = getComputedStyle(e, '::before'); return [r.top, r.bottom, b.borderTopWidth, b.borderTopStyle, getComputedStyle(e).borderTopWidth, getComputedStyle(e).borderLeftWidth]; }));
+  assert.equal(g.length, 3);
+  for (const [, , bw, bs, tw, lw] of g) assert.deepEqual([bw, bs, tw, lw], ['1px', 'solid', '0px', '1px']);
+  assert.ok(Math.abs(g[0][1] - g[1][0] - 1) < 0.01 && Math.abs(g[1][1] - g[2][0] - 1) < 0.01, JSON.stringify(g));
+  ok('印刷：罫線は全部「塗りの長方形」で出る（枠だけ太さが変わらない）');
+}
 await closeDlg();
 await act('dailyAl').click();
 assert.match(await dlg().locator('.paper').innerText(), /協力 次郎/);
@@ -919,6 +946,38 @@ ok('保存場所が使えないブラウザでも、ファイルの取り出し�
   assert.match(await body(), /^サンプル物流株式会社\n設備課 佐藤 様\n/);
   await dl.locator('[aria-label="報告の対象日"]').fill('2030-01-15'); await dl.locator('[aria-label="報告の対象日"]').dispatchEvent('change');
   assert.match(await body(), /2030年01月15日（火）[\s\S]*この日の日報は、まだありません。/);
+  // 本文が長い（サンプルの日報）：下書きファイル（.eml）を保存する。開くと、宛先・件名・本文の入ったメールになる
+  {
+    await dl.locator('[aria-label="報告の対象日"]').fill(dDate); await dl.locator('[aria-label="報告の対象日"]').dispatchEvent('change');
+    await dl.locator('[aria-label="報告のメールアドレス"]').fill('sato@example.co.jp');
+    const want = { subject: await subj(), body: await body() };
+    assert.ok(want.body.length > 300);
+    assert.equal(await dl.locator('[aria-label="本文が長いときの開き方"]').inputValue(), 'eml');   // 初めは、下書きファイル
+    await m.evaluate(() => { window.__mailto = ''; document.addEventListener('click', e => { const a = e.target.closest?.('a[href^="mailto:"]'); if (a) { window.__mailto = a.getAttribute('href'); e.preventDefault(); } }, true); });
+    const [d] = await Promise.all([m.waitForEvent('download'), dl.locator('.foot button', { hasText: 'メールアプリで開く' }).click()]);
+    assert.equal(d.suggestedFilename(), `作業報告_${dDate}.eml`);
+    const eml = readFileSync(await d.path(), 'utf8');
+    const dec = b => Buffer.from(b, 'base64').toString('utf8');
+    const [head, text] = eml.split('\r\n\r\n');
+    assert.ok(head.startsWith('X-Unsent: 1\r\nTo: sato@example.co.jp\r\nSubject: '));
+    assert.equal([...head.matchAll(/=\?UTF-8\?B\?([A-Za-z0-9+\/=]+)\?=/g)].map(x => dec(x[1])).join(''), want.subject);
+    assert.equal(dec(text.replace(/\r\n/g, '')), want.body.replace(/\n/g, '\r\n'));
+    await m.waitForFunction(() => [...document.querySelectorAll('#toasts .toast')].some(t => /下書きファイル「作業報告_.*\.eml」を保存しました/.test(t.textContent)));
+    assert.equal(await m.evaluate(() => window.__mailto), '');                                    // メールアプリは、二重に開かない
+    assert.equal(await m.evaluate(() => navigator.clipboard.readText()), want.body);              // 本文は、コピーもしてある
+    // 「宛先と件名だけ開く」に変えると、これまでどおり（本文は貼り付け）。選んだ方は、開き直しても残る
+    await dl.locator('[aria-label="本文が長いときの開き方"]').selectOption('paste');
+    await dl.locator('.foot button', { hasText: 'メールアプリで開く' }).click();
+    await m.waitForFunction(() => window.__mailto);
+    assert.equal(await m.evaluate(() => window.__mailto), `mailto:sato@example.co.jp?subject=${encodeURIComponent(want.subject)}`);
+    await m.waitForFunction(() => [...document.querySelectorAll('#toasts .toast')].some(t => /本文は長いので、コピーしてあります/.test(t.textContent)));
+    await dl.locator('.foot button', { hasText: '閉じる' }).click();
+    await m.click('#top [data-act="report"]');
+    assert.equal(await dl.locator('[aria-label="本文が長いときの開き方"]').inputValue(), 'paste');
+    await dl.locator('[aria-label="本文が長いときの開き方"]').selectOption('eml');
+    await m.evaluate(() => { window.__mailto = ''; });
+    ok('報告：本文が長いときは、下書きファイル（.eml）に宛先・件名・本文を入れて渡す（「宛先と件名だけ開く」にも変えられる）');
+  }
   await dl.locator('[aria-label="報告の本文"]').fill('手で直した本文');
   // メールアプリで開く：宛先・件名・本文の入った mailto を開く（このテストでは、開く代わりに URL を受け取る）
   await m.evaluate(() => { document.addEventListener('click', e => { const a = e.target.closest?.('a[href^="mailto:"]'); if (a) { window.__mailto = a.getAttribute('href'); e.preventDefault(); } }, true); });
@@ -1116,6 +1175,20 @@ ok('保存場所が使えないブラウザでも、ファイルの取り出し�
     assert.ok(b.length > 20000, `${f} ${b.length}`);                                       // 中身（絵）が入っている
     pages[f.split('/').pop()] = [(t.match(/\/Type \/Page /g) || []).length, /\/MediaBox \[0 0 ([\d.]+) ([\d.]+)\]/.exec(t).slice(1, 3).map(Number)];
   }
+  // 罫線：絵の中ではなく、絵の上に「塗りの長方形」で描く（どの倍率で見ても、どの線も同じ太さ）
+  const lineStats = {};
+  for (const f of docs.filter(x => x.endsWith('.pdf'))) {
+    const ops = pdfOps(await z.files[f].async('nodebuffer'));
+    const rects = [...ops.matchAll(/^([\d.-]+) ([\d.-]+) ([\d.-]+) ([\d.-]+) re f$/gm)].map(m => m.slice(1, 5).map(Number));
+    const long = rects.filter(r => Math.max(r[2], r[3]) > 20), thick = [...new Set(long.map(r => Math.min(r[2], r[3])))].sort((a, b) => a - b);
+    assert.ok(long.length >= 5, `${f} 罫線 ${long.length}`);
+    assert.ok(thick.every(t => t >= 0.4 && t <= 3.2), `${f} ${thick}`);
+    assert.equal((ops.match(/ cm \/Im0 Do Q/g) || []).length, pages[f.split('/').pop()][0], f);      // 絵は、ページごとに1枚
+    lineStats[f.split('/').pop()] = { n: long.length, thick };
+  }
+  assert.deepEqual(lineStats['日報_2026-12-26.pdf'].thick, [0.75]);                            // 1px の罫線 = 0.75pt。全部同じ太さ
+  assert.deepEqual(lineStats['課題管理表（TODO）.pdf'].thick, [0.75]);
+  assert.deepEqual(lineStats[Object.keys(lineStats).find(k => k.startsWith('KY-001'))].thick, [0.75, 1.5]);   // KYシート：細い線と、行動目標の太い線
   assert.deepEqual(pages['日報_2026-12-26.pdf'], [1, [595.28, 841.89]]);                     // A4 縦・1ページ（写真つき）
   assert.deepEqual(pages['工程表.pdf'], [1, [1190.55, 841.89]]);                            // A3 横・1ページ（印刷と同じ）
   assert.deepEqual(pages['工程表（時間刻み）.pdf'][1], [841.89, 595.28]);

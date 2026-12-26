@@ -1,7 +1,23 @@
 // 帳票（HTML）を、印刷の画面を出さずに PDF にする（「保存」で、作った資料をまとめて出すときに使う）。
 //   帳票を画像にして、1ページに1枚ずつ置く（core/pdf.js）。見た目は「印刷・PDF」と同じ。文字は選べない
+//   罫線は、画像に入れず、その上に「塗りの長方形」で描く。画像の中の細い線は、PDF を見る倍率によって線ごとに太さ・濃さが変わる（縮めるときに、にじむ）ため。
+//   罫線の位置は、ブラウザが実際に描いた「罫線だけの絵」から取り出す（表の罫線の重なり・太い線・色の違う線・点線も、描かれたとおりになる）
 import { PRINT_CSS } from '../core/report.js';
-import { imagesToPdf, pageSlices } from '../core/pdf.js';
+import { imagesToPdf, pageSlices, traceRects, pageContent } from '../core/pdf.js';
+
+// 画像の側：罫線を透明にする（丸い枠・回した枠は、長方形にできないので、画像に残す → data-rb の印）
+const CSS_NO_LINES = '*:not([data-rb]), *:not([data-rb])::before, *:not([data-rb])::after { border-color: transparent !important; }';
+// 罫線の側：罫線のほかは、全部見えなくする（地の色・文字・絵）。絵を隠す指定は、帳票の中だけに効かせる（外側の svg まで隠さない）
+const CSS_LINES_ONLY = '*, *::before, *::after { background: none !important; -webkit-text-fill-color: transparent !important; text-decoration-color: transparent !important; text-shadow: none !important; box-shadow: none !important; }'
+  + ' *::marker { color: transparent !important; } .host img, .host svg, .host canvas { visibility: hidden !important; } [data-rb], [data-rb]::before, [data-rb]::after { border-color: transparent !important; }';
+const MAX_TRACE_PX = 24e6; // 罫線だけの絵の大きさの上限（これを超えるときは、粗くする）
+
+async function deflate(u8) {
+  if (typeof CompressionStream === 'undefined') return null;
+  const cs = new CompressionStream('deflate'), w = cs.writable.getWriter();
+  w.write(u8); w.close();
+  return new Uint8Array(await new Response(cs.readable).arrayBuffer());
+}
 
 const MM = 96 / 25.4, PT = 72 / 25.4;
 const SIZE = { A4: [210, 297], A3: [297, 420] };
@@ -25,10 +41,43 @@ function cutPoints(host) {
     }
   }
   [...host.querySelectorAll('.sheet')].slice(1).forEach(s => forced.push(y(s)));
-  return { cuts, fine, forced };
+  // shared：上の罫線を、前のまとまりと分け合っている境目（表の行と行の間・重ねて並べた欄と欄の間）。ここで切ると、前のページの下の線がなくなるので、あとで足す
+  const shared = new Set();
+  for (const tb of host.querySelectorAll('table')) [...tb.rows].slice(1).forEach(tr => shared.add(Math.round(y(tr))));
+  for (const el of host.querySelectorAll('.sec')) {
+    const pv = el.previousElementSibling;
+    if (pv?.classList.contains('sec') && pv.getBoundingClientRect().bottom - el.getBoundingClientRect().top > 0.5) shared.add(Math.round(y(el)));
+  }
+  return { cuts, fine, forced, shared };
 }
 
-// html：帳票の HTML　landscape：横向き　paper：'A4'・'A3'　fit：1ページに収める（工程表・KYシート）
+// 丸い枠・回した枠に印を付ける（罫線を長方形にできないもの。画像の側に残す）
+function markCurved(host) {
+  for (const el of host.querySelectorAll('*')) {
+    if (el.hasAttribute('data-rb') || el.closest('svg')) continue;
+    const cs = getComputedStyle(el);
+    const round = [cs.borderTopLeftRadius, cs.borderTopRightRadius, cs.borderBottomLeftRadius, cs.borderBottomRightRadius].some(v => parseFloat(v) > 0);
+    if (cs.transform && cs.transform !== 'none') { el.setAttribute('data-rb', ''); el.querySelectorAll('*').forEach(c => c.setAttribute('data-rb', '')); }
+    else if (round) el.setAttribute('data-rb', '');
+  }
+}
+
+// ページの境目の罫線を整える。境目の横線は、前のページの下か、次のページの頭の、どちらかにしか入らない（または、2つのページに半分ずつ分かれる）。
+//   両方のページに、同じ線を、もとの太さで引く（前のページは下の端、次のページは上の端）
+function closeLines(prev, next) {
+  const sB = next.sB, line = r => r[3] <= 2 * sB + 1 && r[2] >= 8 * sB;            // 横の罫線（細くて長い）
+  const tops = next.rects.filter(r => line(r) && r[1] < sB);                        // 次のページの頭にある線
+  const ends = prev.rects.filter(r => line(r) && r[1] + r[3] > prev.hpx - sB);      // 前のページの下の端にある線
+  const same = (a, b) => a[0] === b[0] && a[2] === b[2] && a[4] === b[4];
+  for (const R of tops) {
+    const Q = ends.find(q => same(q, R));
+    const t = Q && Q[1] + Q[3] === prev.hpx && R[1] === 0 ? Q[3] + R[3] : R[3];     // 半分ずつに分かれていたら、合わせた太さ
+    if (Q) { Q[1] = prev.hpx - t; Q[3] = t; } else prev.rects.push([R[0], prev.hpx - t, R[2], t, R[4]]);
+    R[1] = 0; R[3] = t;
+  }
+  for (const Q of ends) if (!tops.some(r => same(r, Q))) next.rects.push([Q[0], 0, Q[2], Q[3], Q[4]]);
+}
+
 export async function htmlToPdf(html, { landscape = false, paper = 'A4', fit = false, title = '' } = {}) {
   const a3 = paper === 'A3', margin = a3 ? 14 : 10;
   const [sw, sh] = SIZE[a3 ? 'A3' : 'A4'], pw = landscape ? sh : sw, ph = landscape ? sw : sh;   // 紙（mm）
@@ -55,17 +104,20 @@ export async function htmlToPdf(html, { landscape = false, paper = 'A4', fit = f
       host.style.width = `${W / z}px`;
     }
     const lw = W / z, total = host.scrollHeight;                 // 組んだときの幅と高さ（px）
-    const { cuts, fine, forced } = fit ? { cuts: [], fine: [], forced: [] } : cutPoints(host);
+    const { cuts, fine, forced, shared } = fit ? { cuts: [], fine: [], forced: [], shared: new Set() } : cutPoints(host);
     const slices = fit ? [[0, total]] : pageSlices(total, H / z, cuts, forced, fine);
+    markCurved(host);
     // 帳票を、SVG の中の HTML として絵にする（フォントは、この PC のものが使われる）
     const body = new XMLSerializer().serializeToString(host).replace(/ style="[^"]*"/, ` style="width:${lw}px"`);
-    const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${lw}" height="${total}"><foreignObject x="0" y="0" width="${lw}" height="${total}"><div xmlns="http://www.w3.org/1999/xhtml"><style>${(BASE + PRINT_CSS).replace(/&/g, '&amp;').replace(/</g, '&lt;')}</style>${body}</div></foreignObject></svg>`;
-    const img = new Image();
-    img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg);
-    await img.decode();
+    const picture = async extra => {
+      const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${lw}" height="${total}"><foreignObject x="0" y="0" width="${lw}" height="${total}"><div xmlns="http://www.w3.org/1999/xhtml"><style>${(BASE + PRINT_CSS + extra).replace(/&/g, '&amp;').replace(/</g, '&lt;')}</style>${body}</div></foreignObject></svg>`;
+      const img = new Image();
+      img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg);
+      await img.decode();
+      return img;
+    };
     const s = (a3 ? 3 : 2) * z;                                   // 絵の細かさ（A4 で約 190dpi）
-    const pages = [];
-    for (const [y0, y1] of slices) {
+    const jpegOf = async (img, y0, y1) => {
       const cv = document.createElement('canvas');
       cv.width = Math.round(lw * s); cv.height = Math.max(1, Math.round((y1 - y0) * s));
       const g = cv.getContext('2d');
@@ -74,11 +126,43 @@ export async function htmlToPdf(html, { landscape = false, paper = 'A4', fit = f
       g.drawImage(img, 0, 0);
       const blob = await new Promise((res, rej) => { try { cv.toBlob(res, 'image/jpeg', 0.9); } catch (e) { rej(e); } });
       if (!blob) throw new Error('このブラウザでは、帳票を画像にできませんでした。');
-      pages.push({
-        w: pw * PT, h: ph * PT, x: margin * PT, y: margin * PT, iw: (pw - margin * 2) * PT, ih: (y1 - y0) * z * k0 / MM * PT,
-        jpeg: new Uint8Array(await blob.arrayBuffer()), pw: cv.width, ph: cv.height
-      });
+      const out = { jpeg: new Uint8Array(await blob.arrayBuffer()), pw: cv.width, ph: cv.height };
       cv.width = cv.height = 0;
+      return out;
+    };
+    // 罫線だけの絵から、罫線の長方形を取り出す（倍率は 2 倍。1px の罫線が、ちょうど 2 ピクセルになる）。できなかったら null
+    const maxH = Math.max(...slices.map(([a, b]) => b - a));
+    const sB = lw * 2 * maxH * 2 <= MAX_TRACE_PX ? 2 : 1;
+    const linesOf = (img, y0, y1) => {
+      const cv = document.createElement('canvas');
+      cv.width = Math.round(lw * sB); cv.height = Math.max(1, Math.round((y1 - y0) * sB));
+      const g = cv.getContext('2d', { willReadFrequently: true });
+      g.setTransform(sB, 0, 0, sB, 0, -y0 * sB);
+      g.drawImage(img, 0, 0);
+      const rects = traceRects(g.getImageData(0, 0, cv.width, cv.height).data, cv.width, cv.height);
+      const out = rects && { rects, sB, hpx: cv.height };
+      cv.width = cv.height = 0;
+      return out;
+    };
+    let lines = null;
+    try {
+      const only = await picture(CSS_LINES_ONLY);
+      lines = slices.map(([y0, y1]) => linesOf(only, y0, y1));
+      if (lines.some(l => !l)) lines = null;
+    } catch { lines = null; }
+    if (lines) slices.forEach(([y0], k) => { if (k && shared.has(Math.round(y0))) closeLines(lines[k - 1], lines[k]); });
+    const img = await picture(lines ? CSS_NO_LINES : '');           // 罫線を取り出せなかったときは、これまでどおり、罫線も絵の中に入れる
+    const f = z * k0 / MM * PT, M = margin * PT;                    // 帳票の 1px → 紙の pt
+    const pages = [];
+    for (const [k, [y0, y1]] of slices.entries()) {
+      const p = { w: pw * PT, h: ph * PT, x: M, y: M, iw: (pw - margin * 2) * PT, ih: (y1 - y0) * z * k0 / MM * PT, ...await jpegOf(img, y0, y1) };
+      if (lines) {
+        const q = f / lines[k].sB;
+        const raw = new TextEncoder().encode(pageContent(p, lines[k].rects.map(([x, y, w, h, c]) => [M + x * q, M + y * q, w * q, h * q, c])));
+        const packed = await deflate(raw).catch(() => null);
+        p.content = packed || raw; p.flate = !!packed;
+      }
+      pages.push(p);
     }
     return imagesToPdf(pages, { title });
   } finally { host.remove(); }

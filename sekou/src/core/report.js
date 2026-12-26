@@ -180,6 +180,13 @@ export const PRINT_CSS = `
 .rp .kpi .good { color: #548235; }
 .rp .legend { font-size: 8pt; margin-top: 1.5mm; display: flex; flex-wrap: wrap; gap: 1mm 4mm; align-items: center; }
 .rp .legend i { display: inline-block; width: 9mm; height: 3mm; border: 1px solid #999; vertical-align: middle; margin-right: 1mm; }
+/* 4辺とも同じ罫線の枠は、上の1辺だけ別に描く。
+   4辺が同じだと、PDF の中で「線」として描かれ、表の罫線（塗りの長方形）と太さ・濃さがそろわない（PDF を見る倍率によって、枠だけ太くぼやける）。
+   上の辺を ::before にすると、全部の罫線が「塗りの長方形」になり、どの倍率でも同じ太さで出る。位置と大きさは、4辺の罫線のときと同じ */
+.rp .sec, .rp .ph figure, .rp .box, .rp .legend i { border-top-width: 0; padding-top: 1px; position: relative; }
+.rp .box { padding-top: calc(1.5mm + 1px); }
+.rp .sec::before, .rp .ph figure::before, .rp .box::before, .rp .legend i::before { content: ''; position: absolute; left: -1px; right: -1px; top: 0; border-top: 1px solid #a6a6a6; }
+.rp .legend i::before { border-top-color: #999; }
 .rp .over { color: #c00; font-weight: 700; }
 .rp .right { text-align: right; }
 ` + FORMS_CSS + SEAL_CSS;

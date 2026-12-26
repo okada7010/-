@@ -9,7 +9,7 @@ import { createSaver } from '../core/saver.js';
 import { adoptDailyMarks, pruneDailyProgress } from '../core/link.js';
 import { toBuffer } from '../core/xlsx.js';
 import { sampleSite } from '../core/sample.js';
-import { reportMail, reportDates, mailtoUrl } from '../core/mail.js';
+import { reportMail, reportDates, mailtoUrl, mailEml } from '../core/mail.js';
 import * as tabInfo from './tab_info.js';
 import * as tabSched from './tab_sched.js';
 import * as tabDaily from './tab_daily.js';
@@ -193,12 +193,23 @@ function reportDlg() {
   draw();
   const copy = async (el, name) => { toast(await copyText(el.value) ? `${name}をコピーしました。メールに貼り付けてください。` : `${name}をコピーできませんでした。欄の中を選んで、コピーしてください。`, undefined); return false; };
   // 既定のメールアプリ（Outlook など）で、新しいメールを開く。送るのは、メールアプリの「送信」
+  // 本文が長いと、リンク（mailto:）では渡せない。そのときは、下書きファイル（.eml）にして渡す（開くと、宛先・件名・本文の入ったメールが開く）
+  const longIn = h('select', { 'aria-label': '本文が長いときの開き方', onchange: e => { store.mailLong = e.target.value; ctx.save(); } },
+    h('option', { value: 'eml' }, '下書きファイルで開く（本文も入る）'), h('option', { value: 'paste' }, '宛先と件名だけ開く（本文は貼り付け）'));
+  longIn.value = store.mailLong === 'paste' ? 'paste' : 'eml';
   const openMail = async () => {
-    const m = mailtoUrl({ to: addrIn.value, subject: subject.value, body: body.value });
+    const mail = { to: addrIn.value, subject: subject.value, body: body.value };
+    const m = mailtoUrl(mail);
     const copied = await copyText(body.value); // 本文はコピーもしておく（メールに入らなかったときに、貼り付けられる）
+    if (addrIn.value.trim() && !m.to.length) toast('メールアドレスの形でないので、宛先は入れていません。メールアプリで入れてください。', 'err');
+    if (!m.body && longIn.value === 'eml') {
+      const name = `${safeName(`作業報告_${v.date}`)}.eml`;
+      download(name, mailEml(mail), 'message/rfc822');
+      toast(`下書きファイル「${name}」を保存しました。開くと、宛先・件名・本文の入ったメールが開きます。内容を確かめてから、メールアプリで送信してください。`);
+      return;
+    }
     const a = h('a', { href: m.url, style: 'display:none' });
     document.body.append(a); a.click(); a.remove();
-    if (addrIn.value.trim() && !m.to.length) toast('メールアドレスの形でないので、宛先は入れていません。メールアプリで入れてください。', 'err');
     toast(m.body ? 'メールアプリを開きました。内容を確かめてから、メールアプリで送信してください。'
       : copied ? 'メールアプリを開きました（宛先・件名）。本文は長いので、コピーしてあります。メールの本文に貼り付けてください（Ctrl+V）。'
         : 'メールアプリを開きました（宛先・件名）。本文は長いので入っていません。「本文をコピー」で貼り付けてください。');
@@ -214,11 +225,12 @@ function reportDlg() {
             h('option', { value: 'naibu' }, '社内向け'), h('option', { value: 'kyaku' }, '客先向け'))),
         h('span', { class: 'grp grow' }, h('span', { class: 'cap' }, '宛先'), toIn),
         h('span', { class: 'grp grow' }, h('span', { class: 'cap' }, '送信者'), fromIn)),
-      h('div', { class: 'bar' }, h('span', { class: 'grp grow' }, h('span', { class: 'cap' }, '送り先のメールアドレス'), addrIn)),
+      h('div', { class: 'bar' }, h('span', { class: 'grp grow' }, h('span', { class: 'cap' }, '送り先のメールアドレス'), addrIn),
+        h('span', { class: 'grp' }, h('span', { class: 'cap' }, '本文が長いとき'), longIn)),
       h('label', { class: 'cap' }, '件名'), subject,
       h('label', { class: 'cap' }, '本文'), body,
       hint,
-      h('p', { class: 'cap' }, '「メールアプリで開く」を押すと、この PC の既定のメールアプリ（Outlook など）で、宛先・件名・本文の入った新しいメールが開きます。本文が長いときは、宛先と件名だけが入り、本文はコピーされるので貼り付けてください。このツールからは送信しません。送る前に、内容（特に客先向けの進捗・遅延の書き方）を確かめてください。')),
+      h('p', { class: 'cap' }, '「メールアプリで開く」を押すと、この PC の既定のメールアプリ（Outlook など）で、宛先・件名・本文の入った新しいメールが開きます。本文が長いときは、下書きファイル（.eml）を保存します。保存されたファイルを開くと、宛先・件名・本文の入ったメールが開きます（開いても下書きにならないメールアプリでは、「本文が長いとき」を「宛先と件名だけ開く」に変えてください）。このツールからは送信しません。送る前に、内容（特に客先向けの進捗・遅延の書き方）を確かめてください。')),
     buttons: [{ label: '閉じる' }, { label: '件名をコピー', onClick: () => copy(subject, '件名') }, { label: '本文をコピー', onClick: () => copy(body, '本文') }, { label: 'メールアプリで開く', primary: true, onClick: async () => { await openMail(); return false; } }]
   });
 }

@@ -1270,7 +1270,7 @@ test('全部の現場のファイル：中の1つが壊れていても、読め�
 });
 
 // ── Ver1.10：報告メール ──
-import { mailtoUrl, reportMail, reportDates } from '../src/core/mail.js';
+import { mailtoUrl, mailEml, reportMail, reportDates } from '../src/core/mail.js';
 
 test('報告メール（社内向け）：件名と本文に、その日の日報・工程の進捗・次回の作業・課題・TODO が入る', () => {
   const s = fixtureSite();
@@ -1375,7 +1375,7 @@ test('報告メール：メールアプリで開く URL（mailto）。宛先は�
 import * as F from '../src/core/forms.js';
 import * as FX from '../src/core/forms_xlsx.js';
 import { migrateBody, KY_GYOMU, SHIJI_CHUI } from '../src/core/templates.js';
-import { imagesToPdf, pageSlices } from '../src/core/pdf.js';
+import { imagesToPdf, pageSlices, traceRects, pageContent } from '../src/core/pdf.js';
 import { bundleJobs } from '../src/core/bundle.js';
 import { PHOTO_MAX } from '../src/core/daily.js';
 
@@ -1827,4 +1827,90 @@ test('報告メール：件名に会社名＋現場名と工事名称、本文�
   assert.equal(n.subject, '【作業報告】（工事名称なし）　12/23（水）');
   assert.match(n.body, /報告します。\n\n■ 作業内容\n/);
   assert.ok(!/undefined|null/.test(n.subject + n.body + g.body + k.body + m.body));
+});
+
+// ── Ver1.22：本文が長いときも、メールアプリに本文が入る（下書きファイル .eml） ──
+test('下書きファイル（.eml）：宛先・件名・本文が入り、開くと「送る前のメール」として開く', () => {
+  const dec = b64 => Buffer.from(b64, 'base64').toString('utf8');
+  const subject = '【作業報告】サンプル物流株式会社 第一物流センター　走行レール・車輪・昇降装置交換工事　12/26（土）';
+  const body = '関係者各位\n\nお疲れ様です。\n' + '■ 作業内容：レール交換（3,500mm）😀\n'.repeat(40) + '以上';
+  const eml = mailEml({ to: 'a.b@example.co.jp, 佐藤様 ; c+d@example.com', subject, body });
+  assert.ok(eml.startsWith('X-Unsent: 1\r\n'));                      // 送る前のメール（下書き）として開く目印
+  assert.ok(!/[^\r]\n/.test(eml) && !/\r(?!\n)/.test(eml));           // 行の終わりは、全部 CRLF
+  assert.ok(!/[^\x00-\x7f]/.test(eml));                              // 中身は半角だけ（日本語は、符号にして入れる）
+  assert.ok(eml.split('\r\n').every(l => l.length <= 76));
+  const [head, text] = eml.split('\r\n\r\n');
+  assert.match(head, /^To: a\.b@example\.co\.jp, c\+d@example\.com$/m);   // アドレスの形でないものは入れない
+  assert.match(head, /^MIME-Version: 1\.0$/m);
+  assert.match(head, /^Content-Type: text\/plain; charset=UTF-8$/m);
+  assert.match(head, /^Content-Transfer-Encoding: base64$/m);
+  assert.ok(!/^(From|Date|Bcc|Cc):/m.test(head));                      // 送信者・日時は、メールアプリが入れる
+  // 件名：長いので、いくつかに分けて入る。つなぐと、元の件名
+  const words = [...head.match(/^Subject: [\s\S]*?(?=\r\n\S)/m)[0].matchAll(/=\?UTF-8\?B\?([A-Za-z0-9+\/=]+)\?=/g)].map(m => m[1]);
+  assert.ok(words.length >= 2);
+  assert.ok(words.every(w => !dec(w).includes('\ufffd')));             // 文字の途中では分けない
+  assert.equal(words.map(dec).join(''), subject);
+  assert.equal(dec(text.replace(/\r\n/g, '')), body.replace(/\n/g, '\r\n'));   // 本文：そのまま（絵文字も。改行は CRLF）
+  // 宛先なし・件名なし・本文なしでも、形は崩れない
+  const e0 = mailEml({});
+  assert.ok(e0.startsWith('X-Unsent: 1\r\nSubject: \r\nMIME-Version: 1.0\r\n') && !/^To:/m.test(e0) && e0.endsWith('\r\n\r\n'));
+  assert.ok(!/^To:/m.test(mailEml({ to: 'x@y, <script>@a.b' })));
+  assert.match(mailEml({ subject: 'Report 12/26' }), /^Subject: Report 12\/26$/m);   // 半角だけの件名は、そのまま
+  // 行を足す文字（改行）は、件名に入れない
+  assert.ok(!/^Bcc:/m.test(mailEml({ subject: 'x\r\nBcc: evil@example.com' })));
+});
+
+// ── Ver1.22：保存の PDF の罫線は、絵ではなく「塗りの長方形」で描く（どの倍率でも同じ太さ） ──
+test('PDF の罫線：罫線だけの絵から、色ごとの長方形を取り出す', () => {
+  const W = 12, H = 9, d = new Uint8ClampedArray(W * H * 4);
+  const px = (x, y, [r, g, b], a = 255) => { const k = (y * W + x) * 4; d[k] = r; d[k + 1] = g; d[k + 2] = b; d[k + 3] = a; };
+  const G = [166, 166, 166], N = [31, 56, 100];
+  for (let x = 0; x < W; x++) { px(x, 2, G); px(x, 3, G); }                    // 横線（太さ2）：端から端まで
+  for (let y = 0; y < H; y++) { px(4, y, G); px(5, y, G); }                    // 縦線（太さ2）：横線と交わる
+  for (let x = 8; x < 12; x++) px(x, 7, N);                                    // 色の違う横線
+  px(0, 8, G, 100);                                                            // うすい点（にじみ）は捨てる
+  px(1, 8, [165, 167, 166], 200);                                              // 少し濃いにじみは、近い色にまとめて拾う
+  const r = traceRects(d, W, H);
+  assert.deepEqual(r, [
+    [4, 0, 2, 2, 0xa6a6a6],      // 縦線の上
+    [0, 2, 12, 2, 0xa6a6a6],     // 横線（交わる所も、横線の側に入る）
+    [4, 4, 2, 5, 0xa6a6a6],      // 縦線の下
+    [8, 7, 4, 1, 0x1f3864],
+    [1, 8, 1, 1, 0xa6a6a6],
+  ]);
+  // 多すぎるとき（文字まで拾ってしまった、など）は、あきらめる（呼ぶ側は、絵のままにする）
+  const n = new Uint8ClampedArray(40 * 40 * 4); for (let y = 0; y < 40; y++) for (let x = y % 2; x < 40; x += 2) n[(y * 40 + x) * 4 + 3] = 255;   // 市松模様
+  assert.equal(traceRects(n, 40, 40, { max: 100 }), null);
+  assert.deepEqual(traceRects(new Uint8ClampedArray(16), 2, 2), []);
+});
+
+test('PDF の罫線：1本ずつ「塗りの長方形」で描く（まとめて塗らない）。細すぎる線は、見える太さにする', () => {
+  const p = { w: 595.28, h: 841.89, x: 28.35, y: 28.35, iw: 538.58, ih: 400 };
+  const c = pageContent(p, [[28.35, 100, 538.58, 0.75, 0xa4a4a4], [100, 28.35, 0.75, 400, 0xa4a4a4], [28.35, 200, 100, 0.2, 0x000000], [300, 300, 0.2, 0.2, 0x203864]]);
+  assert.ok(c.startsWith('q 538.58 0 0 400 28.35 413.54 cm /Im0 Do Q\n'));
+  assert.ok(c.includes('0.643 0.643 0.643 rg\n28.35 741.14 538.58 0.75 re f\n100 413.54 0.75 400 re f\n'));   // PDF は下が原点
+  assert.ok(c.includes('0 0 0 rg\n28.35 641.59 100 0.4 re f\n'));                                             // 0.2pt の線 → 0.4pt（線の中心は同じ）
+  assert.ok(c.includes('0.125 0.22 0.392 rg\n300 541.69 0.2 0.2 re f\n'));                                    // 点は、そのまま
+  assert.equal((c.match(/ re f\n/g) || []).length, 4);
+  assert.equal(pageContent(p, []), 'q 538.58 0 0 400 28.35 413.54 cm /Im0 Do Q');
+  // 中身を渡したとき（圧縮してあるときは、その印を付ける）
+  const jpg = new Uint8Array([0xFF, 0xD8, 0xFF, 0xD9]), body = new Uint8Array([1, 2, 3, 4, 5]);
+  const t = Buffer.from(imagesToPdf([{ ...p, jpeg: jpg, pw: 10, ph: 10, content: body, flate: true }])).toString('latin1');
+  assert.match(t, /5 0 obj\n<< \/Filter \/FlateDecode \/Length 5 >>\nstream\n\x01\x02\x03\x04\x05\nendstream/);
+  const u = Buffer.from(imagesToPdf([{ ...p, jpeg: jpg, pw: 10, ph: 10, content: new TextEncoder().encode(pageContent(p, [[0, 0, 10, 1, 0]])) }])).toString('latin1');
+  assert.match(u, /5 0 obj\n<< \/Length \d+ >>\nstream\nq 538\.58 0 0 400 28\.35 413\.54 cm \/Im0 Do Q\n0 0 0 rg\n0 840\.89 10 1 re f\n\nendstream/);
+});
+
+test('印刷の罫線：4辺が同じ罫線の枠は、上の辺を別に描く（PDF で「線の長方形」にさせない）', () => {
+  // 4辺とも同じ罫線だと、ブラウザは PDF に「線」として描き、表の罫線（塗りの長方形）と太さ・濃さがそろわない
+  const PRINT_CSS = R.PRINT_CSS;
+  const rule = /\.rp \.sec, \.rp \.ph figure, \.rp \.box, \.rp \.legend i \{ border-top-width: 0; padding-top: 1px; position: relative; \}/;
+  assert.match(PRINT_CSS, rule);
+  assert.match(PRINT_CSS, /\.rp \.sec::before, \.rp \.ph figure::before, \.rp \.box::before, \.rp \.legend i::before \{ content: ''; position: absolute; left: -1px; right: -1px; top: 0; border-top: 1px solid #a6a6a6; \}/);
+  // この指定は、もとの罫線の指定より後ろにある（後ろが勝つ）
+  const at = PRINT_CSS.search(rule);
+  for (const sel of ['.rp .sec { display: grid;', '.rp .ph figure { margin: 0; border: 1px solid', '.rp .box { border: 1px solid', '.rp .legend i { display: inline-block;']) assert.ok(PRINT_CSS.indexOf(sel) >= 0 && PRINT_CSS.indexOf(sel) < at, sel);
+  // ほかに、4辺が同じ罫線の箱を足したら、ここに足す（表のセル・丸い枠・印は除く）
+  const boxes = [...PRINT_CSS.matchAll(/^([^{}\n]+)\{[^}]*[; ]border: \d[^;]*;[^}]*\}/gm)].map(m => m[1].trim()).filter(s => !/\b(th|td|table)\b/.test(s));
+  for (const sel of boxes) assert.ok(/\.sec\b|figure|\.box\b|\.legend i|\.on\b|seal|stamp|\.hk\b|\.bar\b|\.g-|\.gf\b|\.pill|\.mk\b/.test(sel), `4辺の罫線の箱：${sel}`);
 });

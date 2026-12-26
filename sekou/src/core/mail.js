@@ -15,12 +15,36 @@ const withSama = n => (/(様|殿|各位|御中|さん)\s*$/.test(n) ? n : `${n} 
 // メールアプリで開くための mailto: の URL。
 // to：メールアドレス（空白・カンマ・セミコロン区切りで複数。アドレスの形でないものは捨てる）
 // 長い URL は開けないメールアプリがあるので、max 文字を超えるときは本文を入れない（body: false。本文は呼ぶ側でコピーして貼り付けてもらう）
+const addrsOf = to => String(to).split(/[\s,;、，；]+/).filter(a => /^[A-Za-z0-9._+-]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+$/.test(a));
+
 export function mailtoUrl({ to = '', subject = '', body = '' } = {}, max = 2000) {
-  const addrs = String(to).split(/[\s,;、，；]+/).filter(a => /^[A-Za-z0-9._+-]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+$/.test(a));
+  const addrs = addrsOf(to);
   const enc = encodeURIComponent;
   const head = `mailto:${addrs.join(',')}?subject=${enc(String(subject))}`;
   const full = `${head}&body=${enc(String(body).replace(/\r?\n/g, '\r\n'))}`;
   return full.length <= max ? { url: full, body: true, to: addrs } : { url: head, body: false, to: addrs };
+}
+
+// 下書きファイル（.eml）。開くと、宛先・件名・本文の入った「送る前のメール」として、メールアプリで開く（X-Unsent: 1）。
+// 本文が長くて mailto: に入らないときに使う。送信者・日時は入れない（メールアプリが入れる）。日本語は UTF-8 を base64 にして入れる
+const b64 = str => { const u = new TextEncoder().encode(str); let bin = ''; for (const c of u) bin += String.fromCharCode(c); return btoa(bin); };
+function encodedSubject(subject) {
+  const s = String(subject).replace(/[\r\n]+/g, ' ');                 // 改行は入れない（行を足されないように）
+  if (!/[^\x20-\x7e]/.test(s)) return s;
+  const parts = []; let cur = '', bytes = 0;
+  for (const ch of s) {                                                // 文字の途中で分けない（1つ 39 バイトまで → 「Subject: 」を足しても 1行 76 文字以内）
+    const n = new TextEncoder().encode(ch).length;
+    if (bytes + n > 39) { parts.push(cur); cur = ''; bytes = 0; }
+    cur += ch; bytes += n;
+  }
+  if (cur) parts.push(cur);
+  return parts.map(p => `=?UTF-8?B?${b64(p)}?=`).join('\r\n ');
+}
+export function mailEml({ to = '', subject = '', body = '' } = {}) {
+  const addrs = addrsOf(to);
+  const text = b64(String(body).replace(/\r?\n/g, '\r\n')).replace(/(.{76})(?=.)/g, '$1\r\n');
+  return ['X-Unsent: 1', ...(addrs.length ? [`To: ${addrs.join(', ')}`] : []), `Subject: ${encodedSubject(subject)}`,
+    'MIME-Version: 1.0', 'Content-Type: text/plain; charset=UTF-8', 'Content-Transfer-Encoding: base64', '', text, ''].join('\r\n');
 }
 
 export function reportDates(site) {

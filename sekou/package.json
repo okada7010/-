@@ -1,6 +1,6 @@
 {
   "name": "sekou-shiryo",
-  "version": "1.21.0",
+  "version": "1.22.0",
   "private": true,
   "type": "module",
   "description": "施工管理資料ツール（現場情報・工程表・日報・月報・TODO・図面仕様書・施工資料を作る、単一HTMLのブラウザアプリ）",

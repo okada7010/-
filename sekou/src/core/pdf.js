@@ -25,8 +25,8 @@ export function imagesToPdf(pages, { title = '' } = {}) {
   pages.forEach((p, k) => {
     const a = first + k * 3;
     obj(a, `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${num(p.w)} ${num(p.h)}] /Resources << /XObject << /Im0 ${a + 2} 0 R >> /ProcSet [/PDF /ImageC] >> /Contents ${a + 1} 0 R >>`);
-    const c = enc(`q ${num(p.iw)} 0 0 ${num(p.ih)} ${num(p.x)} ${num(p.h - p.y - p.ih)} cm /Im0 Do Q`);
-    obj(a + 1, `<< /Length ${c.length} >>`, c);
+    const c = p.content || enc(pageContent(p));
+    obj(a + 1, `<< ${p.content && p.flate ? '/Filter /FlateDecode ' : ''}/Length ${c.length} >>`, c);
     obj(a + 2, `<< /Type /XObject /Subtype /Image /Width ${p.pw} /Height ${p.ph} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${p.jpeg.length} >>`, p.jpeg);
   });
   const total = first + n * 3, xref = len;
@@ -37,6 +37,65 @@ export function imagesToPdf(pages, { title = '' } = {}) {
   let at = 0;
   for (const u of parts) { out.set(u, at); at += u.length; }
   return out;
+}
+
+// 1ページの中身：画像を置き、その上に罫線を「塗りの長方形」で描く。
+//   rects：[[x, y, w, h, 色(0xRRGGBB)], …]（pt。x・y はページの左上から）
+//   罫線を絵の中に入れると、PDF を見る倍率によって、線ごとに太さ・濃さが変わる（絵を縮めるときに、にじむ）。長方形で描けば、どの倍率でも、印刷でも、同じ太さで出る。
+//   長方形は、1本ずつ塗る（まとめて塗ると、PDF を表示するソフトが「長方形」と見なさず、にじませる）
+const MIN_LINE = 0.4; // これより細い線（縮めた帳票）は、この太さにする（pt）
+const n3 = v => String(Math.round(v * 1000) / 1000);
+export function pageContent(p, rects = []) {
+  let out = `q ${num(p.iw)} 0 0 ${num(p.ih)} ${num(p.x)} ${num(p.h - p.y - p.ih)} cm /Im0 Do Q`;
+  if (!rects.length) return out;
+  out += '\n';
+  let color = -1;
+  for (const [x0, y0, w0, h0, rgb] of [...rects].sort((a, b) => a[4] - b[4])) {
+    let x = x0, y = y0, w = w0, h = h0;
+    if (h < MIN_LINE && w > h * 3) { y -= (MIN_LINE - h) / 2; h = MIN_LINE; }
+    else if (w < MIN_LINE && h > w * 3) { x -= (MIN_LINE - w) / 2; w = MIN_LINE; }
+    if (rgb !== color) { color = rgb; out += `${n3((rgb >> 16 & 255) / 255)} ${n3((rgb >> 8 & 255) / 255)} ${n3((rgb & 255) / 255)} rg\n`; }
+    out += `${num(x)} ${num(p.h - y - h)} ${num(w)} ${num(h)} re f\n`;
+  }
+  return out;
+}
+
+// 罫線だけを描いた絵（RGBA。罫線のない所は透明）から、同じ色の長方形を取り出す。
+//   返す値：[[x, y, w, h, 色], …]（ピクセル）。近い色は、同じ色にまとめる（にじみで少し違う色になった所を、別の長方形にしない）
+//   max 個を超えたら null（罫線でないものまで拾っている。呼ぶ側は、絵のままにする）
+export function traceRects(data, w, h, { alpha = 128, max = 60000, near = 3 } = {}) {
+  // 近い色（にじみで ±3 ほど違う色）は、先に出てきた色にそろえる
+  const palette = [], seen = new Map();
+  const snap = (r, g, b) => {
+    const raw = r << 16 | g << 8 | b;
+    let c = seen.get(raw);
+    if (c === undefined) {
+      c = palette.find(p => Math.abs((p >> 16 & 255) - r) <= near && Math.abs((p >> 8 & 255) - g) <= near && Math.abs((p & 255) - b) <= near);
+      if (c === undefined) { c = raw; palette.push(c); }
+      seen.set(raw, c);
+    }
+    return c;
+  };
+  const rects = [];
+  let prev = new Map();
+  for (let y = 0; y < h; y++) {
+    const cur = new Map();
+    let x = 0;
+    while (x < w) {
+      let k = (y * w + x) * 4;
+      if (data[k + 3] < alpha) { x++; continue; }
+      const rgb = snap(data[k], data[k + 1], data[k + 2]);
+      const x0 = x;
+      for (x++; x < w; x++) { k += 4; if (data[k + 3] < alpha || snap(data[k], data[k + 1], data[k + 2]) !== rgb) break; }
+      const key = `${x0},${x},${rgb}`;
+      let r = prev.get(key);
+      if (r) r[3]++;
+      else { r = [x0, y, x - x0, 1, rgb]; rects.push(r); if (rects.length > max) return null; }
+      cur.set(key, r);
+    }
+    prev = cur;
+  }
+  return rects;
 }
 
 // ページの切れ目を決める。ひとまとまり（1つの欄・1枠）の途中では、できるだけ切らない。
