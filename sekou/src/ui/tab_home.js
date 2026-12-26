@@ -1,4 +1,4 @@
-// ホーム：開いた最初に見せる画面。現場のカード（工期・進捗）、近道（日報・写真・報告・工程表）、今日やること、今日の作業、期限の近い TODO、最近の資料、連絡先
+// ホーム：開いた最初に見せる画面。現場のカード（工期・進捗）、今日の流れ（指示書・KY → 写真・進捗 → 日報 → 報告）、今日やること、今日の作業、期限の近い TODO、最近の資料、連絡先
 //   何を出すかは core/home.js で決める。ここは並べるだけ
 import { h, toast } from './ui.js';
 import { icon } from './icons.js';
@@ -6,6 +6,8 @@ import { homeSummary, HOME_SOON_DAYS } from '../core/home.js';
 import { newDaily, carryDaily } from '../core/daily.js';
 import { today, fmtMD, fmtDate, youbi, addDays, parseYmd } from '../core/util.js';
 import { revLabel } from '../core/docs.js';
+import { TEMPLATES } from '../core/templates.js';
+import { addFromTemplate, editBody } from './tab_docs.js';
 
 const md = iso => (iso ? `${fmtMD(iso)}（${youbi(iso)}）` : '');
 
@@ -68,12 +70,32 @@ export function render(root, ctx) {
       kpi('完了した作業', g ? `${g.done}／${g.count}件` : '—'),
       kpi('遅れている作業', g ? `${g.late}件` : '—', '', g && g.late ? 'bad' : '')));
 
-  // 近道
-  const quick = h('div', { class: 'quick', id: 'homeQuick' },
-    h('button', { class: 'primary', 'data-act': 'homeDaily', onclick: () => openDaily() }, icon('pen'), h('span', {}, s.daily.has ? '今日の日報を開く' : '今日の日報を書く')),
-    h('button', { 'data-act': 'homePhoto', title: '今日の日報の「写真」の所を開く（日報が無ければ作ります）', onclick: () => openDaily('photos') }, icon('camera'), h('span', {}, '写真を入れる')),
-    h('button', { 'data-act': 'homeReport', title: '日報と工程表から、報告メールの文を作る（送信はしません）', onclick: () => ctx.report() }, icon('mail'), h('span', {}, '報告メール')),
-    h('button', { 'data-act': 'homeSched', onclick: () => ctx.go('sched') }, icon('sched'), h('span', {}, '工程表を見る')));
+  // 今日の流れ：する順に4段。押すと、その資料・画面が開く（無ければ作る）
+  const openDoc = it => {
+    let d = site.docs.find(x => x.id === it.id);
+    if (!d) {
+      const tpl = it.kind === 'ky' ? 'ky' : 'shiji';
+      d = addFromTemplate(ctx, { tpl, title: `${TEMPLATES[tpl].name}（${fmtMD(it.date)}）`, date: it.date });
+      toast(`${md(it.date)}の${TEMPLATES[tpl].name}を、現場情報と工程表から作りました。`);
+    }
+    editBody(ctx, d);
+  };
+  const FLOW = {
+    shiji: { icon: 'shiryo', act: openDoc }, ky: { icon: 'shiryo', act: openDoc }, nextShiji: { icon: 'shiryo', act: openDoc },
+    photo: { icon: 'camera', act: () => openDaily('photos') }, progress: { icon: 'sched', act: () => openDaily('progress') },
+    daily: { icon: 'pen', act: () => openDaily() }, report: { icon: 'mail', act: () => ctx.report() }
+  };
+  const MARK = { done: 'できた', doing: '書きかけ', yet: 'まだ', opt: '' };
+  const markOf = it => (it.kind === 'report' && it.state === 'done' ? `作成 ${it.note}` : it.note || MARK[it.state]);
+  const STAGE = { done: 'できた', now: 'つぎにすること', yet: 'まだ' };
+  const flow = h('section', { class: 'card', id: 'homeFlow' },
+    h('h3', {}, `今日の流れ　${md(iso)}`, s.flow.active ? null : h('small', {}, '工程表では、今日の作業はありません')),
+    h('ol', { class: 'flow' }, s.flow.stages.map(g => {
+      const next = g.state === 'now' ? g.items.find(i => i.state === 'yet' || i.state === 'doing') : null;
+      return h('li', { class: `f-${g.state}`, 'data-state': g.state }, h('p', { class: 'fname' }, g.name, h('span', { class: 'sr' }, `（${STAGE[g.state]}）`)),
+        g.items.map(it => h('button', { class: `fbtn${it === next ? ' next' : ''}`, 'data-flow': it.kind, 'data-state': it.state, onclick: () => FLOW[it.kind].act(it) },
+          icon(FLOW[it.kind].icon), h('span', { class: 'fn' }, it.name), h('span', { class: `fm-${it.state}` }, markOf(it)))));
+    })));
 
   // 今日やること
   const ICON = { warn: 'alert', do: 'pen', info: 'note' };
@@ -111,6 +133,6 @@ export function render(root, ctx) {
     h('dl', { class: 'hkv' }, contactRows.map(([k, v, href]) => [h('dt', {}, k), h('dd', {}, href ? h('a', { href }, icon('phone'), v) : v)])),
     h('div', { class: 'bar' }, h('button', { 'data-act': 'homeToInfo', onclick: () => ctx.go('info') }, '現場情報へ'))) : null;
 
-  root.append(h('div', { class: 'home' }, hero, quick,
+  root.append(h('div', { class: 'home' }, hero, flow,
     h('div', { class: 'home-grid' }, h('div', { class: 'col' }, todoToday, todos), h('div', { class: 'col' }, work, docs, contact))));
 }

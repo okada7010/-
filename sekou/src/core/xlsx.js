@@ -229,7 +229,7 @@ export function ledgerWorkbook(site, group) {
   const docs = site.docs.filter(d => d.group === group);
   tableSheet(wb, `${DOC_GROUPS[group]}台帳`.replace('・', ''), `${DOC_GROUPS[group]} 台帳`, [...basicMeta(i), ['作成日', fmtDate(today())]],
     [{ label: '番号', w: 12 }, { label: '種別', w: 14 }, { label: '名称', w: 36 }, { label: '版', w: 8, align: 'center' }, { label: '日付', w: 16 }, { label: '改訂の内容', w: 30 }, { label: '状態', w: 10 }, { label: '発行日', w: 16 }, { label: 'ファイル', w: 34 }],
-    docs.map(d => [d.no, d.type, d.title, revLabel(d.cur.rev), fmtDate(d.cur.date), d.cur.note, d.status, fmtDate(d.cur.issued), d.cur.file?.name || (d.tpl ? '（このツールで作成）' : '')]));
+    docs.map(d => [d.no, d.type, d.title, revLabel(d.cur.rev), fmtDate(d.cur.date), d.cur.note, d.status, fmtDate(d.cur.issued), d.cur.file?.name || '']));
   const issues = site.issues.filter(x => issueGroup(site, x) === group);
   if (issues.length) {
     const rows = [];

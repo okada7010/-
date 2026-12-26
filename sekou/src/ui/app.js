@@ -232,6 +232,8 @@ function reportDlg() {
       : 'この日の日報がありません。先に「日報・月報」で日報を入れると、作業内容・次回の作業・課題が入ります。';
   };
   draw();
+  // 報告メールを作った時刻を、その日の日報に残す（ホームの「今日の流れ」の印）。送信したかどうかは、このツールでは分からない
+  const mark = () => { const d = site.daily.find(x => x.date === v.date); if (d) { d.mailed = new Date().toISOString(); ctx.save(); if (tab === 'home') ctx.render(); } };
   const copy = async (el, name) => { toast(await copyText(el.value) ? `${name}をコピーしました。メールに貼り付けてください。` : `${name}をコピーできませんでした。欄の中を選んで、コピーしてください。`, undefined); return false; };
   // 既定のメールアプリ（Outlook など）で、新しいメールを開く。送るのは、メールアプリの「送信」
   // 本文が長いと、リンク（mailto:）では渡せない。そのときは、下書きファイル（.eml）にして渡す（開くと、宛先・件名・本文の入ったメールが開く）
@@ -272,7 +274,7 @@ function reportDlg() {
       h('label', { class: 'cap' }, '本文'), body,
       hint,
       h('p', { class: 'cap' }, '「メールアプリで開く」を押すと、この PC の既定のメールアプリ（Outlook など）で、宛先・件名・本文の入った新しいメールが開きます。本文が長いときは、下書きファイル（.eml）を保存します。保存されたファイルを開くと、宛先・件名・本文の入ったメールが開きます（開いても下書きにならないメールアプリでは、「本文が長いとき」を「宛先と件名だけ開く」に変えてください）。このツールからは送信しません。送る前に、内容（特に客先向けの進捗・遅延の書き方）を確かめてください。')),
-    buttons: [{ label: '閉じる' }, { label: '件名をコピー', onClick: () => copy(subject, '件名') }, { label: '本文をコピー', onClick: () => copy(body, '本文') }, { label: 'メールアプリで開く', primary: true, onClick: async () => { await openMail(); return false; } }]
+    buttons: [{ label: '閉じる' }, { label: '件名をコピー', onClick: () => copy(subject, '件名') }, { label: '本文をコピー', onClick: () => { mark(); return copy(body, '本文'); } }, { label: 'メールアプリで開く', primary: true, onClick: async () => { await openMail(); mark(); return false; } }]
   });
 }
 

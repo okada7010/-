@@ -112,7 +112,36 @@ export function homeSummary(site, iso = today()) {
   if (k && k.late) add('warn', 'late', `工程表で、遅れている作業が ${k.late} 件あります`, 'sched');
   if (k && k.next && dayDiff(iso, k.next.date) <= HOME_BACK_DAYS) add('info', 'next', k.next.date === iso ? `今日は「${k.next.name}」があります` : `${md(k.next.date)}に「${k.next.name}」があります`, 'sched');
 
-  return { date: iso, period, progress, today: todayList, next, daily, todo, docs, tasks };
+  return { date: iso, period, progress, today: todayList, next, daily, todo, docs, tasks, flow: dayFlow(site, iso) };
+}
+
+// 今日の流れ：1日の仕事を、する順に4つに分けて、できた物・まだの物を出す
+//   items：{ kind, name, state: 'done'（できた）／'doing'（書きかけ）／'yet'（まだ）／'opt'（無くてもよい）, note, id（あれば、開く資料）, date }
+//   state（段）：'done'／'now'（つぎにする段）／'yet'。つぎにする段＝いちばん後のできた段より後ろの、最初の段（指示書や KYシートを使わない現場で、朝の段に止まらないように）
+export function dayFlow(site, iso = today()) {
+  const mine = (site.daily || []).find(d => d.date === iso);
+  const docOf = (tpl, date) => [...(site.docs || [])].reverse().find(d => d && d.tpl === tpl && d.status !== '廃止' && d.cur && d.cur.body && d.cur.body.date === date);
+  const doc = (kind, tpl, name, date) => { const d = docOf(tpl, date); return { kind, name, state: d ? 'done' : 'yet', note: '', id: d ? d.id : '', date }; };
+  const photos = (mine && mine.photos || []).length, prog = Object.keys(mine && mine.prog || {}).length;
+  // 進捗を入れる作業が無い日（1日刻みの工程表が無い、その日の作業が無い）は、進捗は無くてよい
+  const hasProg = (site.schedules || []).some(s => s.unit === 'day' && tasksOnDate(s, iso).some(named));
+  const nx = nextFromSchedule(site, iso);
+  const at = mine && mine.mailed ? new Date(mine.mailed) : null;
+  const stages = [
+    { name: '朝礼まで', items: [doc('shiji', 'shiji', '作業指示書', iso), doc('ky', 'ky', 'KYシート', iso)] },
+    { name: '作業中', items: [{ kind: 'photo', name: '写真', state: photos ? 'done' : 'opt', note: `${photos}枚` }, { kind: 'progress', name: '作業の進捗', state: prog ? 'done' : hasProg ? 'yet' : 'opt', note: prog ? `${prog}件` : hasProg ? '' : '対象なし' }] },
+    { name: '作業が終わったら', items: [{ kind: 'daily', name: '日報', state: !mine ? 'yet' : String(mine.work || '').trim() ? 'done' : 'doing', note: '' }] },
+    { name: '帰る前に', items: [{ kind: 'report', name: '報告メール', state: at ? 'done' : 'yet', note: at && !Number.isNaN(+at) ? `${at.getHours()}:${String(at.getMinutes()).padStart(2, '0')}` : '' },
+      ...(nx ? [doc('nextShiji', 'shiji', `${md(nx.date)}の作業指示書`, nx.date)] : [])] }
+  ];
+  const need = g => g.items.filter(i => i.state !== 'opt');
+  const active = !!mine || stages[0].items.some(i => i.id) || (site.schedules || []).some(s => tasksOnDate(s, iso).some(named));
+  let last = -1;
+  stages.forEach((g, n) => { g.state = (need(g).length ? need(g) : g.items).every(i => i.state === 'done') ? 'done' : 'yet'; if (need(g).some(i => i.state !== 'yet')) last = n; });
+  const from = last < 0 ? 0 : stages[last].state === 'done' ? last + 1 : last;
+  const now = active ? stages.find((g, n) => n >= from && g.state !== 'done' && need(g).length) : null;
+  if (now) now.state = 'now';
+  return { active, stages };
 }
 
 // 左メニューの、項目の横に出す印：{ 画面の名前: { text, level, title } }。level：'bad'（赤）／'now'（黄）／''（件数だけ）

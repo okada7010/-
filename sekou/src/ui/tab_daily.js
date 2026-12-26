@@ -166,11 +166,10 @@ function daily(root, ctx) {
       tableEdit({ cols: WORKER_VIEW_COLS, rows: d.workers, onChange: () => { ctx.save(); drawSum(); }, newRow: () => { const last = d.workers[d.workers.length - 1]; return newWorker(last ? { company: last.company, from: last.from, to: last.to, rest: last.rest } : { company: '株式会社APT' }); }, addLabel: '作業者を追加', empty: '作業者はまだいません。' }),
       sum));
   drawSum(); drawLink(); drawPlan(); drawDup(); drawPhotos();
-  // ホームの「写真を入れる」から来たとき：写真の所まで送って、「写真を入れる」ボタンに合わせる
-  if (ctx.ui.dailyFocus === 'photos') {
-    ctx.ui.dailyFocus = '';
-    requestAnimationFrame(() => { photos.closest('.card')?.scrollIntoView({ block: 'start' }); photos.querySelector('[data-act="photoAdd"]')?.focus({ preventScroll: true }); });
-  }
+  // ホームの「今日の流れ」から来たとき：写真・進捗の所まで送る
+  const focus = ctx.ui.dailyFocus; ctx.ui.dailyFocus = '';
+  if (focus === 'photos') requestAnimationFrame(() => { photos.closest('.card')?.scrollIntoView({ block: 'start' }); photos.querySelector('[data-act="photoAdd"]')?.focus({ preventScroll: true }); });
+  if (focus === 'progress') requestAnimationFrame(() => { link.closest('.card')?.scrollIntoView({ block: 'start' }); link.querySelector('input')?.focus({ preventScroll: true }); });
 }
 
 function monthPick(ctx, extra) {

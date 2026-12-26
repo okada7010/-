@@ -296,11 +296,23 @@ textarea.hkmemo { width: 100%; font-family: ui-monospace, "SFMono-Regular", Menl
 .home .pbar { position: relative; height: 6px; margin: 4px 0 6px; border-radius: 3px; background: rgba(255, 255, 255, .2); }
 .home .pfill { position: absolute; inset: 0 auto 0 0; border-radius: 3px; background: #fff; }
 .home .pplan { position: absolute; top: -3px; width: 2px; height: 12px; margin-left: -1px; background: var(--signal); }
-/* 近道 */
-.home .quick { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin: 0 0 14px; }
-.home .quick button { min-height: 52px; border-radius: var(--r); font-weight: 700; display: flex; align-items: center; justify-content: center; gap: 8px; white-space: normal; box-shadow: var(--lift); }
-.home .quick button .ic { font-size: 21px; }
-.home .quick button.primary { background: var(--navy); border-color: var(--navy); color: #fff; }
+/* 今日の流れ：4段を線でつなぐ。緑＝できた、黄＝つぎにすること */
+.home #homeFlow h3 small { margin-left: 12px; font-size: 12.5px; font-weight: 400; color: var(--sub); }
+.home .flow { list-style: none; margin: 4px 0 0; padding: 0; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.home .flow > li { position: relative; padding: 24px 12px 0 0; }
+.home .flow > li::before { content: ""; position: absolute; top: 8px; left: 0; right: 0; height: 3px; box-sizing: border-box; background: var(--edge); }
+.home .flow > li:last-child::before { right: calc(100% - 9px); }
+.home .flow > li::after { content: ""; position: absolute; top: 0; left: 0; width: 19px; height: 19px; box-sizing: border-box; border-radius: 50%; border: 3px solid var(--edge); background: var(--panel); }
+.home .flow > li.f-done::before { background: var(--ok); } .home .flow > li.f-done::after { background: var(--ok); border-color: var(--ok); }
+.home .flow > li.f-now::after { background: var(--signal); border-color: var(--signal); }
+.home .fname { margin: 0 0 6px; font-weight: 700; }
+.home .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.home .fbtn { width: 100%; min-height: 44px; margin: 0 0 6px; padding: 6px 10px; display: flex; align-items: center; gap: 8px; text-align: left; white-space: normal; }
+.home .fbtn .ic { flex: none; font-size: 18px; color: var(--sub); }
+.home .fbtn .fn { flex: 1; min-width: 0; line-height: 1.35; }
+.home .fbtn > :last-child { flex: none; font-size: 12.5px; color: var(--sub); white-space: nowrap; }
+.home .fbtn > .fm-done { color: var(--ok); font-weight: 700; } .home .fbtn > .fm-doing { color: var(--warn); font-weight: 700; }
+.home .fbtn.next { border: 2px solid var(--signal); padding: 5px 9px; font-weight: 700; }
 .home-grid { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); gap: 0 14px; align-items: start; }
 .home-grid .col { min-width: 0; }
 /* 行の並び（押せる行・見るだけの行） */
@@ -353,7 +365,10 @@ textarea.hkmemo { width: 100%; font-family: ui-monospace, "SFMono-Regular", Menl
   .home .hstat:nth-child(1) { padding-left: 0; border-left: none; border-top: 1px solid rgba(255, 255, 255, .2); }
   .home .hstat:nth-child(3) { border-top: 1px solid rgba(255, 255, 255, .2); }
   .home .hstat:nth-child(4) { grid-column: 1 / -1; padding-left: 0; border-left: none; border-top: 1px solid rgba(255, 255, 255, .2); }
-  .home .quick { grid-template-columns: 1fr 1fr; }
+  .home .flow { grid-template-columns: minmax(0, 1fr); }
+  .home .flow > li { padding: 0 0 8px 30px; }
+  .home .flow > li::before { top: 4px; bottom: -4px; left: 8px; right: auto; width: 3px; height: auto; } .home .flow > li:last-child::before { display: none; }
+  .home .flow > li::after { top: 1px; }
   .home .home-grid { grid-template-columns: minmax(0, 1fr); }
   #homeDocs .rowbtn { flex-wrap: wrap; row-gap: 0; }
   #homeDocs .rowbtn > .cap { order: 5; flex: 1 1 100%; padding-left: 28px; }   /* 版・日付は、名前の下の行へ */

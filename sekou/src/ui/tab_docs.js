@@ -112,6 +112,16 @@ async function importFiles(ctx, group) {
   });
 }
 
+// 型から資料を1つ作って、一覧に足す（ホームの「今日の流れ」からも使う）
+export function addFromTemplate(ctx, { tpl, title, date, schedId }) {
+  const site = ctx.site, t = TEMPLATES[tpl];
+  const d = newDoc({ group: 'shiryo', type: t.type, title: title || t.name, tpl, body: newBody(tpl, site, { date, schedId }), by: site.info.tanto });
+  d.no = autoDocNo(site.docs, d.type);
+  site.docs.push(d);
+  ctx.save(); ctx.render();
+  return d;
+}
+
 function createFromTemplate(ctx) {
   const site = ctx.site;
   const v = { tpl: 'youryou', title: '', date: site.info.from || today(), sched: '' };
@@ -134,12 +144,7 @@ function createFromTemplate(ctx) {
     title: '型から作る', body,
     buttons: [{ label: 'やめる' }, {
       label: '作る', primary: true, onClick: () => {
-        const t = TEMPLATES[v.tpl];
-        const d = newDoc({ group: 'shiryo', type: t.type, title: v.title || t.name, tpl: v.tpl, body: newBody(v.tpl, site, { date: v.date, schedId: v.sched || undefined }), by: site.info.tanto });
-        d.no = autoDocNo(site.docs, d.type);
-        site.docs.push(d);
-        ctx.save(); ctx.render();
-        editBody(ctx, d);
+        editBody(ctx, addFromTemplate(ctx, { tpl: v.tpl, title: v.title, date: v.date, schedId: v.sched || undefined }));
       }
     }]
   });
@@ -292,7 +297,7 @@ function hkDraftBar(ctx, b, reopen) {
     h('span', { class: 'cap' }, '一括下書き：現場情報と、作業日の日報に書いてあることを、まとめて入れます。1項目ずつ入れるときは、項目名の横の「下書き」を押します。メモから下書き：「■ 項目名：内容」の形のメモを貼って、読み取ります。'));
 }
 
-function editBody(ctx, d) {
+export function editBody(ctx, d) {
   const tpl = TEMPLATES[d.tpl];
   if (!tpl) { toast('この資料の型が見つかりません。', 'err'); return; }
   const b = d.cur.body = migrateBody(d.tpl, d.cur.body || {}); // 前の版で作った資料は、いまの型に合わせる

@@ -306,7 +306,7 @@ assert.match(await toastText(), /チェックを付けてください/);
 await page.locator('#view table.docs thead input[type=checkbox]').check();
 await act('docIssue').click();
 await dlgBtn('発行する');
-assert.match(await dlg().locator('.paper').innerText(), /図書発行通知書[\s\S]*発-001[\s\S]*図-001[\s\S]*第2版[\s\S]*仕-001/);
+assert.match(await dlg().locator('.paper').innerText(), /発-001[\s\S]*図書発行通知書[\s\S]*図-001[\s\S]*第2版[\s\S]*仕-001/);
 await shot('issue_print');
 await closeDlg();
 s = await site();
@@ -1222,11 +1222,12 @@ if (part(3)) {
     const d1 = dw.worksheets[0], dc = cellsOf(d1);
     assert.deepEqual([d1.pageSetup.orientation, d1.pageSetup.scale, d1.pageSetup.paperSize, d1.views[0].showGridLines], ['portrait', 97, 9, false]);
     for (const k of ['日報', '発行日', '天気', '顧客', '作成', 'ご確認', '本日の人員', '本日の作業内容', '工程の進捗', '次回作業', '課題等', '写真']) assert.ok(dc.has(k), `日報の Excel に「${k}」`);
-    assert.equal(dc.get('日報').fill.fgColor.argb, 'FF1F3864'); assert.equal(dc.get('日報').font.color.argb, 'FFFFFFFF'); assert.equal(dc.get('日報').font.bold, true);   // 題の帯（紺に白い字）
-    assert.equal(dc.get('本日の人員').fill.fgColor.argb, 'FFE4E9F1'); assert.equal(dc.get('本日の人員').alignment.horizontal, 'distributed');
+    assert.ok(!['FF1F3864', 'FF44546A'].includes(dc.get('日報').fill?.fgColor?.argb)); assert.equal(dc.get('日報').font.bold, true); assert.equal(dc.get('日報').alignment.horizontal, 'center');   // 題は、帯なし・中央の太字（Ver1.30）
+    assert.equal(dc.get('本日の人員').fill.fgColor.argb, 'FFE7E6E6'); assert.ok(!dc.get('本日の人員').font.bold); assert.equal(dc.get('本日の人員').alignment.horizontal, 'distributed');
     assert.equal(dc.get('発行日').border.top.style, 'thin');
     // 押印欄：「ご確認」「作成」の見出しの下が空欄。印は、「作成」の欄の下に置く
-    const st = dc.get('作成'), im = d1.getImages().map(i => i.range).filter(r => r.ext.width === r.ext.height);
+    let st = null; d1.eachRow(r => r.eachCell(c => { if (c.master === c && c.value === '作成' && (!st || c.col > st.col)) st = c; }));   // 左の項目「作成」（名前）ではなく、右の押印欄の「作成」
+    const im = d1.getImages().map(i => i.range).filter(r => r.ext.width === r.ext.height);
     assert.equal(im.length, 1);
     const colX = n => { let x = 0; for (let c = 1; c <= n; c++) x += d1.getColumn(c).width * 7; return x; }, rowY = n => { let y = 0; for (let r = 1; r <= n; r++) y += d1.getRow(r).height / 0.75; return y; };
     const sx = colX(im[0].tl.nativeCol) + im[0].tl.nativeColOff / 9525, sy = rowY(im[0].tl.nativeRow) + im[0].tl.nativeRowOff / 9525;
@@ -1238,7 +1239,7 @@ if (part(3)) {
     assert.equal(d1.getImages().length, 3);                                                  // 印 ＋ 写真2枚
     assert.equal(dc.get('レール搬入').font.color.argb, 'FF2E7D32');                             // 完了した作業は緑の字
     const mixed = [...dc.keys()].find(k => /^全体の進捗/.test(k));
-    assert.deepEqual(dc.get(mixed).value.richText.map(u => !!u.font.bold), [true, false]);       // 1つのセルの中で、注記だけ細い字
+    assert.match(mixed, /^全体の進捗　予定 \d+%　実績 \d+%　完了 \d+件／\d+件$/);               // 画面向けの注記（※ …緑の字）は、紙に出さない
     // 帳票の幅は 190mm（718px）、高さは PDF の1ページに入る
     assert.ok(Math.abs(colX(d1.columnCount) - 718) < 2, `幅 ${colX(d1.columnCount)}`);
     assert.ok(rowY(d1.rowCount) < 1047 && (d1.rowBreaks || []).length === 0);
@@ -1256,14 +1257,14 @@ if (part(3)) {
     const yx = await (await JSZip.loadAsync(await z.files[docs.find(x => x.includes('要-001') && x.endsWith('.xlsx'))].async('nodebuffer'))).file('xl/worksheets/sheet1.xml').async('string');
     assert.match(yx, /<rowBreaks count="1" manualBreakCount="1">/);                           // PDF と同じ2ページ（同じ位置で改ページ）
     assert.match(yx, /<printOptions[^>]*horizontalCentered="1"/); assert.match(yx, /<pageSetup[^>]*scale="97"/);
-    assert.ok(cellsOf(ys).has('承認') && [...cellsOf(ys).keys()].some(k => /^1日目（2026年12月26日）/.test(k)));
+    assert.ok(cellsOf(ys).has('承認') && [...cellsOf(ys).keys()].some(k => /^1日目　2026年12月26日（土）/.test(k)));
     // 工程表（時間刻み）：題の帯・押印欄と印・棒（塗り）・入場人数の表。A4 横。2枚目に取り込み用の表
     const hw = await load('工程表（時間刻み）'), h1 = hw.worksheets[0], hc = cellsOf(h1);
     assert.deepEqual(hw.worksheets.map(w => w.name), ['工程表', '取り込み用']);
     assert.deepEqual([h1.pageSetup.orientation, h1.pageSetup.scale, h1.views[0].showGridLines], ['landscape', 97, false]);
     for (const k of ['御客様名称', '工事期間', '承認', '確認', '作成', '作業内容', '開始', '終了', '備考欄', '入場人数', '車両台数']) assert.ok(hc.has(k), `工程表（時間刻み）の Excel に「${k}」`);
     assert.ok([...hc.keys()].some(k => /^入場人数・/.test(k)));                               // 2行に折り返す項目名は、1行ごとのセル
-    assert.equal([...hc.keys()].filter(k => /^工程表/.test(k)).map(k => hc.get(k).fill.fgColor.argb)[0], 'FF1F3864');
+    assert.ok([...hc.keys()].filter(k => /^工程表/.test(k)).every(k => hc.get(k).fill?.fgColor?.argb !== 'FF1F3864'));   // 時間刻みの題も、帯なし
     let bars = 0; h1.eachRow(row => row.eachCell({ includeEmpty: true }, c => { if (c.fill?.fgColor?.argb === 'FF5B9BD5') bars++; }));
     assert.ok(bars > 20, `棒のセル ${bars}`);
     assert.ok(Math.abs(colX2(h1) - 1047) < 3, `幅 ${colX2(h1)}`);                             // 277mm
@@ -1271,7 +1272,7 @@ if (part(3)) {
     assert.deepEqual(iw.worksheets.map(w => w.name), ['現場情報', '取り込み用']);              // 2枚目：出した Excel を読み戻すための表
     assert.deepEqual(tw.worksheets.map(w => w.name), ['課題管理表', '取り込み用']);
     assert.deepEqual([tw.worksheets[0].pageSetup.orientation, lw.worksheets[0].pageSetup.orientation, lw.worksheets.length], ['landscape', 'landscape', 1]);
-    assert.equal(cellsOf(tw.worksheets[0]).get('No.').fill.fgColor.argb, 'FF1F3864');         // 一覧の見出しは紺
+    assert.equal(cellsOf(tw.worksheets[0]).get('No.').fill.fgColor.argb, 'FFE7E6E6');         // 一覧の見出しは、薄い灰
     ok('Excel：現場情報・日報・月報・TODO・台帳・型から作った文書は、印刷・PDF と同じ見た目（押印欄・作成者の印・写真・色・罫線・改ページ）');
   }
   // 写真は files に入り、開くと戻る。資料フォルダは読まない
@@ -1818,9 +1819,28 @@ if (part(4)) {
   if (out) await h.screenshot({ path: join(out, 'v126_home_pc.png') });
   ok('ホーム：サンプルを足すとホームで開き、工期の目盛り（今日の印）・進捗・今日やること・今日の作業・TODO・最近の資料・連絡先が出る');
 
-  // 今日の日報を書く：無ければ作って開く（前の日報から引き継ぐ）。あれば、それを開く
-  assert.equal(await h.locator('[data-act="homeDaily"]').innerText(), '今日の日報を書く');
-  await h.click('[data-act="homeDaily"]');
+  // 今日の流れ：4段。何も作っていない日は、朝礼の段が「つぎにすること」
+  const flow = () => h.locator('#homeFlow .flow > li').evaluateAll(els => els.map(e => [e.dataset.state, ...[...e.querySelectorAll('[data-flow]')].map(b => `${b.dataset.flow}:${b.dataset.state}`)].join(' ')));
+  const fbtn = k => h.locator(`#homeFlow [data-flow="${k}"]`);
+  assert.deepEqual(await flow(), ['now shiji:yet ky:yet', 'yet photo:opt progress:yet', 'yet daily:yet', 'yet report:yet nextShiji:yet']);
+  assert.match(await h.locator('#homeFlow h3').innerText(), /^今日の流れ　12\/28（月）$/);
+  assert.equal(await h.locator('#homeFlow .next').getAttribute('data-flow'), 'shiji');
+  assert.match(await fbtn('nextShiji').innerText(), /12\/29（火）の作業指示書/);
+  // 作業指示書・KYシート：無ければ、その日の分を作って開く。もう一度押すと、同じ物を開く（2つ作らない）
+  const nDocs = (await hs()).docs.length;
+  for (const [k, tpl, date] of [['shiji', 'shiji', '2026-12-28'], ['ky', 'ky', '2026-12-28'], ['nextShiji', 'shiji', '2026-12-29']]) {
+    await fbtn(k).click();
+    const made = (await hs()).docs.at(-1);
+    assert.deepEqual([made.tpl, made.cur.body.date], [tpl, date]);
+    assert.equal(await h.locator('.modal .head b').last().innerText(), made.title);
+    await h.locator('.modal .head .x').last().click();
+  }
+  assert.equal((await hs()).docs.length, nDocs + 3);
+  await fbtn('shiji').click(); assert.match(await h.locator('.modal .head b').last().innerText(), /作業指示書/); await h.locator('.modal .head .x').last().click();
+  assert.equal((await hs()).docs.length, nDocs + 3);
+  assert.deepEqual(await flow(), ['done shiji:done ky:done', 'yet photo:opt progress:yet', 'yet daily:yet', 'now report:yet nextShiji:done']);
+  // 日報：無ければ作って開く（前の日報から引き継ぐ）。あれば、それを開く
+  await fbtn('daily').click();
   assert.equal(await onTab(), 'daily');
   const sd = await hs();
   assert.deepEqual(sd.daily.map(d => d.date).sort(), ['2026-12-26', '2026-12-28']);
@@ -1829,27 +1849,33 @@ if (part(4)) {
   assert.deepEqual(dNew.workers.map(w => w.name), dOld.workers.map(w => w.name)); assert.ok(dNew.workers.length > 0);
   assert.match(await h.locator('#toasts .toast').last().innerText(), /今日の日報を作りました（12\/26（土）の日報から、設備名称と作業者を引き継いでいます）/);
   await go('home');
-  assert.equal(await h.locator('[data-act="homeDaily"]').innerText(), '今日の日報を開く');
+  assert.equal(await fbtn('daily').getAttribute('data-state'), 'doing'); assert.match(await fbtn('daily').innerText(), /書きかけ/);
   assert.deepEqual(await h.locator('#homeTasks [data-kind]').evaluateAll(els => els.map(e => e.dataset.kind)), ['dailyMissing', 'overdue', 'late', 'next']);
-  await h.click('[data-act="homeDaily"]');
+  await fbtn('daily').click();
   assert.equal((await hs()).daily.length, 2);                               // 2つ目は作らない
   assert.equal(await h.inputValue('#dailySel'), dNew.id);
   // 写真を入れる：今日の日報の、写真の所へ
   await h.selectOption('#dailySel', dOld.id);
-  await go('home'); await h.click('[data-act="homePhoto"]');
+  await go('home'); await fbtn('photo').click();
   assert.equal(await onTab(), 'daily'); assert.equal(await h.inputValue('#dailySel'), dNew.id);
   await h.waitForFunction(() => document.activeElement?.dataset?.act === 'photoAdd');
   const vb = await h.locator('#dailyPhotos').boundingBox();
   assert.ok(vb.y >= 0 && vb.y < 860, JSON.stringify(vb));
+  // 作業の進捗：今日の日報の、進捗の欄へ。入れると「できた」になる
+  await go('home'); await fbtn('progress').click();
+  assert.equal(await onTab(), 'daily'); await h.waitForFunction(() => document.activeElement?.closest('.card')?.querySelector('h3')?.textContent.startsWith('工程表の作業'));
   // 報告メール・工程表・行から各タブへ
-  await go('home'); await h.click('[data-act="homeReport"]');
+  await go('home'); await fbtn('report').click();
   assert.equal(await h.locator('.modal .head b').last().innerText(), '報告メール');
+  await h.locator('.modal').last().getByRole('button', { name: '本文をコピー' }).click();   // 文を作った時刻が、今日の日報に残る
   await h.locator('.modal .head .x').last().click();
-  await h.click('[data-act="homeSched"]'); assert.equal(await onTab(), 'sched');
+  assert.equal(await fbtn('report').getAttribute('data-state'), 'done'); assert.match(await fbtn('report').innerText(), /作成 \d+:\d\d/);
+  assert.ok((await hs()).daily.find(x => x.id === dNew.id).mailed && !(await hs()).daily.find(x => x.id === dOld.id).mailed);
+  await h.click('[data-act="homeToSched"]'); assert.equal(await onTab(), 'sched');
   await go('home'); await h.click('#homeTasks [data-kind="overdue"]'); assert.equal(await onTab(), 'todo');
   await go('home'); await h.click('#homeTasks [data-kind="dailyMissing"]'); assert.equal(await onTab(), 'daily'); assert.equal((await hs()).daily.length, 2);
   await go('home'); await h.locator('#homeDocs [data-doc]').first().click(); assert.equal(await onTab(), 'shiryo');
-  ok('ホーム：「今日の日報を書く／開く」「写真を入れる」「報告メール」「工程表を見る」と、行を押して各タブへ行ける');
+  ok('ホーム：今日の流れ（作業指示書・KYシート・写真・進捗・日報・報告メール・つぎの作業指示書）から、作る・開く。行を押して各タブへ行ける');
 
   // 開き直すと、ホームで開く。新しい現場は、現場情報で開き、ホームには「まず入れるもの」が出る
   await h.evaluate(() => window.__sekou.flush());
@@ -1877,7 +1903,7 @@ if (part(4)) {
   assert.match(await h.locator('#siteName').innerText(), /サンプル物流株式会社/);
   const mark = async k => { const m = h.locator(`#tabs [data-tab="${k}"] .mark`); return (await m.isVisible()) ? [await m.innerText(), await m.getAttribute('class')] : null; };
   assert.deepEqual([await mark('sched'), await mark('daily'), await mark('todo'), await mark('shiryo'), await mark('zumen'), await mark('home')],
-    [['遅れ 4', 'mark m-bad'], ['未作成 1日', 'mark m-bad'], ['期限切れ 1', 'mark m-bad'], ['3', 'mark'], null, null]);
+    [['遅れ 4', 'mark m-bad'], ['未作成 1日', 'mark m-bad'], ['期限切れ 1', 'mark m-bad'], ['6', 'mark'], null, null]);
   // 工程表：作業の表の右に、日付の位置に合った棒が出る。印は、直すとすぐ変わる
   await go('sched');
   const bars = () => h.evaluate(() => { const days = [...document.querySelectorAll('.gdays > span')].map(x => x.getBoundingClientRect()); return [...document.querySelectorAll('.gcard tbody tr')].map(tr => ['bp', 'ba'].map(c => { const b = tr.querySelector('.' + c)?.getBoundingClientRect(); if (!b) return ''; const a = days.findIndex(d => Math.abs(d.left - b.left) < 2), z = days.findIndex(d => Math.abs(d.right - b.right) < 2); return `${a}-${z}`; })); });

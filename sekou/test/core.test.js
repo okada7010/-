@@ -952,7 +952,7 @@ test('日報：工程の進捗に、工程表の全部の作業が出る。完�
   let all = L.dailyAllProgress(site, d);
   assert.equal(all.length, 1); assert.equal(all[0].rows.length, named.length);          // 進捗率を入れていなくても、全部の作業が出る
   let html = R.dailyHtml(site, d, 'houkoku');
-  assert.match(html, /class="gf-title"[^>]*>(<[^>]+>)*日報/);                              // 題は「日報」
+  assert.match(html, /class="gf-title[^>]*>(<[^>]+>)*日報/);                              // 題は「日報」
   assert.ok(!html.includes('作業報告書'));
   for (const x of named) assert.ok(html.includes(`>${x.name}<`), x.name);
   assert.ok(html.indexOf('工程の進捗') > html.indexOf('本日の作業内容') && html.indexOf('工程の進捗') < html.indexOf('次回作業'));
@@ -966,7 +966,7 @@ test('日報：工程の進捗に、工程表の全部の作業が出る。完�
   const done = L.dailyAllProgress(site, d)[0];
   assert.equal((html.match(/<tr class="done">/g) || []).length, done.done);
   assert.ok(done.done >= 1 && done.done < done.rows.length);
-  assert.match(html, new RegExp(`完了 ${done.done} ／ ${done.rows.length} 件`));
+  assert.match(html, new RegExp(`完了 ${done.done}件／${done.rows.length}件`));
   assert.match(R.PRINT_CSS, /table\.prog tr\.done td \{ color: #2e7d32; \}/);
   assert.ok(!/工程の進捗/.test(R.dailyHtml(site, d, 'al')));                              // 現場用日報（作業者の時間の表）には出さない
   // 前の日の日報には、その日の時点の値が出る（後の日報で入れた 100% は出ない）
@@ -1137,6 +1137,9 @@ test('現場情報：設備概要の表も、Excel と JSON から取り込め�
 test('施工資料：工程表が2つ以上あるとき、施工フローは工程表ごとに見出しを分ける。選んだ工程表だけにもできる', () => {
   const site = sampleSite();
   assert.ok(site.schedules.length >= 2);
+  // 1日刻みと時間刻みに同じ作業が入っているだけなら、2度書かない
+  assert.equal((newBody('youryou', site).flow.match(/^1日目　2026年12月26日（土）　レール搬入、/gm) || []).length, 1); assert.ok(!newBody('youryou', site).flow.includes('【'));
+  site.schedules[1].tasks[0].name = 'レール搬入（2台）';
   const all = newBody('youryou', site).flow;
   for (const s of site.schedules) assert.ok(all.includes(`【${s.name}】`), s.name);
   const one = newBody('youryou', site, { schedId: site.schedules[1].id }).flow;
@@ -1591,7 +1594,7 @@ test('保存：これまでに作った資料の一覧（Excel・PDF）。現場
     assert.ok(html.startsWith('<div class="rp" lang="ja">') && !html.includes('undefined'), j.name);
     assert.ok((await X.toBuffer(wb)).length > 1000, j.name);
   }
-  assert.match(by('日報_').html({ urls: {} }), /class="gf-title"[^>]*>(<[^>]+>)*日報/);
+  assert.match(by('日報_').html({ urls: {} }), /class="gf-title[^>]*>(<[^>]+>)*日報/);
   // 同じ名前は (2) を付ける。発行の記録があれば、通知書（PDF だけ）も出す。空の現場は、何も出さない
   s.daily.push({ ...newDaily('2026-12-26') });
   s.issues.push(newIssue(s, { docIds: [s.docs[0].id], to: 'サンプル物流株式会社' }));
@@ -1915,7 +1918,7 @@ test('印刷の罫線：4辺が同じ罫線の枠は、上の辺を別に描く�
   const PRINT_CSS = R.PRINT_CSS;
   const rule = /\.rp \.sec, \.rp \.ph figure, \.rp \.box, \.rp \.legend i \{ border-top-width: 0; padding-top: 1px; position: relative; \}/;
   assert.match(PRINT_CSS, rule);
-  assert.match(PRINT_CSS, /\.rp \.sec::before, \.rp \.ph figure::before, \.rp \.box::before, \.rp \.legend i::before \{ content: ''; position: absolute; left: -1px; right: -1px; top: 0; border-top: 1px solid #a6a6a6; \}/);
+  assert.match(PRINT_CSS, /\.rp \.sec::before, \.rp \.ph figure::before, \.rp \.box::before, \.rp \.legend i::before \{ content: ''; position: absolute; left: -1px; right: -1px; top: 0; border-top: 1px solid #000; \}/);
   // この指定は、もとの罫線の指定より後ろにある（後ろが勝つ）
   const at = PRINT_CSS.search(rule);
   for (const sel of ['.rp .sec { display: grid;', '.rp .ph figure { margin: 0; border: 1px solid', '.rp .box { border: 1px solid', '.rp .legend i { display: inline-block;']) assert.ok(PRINT_CSS.indexOf(sel) >= 0 && PRINT_CSS.indexOf(sel) < at, sel);
@@ -2894,4 +2897,57 @@ test('左メニュー：まだの日報・遅れている作業・期限切れ�
   assert.deepEqual([navMarks(s, '2026-12-20').todo.text, navMarks(s, '2026-12-20').todo.level], ['1', '']);
   // 何も無い現場・現場が無いときは、印を出さない
   assert.deepEqual(navMarks(newSiteH(), '2026-12-28'), {}); assert.deepEqual(navMarks(null, '2026-12-28'), {});
+});
+
+test('帳票の見た目：社内の様式（作業指示書）にそろえる。色の帯・画面向けの説明・「（記入なし）」を、紙に出さない', () => {
+  const s = sampleSite(), y = s.docs.find(d => d.tpl === 'youryou');
+  const kk = newDoc({ group: 'shiryo', type: '施工計画書', title: '施工計画書', tpl: 'keikaku', body: newBody('keikaku', s), by: '施工 花子', date: '2026-12-22' });
+  const issue = { no: '発-001', date: '2026-12-26', to: 'サンプル物流株式会社', purpose: '確認用', memo: '', by: '施工 花子', items: [] };
+  const all = { 日報: R.dailyHtml(s, s.daily[0], 'houkoku'), 月報: R.monthlyHtml(s, '2026-12'), TODO: R.todoHtml(s, s.todos), 台帳: R.ledgerHtml(s, 'shiryo'), 現場情報: R.infoHtml(s), 要領書: R.docHtml(s, y), 計画書: R.docHtml(s, kk), 通知書: R.issueHtml(s, issue) };
+  for (const [k, html] of Object.entries(all)) {
+    assert.ok(!/（記入なし）|このツールで作成|※ 完了した作業は|はありません/.test(html), k);
+    assert.ok(html.includes('株式会社APT'), `${k}：会社名`);
+  }
+  // 項目名の（　）は、書く人への説明なので、紙には出さない（画面には出る）
+  assert.match(all.要領書, /<span>8\. 品質管理<\/span>/); assert.match(all.計画書, /<span>6\. 要望事項<\/span>/);
+  assert.match(TEMPLATES.youryou.fields.find(f => f.k === 'hinshitsu').label, /精度の基準/);
+  // 行の無い表は、書き込める空の行を1つ
+  assert.match(all.要領書, /<tr class="blank">(<td><\/td>){4}<\/tr>/);
+  // 送付状：宛先、題、「記」、「以上」の順
+  assert.ok(['サンプル物流株式会社　御中', '図書発行通知書', '下記のとおり', '>記<', '確認用', '>以上<'].map(x => all.通知書.indexOf(x)).every((v, n, a) => v > 0 && (!n || v > a[n - 1])));
+  for (const [to, n] of [['サンプル物流株式会社　設備課　検査 三郎 様', 0], ['サンプル物流株式会社 御中', 1]]) assert.equal((R.issueHtml(s, { ...issue, to }).match(/御中/g) || []).length, n, to);   // 敬称を重ねない
+  // 紺の帯は、工程表（1日刻み。もらった様式）だけ
+  const css = R.PRINT_CSS.split('\n').filter(l => /#1f3864|#44546a|#e4e9f1/.test(l));
+  assert.ok(css.every(l => /\.gf-title|\.gf-meta th\.lab|\.gantt\.gd|\.kpi/.test(l)), css.join('\n'));
+  // 決まり文句を、事実のように入れない（試運転の日程は、工程表に書いてあるとは限らない）
+  assert.ok(!/最終日の午後|翌日の午前|定めるものです/.test(JSON.stringify(newBody('youryou', s))));
+  // 計画書の1章と2章で、同じことを2度書かない
+  assert.ok(!newBody('keikaku', s).naiyo.includes('工期'));
+});
+
+test('ホームの「今日の流れ」：朝礼まで → 作業中 → 作業が終わったら → 帰る前に。できた物と、つぎにする物が分かる', () => {
+  const s = sampleSite(), f = (iso = '2026-12-26') => homeSummary(s, iso).flow;
+  const st = x => x.stages.map(g => [g.name, g.state, g.items.map(i => `${i.kind}:${i.state}`).join(' ')]);
+  // サンプルの 12/26：指示書・KY・日報はできている。報告と、つぎの作業日の指示書がまだ
+  assert.deepEqual(st(f()), [['朝礼まで', 'done', 'shiji:done ky:done'], ['作業中', 'done', 'photo:opt progress:done'], ['作業が終わったら', 'done', 'daily:done'], ['帰る前に', 'now', 'report:yet nextShiji:yet']]);
+  assert.equal(f().stages[1].items[1].note, '3件'); assert.equal(f().stages[3].items[1].name, '12/27（日）の作業指示書'); assert.equal(f().stages[3].items[1].date, '2026-12-27');
+  assert.equal(f().stages[0].items[0].id, s.docs.find(d => d.tpl === 'shiji').id);
+  s.daily[0].mailed = '2026-12-26T17:32:00+09:00'; assert.equal(f().stages[3].items[0].state, 'done');
+  // 何も作っていない作業日：朝礼から
+  assert.deepEqual(st(f('2026-12-28')).map(x => x[1]), ['now', 'yet', 'yet', 'yet']);
+  // 指示書や KYシートを使わない日でも、日報まで進んでいれば、つぎは「帰る前に」
+  const d = newDaily('2026-12-28'); s.daily.push(d);
+  assert.equal(f('2026-12-28').stages[2].items[0].state, 'doing');                 // 作っただけで、作業内容が空
+  assert.deepEqual(st(f('2026-12-28')).map(x => x[1]), ['yet', 'yet', 'now', 'yet']);
+  d.work = '・組み換え'; assert.deepEqual(st(f('2026-12-28')).map(x => x[1]), ['yet', 'yet', 'done', 'now']);
+  assert.equal(f('2026-12-28').active, true);
+  // 作業の無い日・廃止した資料・最後の日
+  assert.equal(f('2026-12-20').active, false); assert.ok(f('2026-12-20').stages.every(g => g.state !== 'now'));
+  s.docs.find(x => x.tpl === 'ky').status = '廃止'; assert.equal(f().stages[0].items[1].state, 'yet');
+  assert.deepEqual(f('2027-01-04').stages[3].items.map(i => i.kind), ['report']);
+  assert.equal(carryDaily(s.daily[0], '2026-12-29').mailed, undefined);
+  // 1日刻みの工程表が無い現場：進捗は無くてよい（作業中の段で止まらない）
+  const h = sampleSite(); h.schedules = h.schedules.filter(x => x.unit === 'hour'); h.daily = [];
+  for (const [tpl, type] of [['shiji', '作業指示書'], ['ky', 'KYシート']]) h.docs.push(newDoc({ group: 'shiryo', type, title: type, tpl, body: newBody(tpl, h, { date: '2026-12-28' }), by: '', date: '2026-12-28' }));
+  assert.deepEqual(st(homeSummary(h, '2026-12-28').flow).map(x => x[1]), ['done', 'yet', 'now', 'yet']);
 });
