@@ -395,6 +395,9 @@ assert.equal(smp.info.koji, '走行レール・車輪・昇降装置交換工事
 assert.deepEqual(smp.schedules.map(x => [x.name, x.unit, x.tasks.length, x.notes.length]), [['工程表', 'day', 11, 9], ['工程表（時間刻み）', 'hour', 11, 9]]);
 assert.equal(await page.inputValue('#schedUnit'), 'day');
 assert.equal(await page.locator('#gantt .gantt.gd').count(), 1);
+// 字と罫線のあいだ：項目の字は、マスの端から 3px 以上はなれている（予定・実績・日付・進捗率・状態）
+const gap = await page.evaluate(() => Math.min(...[...document.querySelectorAll('#gantt .gd tbody td.yj, #gantt .gd tbody td.in, #gantt .gd tbody td.st')].filter(c => c.textContent.trim() && !c.closest('tr.sum')).flatMap(c => { const g = document.createRange(); g.selectNodeContents(c); const a = g.getBoundingClientRect(), b = c.getBoundingClientRect(); return [a.left - b.left, b.right - a.right, a.top - b.top, b.bottom - a.bottom]; })));
+assert.ok(gap >= 3, `ガントの字と罫線のあいだ ${gap}px`);
 assert.equal(await page.locator('#gantt .slot.gplan').count(), 18); // 予定の棒：10 作業の日数の合計（立会は ◆）
 const smpKpi = (await page.locator('#schedKpi').innerText()).replace(/\s+/g, ' ');
 assert.match(smpKpi, /次の検査・立会 1\/4（月） 本稼働立会/); assert.match(smpKpi, /工期 10日/); assert.match(smpKpi, /遅延工程 0件/);
@@ -1234,6 +1237,11 @@ ok('保存場所が使えないブラウザでも、ファイルの取り出し�
     // 帳票の幅は 190mm（718px）、高さは PDF の1ページに入る
     assert.ok(Math.abs(colX(d1.columnCount) - 718) < 2, `幅 ${colX(d1.columnCount)}`);
     assert.ok(rowY(d1.rowCount) < 1047 && (d1.rowBreaks || []).length === 0);
+    // Ver1.28：あとから直しやすい（細い列・行を作らない。文は1つのセル。数は数）
+    const cut = ws => [ws.columns.length, ws.rowCount];
+    assert.ok(cut(d1)[0] <= 13 && cut(d1)[1] <= 34, `日報の列・行 ${cut(d1)}`);
+    assert.ok([...dc.values()].some(c => typeof c.value === 'string' && c.value.split('\n').length >= 3 && c.alignment.wrapText), '本日の作業内容が、1つのセル');
+    let nums = 0; d1.eachRow(r => r.eachCell(c => { if (c.master === c && typeof c.value === 'number') nums++; })); assert.ok(nums >= 10, `数のセル ${nums}`);
     const d2c = cellsOf(dw.worksheets[1]);
     for (const k of ['現場用日報', '承認', '担当', '会社', '氏名']) assert.ok(d2c.has(k), `現場用日報の Excel に「${k}」`);
     const mw = await load('04_月報/'), mc = cellsOf(mw.worksheets[0]);

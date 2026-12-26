@@ -537,7 +537,7 @@ test('ガント（Excel）：添付の様式（施工工程表）と同じ並び
   // 用紙・固定・列（A〜K が項目、L〜N はかくれた計算の列、O から日付）
   assert.deepEqual([g.pageSetup.paperSize, g.pageSetup.orientation, g.pageSetup.fitToWidth, g.pageSetup.fitToHeight, g.pageSetup.printTitlesRow], [8, 'landscape', 1, 1, '9:11']);
   assert.deepEqual([g.views[0].xSplit, g.views[0].ySplit, g.views[0].showGridLines], [14, 11, false]);
-  assert.deepEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 15, 91].map(c => g.getColumn(c).width), [4, 9, 22, 14, 6, 4.5, 7, 7, 5, 7, 7, 2.7, 2.7]);
+  assert.deepEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 15, 91].map(c => g.getColumn(c).width), [5, 11.5, 28, 17, 8.5, 7, 9.5, 9.5, 6.5, 9, 10, 2.7, 2.7]);
   assert.deepEqual([12, 13, 14].map(c => g.getColumn(c).hidden), [true, true, true]);
   // 題・工事の項目・押印欄
   assert.equal(v('A1'), '施工管理工程表'); assert.equal(g.getCell('A1').font.name, 'Meiryo UI'); assert.equal(g.getCell('A1').font.size, 18);
@@ -818,13 +818,20 @@ test('ガント（帳票）：印刷・PDF も Excel の様式と同じ並び（
   assert.ok(/<td class="in name"/.test(g) && /<td class="in c kb ms"/.test(g) && /class="in c pg"[^>]*60%/.test(g));
   s.name = '工程表';
   assert.match(R.scheduleHtml(site, s), /<div class="gf-title">施工管理工程表<\/div>/);
-  // 作業の枠は、作業の数だけ（下に空の枠を出さない）。作業が少ないときは、行を高くする（class="gf roomy"）
+  // 作業の枠は、作業の数だけ（下に空の枠を出さない）。行の高さは、高い段から始めて、入りきらなければ下げる（fitRows）
   const slots = x => (x.match(/class="yj yp"/g) || []).length;
   assert.equal(slots(R.scheduleHtml(site, s)), 15); assert.ok(!R.scheduleHtml(site, s).includes('class="pad"'));
   assert.equal(slots(R.ganttTable(s)), 15);
-  assert.ok(!R.scheduleHtml(site, s).includes('class="gf roomy"'));
+  assert.ok(R.scheduleHtml(site, s).includes('class="gf roomy r3"'));
   s.tasks.length = 14;
-  assert.ok(R.scheduleHtml(site, s).includes('class="gf roomy"'));
+  const step = n => { const c = new Set(['gf', 'roomy', 'r3']); let k = 0; R.fitRows({ querySelector: () => ({ classList: { add: x => c.add(x), remove: x => c.delete(x) } }) }, () => k++ < n); return [...c].join(' '); };
+  assert.deepEqual([0, 1, 2, 3, 9].map(step), ['gf roomy r3', 'gf roomy', 'gf mid', 'gf', 'gf']);
+  R.fitRows({ querySelector: () => null }, () => true);                // 時間刻みの工程表など、対象のない帳票では何もしない
+  // 項目の幅：日付（12/26）・進捗率（100%）・状態（未着手）の左右に、すき間がある。日数が多いときは、日付の列に幅を回す
+  const wOf = html => [...html.matchAll(/<col style="width:([\d.]+)%"/g)].slice(0, 11).map(m => +m[1]);
+  const short = R.ganttTable({ ...s, tasks: [newTask({ name: '据付', sd: '2026-12-01', ed: '2026-12-10' })] }), many = R.ganttTable(s), a = wOf(short), b = wOf(many);
+  assert.ok(!short.includes('dense') && a[5] >= 3.2 && a[6] >= 3.6 && a[7] >= 3.6 && a[9] >= 3.9 && a[10] >= 3.8, String(a));
+  assert.ok(many.includes('class="gantt gd dense"') && b[6] < a[6] && b[6] >= 2.9, String(b));
   for (let n = 0; n < 16; n++) s.tasks.push(newTask({ name: `追加${n}`, sd: '2026-12-10', ed: '2026-12-11' }));
   assert.equal(slots(R.scheduleHtml(site, s)), 30);
 });
@@ -2604,41 +2611,72 @@ test('方眼の Excel：箱の端が列・行の境目になり、文字・地�
   });
   const ws = wb.worksheets[0];
   assert.equal(ws.name, '日報');
-  // 列：0・6・100・106・300（近い端 30 と 30.6 は、同じ境目）
-  assert.deepEqual([1, 2, 3, 4].map(c => ws.getColumn(c).width), [colWidth(6), colWidth(94), colWidth(6), colWidth(194)]);
+  // 列：0・100・300。題の字の左の 6px や、値の字下げの 6px のために、細い列を作らない
+  assert.deepEqual([ws.columnCount, ws.getColumn(1).width, ws.getColumn(2).width], [2, colWidth(100), colWidth(200)]);
   assert.equal(colWidth(7), 1); assert.equal(colWidth(64), 9.14);                     // 書いた幅 × 7 が px（Excel の標準の幅 9.14 ＝ 64px）
-  assert.deepEqual([1, 2, 3, 4, 5, 6, 7, 8].map(r => ws.getRow(r).height), [1.5, 12, 1.5, 7.5, 18.75, 18.75, 7.5, 37.5]);   // 0・2・18・20・30・55・80・90・140
+  assert.deepEqual([1, 2, 3, 4, 5, 6].map(r => ws.getRow(r).height), [15, 7.5, 18.75, 28.1, 7.5, 37.5]);   // 0・20・30・55・80・90・140。4行目は、2行の文が入る高さにする。表と表のあいだの空き（2・5行目）は残す
   // 題：帯の色の上に、白い太字
-  assert.equal(ws.getCell('B2').value, '日報');
-  assert.equal(ws.getCell('B2').fill.fgColor.argb, 'FF1F3864'); assert.equal(ws.getCell('D1').fill.fgColor.argb, 'FF1F3864');
-  assert.deepEqual([ws.getCell('B2').font.bold, ws.getCell('B2').font.size, ws.getCell('B2').font.color.argb, ws.getCell('B2').font.name], [true, 12, 'FFFFFFFF', 'Meiryo UI']);
-  assert.ok(ws.model.merges.includes('B2:C2'));
-  // 表：見出し（均等割り付け）と値。結合、罫線は外側のマスに
-  assert.ok(ws.model.merges.includes('A5:B5')); assert.ok(ws.model.merges.includes('C5:D5')); assert.ok(ws.model.merges.includes('C6:D6'));
-  assert.equal(ws.getCell('A5').value, '発行日'); assert.equal(ws.getCell('A5').alignment.horizontal, 'distributed'); assert.equal(ws.getCell('A5').alignment.shrinkToFit, true);
-  assert.equal(ws.getCell('A5').fill.fgColor.argb, 'FFE4E9F1'); assert.equal(ws.getCell('C5').fill, undefined);
-  assert.equal(ws.getCell('C5').value, '2026年12月26日'); assert.equal(ws.getCell('C5').alignment.vertical, 'top');
-  assert.equal(ws.getCell('C5').alignment.indent, 1); assert.equal(ws.getCell('A5').alignment.indent, undefined);   // 字下げ（左の余白）
+  assert.equal(ws.getCell('A1').value, '日報'); assert.equal(ws.getCell('A1').alignment.indent, 1);   // 左の 6px は、字下げで残す
+  assert.equal(ws.getCell('A1').fill.fgColor.argb, 'FF1F3864'); assert.equal(ws.getCell('B1').fill.fgColor.argb, 'FF1F3864');
+  assert.deepEqual([ws.getCell('A1').font.bold, ws.getCell('A1').font.size, ws.getCell('A1').font.color.argb, ws.getCell('A1').font.name], [true, 12, 'FFFFFFFF', 'Meiryo UI']);
+  // 表：見出し（均等割り付け）と値。1つの欄＝1つのセル（結合なし）
+  assert.deepEqual(ws.model.merges, []);
+  assert.equal(ws.getCell('A3').value, '発行日'); assert.equal(ws.getCell('A3').alignment.horizontal, 'distributed'); assert.equal(ws.getCell('A3').alignment.shrinkToFit, true);
+  assert.equal(ws.getCell('A3').fill.fgColor.argb, 'FFE4E9F1'); assert.equal(ws.getCell('B3').fill, undefined);
+  assert.equal(ws.getCell('B3').value, '2026年12月26日'); assert.equal(ws.getCell('B3').alignment.vertical, 'top');
+  assert.equal(ws.getCell('B3').alignment.indent, 1); assert.equal(ws.getCell('A3').alignment.indent, 1);   // 字下げ（左の余白。均等割り付けは、両端を空ける）
   // 1つの箱の中で字が変わるとき（注記だけ小さく、など）は、字ごとの書式で入れる。まん中にそろえる箱は、字下げしない
-  assert.deepEqual(ws.getCell('A6').value.richText.map(u => [u.text, u.font.size, u.font.bold, u.font.color.argb]), [['内容', 8, true, 'FF1F3864'], ['※', 6, false, 'FF595959']]);
-  assert.equal(ws.getCell('A6').alignment.indent, undefined);
-  assert.equal(ws.getCell('C6').value, 'レール搬入\nレール交換'); assert.equal(ws.getCell('C6').alignment.wrapText, true); assert.equal(ws.getCell('C6').alignment.shrinkToFit, undefined);
-  assert.equal(ws.getCell('A5').border.left.style, 'thin'); assert.equal(ws.getCell('A5').border.top.color.argb, 'FFA6A6A6'); assert.equal(ws.getCell('B5').border.right.style, 'thin');
-  assert.equal(ws.getCell('B5').border.left, undefined);                              // 結合の中には線を引かない
-  assert.equal(ws.getCell('D6').border.right.style, 'thin'); assert.equal(ws.getCell('D6').border.bottom.style, 'thin');
-  assert.equal(ws.getCell('A8').border.bottom.style, 'medium'); assert.equal(ws.getCell('D8').border.bottom.color.argb, 'FF000000');
-  assert.equal(ws.getCell('A8').value, null);                                         // 空白だけの文字は入れない
+  assert.deepEqual(ws.getCell('A4').value.richText.map(u => [u.text, u.font.size, u.font.bold, u.font.color.argb]), [['内容', 8, true, 'FF1F3864'], ['※', 6, false, 'FF595959']]);
+  assert.equal(ws.getCell('A4').alignment.indent, undefined);
+  assert.equal(ws.getCell('B4').value, 'レール搬入\nレール交換'); assert.equal(ws.getCell('B4').alignment.wrapText, true); assert.equal(ws.getCell('B4').alignment.shrinkToFit, undefined);
+  assert.equal(ws.getCell('A3').border.left.style, 'thin'); assert.equal(ws.getCell('A3').border.top.color.argb, 'FFA6A6A6'); assert.equal(ws.getCell('A3').border.right.style, 'thin');
+  assert.equal(ws.getCell('B4').border.right.style, 'thin'); assert.equal(ws.getCell('B4').border.bottom.style, 'thin');
+  assert.equal(ws.getCell('A6').border.bottom.style, 'medium'); assert.equal(ws.getCell('B6').border.bottom.color.argb, 'FF000000');
+  assert.equal(ws.getCell('A6').value, null);                                         // 空白だけの文字は入れない
   // 絵
   const im = ws.getImages();
   assert.equal(im.length, 1);
-  assert.deepEqual([im[0].range.tl.nativeCol, im[0].range.tl.nativeColOff, im[0].range.tl.nativeRow, im[0].range.tl.nativeRowOff, im[0].range.ext.width], [3, 144 * 9525, 7, 2 * 9525, 40]);
-  // 印刷：A4 縦・97%（PDF とほぼ同じ大きさ）・まん中寄せ・目盛線なし。改ページは 90px の所（7行目の下）
+  assert.deepEqual([im[0].range.tl.nativeCol, im[0].range.tl.nativeColOff, im[0].range.tl.nativeRow, im[0].range.tl.nativeRowOff, im[0].range.ext.width], [1, 149 * 9525, 5, 2 * 9525, 40]);
+  // 印刷：A4 縦・97%（PDF とほぼ同じ大きさ）・まん中寄せ・目盛線なし。改ページは 90px の所（5行目の下）
   const ps = ws.pageSetup;
-  assert.equal(ps.orientation, 'portrait'); assert.equal(ps.paperSize, 9); assert.equal(ps.scale, 97); assert.equal(ps.horizontalCentered, true); assert.equal(ps.fitToPage, false); assert.equal(ps.printArea, 'A$1:D$8');
+  assert.equal(ps.orientation, 'portrait'); assert.equal(ps.paperSize, 9); assert.equal(ps.scale, 97); assert.equal(ps.horizontalCentered, true); assert.equal(ps.fitToPage, false); assert.equal(ps.printArea, 'A$1:B$6');
   assert.deepEqual([ps.margins.left, ps.margins.right, ps.margins.top, ps.margins.bottom].map(v => Math.round(v * 25.4)), [5, 5, 10, 5]);
   assert.equal(ws.views[0].showGridLines, false);
-  assert.deepEqual(ws.rowBreaks.map(b => b.id), [7]);
+  assert.deepEqual(ws.rowBreaks.map(b => b.id), [5]);
   assert.equal(gridWorkbook({ name: 'x', width: 10, height: 10, landscape: true }).worksheets[0].pageSetup.orientation, 'landscape');
+});
+
+test('方眼の Excel：あとから直しやすいように、列・行を刻みすぎない（近い境目はそろえる。時間の1枠・表と表の空きは残す。数は数で入れる。文は1つのセルで折り返す）', () => {
+  const C = '#a6a6a6', cell = (x, y, w, h, text, o = {}) => ({ t: { x, y, w, h, text, size: 12, align: 'left', valign: 'middle', tw: 30, ...o }, l: [{ x1: x, y1: y, x2: x + w, y2: y }, { x1: x, y1: y + h, x2: x + w, y2: y + h }, { x1: x, y1: y, x2: x, y2: y + h }, { x1: x + w, y1: y, x2: x + w, y2: y + h }].map(l => ({ ...l, style: 'thin', color: C })) });
+  const make = (cs, o = {}) => gridWorkbook({ name: 'x', width: 600, height: 200, texts: cs.map(c => c.t), lines: cs.flatMap(c => c.l), ...o }).worksheets[0];
+  // 上の表と下の表で、縦の線が 10px ずれている → 1本にそろえて、細い列を作らない。間の空き 8px は残す
+  const a = make([cell(0, 0, 200, 24, '上1'), cell(200, 0, 400, 24, '上2'), cell(0, 32, 210, 24, '下1'), cell(210, 32, 390, 24, '下2')]);
+  assert.deepEqual([a.columnCount, a.model.merges.length, a.getCell('B1').value, a.getCell('B3').value], [2, 0, '上2', '下2']);
+  assert.equal(a.getRow(2).height, 6);
+  // 1つの表の中の細い枠（時間刻みの工程表の1枠 9px）は、つぶさない
+  const slots = Array.from({ length: 10 }, (_, i) => ({ x: 300 + i * 9, y: 0, w: 9, h: 24, color: i % 2 ? '#5b9bd5' : '#ffffff' }));
+  const b = make([cell(0, 0, 300, 24, '作業')], { fills: slots });
+  assert.equal(b.columns.length, 12); assert.equal(b.getColumn(3).width, colWidth(9));
+  // 数だけのマスは、数で入れる。番号（001・桁の多いもの）・日付・単位つきは、文字のまま
+  const v = t => { const c = make([cell(0, 0, 200, 24, t)]).getCell('A1'); return [c.value, c.numFmt]; };
+  assert.deepEqual([v('3'), v('50%'), v('1.5'), v('0')], [[3, '0'], [0.5, '0%'], [1.5, '0.0'], [0, '0']]);
+  assert.deepEqual(['001', '12/26', '3人', '123456789', '+5'].map(t => v(t)[0]), ['001', '12/26', '3人', '123456789', '+5']);
+  // 折り返す文：1つのセルに入れ、入りきらなければ行を高くする。1ページを超えるときは、縮尺を下げる
+  const long = 'あ'.repeat(200), d = make([cell(0, 0, 600, 24, long, { wrap: true }), cell(0, 24, 600, 24, '次')]);
+  assert.equal(d.getCell('A1').value, long); assert.ok(d.getRow(1).height >= 5 * 9 * 1.4, String(d.getRow(1).height)); assert.equal(d.getRow(2).height, 18);
+  assert.equal(d.pageSetup.scale, 97);
+  assert.ok(make([cell(0, 0, 600, 900, 'あ\n'.repeat(80), { wrap: true })], { height: 900 }).pageSetup.scale < 80);
+});
+
+test('方眼の Excel：改ページの所の線は、箱のある側のページだけに引く（前のページの下に、次のページの線が残らない）', () => {
+  const C = '#a6a6a6', h = (y, x1 = 0, x2 = 300) => ({ x1, y1: y, x2, y2: y, style: 'thin', color: C }), v = (x, y1, y2) => ({ x1: x, y1, x2: x, y2, style: 'thin', color: C });
+  const t = (y, text) => ({ x: 0, y, w: 300, h: 100, text, size: 12, align: 'left', valign: 'top' });
+  // 前のページの箱が、改ページの所で閉じる → 下の線は前のページに
+  const a = gridWorkbook({ name: 'x', width: 300, height: 220, texts: [t(0, '前'), t(110, '後')], lines: [h(0), h(100), v(0, 0, 100), v(300, 0, 100), h(110), h(210), v(0, 110, 210), v(300, 110, 210)], breaks: [100] }).worksheets[0];
+  assert.equal(a.getCell('A1').border.bottom.style, 'thin'); assert.equal(a.getCell('A2').border?.top, undefined);
+  // 次のページの箱が、改ページの所から始まる → 線は次のページだけに
+  const b = gridWorkbook({ name: 'x', width: 300, height: 220, texts: [t(0, '前'), t(110, '後')], lines: [h(0), h(100), v(0, 0, 100), v(300, 0, 100), h(110), h(210), v(0, 110, 210), v(300, 110, 210)], breaks: [110] }).worksheets[0];
+  assert.equal(b.getCell('A3').border.top.style, 'thin'); assert.equal(b.getCell('A2').border?.bottom, undefined);
 });
 
 test('方眼の Excel：高すぎる行（Excel の上限 409pt を超える）は、いくつかの行に分ける。文字の箱は、分けた行をまとめて結合する', () => {

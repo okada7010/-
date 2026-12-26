@@ -106,7 +106,8 @@ export const PRINT_CSS = `
 .rp .gantt td.name { white-space: normal; }
 .rp .gantt.gd { font-size: 6.5pt; }
 .rp .gantt.gd th, .rp .gantt.gd td { padding: 0 .3mm; line-height: 1.12; vertical-align: middle; }
-.rp .gantt.gd td.c, .rp .gantt.gd td.yj, .rp .gantt.gd td.st { white-space: nowrap; padding: 0; letter-spacing: -.1pt; }
+.rp .gantt.gd td.c, .rp .gantt.gd td.yj, .rp .gantt.gd td.st { white-space: nowrap; padding: 0; }
+.rp .gantt.gd td.in, .rp .gantt.gd td.name { padding: 0 .8mm; }
 .rp .gantt.gd th { background: #1f3864; color: #fff; text-align: center; white-space: normal; }
 .rp .gantt.gd th.mon { text-align: left; }
 .rp .gantt.gd th.mon .mshort { display: block; overflow: hidden; white-space: nowrap; font-size: 5.2pt; letter-spacing: -.25pt; }
@@ -117,9 +118,13 @@ export const PRINT_CSS = `
 .rp .gantt.gd thead { display: table-header-group; }
 .rp .gantt.gd tr { break-inside: avoid; }
 .rp .gantt.gd td.slot { height: 2.75mm; text-align: center; font-size: 6pt; line-height: 1; color: #7030a0; overflow: visible; white-space: nowrap; border-color: #d9d9d9; padding: 0; }
-/* 作業が少ない工程表は、行を高く・字を大きくする（空の枠は出さない） */
+/* 行の高さは、1ページに入るいちばん高いものにする（r3 → roomy → mid → 何もなし。fitRows）。字と罫線のあいだを空けるため */
+.rp .gf.mid .gantt.gd { font-size: 7pt; }
+.rp .gf.mid .gantt.gd td.slot { height: 3.5mm; }
 .rp .gf.roomy .gantt.gd { font-size: 7.5pt; }
-.rp .gf.roomy .gantt.gd td.slot { height: 4.2mm; font-size: 7pt; }
+.rp .gf .gantt.gd.dense { font-size: 6.5pt; }
+.rp .gf.roomy .gantt.gd td.slot { height: 4.1mm; font-size: 7pt; }
+.rp .gf.roomy.r3 .gantt.gd td.slot { height: 5mm; }
 .rp .gf.roomy .gantt.gd tr.sum td { height: 4.4mm; font-size: 6.5pt; }
 .rp .gf.roomy .gantt.gd tr.sum td.lab { font-size: 7pt; }
 .rp .gf.roomy .gantt.gd th.hr { font-size: 6.5pt; }
@@ -152,6 +157,7 @@ export const PRINT_CSS = `
 .rp .gf-stamp td { width: 14mm; }
 .rp .gf .note { font-size: 7.5pt; color: #595959; margin-top: 1mm; }
 .rp .gf .note.rem { font-size: 8.5pt; color: #000; margin-top: 2.5mm; line-height: 1.45; }
+.rp .gf .note.rem .two { columns: 2; column-gap: 6mm; } .rp .gf .note.rem .two > div { break-inside: avoid; }
 .rp .gantt.gd th, .rp .gantt.gd td { border-color: #a6a6a6; }
 .rp .gantt.gd th { border-color: transparent; }
 .rp .gantt.gd th.hr { background: #2e75b6; }
@@ -249,7 +255,9 @@ function ganttDayTable(s, days, site = null) {
   const base = baseDate(s);
   const kinds = days.map(d => dayKind(s, d));
   const kc = c => `${kinds[c] === 'off' ? ' goff' : kinds[c] === 'sat' ? ' gsat' : ''}${days[c] === base ? ' gbase' : ''}`;
-  const FIX = [['No', 1.5], ['区分', 4.6], ['作業内容', 9.6], ['協力会社<br>・担当', 6], ['人員<br>(人/日)', 2], ['予/実', 2], ['開始', 2.4], ['終了', 2.4], ['日数', 1.6], ['進捗率', 2.6], ['状態', 2.8]];
+  // 左の項目の幅（%）：日付・進捗率・状態の字と、罫線とのあいだを空ける。日数が多いときは、日付の列に幅を回して、字を少し小さくする（dense）
+  const k = days.length <= 45 ? 1 : days.length <= 60 ? 0.9 : 0.8;
+  const FIX = [['No', 2.1], ['区分', 5.6], ['作業内容', 11.5], ['協力会社<br>・担当', 7.2], ['人員<br>(人/日)', 3.6], ['予/実', 3.3], ['開始', 3.7], ['終了', 3.7], ['日数', 2.7], ['進捗率', 4], ['状態', 3.9]].map(f => [f[0], +(f[1] * k).toFixed(2)]);
   const cols = `<colgroup>${FIX.map(f => `<col style="width:${f[1]}%">`).join('')}${'<col>'.repeat(days.length)}</colgroup>`;
   const months = [];
   for (const d of days) { const m = d.slice(0, 7); if (months.length && months[months.length - 1].m === m) months[months.length - 1].n++; else months.push({ m, n: 1 }); }
@@ -289,7 +297,17 @@ function ganttDayTable(s, days, site = null) {
   body += sum('予定人員（人）※工程から自動集計', d => planPeople(s, d) || '', () => 'pp', d => { const v = pp[days.indexOf(d)]; return v > 0 ? tint(v) : ''; })
     + sum('実績人員（人）※出面を入力', d => esc(crew.get(d)?.people ?? ''), () => 'in')
     + sum('天候（晴・曇・雨・雪）', d => esc(crew.get(d)?.weather ?? ''), d => wcls[crew.get(d)?.weather] || 'in');
-  return `<table class="gantt gd">${cols}<thead>${head}</thead><tbody>${body}</tbody></table>`;
+  return `<table class="gantt gd${k < 1 ? ' dense' : ''}">${cols}<thead>${head}</thead><tbody>${body}</tbody></table>`;
+}
+
+// 施工管理工程表の行の高さ：1ページに入るまで、1段ずつ低くする（over()：いま、はみ出しているか）
+export function fitRows(root, over) {
+  const gf = root.querySelector('.gf.roomy');
+  if (!gf) return;
+  for (const [del, add] of [['r3'], ['roomy', 'mid'], ['mid']]) {
+    if (!over()) return;
+    gf.classList.remove(del); if (add) gf.classList.add(add);
+  }
 }
 
 export function ganttLegend() {
@@ -359,8 +377,7 @@ export function scheduleHtml(site, s) {
     const dw = d => (validDate(d) ? `${fmtDate(d)}(${youbi(d)})` : '');
     const row = (a, av, b, bv, c, cv) => `<tr><th class="lab">${a}</th><td>${esc(av)}</td><th class="lab">${b}</th><td>${esc(bv)}</td><th class="lab">${c}</th><td class="v3">${esc(cv)}</td></tr>`;
     const labels = ['承認', '確認', '作成'];
-    const nTask = s.tasks.filter(t => String(t.name || '').trim() || validDate(t.sd)).length;
-    let h = `<div class="gf${nTask <= 14 ? ' roomy' : ''}"><div class="gf-top"><div class="gf-left"><div class="gf-title">施工管理工程表${s.name && s.name !== '工程表' ? `　${esc(s.name)}` : ''}</div>`
+    let h = `<div class="gf roomy r3"><div class="gf-top"><div class="gf-left"><div class="gf-title">施工管理工程表${s.name && s.name !== '工程表' ? `　${esc(s.name)}` : ''}</div>`
       + `<table class="gf-meta"><colgroup><col style="width:8.5%"><col style="width:31%"><col style="width:8%"><col style="width:21%"><col style="width:8%"><col></colgroup>`
       + row('工事件名', i.koji, '発 注 者', i.kyaku ? `${i.kyaku} 様` : '', '作成日', fmtDate(s.created))
       + row('工事場所', i.jusho, '施 工 者', sekoshaOf(i), '改　訂', String(s.rev || '').trim())
@@ -377,7 +394,7 @@ export function scheduleHtml(site, s) {
     const ns = (s.notes || []).filter(n => String(n).trim());
     const cars = crewNote(s);
     h += `<div class="note">※工程・人員計画は予定です。施工方法・安全対策の最終判断は、施工計画書・関係法令に基づき責任者が確認してください。</div>`
-      + `<div class="note rem"><b>＜備考欄＞</b>${ns.map(n => `<br>・${esc(n)}`).join('')}${cars ? `<br>${esc(cars)}` : ''}</div></div>`;
+      + `<div class="note rem"><b>＜備考欄＞</b>${ns.length >= 5 ? `<div class="two">${ns.map(n => `<div>・${esc(n)}</div>`).join('')}</div>` : ns.map(n => `<br>・${esc(n)}`).join('')}${cars ? `<br>${esc(cars)}` : ''}</div></div>`;
     return sheet(h);
   }
   // 時間刻みの工程表：題の帯・項目は同じ並び。下に、備考欄と入場人数

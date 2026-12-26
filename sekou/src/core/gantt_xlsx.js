@@ -16,7 +16,7 @@ const C = {
   input: 'FF0000FF', white: 'FFFFFFFF', black: 'FF000000', gray: 'FF595959', line: 'FFA6A6A6', hair: 'FFD9D9D9', pale: 'FFF2F2F2',
   plan: 'FF9DC3E6', act: 'FF548235', late: 'FFF4B183', off: 'FFE7E6E6', base: 'FFFCE4E4', sat: 'FF6FA8DC', sun: 'FFE06666'
 };
-const FIX_W = [4, 9, 22, 14, 6, 4.5, 7, 7, 5, 7, 7];   // A〜K
+const FIX_W = [5, 11.5, 28, 17, 8.5, 7, 9.5, 9.5, 6.5, 9, 10];   // A〜K（様式より広い。字と罫線のあいだを空ける）
 const D0 = 15;                                         // 日付の最初の列（O）
 const MIN_DAYS = 77, R0 = 12;                          // 日付の列の、最小の数（様式と同じ）。作業の最初の行
 const KUBUN = ['準備工', '撤去工', '据付工', '電気工事', '配管工事', '試運転', '検査・立会', '片付け', 'その他'];
@@ -43,7 +43,7 @@ export function buildGanttSheets(wb, site, s, opt = {}) {
   const nD = Math.max(MIN_DAYS, Math.min(allD, MAX_DAYS)), last = D0 + nD - 1;
   const dayAt = n => addDays(start, n), col = n => colName(D0 + n), LAST = colName(last);
   // 作業の枠は、作業の数だけ（空の枠は出さない）。作業が少ないときは、行を高くする
-  const slots = Math.max(1, tasks.length), rEnd = R0 + slots * 2 - 1, RH = slots <= 14 ? 16.5 : 13.5;
+  const slots = Math.max(1, tasks.length), rEnd = R0 + slots * 2 - 1, RH = slots <= 14 ? 20 : 15.5;
   const rP = rEnd + 1, rA = rEnd + 2, rW = rEnd + 3, rL = rEnd + 5;
   const rng = c => `$${c}$${R0}:$${c}$${rEnd}`, rng1 = c => `$${c}$${R0 + 1}:$${c}$${rEnd + 1}`; // rng1：1行下（実績の行）にずらした範囲
 
@@ -59,7 +59,7 @@ export function buildGanttSheets(wb, site, s, opt = {}) {
     pageSetup: { paperSize: 8, orientation: 'landscape', fitToPage: true, fitToWidth: 1, fitToHeight: 1, horizontalCentered: true, margins: { left: 0.3, right: 0.3, top: 0.3, bottom: 0.3, header: 0.2, footer: 0.2 } },
     views: [{ state: 'frozen', xSplit: D0 - 1, ySplit: R0 - 1, showGridLines: false }]
   });
-  ws.properties.defaultColWidth = 9;                              // B 列（幅 9）は列の定義が書かれないので、既定の幅を 9 にしておく
+  ws.properties.defaultColWidth = 9;                              // 進捗率の列（幅 9）は列の定義が書かれないので、既定の幅を 9 にしておく
   FIX_W.forEach((w, n) => { ws.getColumn(n + 1).width = w; });
   for (const c of [12, 13, 14]) { ws.getColumn(c).width = 2; ws.getColumn(c).hidden = true; }
   for (let c = D0; c <= last; c++) ws.getColumn(c).width = 2.7;
@@ -158,7 +158,7 @@ export function buildGanttSheets(wb, site, s, opt = {}) {
   ws.getRow(9).height = 15; ws.getRow(10).height = 15; ws.getRow(11).height = 13;
 
   // 作業（2行1組）
-  const inFont = { color: { argb: C.input } };
+  const inFont = { color: { argb: C.input } }, big = { size: 10, color: { argb: C.input } };
   const bTop = { left: side('thin'), right: side('thin'), top: side('thin'), bottom: side('hair') };
   const bBot = { left: side('thin'), right: side('thin'), top: side('hair'), bottom: side('thin') };
   const dTop = { left: side('hair', C.hair), top: side('thin', C.hair), bottom: side('hair', C.hair) };
@@ -175,17 +175,17 @@ export function buildGanttSheets(wb, site, s, opt = {}) {
     const prog = !t || t.prog === '' || t.prog == null || !Number.isFinite(+t.prog) ? null : Math.round(Math.min(100, Math.max(0, +t.prog)) * 1e6) / 1e8; // 小数の進捗率（99.5% など）は、そのまま
     const nin = !t || t.nin === '' || t.nin == null ? null : (Number.isFinite(+t.nin) ? +t.nin : String(t.nin));
     const cell = (c, v, st) => { merge(r, c, q, c, v, { ...st, border: bTop }); ws.getCell(q, c).border = { left: side('thin'), right: side('thin'), bottom: side('thin') }; };
-    cell(1, f(`IF(C${r}="","",${j + 1})`, named ? j + 1 : ''), { al: { horizontal: 'center', wrapText: true } });
-    cell(2, t?.kubun || null, { font: inFont, al: { horizontal: 'center', wrapText: true } });
-    cell(3, String(t?.name || '').trim() || null, { font: inFont, al: { horizontal: 'left', indent: 1, wrapText: true } });
-    cell(4, t?.tanto || null, { font: inFont, al: { horizontal: 'left', indent: 1, wrapText: true } });
-    cell(5, nin, { font: inFont, al: { horizontal: 'center', wrapText: true } });
-    cell(10, prog, { font: inFont, al: { horizontal: 'center', wrapText: true }, fmt: '0%' });
+    cell(1, f(`IF(C${r}="","",${j + 1})`, named ? j + 1 : ''), { font: { size: 10 }, al: { horizontal: 'center', wrapText: true } });
+    cell(2, t?.kubun || null, { font: big, al: { horizontal: 'center', wrapText: true } });
+    cell(3, String(t?.name || '').trim() || null, { font: big, al: { horizontal: 'left', indent: 1, wrapText: true } });
+    cell(4, t?.tanto || null, { font: big, al: { horizontal: 'left', indent: 1, wrapText: true } });
+    cell(5, nin, { font: big, al: { horizontal: 'center', wrapText: true } });
+    cell(10, prog, { font: big, al: { horizontal: 'center', wrapText: true }, fmt: '0%' });
     cell(11, f(`IF(OR(C${r}="",N${r}=0),"",IF(N(J${r})>=1,"完了",IF(AND(G${q}="",$H$4<G${r}),"未着手",IF(OR($H$4>H${r},ROUND(L${r}/N${r}-N(J${r}),9)>0.2),"遅延","進行中"))))`, t ? taskStatus(t, base) : ''),
-      { font: { bold: true }, al: { horizontal: 'center', wrapText: true } });
-    const c9 = { al: { horizontal: 'center', wrapText: true } }, dt = { font: inFont, al: { horizontal: 'center', wrapText: true }, fmt: 'm/d' };
-    set(r, 6, '予定', { font: { size: 8, color: { argb: C.blue } }, ...c9, border: bTop });
-    set(q, 6, '実績', { font: { size: 8, color: { argb: C.green } }, ...c9, border: bBot });
+      { font: { size: 10, bold: true }, al: { horizontal: 'center', wrapText: true } });
+    const c9 = { font: { size: 10 }, al: { horizontal: 'center', wrapText: true } }, dt = { font: big, al: { horizontal: 'center', shrinkToFit: true }, fmt: 'm/d' };
+    set(r, 6, '予定', { ...c9, font: { size: 9, color: { argb: C.blue } }, border: bTop });
+    set(q, 6, '実績', { ...c9, font: { size: 9, color: { argb: C.green } }, border: bBot });
     set(r, 7, xl(sd), { ...dt, border: bTop }); set(r, 8, xl(ed), { ...dt, border: bTop });
     set(q, 7, xl(asd), { ...dt, border: bBot }); set(q, 8, xl(aed), { ...dt, border: bBot });
     set(r, 9, f(`IF(OR(G${r}="",H${r}="",H${r}<G${r}),"",H${r}-G${r}+1)`, n || ''), { ...c9, border: bTop, fmt: '0' });

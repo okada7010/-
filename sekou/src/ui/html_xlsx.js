@@ -1,6 +1,7 @@
 // 帳票（HTML）を、印刷・PDF と同じ見た目の Excel にする。
 //   帳票を画面の外で組んで、文字・地の色・罫線・絵（印・写真）の位置を測る → core/grid_xlsx.js が、Excel の方眼に置く。
-//   文字：折り返した文は、1行ずつのセルにする（Excel の側で折り返しが変わって、文が見切れることがないように）
+//   文字：折り返した文は、文ごと1つのセルに入れて、Excel の側で折り返す（あとから直しやすいように。Ver1.28。前は、画面の1行ごとに分けていた）。
+//     1つの欄は1つのセル。長い本文（10 行より多い、または改ページをまたぐ）だけは、改行ごとに行を分ける
 //   罫線：PDF と同じく、ブラウザが実際に描いた「罫線だけの絵」から取り出す（表の罫線の重なり・消した線も、描かれたとおり）
 //   改ページ：PDF と同じ位置
 import { pageSlices, traceRects } from '../core/pdf.js';
@@ -27,7 +28,8 @@ const isPic = el => /^(svg|img|canvas)$/i.test(el.tagName);
 const ownText = el => [...el.childNodes].some(n => n.nodeType === 3 && n.data.trim());
 
 // 帳票の中の、文字の箱・地の色・絵を集める（位置は、帳票の左上からの px）
-function measure(host) {
+//   cutsAt：改ページの位置（px）
+function measure(host, cutsAt = []) {
   const root = host.querySelector('.rp') || host, R0 = host.getBoundingClientRect();
   const box = r => ({ x: r.left - R0.left, y: r.top - R0.top, w: r.width, h: r.height });
   const texts = [], fills = [], pics = [], range = document.createRange();
@@ -43,17 +45,19 @@ function measure(host) {
     return true;
   };
   // 文字を、画面で折り返されたとおりの行に分ける：[{ text, top, bottom, left, right, runs: [{ text, el（その字の要素）}] }]
+  //   hard：この行の前にある改行（<br>・改行の字）の数。0 なら、画面の幅で折り返しただけ
   const linesOf = nodes => {
-    const out = []; let cur = null;
+    const out = []; let cur = null, br = 0;
     for (const n of nodes) {
+      if (n.nodeType !== 3) { br++; continue; }
       const t = n.data;
       for (let i = 0; i < t.length;) {
         const ch = String.fromCodePoint(t.codePointAt(i));
         range.setStart(n, i); range.setEnd(n, i + ch.length);
         i += ch.length;
         const r = range.getClientRects()[0];
-        if (!r || (/\s/.test(ch) && r.width === 0)) continue;       // まとめられた空白・改行
-        if (!cur || r.top >= cur.bottom - 2) { cur = { text: '', top: r.top, bottom: r.bottom, left: r.left, right: r.right, runs: [] }; out.push(cur); }
+        if (!r || (/\s/.test(ch) && r.width === 0)) { if (ch === '\n' && /^pre/.test(getComputedStyle(n.parentElement).whiteSpace)) br++; else if (cur && ch === ' ') cur.sp = true; continue; }   // まとめられた空白・改行
+        if (!cur || r.top >= cur.bottom - 2) { cur = { hard: out.length ? br : 0, text: '', top: r.top, bottom: r.bottom, left: r.left, right: r.right, runs: [] }; out.push(cur); br = 0; }
         cur.text += ch; cur.top = Math.min(cur.top, r.top); cur.bottom = Math.max(cur.bottom, r.bottom);
         if (ch.trim()) { cur.left = Math.min(cur.left, r.left); cur.right = Math.max(cur.right, r.right); }
         const last = cur.runs.at(-1);
@@ -63,7 +67,7 @@ function measure(host) {
     for (const l of out) { l.text = l.text.replace(/[ \t\u3000]+$/, ''); const u = l.runs.at(-1); if (u) u.text = u.text.replace(/[ \t\u3000]+$/, ''); }
     return out.filter(l => l.text.trim());
   };
-  const textNodes = el => { const w = document.createTreeWalker(el, NodeFilter.SHOW_TEXT), a = []; for (let n; (n = w.nextNode());) a.push(n); return a; };
+  const textNodes = el => { const w = document.createTreeWalker(el, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT), a = []; for (let n; (n = w.nextNode());) if (n.nodeType === 3 || n.tagName === 'BR') a.push(n); return a; };
   const styleOf = el => { const cs = getComputedStyle(el), c = colorOf(cs.color); return { size: parseFloat(cs.fontSize) || 12.7, bold: (+cs.fontWeight || 400) >= 600, color: c ? c.c : '#000000' }; };
   // 1行ぶんの文字の箱。字の大きさ・太さ・色が途中で変わるときは、字ごとの書式（runs）を付ける
   const lineBox = (l, b, align, valign) => {
@@ -71,24 +75,32 @@ function measure(host) {
     const main = us.find(u => u.text.trim()) || us[0];
     const mixed = us.some(u => u.size !== main.size || u.bold !== main.bold || u.color !== main.color);
     const gap = align === 'right' ? b.x + b.w - (l.right - R0.left) : l.left - R0.left - b.x;       // 箱の端から字までの余白 → 字下げ
-    return { ...b, text: l.text, size: main.size, bold: main.bold, color: main.color, align, valign, wrap: false, indent: gap >= 4 ? Math.max(1, Math.round(gap / 9)) : 0, ...(mixed ? { runs: us } : {}) };
+    return { ...b, text: l.text, size: main.size, bold: main.bold, color: main.color, align, valign, wrap: false, tw: l.right - l.left, indent: gap >= 4 ? Math.max(1, Math.round(gap / 9)) : 0, ...(mixed ? { runs: us } : {}) };
   };
   // 文字の箱を足す。b：箱（px）。折り返した文は、1行ずつの箱にする
   const addText = (nodes, b, align, valign) => {
     const ls = linesOf(nodes);
     if (!ls.length) return;
-    if (ls.length === 1) {
-      const l = ls[0], top = l.top - R0.top - b.y, lh = l.bottom - l.top;
-      // 上にそろえた1行で、下が大きく空く箱：字のある所だけをセルにする（上の余白と同じだけ下にも取り、まん中にそろえる）
-      if (valign === 'top' && top >= 0 && b.h > lh + 2 * top + 3) { texts.push(lineBox(l, { ...b, h: lh + 2 * top }, align, 'middle')); return; }
-      texts.push(lineBox(l, b, align, valign === 'top' ? 'middle' : valign));
-      return;
-    }
-    // 行の送り（いちばん狭い行間）。空の行をはさむ所は、次の行までを1つの箱にしない（字が、下にずれて見えるため）
-    const pitch = Math.min(...ls.slice(1).map((l, k) => l.top - ls[k].top).filter(d => d > 2), 1e9);
-    ls.forEach((l, k) => {
-      const hgt = Math.max(1, Math.min(pitch, k + 1 < ls.length ? ls[k + 1].top - l.top : 1e9, Math.max(l.bottom - l.top, b.y + b.h - (l.top - R0.top))));
-      texts.push(lineBox(l, { x: b.x, w: b.w, y: l.top - R0.top, h: hgt }, align, 'middle'));
+    if (ls.length === 1) { texts.push(lineBox(ls[0], b, align, valign === 'top' && b.h < 2.4 * (ls[0].bottom - ls[0].top) ? 'middle' : valign)); return; }
+    const pitch = Math.min(...ls.slice(1).map((l, k) => l.top - ls[k].top).filter(d => d > 2), 1e9), used = ls.at(-1).bottom - ls[0].top;
+    if (valign === 'top' && b.h - used < 1.4 * pitch) valign = 'middle';             // 欄いっぱいに入っている文は、上下のまん中（上に貼り付いて見えないように）
+    // 折り返しただけの行はつなげる。改行はそのまま残す
+    const join = part => {
+      const l = { ...part[0], text: '', runs: [] };
+      part.forEach((x, k) => {
+        const gap = !k ? '' : x.hard ? '\n'.repeat(x.hard) : part[k - 1].sp ? ' ' : '';
+        l.text += gap + x.text; l.left = Math.min(l.left, x.left); l.right = Math.max(l.right, x.right); l.bottom = x.bottom;
+        x.runs.forEach((u, j) => { const t = (j ? '' : gap) + u.text, last = l.runs.at(-1); if (last && last.el === u.el) last.text += t; else l.runs.push({ ...u, text: t }); });
+      });
+      return l;
+    };
+    const items = []; for (const l of ls) if (l.hard || !items.length) items.push([l]); else items.at(-1).push(l);   // 改行ごとのまとまり
+    const split = items.length > 1 && (ls.length > 10 || cutsAt.some(y => y > b.y + 1 && y < b.y + b.h - 1));
+    if (!split) { texts.push({ ...lineBox(join(ls), b, align, valign), wrap: true }); return; }
+    items.forEach((it, k) => {
+      const top = k ? it[0].top - R0.top - 1 : Math.min(b.y, it[0].top - R0.top - 1), end = k + 1 < items.length ? items[k + 1][0].top - R0.top - 1 : b.y + b.h;
+      const h = Math.max(1, Math.min(end - top, pitch * it.length + (k + 1 < items.length ? 0 : 4)));      // 空の行は、空の行のまま残す
+      texts.push({ ...lineBox(join(it), { x: b.x, w: b.w, y: top, h }, align, 'middle'), wrap: it.length > 1 });
     });
   };
   const vOf = (el, cs, one) => {
@@ -201,7 +213,7 @@ export async function htmlToGrid(html, { landscape = false, name = '帳票' } = 
     const total = host.scrollHeight;
     const { cuts, fine, forced } = cutPoints(host);
     const breaks = pageSlices(total, H, cuts, forced, fine).slice(1).map(x => x[0]);
-    const m = measure(host);
+    const m = measure(host, breaks);
     const images = [];
     for (const p of m.pics) { const im = await picImage(p).catch(() => null); if (im) images.push(im); }
     markCurved(host);

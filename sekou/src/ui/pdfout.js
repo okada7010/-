@@ -2,7 +2,7 @@
 //   帳票を画像にして、1ページに1枚ずつ置く（core/pdf.js）。見た目は「印刷・PDF」と同じ。文字は選べない
 //   罫線は、画像に入れず、その上に「塗りの長方形」で描く。画像の中の細い線は、PDF を見る倍率によって線ごとに太さ・濃さが変わる（縮めるときに、にじむ）ため。
 //   罫線の位置は、ブラウザが実際に描いた「罫線だけの絵」から取り出す（表の罫線の重なり・太い線・色の違う線・点線も、描かれたとおりになる）
-import { PRINT_CSS } from '../core/report.js';
+import { PRINT_CSS, fitRows } from '../core/report.js';
 import { imagesToPdf, pageSlices, traceRects, pageContent } from '../core/pdf.js';
 
 // 画像の側：罫線を透明にする（丸い枠・回した枠は、長方形にできないので、画像に残す → data-rb の印）
@@ -116,8 +116,7 @@ export async function htmlToPdf(html, { landscape = false, paper = 'A4', fit = f
     let z = 1;
     if (fit) {
       const hNow = () => host.scrollHeight;
-      const roomy = host.querySelector('.gf.roomy');
-      if (hNow() > H - 6 && roomy) roomy.classList.remove('roomy');
+      fitRows(host, () => hNow() > H - 6);
       if (hNow() > H - 6) {
         const hAt = v => { host.style.width = `${W / v}px`; return hNow(); };
         let lo = Math.max(0.3, (H - 6) / hNow()), hi = Math.min(1, (H - 6) / hAt(lo));

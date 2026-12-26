@@ -1,5 +1,5 @@
 // 画面の部品：要素を作る、入力欄、編集できる表、ダイアログ、ファイルの出し入れ、印刷
-import { PRINT_CSS } from '../core/report.js';
+import { PRINT_CSS, fitRows } from '../core/report.js';
 
 export function h(tag, attrs, ...kids) {
   const el = document.createElement(tag);
@@ -182,7 +182,7 @@ export function pickFiles(accept, multiple) {
 
 // 印刷・PDF。A4 の向きを指定して、帳票だけを印刷する
 // paper：'A4'（既定）か 'A3'。A3 は、A4 の割り付けをそのまま 1.414 倍にして刷る（様式の Excel と同じ A3）
-// fit：1ページに収める（Excel の「1ページに印刷」と同じ）。入りきらないときは、高めの行をふつうの高さに戻し、それでも入らなければ全体を縮める
+// fit：1ページに収める（Excel の「1ページに印刷」と同じ）。入りきらないときは、工程表の行を1段ずつ低くし、それでも入らなければ全体を縮める
 // name：ブラウザで「PDF に保存」するときのファイル名にしたい名前（印刷のあいだだけ、ページの題にする）
 export function printHtml(html, landscape, paper = 'A4', fit = false, name = '') {
   let area = document.getElementById('printArea');
@@ -198,8 +198,7 @@ export function printHtml(html, landscape, paper = 'A4', fit = false, name = '')
     const W = landscape ? 277 : 190, H = (landscape ? 190 : 277) - 1.5; // A4 の内のり（mm）。高さは少し余裕を見る
     Object.assign(area.style, { display: 'block', position: 'absolute', left: '-99999px', top: '0', visibility: 'hidden', width: `${W}mm` });
     const mm = () => area.scrollHeight * 25.4 / 96;
-    const roomy = area.querySelector('.gf.roomy');
-    if (mm() > H && roomy) roomy.classList.remove('roomy'); // 作業が少ないときの「高めの行」は、入りきらなければ、ふつうの高さに戻す
+    fitRows(area, () => mm() > H);                      // 工程表の行は、入りきらなければ、1段ずつ低くする
     if (mm() > H) {
       // 縮めると横に余裕ができて折り返しが減る。必ず収まる縮尺（lo）から、収まるいちばん大きい縮尺を探す
       const hAt = z => { area.style.width = `${W / z}mm`; return mm(); };
