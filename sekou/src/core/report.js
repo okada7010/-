@@ -509,11 +509,12 @@ export function todoHtml(site, todos) {
 }
 
 // ── 文書の台帳 ──
+const LEDGER_PAPER = [['番号', 7, 'c'], ['種別', 9, ''], ['名称', 22.5, ''], ['版', 5, 'c'], ['日付', 10, 'c'], ['改訂の内容', 14, ''], ['状態', 6, 'c'], ['発行日', 10, 'c'], ['ファイル', 16.5, '']];   // 列の幅（%。A4 横）
 export function ledgerHtml(site, group) {
   const i = site.info, docs = site.docs.filter(d => d.group === group);
   const h = head(`${DOC_GROUPS[group]}台帳`, [...basic(i), ['担当', i.tanto]], { stamps: false, right: `${fmtDate(today())}現在`, co: sekoshaOf(i) })
-    + list([{ label: '番号' }, { label: '種別' }, { label: '名称' }, { label: '版', cls: 'c' }, { label: '日付' }, { label: '改訂の内容' }, { label: '状態' }, { label: '発行日' }, { label: 'ファイル' }],
-      docs.map(d => [esc(d.no), esc(d.type), esc(d.title), esc(revLabel(d.cur.rev)), fmtDate(d.cur.date), nl2br(d.cur.note), esc(d.status), fmtDate(d.cur.issued), esc(d.cur.file?.name || '')]), '該当なし');
+    + list(LEDGER_PAPER.map(([label, w, cls]) => ({ label, cls, w: `${w}%` })),
+      docs.map(d => [nobr(d.no), nobr(d.type), esc(d.title), esc(revLabel(d.cur.rev)), fmtDate(d.cur.date), nl2br(d.cur.note), nobr(d.status), fmtDate(d.cur.issued), esc(d.cur.file?.name || '')]), '該当なし');
   return sheet(h);
 }
 

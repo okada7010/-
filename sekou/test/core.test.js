@@ -1748,7 +1748,7 @@ test('印（Excel）：施工管理工程表・作業指示書・KYシートの�
 
 // ── Ver1.19：印刷物の折り返し。日付・時刻・数量などのひとまとまりを、行の途中で切らない ──
 import { keepWhole } from '../src/core/nobreak.js';
-import { gridSheet } from '../src/core/grid_xlsx.js';
+import { gridSheet, gridLines } from '../src/core/grid_xlsx.js';
 
 test('折り返し：日付・時刻・数量は、ひとまとまりで囲む（文字そのものは変えない）', () => {
   const nb = s => [...keepWhole(s).matchAll(/<nobr>([^<]*)<\/nobr>/g)].map(m => m[1]);
@@ -3073,4 +3073,18 @@ test('課題管理表：列の幅を決めて、番号・日付・状態など�
   assert.match(h, /<nobr>現場 太郎<\/nobr>/);
   const ws = X.todoWorkbook(s, s.todos).worksheets[0];
   assert.ok(ws.getColumn(1).width >= 11 && [2, 8, 11].every(c => ws.getColumn(c).width >= 16));
+});
+
+test('台帳：列の幅を決めて、番号・版・日付・状態・発行日はまん中。種別は途中で折り返さない', () => {
+  const s = sampleSite(), g = s.docs[0].group, h = R0.ledgerHtml(s, g), ths = [...h.matchAll(/<th class="([^"]*)" style="width:([\d.]+)%">([^<]+)<\/th>/g)];
+  assert.deepEqual(ths.map(m => m[3]), ['番号', '種別', '名称', '版', '日付', '改訂の内容', '状態', '発行日', 'ファイル']);
+  assert.equal(ths.reduce((n, m) => n + +m[2], 0), 100);
+  assert.deepEqual(ths.filter(m => m[1] === 'c').map(m => m[3]), ['番号', '版', '日付', '状態', '発行日']);
+  assert.match(h, /<nobr>施工要領書<\/nobr>/);
+});
+
+test('Excel の升目：英数字のつながった語（ファイル名など）は、語ごと次の行へ送られるぶんも見て、行を高くする', () => {
+  assert.equal(gridLines('E-201_seigyoban_haisenzu_rev2.dwg', 12, 150), 3);   // 「E-」のあとで折れて、残り（223px）が2行
+  assert.equal(gridLines('あいうえお', 12, 60), 1); assert.equal(gridLines('あいうえおか', 12, 60), 2); assert.equal(gridLines('ab cd', 12, 100), 1);
+  assert.equal(gridLines('1行目\n2行目', 12, 100), 2);
 });

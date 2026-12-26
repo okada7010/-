@@ -88,7 +88,18 @@ function tidy(edges, min, items, rules, isGap) {
 
 // 折り返す文に要る行数（多めに見積もる：全角は字の大きさ、半角はその 0.6 倍）
 const textPx = (t, size) => [...t].reduce((n, c) => n + (/[ -~｡-ﾟ]/.test(c) ? 0.6 : 1), 0) * size;
-const lineCount = (text, size, width) => String(text).split('\n').reduce((n, l) => n + Math.max(1, Math.ceil(textPx(l, size) / Math.max(size, width))), 0);
+//   英数字のつながった語（ファイル名など）は、入りきらなければ語ごと次の行へ送る。1行より長い語は、途中で折れる
+const wrapped = (l, size, w) => {
+  let n = 1, x = 0;
+  for (const k of l.match(/[!-~]+?(?:-|(?![!-~]))|[^!-~]/g) || []) {
+    const d = textPx(k, size);
+    if (x + d <= w + 0.01) { x += d; continue; }
+    if (x > 0) n++;
+    const more = Math.max(0, Math.ceil(d / w - 0.001) - 1); n += more; x = d - more * w;
+  }
+  return n;
+};
+export const gridLines = (text, size, width) => String(text).split('\n').reduce((n, l) => n + wrapped(l, size, Math.max(size, width)), 0);
 // 数だけの文字 → 数と表示形式（番号の「001」や、桁の多い番号は、文字のまま）
 function numberOf(text) {
   const m = /^([-−+]?)(0|[1-9]\d{0,7})(\.\d{1,3})?(%?)$/.exec(String(text).trim());
@@ -134,7 +145,7 @@ export function gridSheet(wb, m) {
   // 折り返す文が入りきらない行は、高くする
   for (const { t, x, y } of T.filter(o => o.t.wrap).sort((p, q) => p.y[1] - q.y[1])) {
     const [c1, c2] = cols(x), [r1, r2] = rows(y), fs = fontOf(t).size / 0.75;
-    const more = lineCount(t.text, fs, X[c2] - X[c1] - 8 - 9 * (t.indent || 0)) * fs * 1.4 + 2 - (Y[r2] - Y[r1]);
+    const more = gridLines(t.text, fs, X[c2] - X[c1] - 8 - 9 * (t.indent || 0)) * fs * 1.4 + 2 - (Y[r2] - Y[r1]);
     if (more > 0) for (let r = r2; r <= nr; r++) Y[r] += more;
   }
   // 1ページに入る縮尺（ふつうは 97%）
