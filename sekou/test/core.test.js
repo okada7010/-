@@ -1748,6 +1748,7 @@ test('印（Excel）：施工管理工程表・作業指示書・KYシートの�
 
 // ── Ver1.19：印刷物の折り返し。日付・時刻・数量などのひとまとまりを、行の途中で切らない ──
 import { keepWhole } from '../src/core/nobreak.js';
+import { gridSheet } from '../src/core/grid_xlsx.js';
 
 test('折り返し：日付・時刻・数量は、ひとまとまりで囲む（文字そのものは変えない）', () => {
   const nb = s => [...keepWhole(s).matchAll(/<nobr>([^<]*)<\/nobr>/g)].map(m => m[1]);
@@ -3030,4 +3031,26 @@ test('作業指示書の Excel：左の項目と押印欄の上下をそろえ�
   for (const m of ['A3:A4', 'B3:C4', 'D3:D4', 'E3:F4', 'A5:A6', 'G4:G6', 'H4:H6']) assert.ok(ws.model.merges.includes(m), m);
   assert.equal(ws.getCell('G3').value, '現場責任者'); assert.equal(ws.getCell('H3').value, '作 成 者');
   assert.ok(ws.getRow(10).height + ws.getRow(11).height >= 7 * 14, '7行ぶん');
+});
+
+test('型の文書：表の列の幅は画面の表の割合。短い列はまん中、氏名は折り返さない。工程は日付の頭をそろえる', () => {
+  const s = sampleSite(), d = tplDoc(s, 'tejun', { date: '2026-12-27' });
+  d.cur.body.steps = [{ kubun: '準備', tejun: '電源の遮断', kanou: '△', taisaku: '検電してから作業する', sekinin: '現場 太郎' }];
+  const h = R0.docHtml(s, d);
+  assert.match(h, /<th class="c" style="width:8\.1%">区分<\/th><th class="" style="width:17\.9%">作業手順<\/th>/);
+  assert.match(h, /<td class="c"><nobr>△<\/nobr><\/td>/);
+  assert.match(h, /<nobr>現場 太郎<\/nobr>/);
+  const y = R.docHtml(s, s.docs.find(x => x.tpl === 'youryou')).replace(/<\/?nobr>/g, '');
+  assert.match(y, /\u20071日目　/); assert.match(y, /<br>10日目　/);
+  assert.match(y, /<div class="tx e">/);
+});
+
+test('Excel の升目：押印欄（strong）の境目は、近くにあるほかの表の境目より優先する', async () => {
+  const fills = [[300, 60], [360, 60], [420, 60]].map(([x, w]) => ({ x, y: 0, w, h: 20, color: '#e7e6e6' }));
+  const lower = [0, 1, 2, 3, 4].flatMap(n => [{ x: 0, y: 40 + n * 20, w: 345, h: 20, text: 'あ' }, { x: 345, y: 40 + n * 20, w: 135, h: 20, text: 'い' }]);
+  const widths = strong => {
+    const ws = gridSheet(new ExcelJS.Workbook(), { name: 'a', width: 480, height: 140, fills: fills.map(f => ({ ...f, strong })), texts: [...fills.map(f => ({ ...f, text: '印' })), ...lower], lines: [] });
+    return ws.columns.map(c => Math.round(c.width * 7));
+  };
+  assert.deepEqual(widths(true), [300, 60, 60, 60]);
 });

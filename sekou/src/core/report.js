@@ -9,7 +9,7 @@ import { allRevs, revLabel } from './docs.js';
 import { TEMPLATES } from './templates.js';
 import { crewWithDaily, dailyAllProgress } from './link.js';
 import { FORMS_CSS, shijiHtml, kyHtml } from './forms.js';
-import { HOUKOKU_CSS, houkokuHtml } from './houkoku.js';
+import { HOUKOKU_CSS, houkokuHtml, zenWidth } from './houkoku.js';
 import { SEAL_CSS, stampCells } from './seal.js';
 import { keepWhole } from './nobreak.js';
 
@@ -82,7 +82,9 @@ export const PRINT_CSS = `
 .rp .fm.top .sl { display: block; background: none; text-align: left; font-size: 10.5pt; font-weight: 700; padding: 0 0 1mm; break-after: avoid; }
 .rp .fm.top .sl.j span { text-align: left; text-align-last: auto; }
 .rp .fm.top .sb { border-left: none; }
-.rp .fm.top .sb > .tx { min-height: 7mm; padding: 0 0 0 4mm; }
+.rp .fm.top .sb > .tx { padding: 0 0 0 4mm; min-height: 0; }
+.rp .fm.top .sb > .tx.e { min-height: 7mm; }
+.rp .fm.top .sb > table td { vertical-align: middle; }
 .rp .fm.top .sb > table { border: none; }
 .rp table.kv { margin-top: 2mm; }
 .rp table.kv th { width: 34mm; text-align: left; white-space: normal; }
@@ -250,7 +252,15 @@ const kv = pairs => `<table class="kv">${pairs.map(([k, v]) => `<tr><th>${esc(k)
 // 欄：左に名前、右に中身（文・表）
 // 行の多い表（ページをまたぐことがある）は、名前を上に寄せる
 const sec = (label, body) => `<div class="sec"><div class="sl${jl(label)}${(body.match(/<tr/g) || []).length > 14 ? ' tall' : ''}"><span>${esc(label)}</span></div><div class="sb">${body}</div></div>`;
-const tx = v => `<div class="tx">${nl2br(v) || '&nbsp;'}</div>`;
+// 「1日目」と「10日目」がまざるときは、1けたの頭に数字1字ぶんの空きを入れて、日付の頭をそろえる（Excel でも同じになるように、文字で入れる）
+const dayPad = h => (/(^|<br>)\d\d日目/.test(h) ? h.replace(/(^|<br>)(\d日目)/g, '$1\u2007$2') : h);
+const tx = v => (String(v ?? '').trim() ? `<div class="tx">${dayPad(nl2br(v))}</div>` : '<div class="tx e">&nbsp;</div>');
+// 型の文書の表：列の幅は、画面の表の割合。番号・数量などの短い列は、まん中。氏名などの短い言葉は、途中で折り返さない
+function docTable(cols, rows) {
+  const sum = cols.reduce((n, c) => n + (c.w || 120), 0);
+  const cell = (c, v) => (c.type !== 'area' && !/\n/.test(v ?? '') && zenWidth(v ?? '') <= 8 ? `<nobr>${esc(v)}</nobr>` : nl2br(v));
+  return table(cols.map(c => ({ label: paperLabel(c.label), cls: c.w <= 86 ? 'c' : '', w: `${(c.w || 120) / sum * 100}%`.replace(/(\.\d)\d*%/, '$1%') })), rows.map(r => cols.map(c => cell(c, r[c.k]))));
+}
 const form = (html, cls = '') => `<div class="fm${cls ? ` ${cls}` : ''}">${html}</div>`;
 
 const period = i => [fmtDate(i.from), fmtDate(i.to)].filter(Boolean).join(' 〜 ');
@@ -534,7 +544,7 @@ export function docHtml(site, doc, rev, opt = {}) {
     const v = b[f.k];
     if (f.type === 'table') {
       flush();
-      body += sec(paperLabel(f.label), table(f.cols.map(c => ({ label: paperLabel(c.label) })), (v || []).map(row => f.cols.map(c => nl2br(row[c.k])))));
+      body += sec(paperLabel(f.label), docTable(f.cols, v || []));
     } else if (f.type === 'area') {
       flush();
       body += sec(paperLabel(f.label), tx(v));

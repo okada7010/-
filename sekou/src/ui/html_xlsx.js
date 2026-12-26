@@ -136,7 +136,7 @@ function measure(host, cutsAt = []) {
     if (el.tagName === 'BR') return;
     const bg = colorOf(cs.backgroundColor);
     if (bg && bg.a > 0.5 && r.width > 0.5 && r.height > 0.5) {
-      const f = { ...box(r), color: bg.c };
+      const f = { ...box(r), color: bg.c, ...(el.closest('.gf-stamp') ? { strong: true } : {}) };   // 押印欄：3つの欄の幅がそろうように、境目を優先する
       if (bg.c !== '#ffffff' || fills.some(x => x.color !== '#ffffff' && hit(x, f))) fills.push(f);   // 白は、色の上に重なるときだけ
     }
     if (el.textContent.trim() && inlineOnly(el)) { leaf(el); return; }

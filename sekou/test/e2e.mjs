@@ -1270,7 +1270,7 @@ if (part(3)) {
     const yx = await (await JSZip.loadAsync(await z.files[docs.find(x => x.includes('要-001') && x.endsWith('.xlsx'))].async('nodebuffer'))).file('xl/worksheets/sheet1.xml').async('string');
     assert.match(yx, /<rowBreaks count="1" manualBreakCount="1">/);                           // PDF と同じ2ページ（同じ位置で改ページ）
     assert.match(yx, /<printOptions[^>]*horizontalCentered="1"/); assert.match(yx, /<pageSetup[^>]*scale="97"/);
-    assert.ok(cellsOf(ys).has('承認') && [...cellsOf(ys).keys()].some(k => /^1日目　2026年12月26日（土）/.test(k)));
+    assert.ok(cellsOf(ys).has('承認') && [...cellsOf(ys).keys()].some(k => /^\u2007?1日目　2026年12月26日（土）/.test(k)));
     // 工程表（時間刻み）：題の帯・押印欄と印・棒（塗り）・入場人数の表。A4 横。2枚目に取り込み用の表
     const hw = await load('工程表（時間刻み）'), h1 = hw.worksheets[0], hc = cellsOf(h1);
     assert.deepEqual(hw.worksheets.map(w => w.name), ['工程表', '取り込み用']);

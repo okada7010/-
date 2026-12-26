@@ -120,7 +120,7 @@ export function gridSheet(wb, m) {
   const over = (list, edges, i) => list.some(v => v.a < edges[i + 1] - 1 && v.b > edges[i] + 1);
   const gx = tidy(xs, COL_MIN, [
     ...T.map(({ t, x }) => ({ lo: x[0], hi: x[1], w: t.h, keep: true, need: t.wrap ? t.w * 0.85 : (t.tw || 0) + (t.tw ? 6 + (t.align === 'center' ? 0 : 9 * (t.indent || 0)) : 0) })),
-    ...F.map(({ f, x }) => ({ lo: x[0], hi: x[1], w: f.h, keep: f.w > 5 }))
+    ...F.map(({ f, x }) => ({ lo: x[0], hi: x[1], w: f.strong ? 1e5 : f.h, keep: f.w > 5 }))   // strong（押印欄）：近い境目は、こちらにそろえる
   ], Vs, () => false);
   const gy = tidy(ys, ROW_MIN, [
     ...T.map(({ t, y }) => ({ lo: y[0], hi: y[1], w: t.w, keep: true, need: t.wrap ? 0 : size(t) * 1.3 })),
