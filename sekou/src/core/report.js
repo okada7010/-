@@ -49,6 +49,7 @@ export const PRINT_CSS = `
 .rp table.list { margin-top: 2.5mm; }
 .rp table.list thead { display: table-header-group; }
 .rp table.list tr { break-inside: avoid; }
+.rp table.list td { vertical-align: middle; }
 /* 題・項目・押印欄：作業指示書と同じ並び（題はまん中、左に項目、右に会社名と押印欄） */
 .rp .doc .gf-title { background: none; color: #000; text-align: center; font-size: 15pt; font-weight: 700; letter-spacing: .06em; line-height: 1.2; padding: 0; margin-bottom: 2mm; }
 .rp .doc .iss { margin-bottom: 0; }
@@ -255,10 +256,11 @@ const sec = (label, body) => `<div class="sec"><div class="sl${jl(label)}${(body
 // 「1日目」と「10日目」がまざるときは、1けたの頭に数字1字ぶんの空きを入れて、日付の頭をそろえる（Excel でも同じになるように、文字で入れる）
 const dayPad = h => (/(^|<br>)\d\d日目/.test(h) ? h.replace(/(^|<br>)(\d日目)/g, '$1\u2007$2') : h);
 const tx = v => (String(v ?? '').trim() ? `<div class="tx">${dayPad(nl2br(v))}</div>` : '<div class="tx e">&nbsp;</div>');
+const nobr = v => (!/\n/.test(v ?? '') && zenWidth(v ?? '') <= 8 ? `<nobr>${esc(v)}</nobr>` : nl2br(v));   // 氏名などの短い言葉は、途中で折り返さない
 // 型の文書の表：列の幅は、画面の表の割合。番号・数量などの短い列は、まん中。氏名などの短い言葉は、途中で折り返さない
 function docTable(cols, rows) {
   const sum = cols.reduce((n, c) => n + (c.w || 120), 0);
-  const cell = (c, v) => (c.type !== 'area' && !/\n/.test(v ?? '') && zenWidth(v ?? '') <= 8 ? `<nobr>${esc(v)}</nobr>` : nl2br(v));
+  const cell = (c, v) => (c.type !== 'area' ? nobr(v) : nl2br(v));
   return table(cols.map(c => ({ label: paperLabel(c.label), cls: c.w <= 86 ? 'c' : '', w: `${(c.w || 120) / sum * 100}%`.replace(/(\.\d)\d*%/, '$1%') })), rows.map(r => cols.map(c => cell(c, r[c.k]))));
 }
 const form = (html, cls = '') => `<div class="fm${cls ? ` ${cls}` : ''}">${html}</div>`;
@@ -495,12 +497,14 @@ export function monthlyHtml(site, ym) {
 }
 
 // ── TODO ──
+// 列の幅（%。A4 横）。番号・日付・氏名などの短い列は、まん中
+const TODO_PAPER = [['No.', 3, 'c'], ['起票日', 5.2, 'c'], ['場所', 9.5, ''], ['分類', 6.6, 'c'], ['起票者', 7, 'c'], ['内容', 23.1, ''], ['対応者', 7, 'c'], ['期限', 5.2, 'c'], ['対応状況', 12, ''], ['状態', 5.2, 'c'], ['完了日', 5.2, 'c'], ['備考', 11, '']];
 export function todoHtml(site, todos) {
   const i = site.info, td = today();
   const h = head('課題管理表', [...basic(i), ['担当', i.tanto]], { stamps: false, right: `${fmtDate(td)}現在`, co: sekoshaOf(i) })
-    + list([{ label: 'No.', cls: 'n', w: '9mm' }, { label: '起票日', w: '17mm' }, { label: '場所' }, { label: '分類' }, { label: '起票者' }, { label: '内容' }, { label: '対応者' }, { label: '期限', w: '17mm' }, { label: '対応状況' }, { label: '状態', w: '14mm' }, { label: '完了日', w: '17mm' }, { label: '備考' }],
-      todos.map(t => [esc(t.no), fmtMD(t.date), esc(t.place), esc(t.bunrui), esc(t.kihyo), nl2br(t.content), esc(t.tanto),
-        `<span class="${isOverdue(t, td) ? 'over' : ''}">${fmtMD(t.due)}</span>`, nl2br(t.joukyo), esc(t.status), fmtMD(t.done), nl2br(t.memo)]), '該当なし');
+    + list(TODO_PAPER.map(([label, w, cls]) => ({ label, cls, w: `${w}%` })),
+      todos.map(t => [esc(t.no), fmtMD(t.date), nobr(t.place), nobr(t.bunrui), nobr(t.kihyo), nl2br(t.content), nobr(t.tanto),
+        `<span class="${isOverdue(t, td) ? 'over' : ''}">${fmtMD(t.due)}</span>`, nl2br(t.joukyo), nobr(t.status), fmtMD(t.done), nl2br(t.memo)]), '該当なし');
   return sheet(h);
 }
 

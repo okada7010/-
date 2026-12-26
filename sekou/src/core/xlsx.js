@@ -55,7 +55,7 @@ function xlDate(dateIso, hm) {
 // 見出し（題・現場の項目）＋表、の形のシート。次に書く行の番号を返す
 function tableSheet(wb, name, title, metaPairs, cols, rows, landscape = true) {
   const ws = addSheet(wb, name, landscape);
-  cols.forEach((c, i) => { ws.getColumn(i + 1).width = c.w || 14; });
+  cols.forEach((c, i) => { ws.getColumn(i + 1).width = i ? c.w || 14 : Math.max(11, c.w || 14); });   // 1列めには、上の項目名（客先名称など）も入る
   let r = 1;
   ws.mergeCells(r, 1, r, cols.length);
   put(ws, r, 1, title, { font: { size: 16, bold: true }, alignment: { horizontal: 'center' }, border: false });
@@ -196,7 +196,7 @@ export function scheduleWorkbook(site, s, opt = {}, wb = book(), name = '工程�
 // wb・name：ほかのブックに、取り込み用のシートとして足すとき（帳票と同じ見た目の Excel の2枚目）
 export function todoWorkbook(site, todos, wb = book(), name = '課題管理表') {
   const i = site.info;
-  const widths = { no: 6, date: 12, place: 14, bunrui: 12, kihyo: 10, content: 40, tanto: 10, due: 12, joukyo: 30, status: 10, done: 12, memo: 20 };
+  const widths = { no: 6, date: 16, place: 14, bunrui: 12, kihyo: 10, content: 40, tanto: 10, due: 16, joukyo: 30, status: 10, done: 16, memo: 20 };
   tableSheet(wb, name, '課題管理表（TODO）', [...basicMeta(i), ['更新', `${fmtDate(today())}　${i.tanto || ''}`]],
     TODO_COLS.map(c => ({ label: c.label, w: widths[c.k] })),
     (todos || site.todos).map(t => TODO_COLS.map(c => c.type === 'date' ? fmtDate(t[c.k]) : c.k === 'no' ? num(t.no) : t[c.k] ?? '')));

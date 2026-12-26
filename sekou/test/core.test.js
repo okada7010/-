@@ -3063,3 +3063,14 @@ test('Excel の升目：近い列の幅が足りなくても、押印欄（stron
   const w = ws.columns.map(c => Math.round(c.width * 7)), at = [0]; for (const x of w) at.push(at.at(-1) + x);
   for (const x of [300, 360, 420, 480]) assert.ok(at.some(a => Math.abs(a - x) <= 1), `境目 ${x} が無い：${at}`);
 });
+
+test('課題管理表：列の幅を決めて、番号・日付・状態などの短い列はまん中。氏名は途中で折り返さない。取り込み用のシートの日付・項目名も1行に入る', async () => {
+  const s = { ...sampleSite(), todos: [{ id: 'a', no: 1, date: '2026-12-20', place: '屋外', bunrui: '客先依頼', kihyo: '現場 太郎', content: '長い内容。'.repeat(30), tanto: '施工 花子', due: '2026-12-24', joukyo: '', status: '対応中', done: '', memo: '長い備考。'.repeat(20) }] };
+  const h = R0.todoHtml(s, s.todos), ths = [...h.matchAll(/<th class="([^"]*)" style="width:([\d.]+)%">([^<]+)<\/th>/g)];
+  assert.deepEqual(ths.map(m => m[3]), ['No.', '起票日', '場所', '分類', '起票者', '内容', '対応者', '期限', '対応状況', '状態', '完了日', '備考']);
+  assert.ok(Math.abs(ths.reduce((n, m) => n + +m[2], 0) - 100) < 0.5);
+  assert.deepEqual(ths.filter(m => m[1] === 'c').map(m => m[3]), ['No.', '起票日', '分類', '起票者', '対応者', '期限', '状態', '完了日']);
+  assert.match(h, /<nobr>現場 太郎<\/nobr>/);
+  const ws = X.todoWorkbook(s, s.todos).worksheets[0];
+  assert.ok(ws.getColumn(1).width >= 11 && [2, 8, 11].every(c => ws.getColumn(c).width >= 16));
+});
