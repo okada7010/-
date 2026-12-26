@@ -141,7 +141,7 @@ function createFromTemplate(ctx) {
 }
 
 // 型から作った資料を、画面で書く・直す
-const docXlsx = async (ctx, d) => ctx.xlsx(`${safeName([d.no, d.title || d.type].filter(Boolean).join('_'))}.xlsx`, docWorkbook(ctx.site, d, null, { seal: d.tpl === 'shiji' ? await sealPng(d.cur.by || ctx.site.info.tanto) : null }));
+const docXlsx = async (ctx, d) => ctx.xlsx(`${safeName([d.no, d.title || d.type].filter(Boolean).join('_'))}.xlsx`, docWorkbook(ctx.site, d, null, { seal: d.tpl === 'shiji' || d.tpl === 'ky' ? await sealPng(d.cur.by || ctx.site.info.tanto) : null }));
 
 // 型から作った資料の確認画面（作業指示書・KYシートは A4 横）
 function showDoc(site, d, r) {

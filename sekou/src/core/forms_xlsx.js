@@ -51,7 +51,7 @@ export function shijiWorkbook(site, doc, rev, opt = {}) {
   box(ws, r, 1, r, 1, '作業日', { fill: GREY }); box(ws, r, 2, r, 3, dayW(b.date));
   box(ws, r, 4, r, 4, '作成日', { fill: GREY }); box(ws, r, 5, r, 6, fmtDate(r0.date));
   ws.getRow(r).height = 24; r++;
-  stampImage(wb, ws, opt.seal, stampRow, 8, stampRow + 1, 8, 54); // 「作成者」の欄に、作成者の印
+  stampImage(wb, ws, opt.seal, stampRow, 8, stampRow + 1, 8, 54); // 押印欄の右端に、作成者の印
   ws.getRow(r).height = 8; r++;
   box(ws, r, 1, r, 2, '作　業　時　間', { fill: GREY }); box(ws, r, 3, r + 1, 4, '場所、作業内容 等', { fill: GREY });
   box(ws, r, 5, r + 1, 6, '作　　業　　者', { fill: GREY }); box(ws, r, 7, r + 1, 8, '特記事項、安全対策', { fill: GREY }); r++;
@@ -84,7 +84,7 @@ export function shijiWorkbook(site, doc, rev, opt = {}) {
 }
 
 // ── KYシート ──（列：左半分 A〜F、右半分 G〜M）
-export function kyWorkbook(site, doc, rev) {
+export function kyWorkbook(site, doc, rev, opt = {}) {
   const i = site.info, r0 = rev || doc.cur, b = migrateBody('ky', clone(r0.body || {}));
   const wb = book(), ws = addSheet(wb, 'KYシート', true, true);
   [5, 10, 14, 10, 12, 21, 5, 10, 14, 9, 9, 14, 12].forEach((w, c) => { ws.getColumn(c + 1).width = w; });
@@ -105,6 +105,8 @@ export function kyWorkbook(site, doc, rev) {
   box(ws, r, 10, r, 11, '確　　認', { fill: GREY, bold: true, size: 9 }); box(ws, r, 12, r, 12, '現場責任者', { fill: GREY, bold: true, size: 9 }); box(ws, r, 13, r, 13, '作業責任者', { fill: GREY, bold: true, size: 9 });
   ws.getRow(r).height = 28; r++;
   box(ws, r, 10, r + 1, 11, ''); box(ws, r, 12, r + 1, 12, ''); box(ws, r, 13, r + 1, 13, '');
+  ws.getRow(r).height = H; ws.getRow(r + 1).height = H;
+  stampImage(wb, ws, opt.seal, r, 13, r + 1, 13, 44); // 押印欄の右端に、作成者の印
   box(ws, r, 1, r, 2, '客　先　名', L); box(ws, r, 3, r, 6, i.kyaku); r++;
   box(ws, r, 1, r, 2, '工 事 名 称', L); box(ws, r, 3, r, 6, i.koji); r++;
   box(ws, r, 1, r, 2, '作 業 場 所', L); box(ws, r, 3, r, 4, b.basho); box(ws, r, 5, r, 5, '作業年月日', L); box(ws, r, 6, r, 6, dayW(b.date), { size: 9 }); r++;
@@ -170,10 +172,10 @@ export function kyWorkbook(site, doc, rev) {
 
 // ── そのほかの型（項目を上から順に）──
 const N = 12;
-// opt.seal：作成者の印（PNG）。作業指示書の「作成者」の欄に貼る
+// opt.seal：作成者の印（PNG）。作業指示書・KYシートの、押印欄の右端に貼る
 export function docWorkbook(site, doc, rev, opt = {}) {
   if (doc.tpl === 'shiji') return shijiWorkbook(site, doc, rev, opt);
-  if (doc.tpl === 'ky') return kyWorkbook(site, doc, rev);
+  if (doc.tpl === 'ky') return kyWorkbook(site, doc, rev, opt);
   const i = site.info, r0 = rev || doc.cur, tpl = TEMPLATES[doc.tpl], b = r0.body || {};
   const wb = book(), ws = addSheet(wb, tpl?.name || doc.type || '資料', false);
   for (let c = 1; c <= N; c++) ws.getColumn(c).width = 8.5;

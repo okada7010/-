@@ -179,7 +179,7 @@ export const PRINT_CSS = `
 
 // 題の帯・項目・押印欄（施工管理工程表と同じ並び）。pairs：[名前, 値, 'wide'（1行を使う）]。right：題の帯の右に出す文字（日付・番号など）
 const jl = k => (String(k).length <= 5 && !/[（(／/]/.test(k) ? ' j' : ''); // 短い名前は、欄の幅に均等に割り付ける
-// by：作成者の名前。押印欄の「作成」「担当」に、作成者の印を入れる
+// by：作成者の名前。押印欄の右端の欄に、作成者の印を入れる
 function head(title, pairs, { stamps = ['承認', '確認', '作成'], right = '', cols = 2, by = '' } = {}) {
   const rows = []; let cur = [];
   for (const p of pairs) {

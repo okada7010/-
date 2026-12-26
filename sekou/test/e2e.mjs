@@ -1069,7 +1069,7 @@ ok('保存場所が使えないブラウザでも、ファイルの取り出し�
   // 作業者名・体調状況：直筆の欄。名前も丸も出ない
   assert.deepEqual(await vd().locator('.paper .ky-b2 tr td:nth-child(odd)').allInnerTexts().then(a => [...new Set(a.map(x => x.trim()))]), ['']);
   assert.equal(await vd().locator('.paper .ky-b2 .on').count(), 0);
-  assert.equal(await vd().locator('.paper svg.seal').count(), 0);                          // KYシートの押印欄は、押す人が別なので空欄
+  assert.deepEqual(await vd().locator('.paper .ky-stamp tr:nth-child(2) td').evaluateAll(tds => tds.map(td => td.querySelector('svg.seal')?.getAttribute('aria-label') || '')), ['', '', '印：現場']); // 押印欄の右端に、作成者の印（サンプルの KYシートは、現場 太郎が作成）
   // A4 横の1枚に収まる高さ（余白をのぞいて 190mm）
   assert.ok(await vd().locator('.paper .ky').evaluate(e => e.getBoundingClientRect().height * 25.4 / 96) <= 190);
   if (out) await vd().locator('.paper').screenshot({ path: join(out, 'v115_ky.png') });
@@ -1088,12 +1088,12 @@ ok('保存場所が使えないブラウザでも、ファイルの取り出し�
   assert.ok((await readWorkbook(readFileSync(sx)))[0].rows.map(r => r.join('|')).join('\n').includes('【　作　業　指　示　書　】'));
   const pngs = async f => { const zz = await JSZip.loadAsync(readFileSync(f)); const ks = Object.keys(zz.files).filter(k => /^xl\/media\/image\d+\.png$/.test(k)); return Promise.all(ks.map(async k => (await zz.files[k].async('nodebuffer')).subarray(0, 8).toString('hex'))); };
   assert.deepEqual(await pngs(sx), ['89504e470d0a1a0a']);                                  // 作業指示書の Excel に、作成者の印（PNG）
-  assert.deepEqual(await pngs(kx), []);                                                    // KYシートの Excel には入れない
+  assert.equal((await pngs(kx)).length, 1);                                                // KYシートの Excel にも、押印欄の右端に
   await v.click('#tabs [data-tab="sched"]');
   const gx = await dl(() => v.click('#view [data-act="schedXlsx"]'));
   assert.equal((await pngs(gx)).length, 1);                                                // 施工管理工程表の Excel の「作成」にも
   await v.click('#tabs [data-tab="shiryo"]');
-  ok('作業指示書・KYシート：様式の並びで A4 横。KYシートの作業者名・体調状況は空欄（直筆）。Excel も様式の並び。作成者の印が「作成」の欄に入る');
+  ok('作業指示書・KYシート：様式の並びで A4 横。KYシートの作業者名・体調状況は空欄（直筆）。Excel も様式の並び。作成者の印が押印欄の右端に入る');
 
   // 保存：現場ファイル（zip）の「資料」フォルダに、作った資料の Excel と PDF が入る
   await v.evaluate(() => window.__sekou.flush());
@@ -1121,10 +1121,10 @@ ok('保存場所が使えないブラウザでも、ファイルの取り出し�
   assert.deepEqual(pages[Object.keys(pages).find(k => k.startsWith('KY-001'))], [1, [841.89, 595.28]]);   // A4 横・1ページ
   assert.equal(pages[Object.keys(pages).find(k => k.startsWith('要-001'))][0], 2);            // 長い資料は、続きのページへ
   for (const f of docs.filter(x => x.endsWith('.xlsx'))) assert.ok((await readWorkbook(await z.files[f].async('nodebuffer'))).length >= 1, f);
-  // 印：保存の Excel でも、施工管理工程表と作業指示書に入る
+  // 印：保存の Excel でも、施工管理工程表・作業指示書・KYシートに入る
   for (const f of docs.filter(x => x.endsWith('.xlsx'))) {
     const n = Object.keys((await JSZip.loadAsync(await z.files[f].async('nodebuffer'))).files).filter(k => /^xl\/media\/image\d+\.png$/.test(k)).length;
-    assert.equal(n, /02_工程表\/工程表\.xlsx$|指-001/.test(f) ? 1 : 0, f);
+    assert.equal(n, /02_工程表\/工程表\.xlsx$|指-001|KY-001/.test(f) ? 1 : 0, f);
   }
   // 写真は files に入り、開くと戻る。資料フォルダは読まない
   const un5 = await unpackSite(readFileSync(zp));

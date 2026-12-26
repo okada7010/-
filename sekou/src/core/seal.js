@@ -3,8 +3,6 @@
 import { esc } from './util.js';
 
 export const SEAL_COLOR = '#d2302c';
-// 押印欄のうち、作成者の印を入れる欄の名前（「承認」「確認」「現場責任者」などは、押す人が別なので空欄のまま）
-export const SEAL_LABELS = ['作成', '作 成 者', '作成者', '担当'];
 
 // 印の文字：姓と名のあいだに空白があれば姓。空白がなければ、4文字までは全部、それより長ければ先頭の2文字。
 //   英数字だけの名前は、先頭の6文字まで（横書き）
@@ -41,13 +39,14 @@ export function sealSvg(name, { px = 0 } = {}) {
 
 export const SEAL_CSS = `
 .rp svg.seal { display: block; width: 12.5mm; height: 12.5mm; margin: 0 auto; }
-.rp .gf-stamp td, .rp .fs-stamp td { text-align: center; vertical-align: middle; padding: 0; }
+.rp .gf-stamp td, .rp .fs-stamp td, .rp .ky-stamp td { text-align: center; vertical-align: middle; padding: 0; }
+.rp .ky-stamp svg.seal { width: 9.6mm; height: 9.6mm; }
 .rp .fs-stamp svg.seal { width: 11.5mm; height: 11.5mm; }
 .rp .gf .gf-stamp svg.seal { width: 11mm; height: 11mm; }
 `;
 
-// 押印欄の1行（印を入れる欄にだけ絵を置く）
-export const stampCells = (labels, by) => labels.map(l => `<td>${SEAL_LABELS.includes(l) ? sealSvg(by) : ''}</td>`).join('');
+// 押印欄の1行：右端の欄に、作成者の印を置く（どの帳票も同じ。ほかの欄は、押す人が別なので空欄のまま）
+export const stampCells = (labels, by) => labels.map((l, n) => `<td>${n === labels.length - 1 ? sealSvg(by) : ''}</td>`).join('');
 
 // Excel：印の絵（PNG）を、セルの範囲のまん中に置く。
 //   位置は EMU（1px = 9525）でじかに指定する（ExcelJS の小数の指定は、列の幅が正しく入らないため）

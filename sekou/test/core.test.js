@@ -1637,7 +1637,7 @@ test('日報：工程表から入れる行は、まだ入っていない行だ�
 });
 
 // ── Ver1.17：押印欄の「作成」に、作成者の印を自動で入れる ──
-import { sealText, sealSvg, stampImage, SEAL_LABELS } from '../src/core/seal.js';
+import { sealText, sealSvg, stampImage, stampCells } from '../src/core/seal.js';
 
 test('印：名前から印の文字を決める（姓。空白がなければ4文字まで、長ければ先頭の2文字）', () => {
   assert.equal(sealText('施工 花子'), '施工'); assert.equal(sealText('施工　花子'), '施工'); assert.equal(sealText(' 佐々木 太郎 '), '佐々木');
@@ -1655,7 +1655,7 @@ test('印：名前から印の文字を決める（姓。空白がなければ4�
   assert.match(sealSvg('林', { px: 220 }), / width="220" height="220" /);
 });
 
-test('印：帳票の「作成」「作成者」「担当」の欄にだけ入る。承認・確認・現場責任者の欄と、KYシートは空欄のまま', () => {
+test('印：どの帳票も、押印欄の右端の欄にだけ入る（ほかの欄は空欄のまま）', () => {
   const s = sampleSite(), d = s.daily[0];
   const cells = html => { const t = /<table class="(?:gf|fs|ky)-stamp">([\s\S]*?)<\/table>/.exec(html)[1]; const [h, b] = t.split('</tr><tr>'); return [[...h.matchAll(/<th[^>]*>([^<]*)<\/th>/g)].map(m => m[1]), [...b.matchAll(/<td>([\s\S]*?)<\/td>/g)].map(m => (/aria-label="印：([^"]+)"/.exec(m[1]) || [, ''])[1])]; };
   assert.deepEqual(cells(R.dailyHtml(s, d, 'houkoku')), [['ご確認', '作成'], ['', '施工']]);
@@ -1665,8 +1665,8 @@ test('印：帳票の「作成」「作成者」「担当」の欄にだけ入�
   assert.deepEqual(cells(R.scheduleHtml(s, s.schedules[1])), [['承認', '確認', '作成'], ['', '', '施工']]);
   assert.deepEqual(cells(R.docHtml(s, s.docs.find(x => x.tpl === 'youryou'))), [['承認', '確認', '作成'], ['', '', '施工']]);
   assert.deepEqual(cells(R.docHtml(s, s.docs.find(x => x.tpl === 'shiji'))), [['現場責任者', '作 成 者'], ['', '施工']]);
-  assert.deepEqual(cells(R.docHtml(s, s.docs.find(x => x.tpl === 'ky')))[1], ['', '', '']);
-  assert.ok(!R.docHtml(s, s.docs.find(x => x.tpl === 'ky')).includes('class="seal"'));
+  assert.deepEqual(cells(R.docHtml(s, s.docs.find(x => x.tpl === 'ky'))), [['確認', '現場責任者', '作業責任者'], ['', '', '現場']]);   // KYシートも、右端の欄（サンプルの KYシートは、現場 太郎が作成）
+  for (const k of Object.keys(TEMPLATES)) { const c = cells(R.docHtml(s, tplDoc(s, k, { date: '2026-12-27' })))[1]; assert.deepEqual([c.slice(0, -1).join(''), c.at(-1)], ['', '施工'], k); }
   for (const h of [R.infoHtml(s), R.todoHtml(s, s.todos), R.ledgerHtml(s, 'shiryo')]) assert.ok(!h.includes('class="seal"'));   // 押印欄のない帳票には出ない
   // 作成者：工程表は「作成者」の欄（空なら当社担当）、施工資料はその版の担当（空なら当社担当）
   s.schedules[0].author = '現場 太郎';
@@ -1676,11 +1676,12 @@ test('印：帳票の「作成」「作成者」「担当」の欄にだけ入�
   // 当社担当が空なら、印も出ない（空欄のまま）
   s.info.tanto = ''; s.schedules[0].author = '';
   assert.deepEqual(cells(R.dailyHtml(s, d, 'houkoku'))[1], ['', '']); assert.deepEqual(cells(R.scheduleHtml(s, s.schedules[0]))[1], ['', '', '']);
-  assert.deepEqual(SEAL_LABELS, ['作成', '作 成 者', '作成者', '担当']);
+  assert.equal(stampCells(['a', 'b', 'c'], '林').replace(/<svg[\s\S]*<\/svg>/, 'S'), '<td></td><td></td><td>S</td>');
+  assert.equal(stampCells(['a'], ''), '<td></td>');
   assert.match(R.PRINT_CSS, /\.rp svg\.seal \{/);
 });
 
-test('印（Excel）：施工管理工程表の「作成」と、作業指示書の「作成者」の欄に、印の絵が入る', async () => {
+test('印（Excel）：施工管理工程表・作業指示書・KYシートの、押印欄の右端に、印の絵が入る', async () => {
   const s = sampleSite();
   const png = Uint8Array.from(Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64'));
   const media = async wb => Object.keys((await JSZip.loadAsync(await X.toBuffer(wb))).files).filter(p => /^xl\/media\/image\d+\.png$/.test(p)).length;
@@ -1704,12 +1705,17 @@ test('印（Excel）：施工管理工程表の「作成」と、作業指示書
   const w = await load(FX.docWorkbook(s, sj, null, { seal: png })), wi = w.getImages();
   assert.equal(wi.length, 1); assert.equal(wi[0].range.tl.nativeCol, 7);
   assert.equal(w.getCell(wi[0].range.tl.nativeRow, 8).value, '作 成 者');                   // 印は、見出しのすぐ下の欄
-  // KYシート・そのほかの型：印の欄がないので、渡しても入れない
-  assert.equal(await media(FX.docWorkbook(s, s.docs.find(x => x.tpl === 'ky'), null, { seal: png })), 0);
+  // KYシート：押印欄の右端（M 列・見出しのすぐ下）
+  const kyd = s.docs.find(x => x.tpl === 'ky');
+  assert.equal(await media(FX.docWorkbook(s, kyd)), 0);
+  const kw = await load(FX.docWorkbook(s, kyd, null, { seal: png })), ki = kw.getImages();
+  assert.equal(ki.length, 1); assert.equal(ki[0].range.tl.nativeCol, 12); assert.equal(ki[0].range.tl.nativeRow, 1);
+  assert.equal(kw.getCell(1, 13).value, '作業責任者');
+  // そのほかの型：Excel には押印欄がないので、渡しても入れない
   assert.equal(await media(FX.docWorkbook(s, s.docs.find(x => x.tpl === 'youryou'), null, { seal: png })), 0);
   // 保存の一覧：印を貼る資料には、作成者の名前が付く
   const jobs = bundleJobs(s);
-  assert.deepEqual(jobs.filter(j => j.seal).map(j => [j.name.slice(0, 6), j.seal]), [['工程表', '施工 花子'], ['指-001_', '施工 花子']]);
+  assert.deepEqual(jobs.filter(j => j.seal).map(j => [j.name.slice(0, 6), j.seal]), [['工程表', '施工 花子'], ['指-001_', '施工 花子'], ['KY-001', '現場 太郎']]);
   for (const j of jobs.filter(x => x.seal)) assert.equal(await media(j.wb({ seal: png })), 1, j.name);
   // まん中に置く計算：幅 4 列（各 20px）・高さ 2 行（各 32px）に 40px の絵 → 左から 20px、上から 12px
   const wb2 = X.book(), ws2 = X.addSheet(wb2, 't', false);

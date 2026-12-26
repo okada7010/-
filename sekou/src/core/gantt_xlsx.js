@@ -95,7 +95,7 @@ export function buildGanttSheets(wb, site, s, opt = {}) {
     merge(2, c1, 4, c1 + 3, undefined, { border: BOX });
   });
   for (let r = 2; r <= 4; r++) ws.getRow(r).height = 20;
-  stampImage(wb, ws, opt.seal, 2, last - 3, 4, last, 54); // 「作成」の欄に、作成者の印
+  stampImage(wb, ws, opt.seal, 2, last - 3, 4, last, 54); // 押印欄の右端（作成）に、作成者の印
   // 2〜4行め：工事の項目
   const top = [
     ['工事件名', i.koji || '', '発 注 者', i.kyaku ? `${i.kyaku} 様` : '', '作成日', xl(s.created)],

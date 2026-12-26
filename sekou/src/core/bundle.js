@@ -41,7 +41,7 @@ export function bundleJobs(site) {
   for (const d of site.docs || []) {
     const tpl = TEMPLATES[d.tpl];
     if (!tpl) continue; // 取り込んだファイルは、zip の files に元のまま入る
-    add('07_施工資料', [d.no, d.title || tpl.name, revLabel(d.cur.rev)].filter(Boolean).join('_'), { html: () => docHtml(site, d), wb: o => docWorkbook(site, d, null, { seal: o?.seal }), seal: d.tpl === 'shiji' ? d.cur.by || site.info.tanto || '' : '', landscape: !!tpl.landscape, fit: !!tpl.onePage });
+    add('07_施工資料', [d.no, d.title || tpl.name, revLabel(d.cur.rev)].filter(Boolean).join('_'), { html: () => docHtml(site, d), wb: o => docWorkbook(site, d, null, { seal: o?.seal }), seal: d.tpl === 'shiji' || d.tpl === 'ky' ? d.cur.by || site.info.tanto || '' : '', landscape: !!tpl.landscape, fit: !!tpl.onePage });
   }
   for (const x of site.issues || []) add('08_発行', `図書発行通知書_${x.no || ''}`, { html: () => issueHtml(site, x) });
   return jobs;

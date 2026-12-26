@@ -156,7 +156,7 @@ export function kyHtml(site, doc, rev) {
     + `</table>`;
   const h = `<div class="ky"><div class="ky-a"><div class="ky-l"><div class="ky-title"><span>Ｋ Ｙ （危険予知）シート</span></div>${t1}</div>`
     + `<div class="ky-r"><div class="ky-rt"><div class="ky-ro">労災番号：${esc(b.rousai)}</div>`
-    + `<div class="ky-st"><div class="ky-co">${esc(sekoshaOf(i))}</div><table class="ky-stamp"><tr><th class="j">確認</th><th>現場責任者</th><th>作業責任者</th></tr><tr><td></td><td></td><td></td></tr></table></div></div>${t2}</div></div>`
+    + `<div class="ky-st"><div class="ky-co">${esc(sekoshaOf(i))}</div><table class="ky-stamp"><tr><th class="j">確認</th><th>現場責任者</th><th>作業責任者</th></tr><tr>${stampCells(['確認', '現場責任者', '作業責任者'], r.by || i.tanto)}</tr></table></div></div>${t2}</div></div>`
     + rr + `<div class="ky-b">${b1}${b2}</div>`
     + `<div class="ky-flow">挨拶→体調確認→資格所確認→監督から一言→作業者から→各KY開始</div>` + formNo(doc, r) + `</div>`;
   return sheet(h);
