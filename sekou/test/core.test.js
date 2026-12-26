@@ -2876,3 +2876,22 @@ test('画面のスタイル：帳票で使うクラス名は、画面だけの�
   }
   assert.deepEqual(bad, []);
 });
+
+// ── 左メニューの印（Ver1.29） ──
+import { navMarks } from '../src/core/home.js';
+test('左メニュー：まだの日報・遅れている作業・期限切れの TODO・資料の件数を、印で出す', () => {
+  const s = sampleSiteH();
+  const m = navMarks(s, '2026-12-28');
+  assert.deepEqual(m.daily, { text: '今日 まだ', level: 'now', title: '今日の日報が、まだありません' });
+  assert.deepEqual(m.sched, { text: '遅れ 4', level: 'bad', title: '遅れている作業が 4 件あります' });
+  assert.deepEqual(m.todo, { text: '期限切れ 1', level: 'bad', title: '期限を過ぎた TODO が 1 件あります' });
+  assert.equal(m.shiryo.text, String(s.docs.filter(d => d.group !== 'zumen').length)); assert.equal(m.shiryo.level, '');
+  // 今日の日報があり、書いていない作業日が残っている日
+  s.daily.push({ ...s.daily[0], id: 'd2', date: '2026-12-28' });
+  assert.deepEqual(navMarks(s, '2026-12-28').daily, { text: '未作成 1日', level: 'bad', title: '日報がまだ無い作業日：12/27（日）' });
+  // 期限が今日の TODO、期限切れのない TODO
+  assert.equal(navMarks(s, '2026-12-24').todo.text, '今日まで 1'); assert.equal(navMarks(s, '2026-12-24').todo.level, 'now');
+  assert.deepEqual([navMarks(s, '2026-12-20').todo.text, navMarks(s, '2026-12-20').todo.level], ['1', '']);
+  // 何も無い現場・現場が無いときは、印を出さない
+  assert.deepEqual(navMarks(newSiteH(), '2026-12-28'), {}); assert.deepEqual(navMarks(null, '2026-12-28'), {});
+});

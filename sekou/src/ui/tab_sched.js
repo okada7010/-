@@ -1,13 +1,13 @@
 // 工程表：作業の表とガント、備考、入場人数、取り込み、出力
 import { h, clear, tableEdit, confirmDlg, toast, preview } from './ui.js';
 import { importTable } from './importer.js';
-import { newSchedule, newTask, scheduleDays, scheduleWarnings, scheduleFileName, importTasks, TASK_TARGETS, readGanttExtras, applyGanttExtras, baseDate } from '../core/schedule.js';
+import { newSchedule, newTask, taskStatus, actualRange, dayKind, dayName, isMilestone, validDate, scheduleDays, scheduleWarnings, scheduleFileName, importTasks, TASK_TARGETS, readGanttExtras, applyGanttExtras, baseDate } from '../core/schedule.js';
 import { ganttTable, scheduleHtml, kpiHtml, ganttLegend } from '../core/report.js';
 import { scheduleWorkbook } from '../core/xlsx.js';
 import { scheduleXl } from '../core/report_xlsx.js';
 import { reportWorkbook } from './html_xlsx.js';
 import { sealPng } from './seal.js';
-import { today, clone, uid } from '../core/util.js';
+import { today, clone, uid, dayDiff, fmtMD, youbi } from '../core/util.js';
 import { pruneDailyProgress } from '../core/link.js';
 
 const TASK_COLS = [
@@ -20,19 +20,61 @@ const TASK_COLS = [
   { k: 'tanto', label: '担当', w: 110 },
   { k: 'memo', label: '備考（安全対策など）', w: 200 }
 ];
-// 1日刻み（予定・実績のガントチャート）の列
+// 1日刻み（予定・実績のガントチャート）の列。more：ふだんは隠しておく列（ボタンで出す）
 const GANTT_COLS = [
-  { k: 'kubun', label: '区分', w: 110, ph: '準備工・据付工・検査・立会 など' },
-  { k: 'name', label: '作業内容', w: 220 },
-  { k: 'tanto', label: '協力会社・担当', w: 130 },
-  { k: 'nin', label: '人員(人/日)', type: 'number', w: 78 },
-  { k: 'sd', label: '開始日', type: 'date', w: 132 },
-  { k: 'ed', label: '終了日', type: 'date', w: 132 },
-  { k: 'asd', label: '実績の開始', type: 'date', w: 132 },
-  { k: 'aed', label: '実績の終了', type: 'date', w: 132 },
-  { k: 'prog', label: '進捗率(%)', type: 'number', w: 78 },
-  { k: 'memo', label: '備考（安全対策など）', w: 180 }
+  { k: 'kubun', label: '区分', w: 84, ph: '準備工・据付工・検査・立会 など' },
+  { k: 'name', label: '作業内容', w: 168, stick: true },
+  { k: 'tanto', label: '協力会社・担当', w: 116 },
+  { k: 'nin', label: '人員(人/日)', type: 'number', w: 78, more: true },
+  { k: 'sd', label: '開始日', type: 'date', w: 120 },
+  { k: 'ed', label: '終了日', type: 'date', w: 120 },
+  { k: 'asd', label: '実績の開始', type: 'date', w: 120, more: true },
+  { k: 'aed', label: '実績の終了', type: 'date', w: 120, more: true },
+  { k: 'prog', label: '進捗率(%)', head: '進捗%', type: 'number', w: 54 },
+  { k: 'memo', label: '備考（安全対策など）', w: 180, more: true }
 ];
+const ST_TAG = { 完了: 'g-done', 進行中: 'g-run', 遅延: 'g-late', 未着手: 'g-yet' };
+const MORE_KEY = 'sekou.schedMore';
+const moreOn = () => { try { return localStorage.getItem(MORE_KEY) === '1'; } catch { return false; } };
+
+// 作業の表の右に付ける棒：上が予定、下が実績。日付のマスは背景の線で描く（作業×日数ぶんの欄を作ると、長い工程で入力が重くなるため）
+function barTail(s) {
+  let days = [], base = '', bg = '';
+  const pos = (from, to) => {   // 日付の範囲 → 左端と幅（%）。表に出ていない日は切る
+    const n = days.length, a = Math.max(0, dayDiff(days[0], from)), b = Math.min(n, dayDiff(days[0], to) + 1);
+    return b > a ? { left: `${(a / n * 100).toFixed(3)}%`, width: `${((b - a) / n * 100).toFixed(3)}%` } : null;
+  };
+  const wrap = (cls, kids) => h('div', { class: cls, style: { minWidth: `${days.length * 26}px` } }, kids);
+  return {
+    head() {
+      days = scheduleDays(s); base = baseDate(s);
+      const n = days.length;
+      if (!n) return h('span', { class: 'tail-none' }, '開始日を入れると、ここに棒が出ます');
+      // 休みの日・基準日の色
+      const stops = days.map((d, i) => { const c = d === base ? 'var(--day-now)' : dayKind(s, d) ? 'var(--day-off)' : 'transparent'; return `${c} ${(i / n * 100).toFixed(3)}% ${((i + 1) / n * 100).toFixed(3)}%`; });
+      bg = `linear-gradient(90deg, ${stops.join(', ')})`;
+      const months = [...new Set(days.map(d => d.slice(0, 7)))].map(m => { const ds = days.filter(d => d.startsWith(m)); return h('em', { style: pos(ds[0], ds[ds.length - 1]) }, `${+m.slice(5)}月`); });
+      return wrap('gdays', [months, days.map(d => h('span', { class: `${d === base ? 'now' : dayKind(s, d) ? 'off' : ''}`, title: [`${fmtMD(d)}（${youbi(d)}）`, d === base ? '基準日' : '', dayName(s, d)].filter(Boolean).join('　') },
+        h('b', {}, String(+d.slice(8))), h('i', {}, youbi(d))))]);
+    },
+    cell(t) {
+      if (!days.length) return null;
+      const box = wrap('gbars', []);
+      box.style.setProperty('--n', days.length);
+      box.style.setProperty('--off', bg);
+      if (!validDate(t.sd)) return box;
+      const ed = validDate(t.ed) ? t.ed : t.sd, mile = isMilestone(t), late = taskStatus(t, base) === '遅延';
+      const add = (cls, from, to, name) => {
+        const p = to >= from && pos(from, to);
+        if (p) box.append(h('span', { class: `${cls}${mile ? ' mile' : ''}`, style: p, title: `${name} ${fmtMD(from)}${to > from ? `〜${fmtMD(to)}` : ''}` }, mile ? '◆' : null));
+      };
+      add('bp', t.sd, ed, '予定');
+      const a = actualRange(t, base);
+      if (a) add(`ba${late ? ' late' : ''}`, a.from, a.to, '実績');
+      return box;
+    }
+  };
+}
 const IMPORT_NOTE = '「施工管理工程表」（予定・実績の2段のガントチャート）の Excel は、作業・人員・進捗率・実績に加えて、日ごとの実績人員・天候、休工日、工事件名・工期も読みます。開始・終了の列に日時（12/26 9:00 など）が入っていれば、日付と時刻の両方を読みます。';
 
 export function render(root, ctx) {
@@ -56,6 +98,7 @@ export function render(root, ctx) {
   }
   const touch = () => { s.updated = today(); ctx.save(); };
   const day = s.unit === 'day';
+  const more = ctx.ui.schedMore ?? moreOn();   // 人員・実績・備考の列も出すか
   // Excel：1日刻みは「施工管理工程表」の様式（作成者の印つき）。時間刻みは、印刷・PDF と同じ見た目（2枚目に、取り込み用の表）
   const toXlsx = async () => { const xl = scheduleXl(site, s); return ctx.xlsx(scheduleFileName(site, s), xl ? await reportWorkbook(xl) : scheduleWorkbook(site, s, { seal: await sealPng(String(s.author || '').trim() || site.info.tanto) })); };
   const doImport = () => importTable({
@@ -76,7 +119,9 @@ export function render(root, ctx) {
   const gantt = h('div', { class: 'paper land rp', id: 'gantt' });
   const kpi = h('div', { class: 'rp', id: 'schedKpi' });
   const warn = h('div', { class: 'warns' });
+  let grid = null;   // 作業の表（右に棒が付く）
   const drawGantt = () => {
+    grid?.redrawTail();
     gantt.innerHTML = ganttTable(s, { site }) + (day ? ganttLegend() : '');
     // 画面では、1日の幅を見やすい大きさにして、横にスクロールする（印刷は紙の幅に合わせる）
     gantt.style.minWidth = day ? `${640 + scheduleDays(s).length * 20}px` : '';
@@ -90,8 +135,14 @@ export function render(root, ctx) {
   const hourOpt = (v, on, lo, hi) => h('select', { 'aria-label': on, onchange: e => { s[on === '表示を始める時刻' ? 'hourFrom' : 'hourTo'] = +e.target.value; if (s.hourTo <= s.hourFrom) s.hourTo = s.hourFrom + 1; touch(); ctx.render(); } },
     Array.from({ length: hi - lo + 1 }, (_, n) => lo + n).map(i => h('option', { value: i, selected: i === v }, `${i}時`)));
 
-  const hint = () => (s.base ? '' : `（空欄＝今日 ${baseDate(s).slice(5).replace('-', '/')}）`);
-  const baseHint = h('span', { class: 'cap', id: 'schedBaseHint' }, hint());
+  // 基準日を入れたまま日が過ぎると、状態・遅れの数が古い日のままになる（左メニューの「遅れ」は今日の時点）。気づけるように出す
+  const baseHint = h('span', { class: 'cap', id: 'schedBaseHint' });
+  const drawHint = () => {
+    const now = today();
+    clear(baseHint).append(...(!s.base ? [`（空欄＝今日 ${baseDate(s).slice(5).replace('-', '/')}）`]
+      : s.base < now ? [`今日は ${fmtMD(now)} `, h('button', { 'data-act': 'schedBaseToday', title: '基準日を空欄にして、いつも今日の時点で見る', onclick: () => { s.base = ''; touch(); ctx.render(); } }, '今日にする')] : []));
+  };
+  drawHint();
   // 1日刻みだけの部品は、時間刻みのとき null になる。append は null を「null」という文字にしてしまうので、除いてから足す
   root.append(...[
     h('div', { class: 'bar' },
@@ -106,7 +157,7 @@ export function render(root, ctx) {
         h('option', { value: 'day', selected: s.unit === 'day' }, '1日（ガントチャート）'), h('option', { value: 'hour', selected: s.unit === 'hour' }, '時間（短い工事）'))),
       // ラベルと欄を組にする（画面の幅で折り返すときに、ラベルだけが前の行に残らないように）
       day ? [h('span', { class: 'grp' }, h('span', { class: 'cap' }, '基準日'),
-        h('input', { type: 'date', id: 'schedBase', 'aria-label': '基準日', value: s.base || '', title: '進み具合を見る日。空欄なら今日', onchange: e => { s.base = e.target.value; touch(); drawGantt(); baseHint.textContent = hint(); } }),
+        h('input', { type: 'date', id: 'schedBase', 'aria-label': '基準日', value: s.base || '', title: '進み具合を見る日。空欄なら今日', onchange: e => { s.base = e.target.value; touch(); drawGantt(); drawHint(); } }),
         baseHint),
         h('span', { class: 'grp' }, h('span', { class: 'cap' }, '改訂'),
         h('input', { type: 'text', id: 'schedRev', 'aria-label': '改訂', value: s.rev || '', placeholder: '第1版', style: { width: '70px' }, oninput: e => { s.rev = e.target.value; touch(); } })),
@@ -117,14 +168,17 @@ export function render(root, ctx) {
       h('button', { 'data-act': 'schedImport', onclick: doImport }, '取り込み（Excel・CSV）'),
       h('button', { 'data-act': 'schedXlsx', onclick: toXlsx }, 'Excel'),
       h('button', { class: 'primary', 'data-act': 'schedPrint', onclick: () => preview('工程表', scheduleHtml(site, s), { landscape: true, papers: day ? ['A3', 'A4'] : undefined, fit: day, buttons: [{ label: 'Excel', onClick: toXlsx }] }) }, '印刷・PDF'))),
-    h('section', { class: 'card' }, h('h3', {}, '作業'),
-      tableEdit({
-        cols: day ? GANTT_COLS : TASK_COLS, rows: s.tasks,
+    day ? kpi : null,
+    h('section', { class: `card${day ? ' gcard' : ''}` }, h('h3', {}, '作業'), day ? h('div', { class: 'h3sub' }, h('span', { class: 'lg bp' }), '予定', h('span', { class: 'lg ba' }), '実績',
+      h('button', { 'data-act': 'schedMore', 'aria-pressed': more ? 'true' : 'false', onclick: () => { try { localStorage.setItem(MORE_KEY, more ? '' : '1'); } catch { /* 覚えられなくても切り替える */ } ctx.ui.schedMore = !more; ctx.render(); } }, more ? '人員・実績・備考の列を隠す' : '人員・実績・備考の列も出す')) : null,
+      grid = tableEdit({
+        cols: day ? [...GANTT_COLS.filter(c => more || !c.more), { k: 'state', label: '状態', w: 62, calc: t => { const st = taskStatus(t, baseDate(s)); return st ? { text: st, tag: ST_TAG[st] } : ''; } }] : TASK_COLS,
+        tail: day ? barTail(s) : null, rows: s.tasks,
         onChange: kind => { if (kind === 'rows') pruneDailyProgress(site); touch(); drawGantt(); },
         newRow: () => { const last = s.tasks[s.tasks.length - 1]; return newTask({ kubun: last?.kubun || '', sd: last?.ed || last?.sd || site.info.from || '', st: last?.et || '', ed: last?.ed || last?.sd || site.info.from || '' }); },
         addLabel: '作業を追加', empty: '作業はまだありません。「作業を追加」か「取り込み」で入れてください。'
       }), warn),
-    h('section', { class: 'card' }, h('h3', {}, day ? 'ガントチャート（上段：予定　下段：実績）' : '工程（ガント）'), day ? kpi : null, h('div', { class: 'scroll' }, gantt)),
+    h('section', { class: 'card' }, h('h3', {}, day ? 'できあがり（印刷・Excel と同じ形。上段：予定　下段：実績）' : '工程（ガント）'), h('div', { class: 'scroll' }, gantt)),
     h('section', { class: 'card' }, h('h3', {}, '備考欄（客先へのお願い・注意）'),
       tableEdit({ cols: [{ k: 'text', label: '備考', w: 600 }], rows: noteRows(s), onChange: () => { s.notes = noteRows(s).map(r => r.text); touch(); }, newRow: () => ({ text: '' }), addLabel: '備考を追加', empty: '備考はありません。' })),
     h('section', { class: 'card' }, h('h3', {}, day ? '実績人員・天候（日別）' : '入場人数・車両台数（日別）'),

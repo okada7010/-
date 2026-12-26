@@ -42,7 +42,7 @@ const ok = msg => console.log('  ok  ' + msg);
 const FIX = JSON.parse(JSON.stringify(fixtureSite()));
 const addFixture = pg => pg.evaluate(s => window.__sekou.addSite(s), FIX);
 const site = () => page.evaluate(() => JSON.parse(JSON.stringify(window.__sekou.ctx.site)));
-const act = a => page.locator(`#view [data-act="${a}"], #top [data-act="${a}"]`).first();
+const act = a => page.locator(`#view [data-act="${a}"], #top [data-act="${a}"], #side [data-act="${a}"]`).first();
 const tab = async k => { await page.click(`#tabs [data-tab="${k}"]`); };
 const dlg = () => page.locator('.modal').last();
 const dlgBtn = async label => { await dlg().locator('.foot button', { hasText: label }).first().click(); };
@@ -65,6 +65,10 @@ async function fillLast(scope, label, value) {
   if (tag === 'SELECT') await el.selectOption(value); else await el.fill(value);
 }
 
+// 部分だけ流す：E2E_PART=1〜4（つながりのない4つに分けてある。並べて流すと早い）。指定が無ければ、全部を順に流す
+const part = k => !process.env.E2E_PART || process.env.E2E_PART.split(',').includes(String(k));
+
+if (part(1)) {
 await page.goto(url);
 await page.waitForFunction(() => window.__sekou);
 assert.ok(await page.locator('.welcome').isVisible());
@@ -712,9 +716,10 @@ await page3.click('#tabs [data-tab="zumen"]');
 }
 await ctx3.close();
 ok('保存場所が使えないブラウザでも、ファイルの取り出しと現場ファイルの保存ができる');
+}
 
 // ── Ver1.9（レビューの指摘） ──
-{
+if (part(2)) {
   const c9 = await browser.newContext({ viewport: { width: 1280, height: 800 }, acceptDownloads: true, locale: 'ja-JP', timezoneId: 'Asia/Tokyo' });
   const p = await c9.newPage();
   p.setDefaultTimeout(6000);
@@ -832,7 +837,7 @@ ok('保存場所が使えないブラウザでも、ファイルの取り出し�
   await p.fill('[aria-label="施工者（自社名）"]', '株式会社テスト施工');
   const [dl] = await Promise.all([p.waitForEvent('download'), p.click('#view [data-act="infoXlsx"]')]);
   const xp = join(tmp, 'info9.xlsx'); await dl.saveAs(xp);
-  await p.click('#top [data-act="newSite"]');
+  await p.click('#side [data-act="newSite"]');
   { const [fc] = await Promise.all([p.waitForEvent('filechooser'), p.click('#view [data-act="infoImport"]')]); await fc.setFiles(xp); }
   assert.match(await pdlg().innerText(), /設備概要[\s\S]*1 行/);
   await pdlg().locator('.foot button', { hasText: '取り込む' }).click();
@@ -843,15 +848,15 @@ ok('保存場所が使えないブラウザでも、ファイルの取り出し�
   // 全部の現場をまとめて保存・元に戻す
   const nSites = await p.evaluate(() => window.__sekou.ctx.store.sites.length);
   assert.equal(nSites, 2);
-  const [dz] = await Promise.all([p.waitForEvent('download'), p.click('#top [data-act="saveAll"]')]);
+  const [dz] = await Promise.all([p.waitForEvent('download'), p.click('#side [data-act="saveAll"]')]);
   assert.match(dz.suggestedFilename(), /^施工管理資料_全現場_\d{8}\.zip$/);
   const zp = join(tmp, 'all9.zip'); await dz.saveAs(zp);
   const all = await unpackAny(readFileSync(zp));
   assert.deepEqual([all.kind, all.items.length], ['all', 2]);
-  await p.click('#top [data-act="delSite"]'); await pdlg().locator('.foot button', { hasText: '削除する' }).click();
+  await p.click('#side [data-act="delSite"]'); await pdlg().locator('.foot button', { hasText: '削除する' }).click();
   await p.waitForFunction(() => window.__sekou.ctx.store.sites.length === 1);
   await p.evaluate(() => { window.__sekou.ctx.site.info.biko = '消える前の内容'; });
-  { const [fc] = await Promise.all([p.waitForEvent('filechooser'), p.click('#top [data-act="open"]')]); await fc.setFiles(zp); }
+  { const [fc] = await Promise.all([p.waitForEvent('filechooser'), p.click('#side [data-act="open"]')]); await fc.setFiles(zp); }
   assert.match(await pdlg().innerText(), /2 現場[\s\S]*1 現場は、すでに/);
   await pdlg().locator('.foot button', { hasText: '読み込む' }).click();
   await p.waitForFunction(() => window.__sekou.ctx.store.sites.length === 2);
@@ -862,7 +867,7 @@ ok('保存場所が使えないブラウザでも、ファイルの取り出し�
 }
 
 // ── Ver1.9：差分のレビューで見つかった点 ──
-{
+if (part(2)) {
   const cR = await browser.newContext({ viewport: { width: 1280, height: 800 }, acceptDownloads: true, locale: 'ja-JP', timezoneId: 'Asia/Tokyo' });
   const open = async () => { const q = await cR.newPage(); q.setDefaultTimeout(6000); q.on('pageerror', e => errors.push('v19r pageerror: ' + e.message)); await q.goto(url); await q.waitForFunction(() => window.__sekou); return q; };
   const flushed = q => q.evaluate(async () => { await window.__sekou.flush(); return document.getElementById('status').textContent; });
@@ -877,14 +882,14 @@ ok('保存場所が使えないブラウザでも、ファイルの取り出し�
 
   // ほかのタブで変更されたあとの古いタブで、全部の現場のファイルを開いても、ブラウザにあるファイルを消さない
   const A = await open();
-  await A.click('#top [data-act="newSite"]');
+  await A.click('#side [data-act="newSite"]');
   await addDoc(A, 'old.txt', 'OLD'); assert.match(await flushed(A), /保存済み/);
-  const [dAll] = await Promise.all([A.waitForEvent('download'), A.click('#top [data-act="saveAll"]')]);
+  const [dAll] = await Promise.all([A.waitForEvent('download'), A.click('#side [data-act="saveAll"]')]);
   const zOld = join(tmp, 'all9r.zip'); await dAll.saveAs(zOld);
   const fNew = await addDoc(A, 'new.txt', 'NEW'); assert.match(await flushed(A), /保存済み/);
   const B = await open();                                                                   // B は、new.txt まで知っている
   await A.evaluate(() => { window.__sekou.ctx.site.info.biko = 'A で直した'; window.__sekou.ctx.save(); }); assert.match(await flushed(A), /保存済み/); // B は古くなった
-  { const [fc] = await Promise.all([B.waitForEvent('filechooser'), B.click('#top [data-act="open"]')]); await fc.setFiles(zOld); }
+  { const [fc] = await Promise.all([B.waitForEvent('filechooser'), B.click('#side [data-act="open"]')]); await fc.setFiles(zOld); }
   await B.locator('.modal .foot button', { hasText: '読み込む' }).click();
   await B.waitForFunction(() => /ほかのタブで変更/.test(document.getElementById('status').textContent));
   await B.waitForTimeout(300);
@@ -930,7 +935,7 @@ ok('保存場所が使えないブラウザでも、ファイルの取り出し�
 }
 
 // ── Ver1.10：報告メール ──
-{
+if (part(2)) {
   const cM = await browser.newContext({ viewport: { width: 1280, height: 800 }, locale: 'ja-JP', timezoneId: 'Asia/Tokyo', permissions: ['clipboard-read', 'clipboard-write'] });
   const m = await cM.newPage(); m.setDefaultTimeout(6000);
   m.on('pageerror', e => errors.push('v110 pageerror: ' + e.message));
@@ -1008,7 +1013,7 @@ ok('保存場所が使えないブラウザでも、ファイルの取り出し�
 }
 
 // ── Ver1.11：保存のあとに送信者を入れて、メール本文を作る ──
-{
+if (part(2)) {
   const cS = await browser.newContext({ viewport: { width: 1280, height: 800 }, acceptDownloads: true, locale: 'ja-JP', timezoneId: 'Asia/Tokyo' });
   const q = await cS.newPage(); q.setDefaultTimeout(6000);
   q.on('pageerror', e => errors.push('v111 pageerror: ' + e.message));
@@ -1055,7 +1060,7 @@ ok('保存場所が使えないブラウザでも、ファイルの取り出し�
 }
 
 // ── Ver1.15：日報の写真、作業指示書・KYシート（様式の並び）、「保存」で資料の Excel・PDF ──
-{
+if (part(3)) {
   const JSZip = createRequire(import.meta.url)('jszip'), ExcelJS = createRequire(import.meta.url)('exceljs');
   const cV = await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: out ? 2 : 1, acceptDownloads: true, locale: 'ja-JP', timezoneId: 'Asia/Tokyo' });
   const v = await cV.newPage();
@@ -1063,7 +1068,7 @@ ok('保存場所が使えないブラウザでも、ファイルの取り出し�
   v.on('console', m => { if (m.type() === 'error') errors.push(m.text()); });
   v.on('pageerror', e => errors.push('pageerror: ' + e.message));
   await v.goto(url); await v.waitForFunction(() => window.__sekou);
-  await v.click('#top [data-act="sample"]');
+  await v.click('#side [data-act="sample"]');
   const vd = () => v.locator('.modal').last();
   const vs = () => v.evaluate(() => JSON.parse(JSON.stringify(window.__sekou.ctx.site)));
   const dl = async click => { const [d] = await Promise.all([v.waitForEvent('download', { timeout: 60000 }), click()]); const f = join(tmp, 'v115_' + d.suggestedFilename()); await d.saveAs(f); return f; };
@@ -1279,7 +1284,7 @@ ok('保存場所が使えないブラウザでも、ファイルの取り出し�
   const w = await cW.newPage(); w.setDefaultTimeout(8000);
   w.on('pageerror', e => errors.push('pageerror: ' + e.message));
   await w.goto(url); await w.waitForFunction(() => window.__sekou);
-  const [fc] = await Promise.all([w.waitForEvent('filechooser'), w.click('#top [data-act="open"]')]);
+  const [fc] = await Promise.all([w.waitForEvent('filechooser'), w.click('#side [data-act="open"]')]);
   await fc.setFiles(zp);
   await w.waitForFunction(() => window.__sekou.ctx.site?.daily?.[0]?.photos?.length === 2);
   await w.click('#tabs [data-tab="daily"]');
@@ -1331,7 +1336,7 @@ ok('保存場所が使えないブラウザでも、ファイルの取り出し�
 }
 
 // ── Ver1.23：作業報告書（社内の統一フォーマット。型から作る → 書く → 写真 → 印刷・PDF／Excel／保存）──
-{
+if (part(4)) {
   const JSZip = createRequire(import.meta.url)('jszip');
   const cW = await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: out ? 2 : 1, acceptDownloads: true, locale: 'ja-JP', timezoneId: 'Asia/Tokyo' });
   const w = await cW.newPage();
@@ -1339,7 +1344,7 @@ ok('保存場所が使えないブラウザでも、ファイルの取り出し�
   w.on('console', m => { if (m.type() === 'error') errors.push(m.text()); });
   w.on('pageerror', e => errors.push('pageerror: ' + e.message));
   await w.goto(url); await w.waitForFunction(() => window.__sekou);
-  await w.click('#top [data-act="sample"]');
+  await w.click('#side [data-act="sample"]');
   const wd = () => w.locator('.modal').last();
   const ws = () => w.evaluate(() => JSON.parse(JSON.stringify(window.__sekou.ctx.site)));
   const dlw = async click => { const [d] = await Promise.all([w.waitForEvent('download', { timeout: 90000 }), click()]); const f = join(tmp, 'v123_' + d.suggestedFilename()); await d.saveAs(f); return { path: f, name: d.suggestedFilename() }; };
@@ -1525,7 +1530,7 @@ ok('保存場所が使えないブラウザでも、ファイルの取り出し�
 
 
 // ── Ver1.24：作業報告書の下書き（一括・1項目ずつ・メモから）、写真8枚、別紙「部品使用明細」（使用部品が5明細以上）──
-{
+if (part(4)) {
   const JSZip = createRequire(import.meta.url)('jszip');
   const cD = await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: out ? 2 : 1, acceptDownloads: true, locale: 'ja-JP', timezoneId: 'Asia/Tokyo' });
   const w = await cD.newPage();
@@ -1533,7 +1538,7 @@ ok('保存場所が使えないブラウザでも、ファイルの取り出し�
   w.on('console', m => { if (m.type() === 'error') errors.push(m.text()); });
   w.on('pageerror', e => errors.push('pageerror: ' + e.message));
   await w.goto(url); await w.waitForFunction(() => window.__sekou);
-  await w.click('#top [data-act="sample"]');
+  await w.click('#side [data-act="sample"]');
   const wd = () => w.locator('.modal').last();
   const body = () => w.evaluate(() => JSON.parse(JSON.stringify(window.__sekou.ctx.site.docs.at(-1).cur.body)));
   const dlw = async click => { const [d] = await Promise.all([w.waitForEvent('download', { timeout: 90000 }), click()]); const f = join(tmp, 'v124_' + d.suggestedFilename()); await d.saveAs(f); return { path: f, name: d.suggestedFilename() }; };
@@ -1781,7 +1786,7 @@ ok('保存場所が使えないブラウザでも、ファイルの取り出し�
 }
 
 // ── ホーム（Ver1.26）：開いた最初の画面。今日を 2026-12-28 に固定して確かめる ──
-{
+if (part(4)) {
   const cH = await browser.newContext({ viewport: { width: 1366, height: 860 }, acceptDownloads: true, locale: 'ja-JP', timezoneId: 'Asia/Tokyo' });
   const h = await cH.newPage();
   h.setDefaultTimeout(6000);
@@ -1792,9 +1797,9 @@ ok('保存場所が使えないブラウザでも、ファイルの取り出し�
   const hs = () => h.evaluate(() => JSON.parse(JSON.stringify(window.__sekou.ctx.site)));
   const onTab = () => h.locator('#tabs button.on').getAttribute('data-tab');
   const go = k => h.click(`#tabs [data-tab="${k}"]`);
-  assert.deepEqual(await h.locator('#tabs [data-tab]').evaluateAll(els => els.map(e => e.dataset.tab)), ['home', 'info', 'sched', 'daily', 'todo', 'zumen', 'shiryo', 'help']);
+  assert.deepEqual(await h.locator('#tabs [data-tab]').evaluateAll(els => els.map(e => e.dataset.tab)), ['home', 'sched', 'daily', 'shiryo', 'zumen', 'todo', 'info', 'help']);
   assert.ok(await h.locator('.welcome').isVisible());                       // 現場が無いあいだは、はじめの案内
-  await h.click('#top [data-act="sample"]');
+  await h.click('#side [data-act="sample"]');
   assert.equal(await onTab(), 'home');                                      // サンプルは、ホームで開く
   assert.equal(await h.locator('#homeSite h2').innerText(), '走行レール・車輪・昇降装置交換工事');
   assert.match(await h.locator('#homeSite').innerText(), /サンプル物流株式会社 様/);
@@ -1850,7 +1855,7 @@ ok('保存場所が使えないブラウザでも、ファイルの取り出し�
   await h.evaluate(() => window.__sekou.flush());
   await h.reload(); await h.waitForFunction(() => window.__sekou);
   assert.equal(await onTab(), 'home'); assert.equal(await h.locator('#homeState').innerText(), '3日目／全10日');
-  await h.click('#top [data-act="newSite"]');
+  await h.click('#side [data-act="newSite"]');
   assert.equal(await onTab(), 'info');
   await go('home');
   assert.deepEqual(await h.locator('#homeTasks [data-kind]').evaluateAll(els => els.map(e => e.dataset.kind)), ['info', 'sched']);
@@ -1862,15 +1867,69 @@ ok('保存場所が使えないブラウザでも、ファイルの取り出し�
   await h.locator('.modal .head .x').last().click();
   ok('ホーム：開き直すとホームで開く。新しい現場は現場情報で開き、ホームには、まず入れるもの（現場情報・工程表）が出る');
 
-  // スマホの幅：上のバーは「メニュー」にたたむ。横にはみ出さない
+  // 左メニュー：項目の横の印、たたむ、現場の切り替え
+  await h.selectOption('#siteSel', { index: 0 });
+  await go('home');
+  const box = sel => h.locator(sel).boundingBox();
+  const [sb, tb, vw] = [await box('#side'), await box('#top'), await box('#view')];
+  assert.ok(sb.x === 0 && sb.height === 860 && tb.x === sb.width && vw.x === sb.width && vw.y >= tb.y + tb.height - 1, JSON.stringify([sb, tb, vw]));
+  assert.equal(await h.locator('#pageName').innerText(), 'ホーム');
+  assert.match(await h.locator('#siteName').innerText(), /サンプル物流株式会社/);
+  const mark = async k => { const m = h.locator(`#tabs [data-tab="${k}"] .mark`); return (await m.isVisible()) ? [await m.innerText(), await m.getAttribute('class')] : null; };
+  assert.deepEqual([await mark('sched'), await mark('daily'), await mark('todo'), await mark('shiryo'), await mark('zumen'), await mark('home')],
+    [['遅れ 4', 'mark m-bad'], ['未作成 1日', 'mark m-bad'], ['期限切れ 1', 'mark m-bad'], ['3', 'mark'], null, null]);
+  // 工程表：作業の表の右に、日付の位置に合った棒が出る。印は、直すとすぐ変わる
+  await go('sched');
+  const bars = () => h.evaluate(() => { const days = [...document.querySelectorAll('.gdays > span')].map(x => x.getBoundingClientRect()); return [...document.querySelectorAll('.gcard tbody tr')].map(tr => ['bp', 'ba'].map(c => { const b = tr.querySelector('.' + c)?.getBoundingClientRect(); if (!b) return ''; const a = days.findIndex(d => Math.abs(d.left - b.left) < 2), z = days.findIndex(d => Math.abs(d.right - b.right) < 2); return `${a}-${z}`; })); });
+  const b0 = await bars();
+  assert.deepEqual([b0[0], b0[1], b0[2], b0[10]], [['0-0', '0-0'], ['0-1', '0-0'], ['1-3', ''], ['9-9', '']]);   // 搬入 12/26、レール交換 12/26〜27、従動側 12/27〜29、立会 1/4
+  assert.deepEqual(await h.evaluate(() => { const s = document.querySelector('.gcard .scroll'); return s.scrollWidth <= s.clientWidth; }), true, '10日の工程は、横に送らずに棒まで見える');
+  const row = h.locator('.gcard tbody tr');
+  await row.nth(2).locator('[aria-label="終了日"]').fill('2026-12-30');
+  assert.deepEqual((await bars())[2], ['1-4', '']);
+  await row.nth(2).locator('[aria-label="進捗率(%)"]').fill('100');
+  assert.equal(await row.nth(2).locator('td.calc').innerText(), '完了');
+  await h.waitForFunction(() => document.querySelector('#tabs [data-tab="sched"] .mark').textContent === '遅れ 3');
+  // 基準日が古いままのときは知らせて、押すと今日に戻る
+  assert.match(await h.locator('#schedBaseHint').innerText(), /今日は 12\/28/);
+  assert.equal(await row.nth(3).locator('td.calc').innerText(), '未着手');
+  await h.click('[data-act="schedBaseToday"]');
+  assert.match(await h.locator('#schedBaseHint').innerText(), /空欄＝今日 12\/28/);
+  assert.equal(await row.nth(3).locator('td.calc').innerText(), '遅延');
+  assert.match((await h.locator('#schedKpi').innerText()).replace(/\s+/g, ' '), /遅延工程 3件/);
+  // ふだん隠している列
+  assert.equal(await h.locator('.gcard [aria-label="実績の開始"]').count(), 0);
+  await h.click('[data-act="schedMore"]');
+  assert.equal(await h.locator('.gcard [aria-label="実績の開始"]').count(), 11); assert.equal(await h.locator('.gcard [aria-label="人員(人/日)"]').count(), 11);
+  if (out) await h.screenshot({ path: join(out, 'v129_sched_more.png') });
+  await h.click('[data-act="schedMore"]');
+  assert.equal(await h.locator('.gcard [aria-label="実績の開始"]').count(), 0);
+  if (out) await h.screenshot({ path: join(out, 'v129_sched.png') });
+  // たたむ：絵だけの細い帯になり、開き直しても覚えている
+  await h.click('#foldBtn');
+  assert.equal((await box('#side')).width, 60); assert.equal((await box('#view')).x, 60);
+  assert.equal(await h.locator('#tabs [data-tab="sched"]').getAttribute('title'), '工程表'); assert.equal(await h.locator('#foldBtn').getAttribute('aria-label'), 'メニューを広げる');
+  await go('todo'); assert.equal(await onTab(), 'todo');
+  if (out) await h.screenshot({ path: join(out, 'v129_fold.png') });
+  await h.evaluate(() => window.__sekou.flush()); await h.reload(); await h.waitForFunction(() => window.__sekou);
+  assert.equal((await box('#side')).width, 60);
+  await h.click('#foldBtn'); assert.equal((await box('#side')).width, 228);
+  // 低い画面でも、いちばん下のボタンまで届く
+  await h.setViewportSize({ width: 1280, height: 560 });
+  await h.locator('#side [data-act="delSite"]').scrollIntoViewIfNeeded(); assert.ok((await box('#side [data-act="delSite"]')).y < 560);
+  await h.setViewportSize({ width: 1366, height: 860 });
+  ok('左メニュー：いまの現場・画面の切り替え・印（遅れ・日報・期限切れ・件数）。工程表は、作業の表の右に棒が出て、直すとすぐ動く。メニューをたためる');
+
+  // スマホの幅：メニューは上に移り、現場の作成・現場ファイルは「メニュー」にたたむ。保存・報告は、いつも出る。横にはみ出さない
   await h.selectOption('#siteSel', { index: 0 });
   await go('home');
   assert.equal(await h.locator('#menuBtn').isVisible(), false); assert.equal(await h.locator('#top [data-act="save"]').isVisible(), true);
   await h.setViewportSize({ width: 390, height: 800 });
-  assert.equal(await h.locator('#menuBtn').isVisible(), true); assert.equal(await h.locator('#top [data-act="save"]').isVisible(), false);
+  assert.equal(await h.locator('#menuBtn').isVisible(), true); assert.equal(await h.locator('#side [data-act="open"]').isVisible(), false);
+  for (const a of ['save', 'report']) assert.equal(await h.locator(`#top [data-act="${a}"]`).isVisible(), true);
   assert.equal(await h.locator('#siteSel').isVisible(), true);
-  const topH = (await h.locator('#top').boundingBox()).height;
-  assert.ok(topH < 110, `上のバーの高さ ${topH}`);
+  const topH = (await h.locator('#view').boundingBox()).y;
+  assert.ok(topH < 150, `中身の始まる高さ ${topH}`);
   for (const k of ['home', 'info', 'sched', 'daily', 'todo', 'zumen', 'shiryo', 'help']) {
     await go(k);
     const over = await h.evaluate(() => [document.documentElement.scrollWidth, document.getElementById('view').scrollWidth, document.getElementById('view').clientWidth]);
@@ -1880,10 +1939,10 @@ ok('保存場所が使えないブラウザでも、ファイルの取り出し�
   if (out) await h.screenshot({ path: join(out, 'v126_home_sp.png') });
   await h.click('#menuBtn');
   assert.equal(await h.locator('#menuBtn').getAttribute('aria-expanded'), 'true');
-  for (const a of ['newSite', 'delSite', 'open', 'save', 'saveAll', 'sample', 'report']) assert.equal(await h.locator(`#top [data-act="${a}"]`).isVisible(), true, a);
+  for (const a of ['newSite', 'delSite', 'open', 'save', 'saveAll', 'sample', 'report']) assert.equal(await h.locator(`#side [data-act="${a}"], #top [data-act="${a}"]`).isVisible(), true, a);
   await h.click('#menuBtn');
-  assert.equal(await h.locator('#top [data-act="save"]').isVisible(), false);
-  ok('ホーム：スマホの幅では、上のバーのボタンを「メニュー」にたたみ、どのタブも横にはみ出さない');
+  assert.equal(await h.locator('#side [data-act="open"]').isVisible(), false);
+  ok('ホーム：スマホの幅では、メニューが上に移り、現場ファイルのボタンを「メニュー」にたたみ、どのタブも横にはみ出さない');
   await cH.close();
 }
 

@@ -114,3 +114,22 @@ export function homeSummary(site, iso = today()) {
 
   return { date: iso, period, progress, today: todayList, next, daily, todo, docs, tasks };
 }
+
+// 左メニューの、項目の横に出す印：{ 画面の名前: { text, level, title } }。level：'bad'（赤）／'now'（黄）／''（件数だけ）
+export function navMarks(site, iso = today()) {
+  const m = {};
+  if (!site) return m;
+  const h = homeSummary(site, iso);
+  const put = (k, text, level, title) => { m[k] = { text, level, title }; };
+  if (h.progress && h.progress.late) put('sched', `遅れ ${h.progress.late}`, 'bad', `遅れている作業が ${h.progress.late} 件あります`);
+  if (h.tasks.some(t => t.kind === 'daily')) put('daily', '今日 まだ', 'now', '今日の日報が、まだありません');
+  else if (h.daily.missing.length) put('daily', `未作成 ${h.daily.missing.length}日`, 'bad', `日報がまだ無い作業日：${h.daily.missing.map(md).join('、')}`);
+  if (h.todo.overdue) put('todo', `期限切れ ${h.todo.overdue}`, 'bad', `期限を過ぎた TODO が ${h.todo.overdue} 件あります`);
+  else if (h.todo.today) put('todo', `今日まで ${h.todo.today}`, 'now', `今日が期限の TODO が ${h.todo.today} 件あります`);
+  else if (h.todo.open) put('todo', String(h.todo.open), '', `未完了の TODO が ${h.todo.open} 件あります`);
+  for (const [k, name] of [['shiryo', '施工資料'], ['zumen', '図面・仕様書']]) {
+    const n = (site.docs || []).filter(d => (d.group === 'zumen') === (k === 'zumen')).length;
+    if (n) put(k, String(n), '', `${name} ${n} 件`);
+  }
+  return m;
+}

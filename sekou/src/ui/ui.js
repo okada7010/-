@@ -65,9 +65,13 @@ export function formGrid(defs, obj, onChange) {
 
 // 編集できる表。cols: [{k,label,type,w,opts}]　rows は配列そのものを書き換える。
 // 列に calc: 行 => 文字 か {text, warn} を付けると、入力欄の代わりに、その行から計算した値を見せる（同じ行を直すたびに計算し直す）
+// tail：{ head(), cell(行) }。操作のボタンの右に、その行から描く欄（ガントチャートの棒など）を足す。root.redrawTail() で描き直す
+// 列に stick: true を付けると、横に送っても、その列は左に残る
 // onChange(kind)：kind は 'cell'（文字の変更）か 'rows'（行の追加・削除・並べ替え）
-export function tableEdit({ cols, rows, onChange, newRow, filter, rowClass, addLabel = '行を追加', actions, empty = '行がありません。' }) {
+export function tableEdit({ cols, rows, onChange, newRow, filter, rowClass, addLabel = '行を追加', actions, empty = '行がありません。', tail }) {
   const root = h('div', { class: 'tedit' });
+  let allCalcs = [];
+  let tails = [];   // 右に足した欄：[td, 行]（見出しは、行が null）
   const fire = kind => onChange && onChange(kind);
   const added = new WeakSet(); // この画面で足した行は、絞り込みに合わなくても見せる（足した行が隠れて、別の行に入力してしまうのを防ぐ）
   function draw(focusRow) {
@@ -75,8 +79,10 @@ export function tableEdit({ cols, rows, onChange, newRow, filter, rowClass, addL
     const shown = rows.map((r, i) => [r, i]).filter(([r]) => !filter || added.has(r) || filter(r));
     const swap = (a, b) => { [rows[a], rows[b]] = [rows[b], rows[a]]; draw(); fire('rows'); };
     let focusTr = null;
+    tails = []; allCalcs = [];
+    const tailCell = (tag, r) => { if (!tail) return null; const el = h(tag, { class: 'tail' }); tails.push([el, r]); return el; };
     const table = h('table', { class: 'edit' },
-      h('thead', {}, h('tr', {}, cols.map(c => h('th', { style: c.w ? { minWidth: c.w + 'px' } : null }, c.label)), h('th', { class: 'ops' }, ''))),
+      h('thead', {}, h('tr', {}, cols.map(c => h('th', { class: c.stick ? 'stick' : '', style: c.w ? { minWidth: c.w + 'px' } : null }, c.head || c.label)), h('th', { class: 'ops' }, ''), tailCell('th', null))),
       h('tbody', {}, shown.map(([r, i], n) => {
         // 上下の入れ替えは、見えている前後の行と行う（絞り込み中に、隠れた行と入れ替わって動かないように見えるのを防ぐ）
         const prev = shown[n - 1]?.[1], next = shown[n + 1]?.[1];
@@ -85,27 +91,31 @@ export function tableEdit({ cols, rows, onChange, newRow, filter, rowClass, addL
           cols.map(c => {
             if (c.calc) {
               const td = h('td', { class: 'calc' });
-              const show = () => { const v = c.calc(r); td.textContent = v && typeof v === 'object' ? v.text : v; td.classList.toggle('warn', !!(v && v.warn)); };
-              show(); calcs.push(show);
+              const show = () => { const v = c.calc(r); if (v && v.tag) clear(td).append(h('span', { class: `tag ${v.tag}` }, v.text)); else td.textContent = v && typeof v === 'object' ? v.text : v; td.classList.toggle('warn', !!(v && v.warn)); };
+              show(); calcs.push(show); allCalcs.push(show);
               return td;
             }
-            return h('td', {}, control({ ...c, aria: c.label }, r[c.k], v => { r[c.k] = v; if (rowClass) tr.className = rowClass(r); for (const f of calcs) f(); fire('cell'); }));
+            return h('td', { class: c.stick ? 'stick' : '' }, control({ ...c, aria: c.label }, r[c.k], v => { r[c.k] = v; if (rowClass) tr.className = rowClass(r); for (const f of calcs) f(); fire('cell'); }));
           }),
           h('td', { class: 'ops' },
             actions ? actions(r, i) : null,
             h('button', { title: '上へ', 'aria-label': '上へ', disabled: prev == null, onclick: () => swap(prev, i) }, '↑'),
             h('button', { title: '下へ', 'aria-label': '下へ', disabled: next == null, onclick: () => swap(next, i) }, '↓'),
-            h('button', { class: 'danger', title: 'この行を削除', 'aria-label': 'この行を削除', onclick: () => { rows.splice(i, 1); draw(); fire('rows'); } }, '×')));
+            h('button', { class: 'danger', title: 'この行を削除', 'aria-label': 'この行を削除', onclick: () => { rows.splice(i, 1); draw(); fire('rows'); } }, '×')),
+          tailCell('td', r));
         if (r === focusRow) focusTr = tr;
         return tr;
       })));
     root.append(h('div', { class: 'scroll' }, table));
+    drawTail();
     if (!shown.length) root.append(h('div', { class: 'empty' }, rows.length ? '条件に合う行がありません。' : empty));
     if (newRow) root.append(h('div', { class: 'bar' }, h('button', { onclick: () => { const r = newRow(); added.add(r); rows.push(r); draw(r); fire('rows'); } }, '＋ ' + addLabel)));
     (focusTr?.querySelector('input[type=text], textarea') || focusTr?.querySelector('input, select'))?.focus();
   }
+  function drawTail() { for (const [el, r] of tails) clear(el).append(...[r ? tail.cell(r) : tail.head()].filter(Boolean)); }
   draw();
   root.redraw = () => draw();
+  root.redrawTail = () => { for (const f of allCalcs) f(); drawTail(); };
   return root;
 }
 

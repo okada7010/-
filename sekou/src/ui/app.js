@@ -10,6 +10,7 @@ import { adoptDailyMarks, pruneDailyProgress } from '../core/link.js';
 import { toBuffer } from '../core/xlsx.js';
 import { sampleSite } from '../core/sample.js';
 import { reportMail, reportDates, mailtoUrl, mailEml } from '../core/mail.js';
+import { navMarks } from '../core/home.js';
 import * as tabHome from './tab_home.js';
 import { icon } from './icons.js';
 import * as tabInfo from './tab_info.js';
@@ -22,19 +23,22 @@ import { buildDocs } from './bundle.js';
 
 const TABS = [
   ['home', 'ホーム', (r, c) => tabHome.render(r, c)],
-  ['info', '現場情報', (r, c) => tabInfo.render(r, c)],
   ['sched', '工程表', (r, c) => tabSched.render(r, c)],
   ['daily', '日報・月報', (r, c) => tabDaily.render(r, c)],
-  ['todo', 'TODO', (r, c) => tabTodo.render(r, c)],
-  ['zumen', '図面・仕様書', (r, c) => renderDocs(r, c, 'zumen')],
   ['shiryo', '施工資料', (r, c) => renderDocs(r, c, 'shiryo')],
+  ['zumen', '図面・仕様書', (r, c) => renderDocs(r, c, 'zumen')],
+  ['todo', 'TODO', (r, c) => tabTodo.render(r, c)],
+  ['info', '現場情報', (r, c) => tabInfo.render(r, c)],
   ['help', '使い方', (r, c) => renderHelp(r, c)]
 ];
 
 const XLSX_MIME = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
 let store = newStore();
 let tab = 'home';
-let menuOpen = false; // 狭い画面で、上のバーのボタンを開いているか
+let menuOpen = false; // 狭い画面で、「メニュー」のボタンを開いているか
+const FOLD_KEY = 'sekou.fold';
+let folded = false;   // 左メニューを、絵だけの細い帯にたたんでいるか（表を広く使うため）
+try { folded = localStorage.getItem(FOLD_KEY) === '1'; } catch { /* 使えない設定のブラウザ */ }
 let saveTimer = null;
 // ブラウザへの自動保存（1つずつ順に行う。ほかのタブが先に保存していたら、上書きしない）
 const saver = createSaver({
@@ -78,6 +82,7 @@ const ctx = {
 // いまの内容を、すぐブラウザに保存する（入力のたびの保存は、400 ミリ秒まとめてから、ここに来る）。保存できたら true
 function flush() {
   clearTimeout(saveTimer); saveTimer = null;
+  drawMarks();
   return saver.flush();
 }
 // 要らなくなったファイルは、現場の一覧を保存できてから消す
@@ -87,35 +92,60 @@ async function saveThenDrop(ids) {
   if (saved) { const used = new Set(store.sites.flatMap(fileIdsOf)); for (const id of ids) if (!used.has(id)) await db.delFile(id).catch(() => {}); }
   return saved;
 }
-const NOT_SAVED = 'このブラウザに保存できませんでした（上の右端の表示を確かめてください）。残したい内容は「保存」「全現場を保存」でファイルにしてください。';
-let statusText = ''; // 保存の表示（上のバーを作り直しても消えないように、持っておく）
+const NOT_SAVED = 'このブラウザに保存できませんでした（右上の表示を確かめてください）。残したい内容は「保存」「全現場を保存」でファイルにしてください。';
+let statusText = ''; // 保存の表示（画面を作り直しても消えないように、持っておく）
 function setStatus(t) { statusText = t; const el = document.getElementById('status'); if (el) el.textContent = t; }
 
+// 左メニュー（狭い画面では、上に置く）：いまの現場、画面の切り替え、現場ファイル。右の上のバー：画面の名前、保存、報告
 function renderTop() {
-  const top = clear(document.getElementById('top'));
   const site = ctx.site;
-  top.className = menuOpen ? 'open' : '';
-  // 狭い画面（スマホ）では、現場の選択だけを出し、ほかのボタンは「メニュー」でたたむ（広い画面では、いつも全部出る）
-  top.append(h('div', { class: 'row' },
-    h('div', { class: 'brand' }, h('span', { class: 'logo', 'aria-hidden': 'true' }, '施'), '施工管理資料ツール ', h('small', {}, 'Ver__VER__')),
-    h('span', { id: 'status', class: 'cap' }, statusText),
-    h('button', { id: 'menuBtn', 'aria-expanded': menuOpen ? 'true' : 'false', 'aria-controls': 'top', onclick: () => { menuOpen = !menuOpen; renderTop(); } }, icon('menu'), h('span', {}, 'メニュー')),
-    h('div', { class: 'grp pick' }, h('span', { class: 'cap' }, '現場'),
-      h('select', { id: 'siteSel', 'aria-label': '現場を選ぶ', onchange: e => { store.cur = e.target.value; ctx.ui = {}; ctx.save(); renderAll(); } },
-        store.sites.length ? store.sites.map(s => h('option', { value: s.id, selected: s.id === store.cur }, siteLabel(s))) : h('option', { value: '' }, '（現場がありません）'))),
-    h('div', { class: 'grp more' },
-      h('button', { 'data-act': 'newSite', onclick: addSite }, '新しい現場'),
-      h('button', { 'data-act': 'delSite', class: 'danger', disabled: !site, onclick: removeSite }, '現場を削除')),
-    h('div', { class: 'grp more' }, h('span', { class: 'cap' }, '現場ファイル'),
-      h('button', { 'data-act': 'open', title: '保存した現場ファイル（zip）を読み込む', onclick: openSite }, '開く'),
-      h('button', { 'data-act': 'save', class: 'primary', disabled: !site, title: 'この現場を、取り込んだファイルごと1つの zip に書き出す', onclick: saveSite }, '保存'),
-      h('button', { 'data-act': 'saveAll', disabled: !store.sites.length, title: 'このブラウザにある全部の現場を、取り込んだファイルごと1つの zip に書き出す（バックアップ用）。「開く」で元に戻せます', onclick: saveAll }, '全現場を保存'),
-      h('button', { 'data-act': 'sample', onclick: addSample }, 'サンプル')),
-    h('div', { class: 'grp more' },
-      h('button', { 'data-act': 'report', disabled: !site, title: 'この現場の報告メールの文（件名・本文）を、日報と工程表から作って出す（送信はしません）', onclick: reportDlg }, '報告'))));
+  document.body.classList.toggle('menu', menuOpen);
+  document.body.classList.toggle('fold', folded);
+  const foldLabel = folded ? 'メニューを広げる' : 'メニューをたたむ';
+  clear(document.getElementById('sideHead')).append(
+    h('div', { class: 'brand' }, h('span', { class: 'logo', 'aria-hidden': 'true' }, '施'), h('span', { class: 'bn' }, '施工管理資料ツール ', h('small', {}, 'Ver__VER__')),
+      h('button', { id: 'foldBtn', 'aria-label': foldLabel, title: foldLabel, 'aria-expanded': folded ? 'false' : 'true', 'aria-controls': 'side', onclick: () => { setFold(!folded); document.getElementById('foldBtn').focus(); } }, icon('menu'))),
+    h('div', { class: 'site-now' },
+      h('span', { class: 'cap' }, 'いまの現場'),
+      h('b', { id: 'siteName' }, site ? siteLabel(site) : '（現場がありません）'),
+      h('div', { class: 'pick' },
+        // 見た目はボタン。中の選択欄（透明）が、上に重なっている
+        h('label', { class: 'swap' }, h('span', {}, '現場を切り替える'),
+          h('select', { id: 'siteSel', 'aria-label': '現場を選ぶ', disabled: !store.sites.length, onchange: e => { store.cur = e.target.value; ctx.ui = {}; ctx.save(); renderAll(); } },
+            store.sites.length ? store.sites.map(s => h('option', { value: s.id, selected: s.id === store.cur }, siteLabel(s))) : h('option', { value: '' }, '（現場がありません）'))),
+        h('button', { 'data-act': 'newSite', title: '新しい現場を作る', onclick: addSite }, '新しい現場'))));
   const tabs = clear(document.getElementById('tabs'));
-  tabs.append(...TABS.map(([k, label]) => h('button', { role: 'tab', 'aria-selected': k === tab ? 'true' : 'false', class: k === tab ? 'on' : '', 'data-tab': k, onclick: () => { tab = k; renderAll(); } }, icon(k), h('span', {}, label))));
+  tabs.append(...TABS.map(([k, label]) => h('button', { role: 'tab', 'aria-selected': k === tab ? 'true' : 'false', class: k === tab ? 'on' : '', 'data-tab': k, title: folded ? label : null, onclick: () => { tab = k; renderAll(); } },
+    icon(k), h('span', { class: 'tl' }, label), h('span', { class: 'mark', hidden: true }))));
+  drawMarks();
   tabs.querySelector('.on')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  clear(document.getElementById('sideFoot')).append(
+    h('span', { class: 'cap' }, '現場ファイル'),
+    h('button', { 'data-act': 'open', title: '保存した現場ファイル（zip）を読み込む', onclick: openSite }, '開く'),
+    h('button', { 'data-act': 'saveAll', disabled: !store.sites.length, title: 'このブラウザにある全部の現場を、取り込んだファイルごと1つの zip に書き出す（バックアップ用）。「開く」で元に戻せます', onclick: saveAll }, '全現場を保存'),
+    h('button', { 'data-act': 'sample', onclick: addSample }, 'サンプル'),
+    h('button', { 'data-act': 'delSite', class: 'danger', disabled: !site, onclick: removeSite }, '現場を削除'));
+  clear(document.getElementById('top')).append(
+    h('h1', { id: 'pageName' }, TABS.find(x => x[0] === tab)[1]),
+    h('span', { id: 'status', class: 'cap', role: 'status' }, statusText),
+    h('button', { 'data-act': 'report', disabled: !site, title: 'この現場の報告メールの文（件名・本文）を、日報と工程表から作って出す（送信はしません）', onclick: reportDlg }, '報告'),
+    h('button', { 'data-act': 'save', class: 'primary', disabled: !site, title: 'この現場を、取り込んだファイルごと1つの zip に書き出す', onclick: saveSite }, '保存'),
+    // 狭い画面だけ：現場の切り替え・現場ファイルのボタンを出し入れする
+    h('button', { id: 'menuBtn', 'aria-expanded': menuOpen ? 'true' : 'false', 'aria-controls': 'side', onclick: () => { menuOpen = !menuOpen; renderTop(); document.getElementById('menuBtn').focus(); } }, icon('menu'), h('span', {}, 'メニュー')));
+}
+// 項目の横の印（まだの日報・遅れ・期限切れ・件数）。入力のたびの保存のあとにも、書き直す
+function drawMarks() {
+  let marks = {};
+  try { marks = navMarks(ctx.site); } catch (e) { console.warn(e); }   // 印が出せなくても、画面は使える
+  for (const b of document.querySelectorAll('#tabs [data-tab]')) {
+    const el = b.querySelector('.mark'), m = marks[b.dataset.tab];
+    el.hidden = !m; el.textContent = m ? m.text : ''; el.className = `mark${m && m.level ? ` m-${m.level}` : ''}`; el.title = m ? m.title : '';
+  }
+}
+function setFold(v) {
+  folded = v;
+  try { localStorage.setItem(FOLD_KEY, v ? '1' : ''); } catch { /* 覚えられない設定のブラウザでも、たたむことはできる */ }
+  renderTop();
 }
 
 function renderTab() {

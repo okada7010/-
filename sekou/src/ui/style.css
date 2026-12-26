@@ -1,9 +1,9 @@
-/* 画面の見た目（Ver1.26）：現場で開いてすぐ使えるように、余白を広く、角を丸く、押す所を大きく。
+/* 画面の見た目（Ver1.26〜）：現場で開いてすぐ使えるように、余白を広く、角を丸く、押す所を大きく。
    色は、社内の帳票の紺（題の帯）を軸に、「今日」の印だけ安全色の黄。入力する欄は、帳票と同じ「青字」。
    帳票（印刷・PDF・Excel）の見た目は、ここでは変えない（core/report.js）。 */
 :root {
   --bg: #f1f3f6; --panel: #fff; --ink: #17202e; --sub: #5b6676; --line: #d9dee6; --field: #f6f7f9; --head: #e9edf3;
-  --navy: #1f3864; --slate: #44546a; --mark: #1f3864; --entry: #0a32d6;
+  --navy: #1f3864; --deep: #16294a; --edge: #b9c2cf; --day-off: #edeff2; --day-now: #fdeeb5; --bar-plan: #9dc3e6; --bar-act: #548235; --slate: #44546a; --mark: #1f3864; --entry: #0a32d6;
   --accent: #2467ad; --accent-ink: #fff; --accent-soft: #e4eefa; --danger: #c62828; --warn: #8a5a00;
   --ok: #2f7d43; --signal: #f2b705; --signal-ink: #2a2100;
   --r: 10px; --r-s: 7px;
@@ -12,15 +12,18 @@
 @media (prefers-color-scheme: dark) {
   :root {
     --bg: #10141a; --panel: #19202a; --ink: #e6eaf0; --sub: #9aa5b3; --line: #2e3846; --field: #131922; --head: #222b38;
+    --navy: #1b2f54; --deep: #12203b; --edge: #465366; --day-off: #232b36; --day-now: #4a3f16; --bar-plan: #5d8fbd; --bar-act: #7fb35c;
     --mark: #8fbbe8; --entry: #9dc3e6;
     --accent: #6fa8dc; --accent-ink: #0c1117; --accent-soft: #1d3350; --danger: #ff8a80; --warn: #e0b040;
     --ok: #8fcb6b; --shadow: 0 10px 30px rgba(0, 0, 0, .55); --lift: none;
   }
 }
+@media (prefers-color-scheme: dark) { input, select { color-scheme: dark; } }   /* 日付の欄の、カレンダーの印を明るく */
 * { box-sizing: border-box; }
 html, body { height: 100%; }
 body {
-  margin: 0; background: var(--bg); color: var(--ink); display: flex; flex-direction: column;
+  margin: 0; background: var(--bg); color: var(--ink);
+  display: grid; grid-template: "side top" auto "side view" minmax(0, 1fr) / 228px minmax(0, 1fr);
   font: 14px/1.55 "Meiryo UI", "Yu Gothic UI", "Hiragino Sans", "Noto Sans JP", system-ui, sans-serif;
   font-variant-numeric: tabular-nums; -webkit-text-size-adjust: 100%;
 }
@@ -49,33 +52,58 @@ h4 { font-size: 13px; margin: 14px 0 6px; color: var(--sub); }
 .ic { display: inline-flex; flex: none; font-size: 18px; line-height: 1; }
 .ic svg { display: block; }
 
-/* 上のバー（帳票の題の帯と同じ紺） */
-#top { background: var(--navy); color: #fff; flex: none; }
-.row { display: flex; align-items: center; gap: 6px 14px; padding: 8px 16px; flex-wrap: wrap; }
-.brand { font-size: 16px; font-weight: 700; letter-spacing: .02em; display: flex; align-items: center; gap: 8px; white-space: nowrap; }
-.brand small { color: #c5d0e6; font-weight: 500; font-size: 11px; }
-.brand .logo { display: inline-grid; place-items: center; width: 26px; height: 26px; border-radius: 6px; background: var(--signal); color: var(--signal-ink); font-size: 15px; font-weight: 700; letter-spacing: 0; }
+/* 画面の骨組み（Ver1.29）：左に紺のメニュー、右に「画面の名前・保存・報告」の帯と中身 */
+#side { grid-area: side; background: var(--navy); color: #fff; display: flex; flex-direction: column; overflow-y: auto; min-height: 0; scrollbar-width: thin; scrollbar-color: #5b73a3 transparent; }
+#side .cap { color: #c5d0e6; }
+#side button { background: transparent; color: #fff; border-color: #6d83ae; }
+#side button:hover:not(:disabled) { background: rgba(255, 255, 255, .12); border-color: #fff; }
+#side button:focus-visible, #side .swap:focus-within { outline: 2px solid #fff; outline-offset: -2px; }
+#side button.danger { color: #ffc9c9; }
+.brand { font-size: 14px; font-weight: 700; display: flex; align-items: center; gap: 9px; padding: 12px 10px 10px 16px; white-space: nowrap; }
+.brand .bn { flex: 1; min-width: 0; line-height: 1.3; } .brand small { display: block; color: #c5d0e6; font-weight: 400; font-size: 11px; }
+.brand .logo { display: inline-grid; place-items: center; width: 28px; height: 28px; flex: none; border-radius: 6px; background: var(--signal); color: var(--signal-ink); font-size: 16px; }
+#side #foldBtn { border: none; padding: 0; width: 34px; display: grid; place-items: center; flex: none; }
+.site-now { padding: 6px 16px 14px; border-bottom: 1px solid #3b5484; }
+#siteName { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; font-size: 15px; line-height: 1.45; margin: 1px 0 9px; overflow-wrap: anywhere; }
+.pick { display: grid; gap: 6px; }
+.pick button, .swap { font-size: 13px; }
+.swap { position: relative; display: grid; place-items: center; min-height: 34px; border: 1px solid #6d83ae; border-radius: var(--r-s); white-space: nowrap; }
+.swap:hover { background: rgba(255, 255, 255, .12); border-color: #fff; }
+.swap select { position: absolute; inset: 0; width: 100%; height: 100%; min-height: 0; opacity: 0; cursor: pointer; background: #fff; color: #17202e; }
+.swap option { background: #fff; color: #17202e; }
+#tabs { display: flex; flex-direction: column; flex: 1 0 auto; padding: 8px 0; }
+#side #tabs button { display: flex; align-items: center; gap: 10px; flex: none; min-height: 42px; padding: 0 14px 0 12px; border: none; border-left: 4px solid transparent; border-radius: 0; color: #dfe6f3; font-size: 14.5px; text-align: left; }
+#side #tabs button.on { background: var(--deep); border-left-color: var(--signal); color: #fff; font-weight: 700; }
+#tabs .tl { flex: 1; }
+#side #tabs [data-tab=help] { margin-top: auto; }
+#tabs .mark { font-size: 12px; line-height: 1.6; font-weight: 700; border-radius: 4px; padding: 0 7px; white-space: nowrap; }
+#tabs .mark:not(.m-now):not(.m-bad) { font-weight: 400; color: #c5d0e6; }
+#tabs .mark.m-now { background: var(--signal); color: var(--signal-ink); } #tabs .mark.m-bad { background: #fbe4e4; color: #b3201f; }
+#tabs .mark[hidden] { display: none; }
+#sideFoot { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; padding: 10px 16px 14px; border-top: 1px solid #3b5484; }
+#sideFoot .cap { grid-column: 1 / -1; } #sideFoot button { font-size: 12.5px; padding: 2px 4px; min-height: 32px; }
+
+#top { grid-area: top; display: flex; align-items: center; gap: 8px; padding: 12px 20px 4px; }
+#top h1 { font-size: 21px; line-height: 1.4; margin: 0 auto 0 0; }
+#top #status { margin-right: 6px; }
+#top button { min-height: 36px; padding: 4px 18px; }
+#top button.primary { background: var(--navy); border-color: var(--navy); color: #fff; }
+#top button:not(.primary) { border-color: var(--edge); }
+#menuBtn { display: none; align-items: center; gap: 6px; }
 .grp { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .cap { color: var(--sub); font-size: 12px; }
-#top .cap { color: #c5d0e6; }
-#top select { background: #fff; color: #17202e; border-color: #fff; min-height: 34px; }
-#top button { background: transparent; color: #fff; border-color: rgba(255, 255, 255, .4); }
-#top button:hover:not(:disabled) { background: rgba(255, 255, 255, .14); border-color: #fff; }
-#top button.primary { background: #fff; color: var(--navy); border-color: #fff; }
-#top button.primary:hover:not(:disabled) { background: #dfe9f7; filter: none; }
-#top button.danger { color: #ffc9c9; }
-#top button:focus-visible, #top select:focus-visible { outline-color: #fff; }
-#top #status { order: 9; margin-left: auto; }
-#menuBtn { display: none; align-items: center; gap: 6px; }
-@media (max-width: 1480px) { #top .grp > .cap { display: none; } }   /* 幅が足りないときは、ボタンの組の名前を出さない（1行に収める） */
 .spacer { flex: 1; }
-#siteSel { min-width: 200px; max-width: 320px; }
-#tabs { display: flex; gap: 2px; padding: 6px 12px; background: var(--panel); border-bottom: 1px solid var(--line); flex: none; overflow-x: auto; scrollbar-width: none; }
-#tabs::-webkit-scrollbar { display: none; }
-#tabs button { border: none; border-radius: 8px; padding: 6px 13px; background: transparent; min-height: 36px; color: var(--sub); display: inline-flex; align-items: center; gap: 6px; flex: none; }
-#tabs button:hover { color: var(--ink); background: var(--field); }
-#tabs button.on { background: var(--accent-soft); color: var(--mark); font-weight: 700; }
-#view { flex: 1; overflow: auto; padding: 16px 16px 72px; min-height: 0; }
+#view { grid-area: view; overflow: auto; padding: 10px 20px 72px; min-height: 0; min-width: 0; }
+
+/* たたんだとき：絵だけの細い帯 */
+@media (min-width: 1001px) {
+  body.fold { grid-template-columns: 60px minmax(0, 1fr); }
+  body.fold .brand { flex-direction: column; padding: 12px 0 6px; } body.fold .bn, body.fold .site-now, body.fold #sideFoot, body.fold #tabs .tl { display: none; }
+  body.fold #side #tabs button { position: relative; justify-content: center; padding: 0 4px 0 0; min-height: 46px; }
+  body.fold #side #tabs .ic { font-size: 21px; }
+  body.fold #tabs .mark { position: absolute; top: 8px; right: 10px; width: 9px; height: 9px; padding: 0; border-radius: 50%; font-size: 0; }
+  body.fold #tabs .mark:not(.m-now):not(.m-bad) { display: none; } body.fold #tabs .mark.m-bad { background: #ff7b72; }
+}
 
 .bar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 0 0 10px; }
 .card { background: var(--panel); border: 1px solid var(--line); border-radius: var(--r); box-shadow: var(--lift); padding: 14px 16px; margin: 0 0 14px; }
@@ -133,7 +161,7 @@ table.edit tr.overdue td { background: color-mix(in srgb, var(--danger) 9%, tran
 .msg { margin: 0 0 10px; white-space: pre-line; }
 .radios { display: flex; gap: 18px; margin-top: 10px; flex-wrap: wrap; }
 .imp .form { margin-bottom: 10px; } .imp table.map { margin-bottom: 10px; }
-#toasts { position: fixed; left: 16px; bottom: 16px; display: flex; flex-direction: column; gap: 6px; z-index: 80; pointer-events: none; }
+#toasts { position: fixed; right: 16px; bottom: 16px; display: flex; flex-direction: column; gap: 6px; z-index: 80; pointer-events: none; }
 .toast { background: #17202e; color: #fff; padding: 10px 16px; border-radius: 9px; box-shadow: var(--shadow); max-width: 440px; }
 .toast.err { background: #8f1414; }
 .help ul { margin: 0; padding-left: 20px; } .help li { margin: 3px 0; } .help { max-width: 900px; }
@@ -152,6 +180,28 @@ table.edit tr.overdue td { background: color-mix(in srgb, var(--danger) 9%, tran
   #printArea { display: block; color: #000; }
 }
 
+/* 作業の表の右に付く棒（1日刻みの工程表） */
+.gcard { position: relative; } .gcard .h3sub { position: absolute; top: 9px; right: 16px; display: flex; align-items: center; gap: 5px; font-weight: 400; font-size: 12px; color: var(--sub); }
+.gcard .h3sub button { margin-left: 10px; min-height: 28px; padding: 1px 10px; font-size: 12px; color: var(--ink); }
+.gcard .lg { width: 20px; height: 8px; border-radius: 2px; margin-left: 6px; } .gcard .lg.bp { background: var(--bar-plan); } .gcard .lg.ba { background: var(--bar-act); }
+.gcard table.edit > tbody > tr > td { vertical-align: middle; height: 42px; }
+.gcard table.edit td.calc { text-align: center; padding: 0 3px; } .gcard td.calc .tag { padding: 0 6px; }
+.gcard table.edit input { padding: 4px 5px; } .gcard table.edit input[type=date] { width: 116px; font-size: 12.5px; padding-right: 2px; }
+.gcard table.edit td.ops button { padding: 1px 5px; margin: 0; }
+.gcard table.edit input[type=number] { text-align: right; appearance: textfield; } .gcard input[type=number]::-webkit-inner-spin-button { display: none; }
+table.edit .stick { position: sticky; left: 0; z-index: 2; box-shadow: 1px 0 0 var(--line); } table.edit td.stick { background: var(--panel); }
+table.edit th.tail, table.edit td.tail { padding: 0; width: 60%; } table.edit th.tail { vertical-align: bottom; }
+.tail-none { display: block; padding: 6px 8px; font-weight: 400; color: var(--sub); }
+.gdays { position: relative; display: flex; height: 54px; padding-top: 17px; } .gdays em { position: absolute; top: 0; height: 17px; padding-left: 5px; font-style: normal; font-size: 11px; line-height: 17px; border-left: 1px solid var(--line); border-bottom: 1px solid var(--line); overflow: hidden; } .gdays em:first-child { border-left: none; } .gdays span { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; line-height: 1.25; border-left: 1px solid var(--line); font-size: 11.5px; }
+.gdays em + span { border-left: none; } .gdays b { font-weight: 400; } .gdays i { font-style: normal; font-size: 10.5px; color: var(--sub); }
+.gdays .off { background: var(--day-off); } .gdays .now { background: var(--signal); color: var(--signal-ink); } .gdays .now b { font-weight: 700; } .gdays .now i { color: inherit; }
+.gbars { position: relative; height: 41px; background: repeating-linear-gradient(90deg, transparent 0 calc(100% / var(--n) - 1px), var(--line) calc(100% / var(--n) - 1px) calc(100% / var(--n))), var(--off); }
+.gbars span { position: absolute; height: 9px; border-radius: 2px; }
+.gbars .bp { top: 10px; background: var(--bar-plan); } .gbars .ba { top: 23px; background: var(--bar-act); } .gbars .ba.late { background: #c0392b; }
+.gbars .mile { background: none; color: #7030a0; font-size: 14px; line-height: 9px; text-align: center; } .gbars .ba.mile { color: var(--bar-act); }
+.tag.g-done { color: var(--ok); border-color: var(--ok); } .tag.g-run { background: var(--signal); border-color: var(--signal); color: var(--signal-ink); } .tag.g-late { color: var(--danger); border-color: var(--danger); font-weight: 700; } .tag.g-yet { color: var(--sub); }
+@media (prefers-color-scheme: dark) { .gbars .mile { color: #c79be6; } .gbars .ba.late { background: #e5695e; } }
+
 /* 工程表（ガントチャート）：画面では、印刷より大きい文字と行の高さにする */
 #gantt .gantt.gd { font-size: 11px; }
 #gantt .gantt.gd th.hr { font-size: 10px; letter-spacing: 0; height: 16px; }
@@ -161,13 +211,14 @@ table.edit tr.overdue td { background: color-mix(in srgb, var(--danger) 9%, tran
 #gantt .legend { font-size: 12px; }
 #schedKpi .kpi span { font-size: 11px; }
 #schedKpi .kpi b { font-size: 19px; }
-#schedKpi .kpi { gap: 6px; }
+#schedKpi .kpi { gap: 6px; } #schedKpi { margin: 0 0 12px; background: transparent; }
+#schedBaseHint button { min-height: 28px; padding: 1px 9px; font-size: 12px; color: var(--ink); }
 /* 狭い画面（スマホ・タブレットの縦）：数字の枠は折り返して並べる（1行に押し込むと、1文字ずつ縦に割れて読めない） */
 #schedKpi .kpi { flex-wrap: wrap; }
 #schedKpi .kpi > div { min-width: 96px; }
 #schedKpi .kpi > div.wide { min-width: 200px; }
 /* 一覧の短い列（番号・種別・版・日付）は折り返さない。表は横にスクロールする */
-table.edit td.nw { white-space: nowrap; }
+table.edit td.nw { white-space: nowrap; } table.edit td.src { min-width: 9em; }
 /* 表の中の、計算して見せるだけの欄（作業者の時間など） */
 table.edit td.calc { padding: 5px 8px; white-space: nowrap; color: var(--sub); text-align: right; }
 table.edit td.calc.warn { color: var(--warn); font-weight: 700; }
@@ -268,18 +319,32 @@ textarea.hkmemo { width: 100%; font-family: ui-monospace, "SFMono-Regular", Menl
 .home .hkv dt { color: var(--sub); font-size: 12.5px; } .home .hkv dd { margin: 0; white-space: pre-line; overflow-wrap: anywhere; }
 .home .hkv a { display: inline-flex; align-items: center; gap: 5px; color: var(--accent); font-weight: 700; }
 
-/* 狭い画面（スマホ・タブレットの縦） */
+/* 狭い画面（スマホ・タブレットの縦）：メニューは上へ。現場の作成・現場ファイルは「メニュー」でたたむ */
+@media (max-width: 1000px) {
+  body { grid-template: "top" auto "side" auto "view" minmax(0, 1fr) / minmax(0, 1fr); }
+  #top { background: var(--navy); color: #fff; padding: 8px 12px; }
+  #top h1 { font-size: 17px; white-space: nowrap; } #top .cap { color: #c5d0e6; }
+  #top #status { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #top button { padding: 4px 12px; background: transparent; color: #fff; border-color: #6d83ae; }
+  #top button.primary { background: #fff; color: var(--navy); border-color: #fff; }
+  #menuBtn { display: inline-flex; }
+  #side { overflow: visible; }
+  .brand, #sideFoot, #side [data-act=newSite] { display: none; }
+  .site-now { display: flex; align-items: center; gap: 10px; padding: 0 12px 8px; border-bottom: none; }
+  .site-now .cap { display: none; } #siteName { flex: 1; min-width: 0; margin: 0; font-size: 14px; -webkit-line-clamp: 1; }
+  .pick { flex: none; display: flex; } .swap { padding: 0 10px; min-height: 32px; }
+  #tabs { flex-direction: row; overflow-x: auto; padding: 0 6px; background: var(--deep); scrollbar-width: none; } #tabs::-webkit-scrollbar { display: none; }
+  #side #tabs button { border-left: none; border-bottom: 3px solid transparent; padding: 3px 10px 0; gap: 6px; font-size: 13.5px; } #side #tabs button.on { border-bottom-color: var(--signal); }
+  #tabs .mark:not(.m-now):not(.m-bad) { display: none; }
+  #side #tabs [data-tab=help] { margin-top: 0; }
+  body.menu .site-now { flex-wrap: wrap; } body.menu #side [data-act=newSite] { display: inline-block; }
+  body.menu #sideFoot { display: grid; order: 1; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); padding: 4px 12px 12px; border-top: none; } body.menu #tabs { order: 2; }
+}
+@media (max-width: 480px) { #menuBtn span:not(.ic) { display: none; } #top #status { max-width: 92px; font-size: 11px; white-space: normal; line-height: 1.3; } }
 @media (max-width: 760px) {
-  .row { padding: 8px 12px; gap: 8px 10px; }
-  .brand { font-size: 15px; } .brand small { display: none; }
-  #menuBtn { display: inline-flex; margin-left: auto; }
-  #top #status { order: 0; margin-left: 0; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: right; }
-  #top .grp.pick { flex: 1 1 100%; } #top .grp.pick .cap { display: none; }
-  #siteSel { flex: 1; min-width: 0; max-width: none; width: 100%; }
-  #top .grp.more { display: none; }
-  #top.open .grp.more { display: flex; flex: 1 1 100%; }
-  #tabs { padding: 6px 8px; }
   #view { padding: 12px 12px 72px; }
+  .gcard .h3sub { position: static; margin: 0 0 10px; flex-wrap: wrap; } .gcard .h3sub button { margin-left: auto; }
+  .gcard table.edit .stick { min-width: 132px !important; }
   .card { padding: 12px 13px; }
   .home .hero { padding: 15px 15px 10px; border-radius: 12px; }
   .home .hero h2 { font-size: 18px; }

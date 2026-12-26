@@ -47,7 +47,7 @@ export function renderDocs(root, ctx, group) {
           h('td', { class: 'nw' }, d.no), h('td', { class: 'nw' }, d.type), h('td', { class: 'ttl' }, d.title || '（名称なし）'),
           h('td', { class: 'nw' }, revLabel(d.cur.rev)), h('td', { class: 'nw' }, fmtDate(d.cur.date)),
           h('td', {}, h('span', { class: 'tag s' + DOC_STATUS.indexOf(d.status) }, d.status)), h('td', {}, fmtDate(d.cur.issued)),
-          h('td', { class: 'cap' }, d.tpl ? 'このツールで作成' : d.cur.file ? `${d.cur.file.name}（${kb(d.cur.file.size)}）` : 'ファイルなし'),
+          h('td', { class: 'cap src' }, d.tpl ? 'このツールで作成' : d.cur.file ? `${d.cur.file.name}（${kb(d.cur.file.size)}）` : 'ファイルなし'),
           h('td', { class: 'ops' },
             d.tpl ? h('button', { 'data-act': 'docEdit', onclick: () => editBody(ctx, d) }, '書く・直す') : h('button', { 'data-act': 'docGet', disabled: !d.cur.file, onclick: () => getFile(d, d.cur) }, '取り出す'),
             d.tpl ? h('button', { 'data-act': 'docPrint', onclick: () => showDoc(ctx, d) }, '印刷') : null,
@@ -375,7 +375,7 @@ function history(ctx, d) {
       h('thead', {}, h('tr', {}, ['版', '日付', '内容', '人', '発行日', '中身', ''].map(x => h('th', {}, x)))),
       h('tbody', {}, revs.map(r => h('tr', {},
         h('td', {}, revLabel(r.rev)), h('td', {}, fmtDate(r.date)), h('td', {}, r.note), h('td', {}, r.by), h('td', {}, fmtDate(r.issued)),
-        h('td', { class: 'cap' }, d.tpl ? 'このツールで作成' : r.file ? r.file.name : 'ファイルなし'),
+        h('td', { class: 'cap src' }, d.tpl ? 'このツールで作成' : r.file ? r.file.name : 'ファイルなし'),
         h('td', { class: 'ops' }, d.tpl
           ? h('button', { onclick: () => showDoc(ctx, d, r) }, '見る・印刷')
           : h('button', { disabled: !r.file, onclick: () => getFile(d, r) }, '取り出す'))))))
