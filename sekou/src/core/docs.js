@@ -69,10 +69,18 @@ export function issueGroup(site, x) {
 
 export function docFolder(doc) { return doc.type || 'その他'; }
 
-// その現場が使っているファイルの id（文書のいまの版と過去の版、日報の写真）
+// その版が使っているファイル：取り込んだファイルと、本文に貼った写真（作業報告書）。[{ id, name }]
+export function revFiles(rev) {
+  const out = [];
+  if (rev?.file?.id) out.push({ id: rev.file.id, name: rev.file.name || '' });
+  for (const p of Array.isArray(rev?.body?.photos) ? rev.body.photos : []) if (p?.id) out.push({ id: p.id, name: p.name || '写真.jpg' });
+  return out;
+}
+
+// その現場が使っているファイルの id（文書のいまの版と過去の版、施工資料・日報の写真）
 export function fileIdsOf(site) {
   const ids = new Set();
-  for (const d of site.docs || []) for (const r of allRevs(d)) if (r.file?.id) ids.add(r.file.id);
+  for (const d of site.docs || []) for (const r of allRevs(d)) for (const f of revFiles(r)) ids.add(f.id);
   for (const d of site.daily || []) for (const p of d.photos || []) if (p?.id) ids.add(p.id); // 日報の写真
   return [...ids];
 }

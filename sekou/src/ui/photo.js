@@ -1,5 +1,6 @@
-// 日報の写真：取り込むときに小さくして（長い辺 1600px・JPEG）、ブラウザの中のファイル置き場に入れる
+// 日報・作業報告書の写真：取り込むときに小さくして（長い辺 1600px・JPEG）、ブラウザの中のファイル置き場に入れる
 import { PHOTO_MAX } from '../core/daily.js';
+import { hkLayout } from '../core/houkoku.js';
 
 const LONG = 1600, QUALITY = 0.85;
 
@@ -21,10 +22,10 @@ export async function shrinkImage(file) {
   return { blob, w, h };
 }
 
-// 写真を日報に足す。足した枚数と、入りきらなかった枚数を返す
-export async function addPhotos(ctx, d, fileList) {
+// 写真を足す（d：日報、または作業報告書の本文。max：枚数の上限）。足した枚数と、入りきらなかった枚数を返す
+export async function addPhotos(ctx, d, fileList, max = PHOTO_MAX) {
   d.photos = Array.isArray(d.photos) ? d.photos : [];
-  const files = [...fileList], room = Math.max(0, PHOTO_MAX - d.photos.length);
+  const files = [...fileList], room = Math.max(0, max - d.photos.length);
   let added = 0;
   for (const f of files.slice(0, room)) {
     const { blob, w, h } = await shrinkImage(f);
@@ -48,5 +49,43 @@ export async function photoUrls(ctx, d) {
 export async function photoBytes(ctx, d) {
   const out = {};
   for (const p of d?.photos || []) { const b = await ctx.files.blob(p.id).catch(() => null); if (b) out[p.id] = new Uint8Array(await b.arrayBuffer()); }
+  return out;
+}
+
+const jpegOf = (cv, name) => new Promise((res, rej) => cv.toBlob(b => (b ? res(b) : rej(new Error(`「${name}」を書き出せませんでした。`))), 'image/jpeg', QUALITY));
+
+// 写真を右へ 90 度回す（横倒しの写真を起こす）。回した絵を新しいファイルとして入れ、p を書き換える。返す値：前のファイルの id（使わなくなったら消す）
+export async function rotatePhoto(ctx, p) {
+  const blob = await ctx.files.blob(p.id).catch(() => null);
+  if (!blob) throw new Error('写真のファイルが見つかりません。');
+  const bmp = await createImageBitmap(blob);
+  const cv = document.createElement('canvas');
+  cv.width = bmp.height; cv.height = bmp.width;
+  const g = cv.getContext('2d');
+  g.translate(cv.width, 0); g.rotate(Math.PI / 2); g.drawImage(bmp, 0, 0);
+  bmp.close?.();
+  const meta = await ctx.files.add(new File([await jpegOf(cv, p.name)], p.name || '写真.jpg', { type: 'image/jpeg' }));
+  const old = p.id;
+  Object.assign(p, { id: meta.id, w: cv.width, h: cv.height });
+  return old;
+}
+
+// 作業報告書の Excel に入れる形：{ 写真の id: Uint8Array }。大きさをそろえる写真は、まん中を残して、端を切る（引き伸ばさない。帳票の印刷・PDF と同じ見え方）
+export async function hkPhotoBytes(ctx, body) {
+  const ph = hkLayout(body || {}).photo, out = {};
+  for (const p of body?.photos || []) {
+    const blob = await ctx.files.blob(p.id).catch(() => null);
+    if (!blob) continue;
+    const r = p.w > 0 && p.h > 0 ? p.w / p.h : 0;
+    if (ph?.same && r && Math.abs(r / ph.base - 1) > 0.005) {
+      const bmp = await createImageBitmap(blob);
+      const w = Math.round(Math.min(bmp.width, bmp.height * ph.base)), hh = Math.round(Math.min(bmp.height, bmp.width / ph.base));
+      const cv = document.createElement('canvas');
+      cv.width = w; cv.height = hh;
+      cv.getContext('2d').drawImage(bmp, Math.round((bmp.width - w) / 2), Math.round((bmp.height - hh) / 2), w, hh, 0, 0, w, hh);
+      bmp.close?.();
+      out[p.id] = new Uint8Array(await (await jpegOf(cv, p.name)).arrayBuffer());
+    } else out[p.id] = new Uint8Array(await blob.arrayBuffer());
+  }
   return out;
 }

@@ -9,6 +9,7 @@ import { allRevs, revLabel } from './docs.js';
 import { TEMPLATES } from './templates.js';
 import { crewWithDaily, dailyAllProgress } from './link.js';
 import { FORMS_CSS, shijiHtml, kyHtml } from './forms.js';
+import { HOUKOKU_CSS, houkokuHtml } from './houkoku.js';
 import { SEAL_CSS, stampCells } from './seal.js';
 import { keepWhole } from './nobreak.js';
 
@@ -189,7 +190,7 @@ export const PRINT_CSS = `
 .rp .legend i::before { border-top-color: #999; }
 .rp .over { color: #c00; font-weight: 700; }
 .rp .right { text-align: right; }
-` + FORMS_CSS + SEAL_CSS;
+` + FORMS_CSS + HOUKOKU_CSS + SEAL_CSS;
 
 // 題の帯・項目・押印欄（施工管理工程表と同じ並び）。pairs：[名前, 値, 'wide'（1行を使う）]。right：題の帯の右に出す文字（日付・番号など）
 const jl = k => (String(k).length <= 5 && !/[（(／/]/.test(k) ? ' j' : ''); // 短い名前は、欄の幅に均等に割り付ける
@@ -469,7 +470,9 @@ export function issueHtml(site, issue) {
 }
 
 // ── 施工資料（型から作った文書） ──
-export function docHtml(site, doc, rev) {
+// opt.photos：{ 写真の id: 画像の URL（data URL）}（作業報告書の写真）
+export function docHtml(site, doc, rev, opt = {}) {
+  if (doc.tpl === 'houkoku') return houkokuHtml(site, doc, rev, opt); // 社内の統一フォーマットで出す（houkoku.js）
   if (doc.tpl === 'shiji') return shijiHtml(site, doc, rev); // 社内の様式どおりに出す（forms.js）
   if (doc.tpl === 'ky') return kyHtml(site, doc, rev);
   const i = site.info, r = rev || doc.cur, tpl = TEMPLATES[doc.tpl], b = r.body || {};

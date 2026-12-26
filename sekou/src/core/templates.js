@@ -93,6 +93,24 @@ export const TEMPLATES = {
       // 作業者名・体調状況は、朝礼で本人が直筆で書く欄。画面では入れない（帳票では、いつも空欄で出す）
     ]
   },
+  // 作業報告書は、社内の統一フォーマット（原紙の 1回ver／2回ver）で、1ページに出す（houkoku.js / houkoku_xlsx.js）。作り方は「作業報告書ルール」
+  houkoku: {
+    name: '作業報告書', type: '作業報告書', onePage: true, photos: true,
+    fields: [
+      { k: 'hakko', label: '発行日（作成した日。作業日より前にしない）', type: 'date' }, { k: 'kanriNo', label: '管理No（分からなければ空欄）', ph: '例：E26-001' },
+      { k: 'kokyaku', label: '顧客（会社名・事業所名。「御中」は自動で付く）' }, { k: 'tanto', label: '担当者（あれば。「様」は自動で付く）' },
+      { k: 'setsubi', label: '設備名称（メーカー名と号機）', ph: '例：○○製　スタッカークレーン 1号機' }, { k: 'naiyo', label: '内容（「対象　作業」を1行で）', ph: '例：地上盤タッチパネル　バックアップバッテリー交換' },
+      { k: 'date1', label: '作業日', type: 'date' }, { k: 'start1', label: '開始', type: 'time' }, { k: 'end1', label: '終了', type: 'time' },
+      { k: 'date2', label: '作業日（2日目。入れると「2回ver」になる）', type: 'date' }, { k: 'start2', label: '開始（2日目）', type: 'time' }, { k: 'end2', label: '終了（2日目）', type: 'time' },
+      { k: 'naiyo2', label: '内容（2日目。2回ver のときだけ出る）' },
+      { k: 'shiunten', label: '試運転（したときだけ、作業結果を決まった文で締める）', type: 'select', opts: [['', 'していない'], ['した', 'した']] },
+      { k: 'sagyosha', label: '作業者（1行に1名。1日なら6名、2日なら8名まで。超えたら「他○名」）', type: 'area' },
+      { k: 'sagyo', label: '■ 作業内容（1行に1つ。交換・補修した対象と部品。号機が複数なら「◎ 2号機」の行で分ける）', type: 'area', ph: '例：地上盤タッチパネルのバックアップバッテリーを交換しました。' },
+      { k: 'kekka', label: '■ 作業結果（確認した方法と結果）', type: 'area', ph: '例：電源ON/OFFにて、バッテリーエラーが出ないことを確認しました。' },
+      { k: 'biko', label: '■ 備考（経過観察、撤去品の扱い、追加の推奨など。あるときだけ）', type: 'area', ph: '例：経過観察の程お願い致します。' },
+      { k: 'buhin', label: '■ 使用部品（使っていなければ、空のまま）', type: 'table', cols: [{ k: 'name', label: '品名', w: 200 }, { k: 'kata', label: '型式', w: 190 }, { k: 'maker', label: 'メーカー', w: 150 }, { k: 'qty', label: '数量', w: 70 }] }
+    ]
+  },
   kanryo: {
     name: '作業完了報告書', type: '作業完了報告書',
     fields: [
@@ -177,6 +195,7 @@ export function newBody(key, site, opt = {}) {
   const i = site.info || {};
   const b = {};
   for (const f of tpl.fields) b[f.k] = f.type === 'table' ? [] : '';
+  if (tpl.photos) b.photos = [];
   const taisei = () => [
     { role: '現場責任者', company: sekoshaOf(i), name: i.sekinin || '', memo: '' },
     { role: '施工管理', company: sekoshaOf(i), name: i.tanto || '', memo: '' },
@@ -209,6 +228,16 @@ export function newBody(key, site, opt = {}) {
     b.sagyo = [...new Set(pickScheds(site, opt.schedId).flatMap(s => tasksOnDate(s, date).map(t => t.name)))].slice(0, 5).join('\n');
     b.rounds = Array.from({ length: 2 }, () => ({ mark: '', danger: '', juten: '', taisaku: '' }));
     b.shikakusha = KY_GYOMU.map(g => ({ gyomu: g, name: '' }));
+  } else if (key === 'houkoku') {
+    // 現場情報と、その日の日報（書いてあること）だけを入れる。書いていないことは足さない。管理No は自動では入れない
+    const day = (site.daily || []).find(x => x.date === date);
+    const lines = v => String(v || '').split(/\r?\n/).map(x => x.replace(/^[・･]\s*/, '').trim()).filter(Boolean).join('\n');
+    b.hakko = today() < date ? date : today();
+    b.kokyaku = [i.kyaku, i.genba].filter(Boolean).join('　'); b.tanto = i.kyakuTanto || '';
+    b.setsubi = [i.maker, i.kata].filter(Boolean).join('　'); b.naiyo = (day && day.naiyo) || i.koji || '';
+    b.date1 = date;
+    b.sagyosha = day ? (day.workers || []).map(w => String(w.name || '').trim()).filter(Boolean).join('\n') : i.sekinin || '';
+    b.sagyo = day ? lines(day.work) : '';
   } else if (key === 'kanryo') {
     b.kanriNo = i.ankenNo || ''; b.setsubi = [i.maker, i.kata].filter(Boolean).join(' '); b.naiyo = i.koji || ''; b.sagyosha = i.sekinin || '';
   }

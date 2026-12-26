@@ -2,7 +2,7 @@
 import { bundleJobs } from '../core/bundle.js';
 import { toBuffer } from '../core/xlsx.js';
 import { htmlToPdf } from './pdfout.js';
-import { photoUrls, photoBytes } from './photo.js';
+import { photoUrls, photoBytes, hkPhotoBytes } from './photo.js';
 import { sealPng } from './seal.js';
 
 // onStep(済んだ数, 全部の数, いま作っている資料の名前)
@@ -12,7 +12,8 @@ export async function buildDocs(ctx, site, onStep = () => {}) {
   const total = jobs.reduce((n, j) => n + (j.html ? 1 : 0) + (j.wb ? 1 : 0), 0);
   let done = 0, pdfOff = false;
   for (const j of jobs) {
-    const opt = j.daily && (j.daily.photos || []).length ? { urls: await photoUrls(ctx, j.daily), bytes: await photoBytes(ctx, j.daily) } : {};
+    let opt = j.daily && (j.daily.photos || []).length ? { urls: await photoUrls(ctx, j.daily), bytes: await photoBytes(ctx, j.daily) } : {};
+    if (j.photos && j.photos.length) opt = { urls: await photoUrls(ctx, { photos: j.photos }), bytes: j.crop ? await hkPhotoBytes(ctx, j.body).catch(() => ({})) : await photoBytes(ctx, { photos: j.photos }) }; // 作業報告書の写真
     if (j.seal) opt.seal = await sealPng(j.seal);
     if (j.wb) {
       onStep(done, total, `${j.title}（Excel）`);

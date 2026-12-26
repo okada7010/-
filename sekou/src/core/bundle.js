@@ -1,7 +1,8 @@
 // 「保存」で、現場ファイル（zip）の「資料」フォルダに入れる、これまでに作った資料の一覧。
 //   1件ごとに、PDF にする帳票（html）と、Excel（wb）を返す。入れていないもの（工程表がない、日報がない…）は出さない
 //   返す値：[{ folder, name（拡張子なし）, title, html(opt) → 帳票の HTML ／ null, wb(opt) → Excel のブック ／ null, landscape, paper, fit, daily（日報なら、その日報）}]
-//   opt：{ urls: { 写真の id: data URL }, bytes: { 写真の id: Uint8Array } }（日報の写真）
+//   opt：{ urls: { 写真の id: data URL }, bytes: { 写真の id: Uint8Array } }（日報・作業報告書の写真）
+//   photos：その資料に貼った写真（作業報告書）。crop が true なら、Excel には大きさをそろえた（端を切った）写真を渡す
 import { safeName, fmtYM } from './util.js';
 import { DOC_GROUPS } from './model.js';
 import { TEMPLATES } from './templates.js';
@@ -9,6 +10,7 @@ import { revLabel } from './docs.js';
 import { infoHtml, scheduleHtml, dailyHtml, monthlyHtml, todoHtml, ledgerHtml, issueHtml, docHtml } from './report.js';
 import { infoWorkbook, scheduleWorkbook, dailyWorkbook, monthlyWorkbook, todoWorkbook, ledgerWorkbook } from './xlsx.js';
 import { docWorkbook } from './forms_xlsx.js';
+import { hkFileName } from './houkoku.js';
 
 export const BUNDLE_DIR = '資料';
 
@@ -18,7 +20,7 @@ export function bundleJobs(site) {
     let n = safeName(name) || '名称なし';
     for (let k = 2; used.has(`${folder}/${n}`); k++) n = `${safeName(name) || '名称なし'}(${k})`;
     used.add(`${folder}/${n}`);
-    jobs.push({ folder, name: n, title: name, html: null, wb: null, landscape: false, paper: 'A4', fit: false, daily: null, seal: '', ...job }); // seal：Excel の押印欄に印を貼るときの、作成者の名前
+    jobs.push({ folder, name: n, title: name, html: null, wb: null, landscape: false, paper: 'A4', fit: false, daily: null, seal: '', photos: null, ...job }); // seal：Excel の押印欄に印を貼るときの、作成者の名前
   };
   const info = site.info || {};
   if (Object.values(info).some(v => (Array.isArray(v) ? v.length : String(v ?? '').trim()))) add('01_現場情報', '現場情報', { html: () => infoHtml(site), wb: () => infoWorkbook(site) });
@@ -41,6 +43,10 @@ export function bundleJobs(site) {
   for (const d of site.docs || []) {
     const tpl = TEMPLATES[d.tpl];
     if (!tpl) continue; // 取り込んだファイルは、zip の files に元のまま入る
+    if (d.tpl === 'houkoku') { // 作業報告書：決まりのファイル名（Excel と PDF は同じ名前）。1ページ
+      add('07_施工資料', hkFileName(d.cur.body || {}), { html: o => docHtml(site, d, null, { photos: o?.urls }), wb: o => docWorkbook(site, d, null, { seal: o?.seal, photos: o?.bytes }), seal: d.cur.by || site.info.tanto || '', photos: d.cur.body?.photos || [], crop: true, body: d.cur.body, fit: true });
+      continue;
+    }
     add('07_施工資料', [d.no, d.title || tpl.name, revLabel(d.cur.rev)].filter(Boolean).join('_'), { html: () => docHtml(site, d), wb: o => docWorkbook(site, d, null, { seal: o?.seal }), seal: d.tpl === 'shiji' || d.tpl === 'ky' ? d.cur.by || site.info.tanto || '' : '', landscape: !!tpl.landscape, fit: !!tpl.onePage });
   }
   for (const x of site.issues || []) add('08_発行', `図書発行通知書_${x.no || ''}`, { html: () => issueHtml(site, x) });

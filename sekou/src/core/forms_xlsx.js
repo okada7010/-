@@ -1,5 +1,6 @@
 // 型から作った施工資料の Excel。
 //   作業指示書・KYシート：社内の様式（Excel）と同じ並び（A4 横・1ページ幅）
+//   作業報告書：社内の統一フォーマット（原紙の 1回ver／2回ver。houkoku_xlsx.js）
 //   そのほか（施工計画書・施工要領書・作業手順書・完了報告書）：項目を上から順に並べた表
 import { book, addSheet, FONT, HEAD } from './xlsx.js';
 import { fmtDate, youbi, clone } from './util.js';
@@ -8,6 +9,7 @@ import { revLabel, allRevs } from './docs.js';
 import { TEMPLATES, migrateBody, KY_GYOMU } from './templates.js';
 import { shijiTime, SHIJI_KEYS } from './forms.js';
 import { stampImage } from './seal.js';
+import { houkokuWorkbook } from './houkoku_xlsx.js';
 
 const K = { style: 'thin', color: { argb: 'FF000000' } }, M = { style: 'medium', color: { argb: 'FF000000' } };
 const BOX = { top: K, left: K, bottom: K, right: K };
@@ -176,6 +178,7 @@ const N = 12;
 export function docWorkbook(site, doc, rev, opt = {}) {
   if (doc.tpl === 'shiji') return shijiWorkbook(site, doc, rev, opt);
   if (doc.tpl === 'ky') return kyWorkbook(site, doc, rev, opt);
+  if (doc.tpl === 'houkoku') return houkokuWorkbook(site, doc, rev, opt); // 社内の統一フォーマット（原紙と同じ割り付け）
   const i = site.info, r0 = rev || doc.cur, tpl = TEMPLATES[doc.tpl], b = r0.body || {};
   const wb = book(), ws = addSheet(wb, tpl?.name || doc.type || '資料', false);
   for (let c = 1; c <= N; c++) ws.getColumn(c).width = 8.5;

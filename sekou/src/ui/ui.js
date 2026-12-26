@@ -178,7 +178,8 @@ export function pickFiles(accept, multiple) {
 // 印刷・PDF。A4 の向きを指定して、帳票だけを印刷する
 // paper：'A4'（既定）か 'A3'。A3 は、A4 の割り付けをそのまま 1.414 倍にして刷る（様式の Excel と同じ A3）
 // fit：1ページに収める（Excel の「1ページに印刷」と同じ）。入りきらないときは、高めの行をふつうの高さに戻し、それでも入らなければ全体を縮める
-export function printHtml(html, landscape, paper = 'A4', fit = false) {
+// name：ブラウザで「PDF に保存」するときのファイル名にしたい名前（印刷のあいだだけ、ページの題にする）
+export function printHtml(html, landscape, paper = 'A4', fit = false, name = '') {
   let area = document.getElementById('printArea');
   if (!area) { area = h('div', { id: 'printArea' }); document.body.append(area); }
   let st = document.getElementById('pageStyle');
@@ -204,13 +205,21 @@ export function printHtml(html, landscape, paper = 'A4', fit = false) {
     Object.assign(area.style, { display: '', position: '', left: '', top: '', visibility: '', width: '' });
   }
   area.style.zoom = a3 || k < 1 ? String(Math.round((a3 ? 1.414 : 1) * k * 1000) / 1000) : '';
+  if (!name) { window.print(); return; }
+  const title = document.title;
+  let done = false;
+  const back = () => { if (done) return; done = true; window.removeEventListener('afterprint', back); document.title = title; };
+  window.addEventListener('afterprint', back);
+  document.title = name;
   window.print();
+  setTimeout(back, 500); // 印刷の画面を閉じるまで、ここへは来ない（閉じたあとで、元の題に戻す）
 }
 
 // 帳票を画面で確かめてから、印刷・PDF や Excel に出す
 // papers：用紙を選べる帳票（['A3', 'A4'] など。最初のものが既定）。選んだ用紙は、画面を閉じるまで覚えておく
 const paperChoice = {};
-export function preview(title, html, { landscape, buttons = [], papers, fit } = {}) {
+// name：ブラウザで PDF に保存するときのファイル名（決まりの名前がある帳票）
+export function preview(title, html, { landscape, buttons = [], papers, fit, name } = {}) {
   const paper = h('div', { class: 'paper' + (landscape ? ' land' : ''), html });
   const key = (papers || []).join('/');
   let size = papers ? (papers.includes(paperChoice[key]) ? paperChoice[key] : papers[0]) : 'A4';
@@ -221,7 +230,7 @@ export function preview(title, html, { landscape, buttons = [], papers, fit } = 
   return dialog({
     title, wide: true, body: bar ? [bar, paper] : paper,
     buttons: [{ label: '閉じる' }, ...buttons.map(b => ({ ...b, onClick: async () => { await b.onClick(); return false; } })),
-      { label: '印刷・PDF', primary: true, onClick: () => { printHtml(html, landscape, size, fit); return false; } }]
+      { label: '印刷・PDF', primary: true, onClick: () => { printHtml(html, landscape, size, fit, name); return false; } }]
   });
 }
 

@@ -3,7 +3,7 @@ import { h, clear, dialog, confirmDlg, toast, download, pickFiles, installPrintC
 import * as db from './db.js';
 import { newStore, newSite, normalizeSite, siteLabel } from '../core/model.js';
 import { uid, today, safeName, clone } from '../core/util.js';
-import { fileIdsOf, allRevs } from '../core/docs.js';
+import { fileIdsOf, allRevs, revFiles } from '../core/docs.js';
 import { packSite, unpackAny, packAll } from '../core/archive.js';
 import { createSaver } from '../core/saver.js';
 import { adoptDailyMarks, pruneDailyProgress } from '../core/link.js';
@@ -249,12 +249,12 @@ async function removeSite() {
 // 現場に取り込んだファイルを、ブラウザの保存場所から集める。missing：ブラウザに残っていなかったファイルの名前
 async function filesOf(s) {
   const files = [], missing = [], seen = new Set(); // 同じファイルは1回だけ（id で見分ける。名前が同じ別のファイルは、別に数える）
-  for (const d of s.docs) for (const r of allRevs(d)) {
-    if (!r.file?.id || seen.has(r.file.id)) continue;
-    seen.add(r.file.id);
-    const blob = await db.getFile(r.file.id);
-    if (blob) files.push({ id: r.file.id, name: r.file.name, data: new Uint8Array(await blob.arrayBuffer()) });
-    else missing.push(r.file.name);
+  for (const d of s.docs) for (const r of allRevs(d)) for (const f of revFiles(r)) { // 取り込んだファイルと、作業報告書の写真
+    if (seen.has(f.id)) continue;
+    seen.add(f.id);
+    const blob = await db.getFile(f.id);
+    if (blob) files.push({ id: f.id, name: f.name, data: new Uint8Array(await blob.arrayBuffer()) });
+    else missing.push(f.name);
   }
   for (const d of s.daily || []) for (const p of d.photos || []) { // 日報の写真
     if (!p?.id || seen.has(p.id)) continue;

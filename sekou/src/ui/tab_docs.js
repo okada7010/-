@@ -2,11 +2,13 @@
 import { h, clear, control, formGrid, tableEdit, dialog, confirmDlg, toast, download, pickFiles, preview } from './ui.js';
 import * as db from './db.js';
 import { DOC_GROUPS, DOC_TYPES, DOC_STATUS, ISSUE_PURPOSE, siteLabel } from '../core/model.js';
-import { newDoc, autoDocNo, revUp, allRevs, revLabel, newIssue, issueGroup, docFolder, exportName } from '../core/docs.js';
+import { newDoc, autoDocNo, revUp, allRevs, revLabel, revFiles, newIssue, issueGroup, docFolder, exportName } from '../core/docs.js';
 import { TEMPLATES, newBody, migrateBody } from '../core/templates.js';
 import { ledgerHtml, issueHtml, docHtml } from '../core/report.js';
 import { docWorkbook } from '../core/forms_xlsx.js';
 import { sealPng } from './seal.js';
+import { hkChecks, hkLayout, hkFileName, HK_PHOTO_MAX } from '../core/houkoku.js';
+import { addPhotos, rotatePhoto, photoUrls, hkPhotoBytes } from './photo.js';
 import { ledgerWorkbook } from '../core/xlsx.js';
 import { zipFiles } from '../core/archive.js';
 import { today, fmtDate, safeName } from '../core/util.js';
@@ -46,7 +48,7 @@ export function renderDocs(root, ctx, group) {
           h('td', { class: 'cap' }, d.tpl ? 'このツールで作成' : d.cur.file ? `${d.cur.file.name}（${kb(d.cur.file.size)}）` : 'ファイルなし'),
           h('td', { class: 'ops' },
             d.tpl ? h('button', { 'data-act': 'docEdit', onclick: () => editBody(ctx, d) }, '書く・直す') : h('button', { 'data-act': 'docGet', disabled: !d.cur.file, onclick: () => getFile(d, d.cur) }, '取り出す'),
-            d.tpl ? h('button', { 'data-act': 'docPrint', onclick: () => showDoc(site, d) }, '印刷') : null,
+            d.tpl ? h('button', { 'data-act': 'docPrint', onclick: () => showDoc(ctx, d) }, '印刷') : null,
             d.tpl ? h('button', { 'data-act': 'docXlsx', title: 'この資料を Excel にする', onclick: () => docXlsx(ctx, d) }, 'Excel') : null,
             h('button', { 'data-act': 'docMeta', onclick: () => editMeta(ctx, d) }, '項目'),
             h('button', { 'data-act': 'docRev', onclick: () => revise(ctx, d) }, '改訂'),
@@ -120,10 +122,11 @@ function createFromTemplate(ctx) {
     formGrid([
       { k: 'tpl', label: '型', type: 'select', opts: Object.entries(TEMPLATES).map(([k, t]) => [k, t.name]) },
       { k: 'title', label: '名称' },
-      { k: 'date', label: '対象日（作業指示書・KYシート・作業手順書で使います）', type: 'date' },
+      { k: 'date', label: '対象日（作業指示書・KYシート・作業手順書・作業報告書の作業日に使います）', type: 'date' },
       // 工程表が2つ以上あるときだけ：下書きに引用する工程表（施工フロー・工程・その日の作業）
       ...(scheds.length > 1 ? [{ k: 'sched', label: '引用する工程表', type: 'select', opts: [['', 'すべての工程表'], ...scheds.map(s => [s.id, s.name])] }] : [])
-    ], v, k => { if (k === 'tpl') { v.title = titleOf(); draw(); } }));
+    ], v, k => { if (k === 'tpl') { v.title = titleOf(); draw(); } }),
+    ...(v.tpl === 'houkoku' ? [h('p', { class: 'msg', id: 'hkKind' }, '作業報告書は、予定した工事・部品交換・調整の報告です（社内の統一フォーマット・1ページ。作業日が2日なら「2回ver」）。\n故障・異常の連絡を受けた突発の対応は「トラブル報告書」、年次・月次・簡易点検は「点検報告書」で、作り方が違います（この2つの型は、このツールにはまだありません）。部品を交換していても、きっかけが故障ならトラブル報告書です。点検で見つけた不具合を後日直したときは、作業報告書です。')] : []));
   draw();
   dialog({
     title: '型から作る', body,
@@ -140,21 +143,84 @@ function createFromTemplate(ctx) {
   });
 }
 
-// 型から作った資料を、画面で書く・直す
-const docXlsx = async (ctx, d) => ctx.xlsx(`${safeName([d.no, d.title || d.type].filter(Boolean).join('_'))}.xlsx`, docWorkbook(ctx.site, d, null, { seal: d.tpl === 'shiji' || d.tpl === 'ky' ? await sealPng(d.cur.by || ctx.site.info.tanto) : null }));
+// 型から作った資料を Excel にする。作業報告書は、決まりのファイル名（PDF と同じ名前）で、写真と印も入れる
+const docXlsx = async (ctx, d) => {
+  const by = d.cur.by || ctx.site.info.tanto;
+  if (d.tpl === 'houkoku') return ctx.xlsx(`${hkFileName(d.cur.body || {})}.xlsx`, docWorkbook(ctx.site, d, null, { seal: await sealPng(by), photos: await hkPhotoBytes(ctx, d.cur.body) }));
+  return ctx.xlsx(`${safeName([d.no, d.title || d.type].filter(Boolean).join('_'))}.xlsx`, docWorkbook(ctx.site, d, null, { seal: d.tpl === 'shiji' || d.tpl === 'ky' ? await sealPng(by) : null }));
+};
 
-// 型から作った資料の確認画面（作業指示書・KYシートは A4 横）
-function showDoc(site, d, r) {
-  const tpl = TEMPLATES[d.tpl];
-  preview(r ? `${d.title}（${revLabel(r.rev)}）` : d.title || tpl?.name || d.type, docHtml(site, d, r), { landscape: !!tpl?.landscape, fit: !!tpl?.onePage });
+// 型から作った資料の確認画面（作業指示書・KYシートは A4 横。作業報告書は、写真つきの1ページ）
+async function showDoc(ctx, d, r) {
+  const site = ctx.site, tpl = TEMPLATES[d.tpl], body = (r || d.cur).body || {};
+  const opt = tpl?.photos ? { photos: await photoUrls(ctx, body) } : {};
+  preview(r ? `${d.title}（${revLabel(r.rev)}）` : d.title || tpl?.name || d.type, docHtml(site, d, r, opt), { landscape: !!tpl?.landscape, fit: !!tpl?.onePage, name: d.tpl === 'houkoku' ? hkFileName(body) : '' });
+}
+
+// 作業報告書：写真（詳細の下に、2枚1組で出る）
+function hkPhotoPart(ctx, b, onChange) {
+  b.photos = Array.isArray(b.photos) ? b.photos : [];
+  const box = h('div', { id: 'hkPhotos' }), urls = new Map(); // 画面に出す小さい絵（id → URL）
+  const changed = () => { ctx.save(); onChange(); };
+  const draw = async () => {
+    for (const p of b.photos) if (!urls.has(p.id)) { const blob = await ctx.files.blob(p.id).catch(() => null); urls.set(p.id, blob ? URL.createObjectURL(blob) : ''); }
+    const pick = h('input', { type: 'file', accept: 'image/*', multiple: true, 'aria-label': '写真を選ぶ', style: { display: 'none' }, onchange: async e => {
+      try {
+        const { added, over } = await addPhotos(ctx, b, e.target.files, HK_PHOTO_MAX);
+        if (added) changed();
+        if (over) toast(`写真は ${HK_PHOTO_MAX} 枚までです。${over} 枚は入れていません。`, 'err');
+        else if (added) toast(`写真を ${added} 枚入れました。`);
+      } catch (err) { toast(err.message || '写真を取り込めませんでした。', 'err'); }
+      draw();
+    } });
+    const swap = (n, m) => { [b.photos[n], b.photos[m]] = [b.photos[m], b.photos[n]]; changed(); draw(); };
+    clear(box).append(...[
+      h('p', { class: 'msg' }, '写真は、詳細の下に2枚1組で左右に並べ、上に「状況写真①　作業前」の形の見出しを付けます。並べた順（指定が無ければ、作業前 → 新旧部品 → 作業後）に番号が付き、大きさは全部同じになります（縦横比が少し違う写真は、引き伸ばさずに端を少し切ります）。'),
+      b.photos.length ? h('div', { class: 'photos' }, b.photos.map((p, n) => h('figure', {},
+        urls.get(p.id) ? h('img', { src: urls.get(p.id), alt: p.cap || `写真${n + 1}` }) : h('div', { class: 'noimg' }, '写真のファイルが見つかりません'),
+        h('figcaption', {},
+          h('input', { type: 'text', value: p.cap || '', placeholder: '説明（例：作業前）', 'aria-label': `写真${n + 1} の説明`, oninput: e => { p.cap = e.target.value; changed(); } }),
+          h('div', { class: 'bar' },
+            h('button', { title: '前へ', 'aria-label': `写真${n + 1} を前へ`, disabled: n === 0, onclick: () => swap(n, n - 1) }, '←'),
+            h('button', { title: '後ろへ', 'aria-label': `写真${n + 1} を後ろへ`, disabled: n === b.photos.length - 1, onclick: () => swap(n, n + 1) }, '→'),
+            h('button', { 'data-act': 'hkRot', title: '横倒しの写真を、右へ 90 度回す', onclick: async () => {
+              try { const old = await rotatePhoto(ctx, p); changed(); await draw(); await ctx.files.drop([old]); toast(`写真${n + 1} を右へ 90 度回しました。`); }
+              catch (err) { toast(err.message || '写真を回せませんでした。', 'err'); }
+            } }, '回す'),
+            h('button', { class: 'danger', 'data-act': 'hkDel', onclick: async () => { b.photos.splice(n, 1); changed(); draw(); await ctx.files.drop([p.id]); } }, '外す')))))) : null,
+      h('div', { class: 'bar' }, pick,
+        h('button', { 'data-act': 'hkAdd', disabled: b.photos.length >= HK_PHOTO_MAX, onclick: () => pick.click() }, '写真を入れる'),
+        h('span', { class: 'cap' }, b.photos.length ? `${b.photos.length} ／ ${HK_PHOTO_MAX} 枚` : 'まだ写真はありません。'))].filter(Boolean));
+  };
+  draw();
+  return box;
+}
+
+// 作業報告書：渡す前の確認（様式・ファイル名・足りない項目・誤字など）。入力のたびに書き直す
+function hkCheckPart(ctx, d, b) {
+  const box = h('div', { id: 'hkCheck', class: 'hkcheck' });
+  const MARK = { err: '未記入', warn: '確認', info: 'お知らせ' };
+  const draw = () => {
+    const list = hkChecks(b, d.cur.by || ctx.site.info.tanto || ''), L = hkLayout(b);
+    clear(box).append(
+      h('h4', {}, '渡す前の確認'),
+      h('p', {}, `様式：${L.ver}回ver（作業日が ${L.ver} 日）　A4 縦・1ページ`),
+      h('p', {}, 'ファイル名：', h('b', {}, hkFileName(b)), '　（Excel と PDF は同じ名前）'),
+      list.length ? h('ul', {}, list.map(x => h('li', { class: x.lv }, h('span', { class: 'mk' }, MARK[x.lv]), x.text))) : h('p', { class: 'fine' }, '気になる点は見つかりませんでした。'),
+      h('p', { class: 'cap' }, 'メモに無いこと（原因・型式・数量・時刻・試運転をしたか）は書き足さず、分からない欄は空欄のまま出します。写真の大事な部分が切れていないか、文字が欠けていないかは、「印刷・PDF」の画面で確かめてください。安全に関わる記載は、この画面では判断しません。責任者が確かめてから渡してください。'));
+  };
+  draw();
+  return { box, draw };
 }
 
 function editBody(ctx, d) {
   const tpl = TEMPLATES[d.tpl];
   if (!tpl) { toast('この資料の型が見つかりません。', 'err'); return; }
   const b = d.cur.body = migrateBody(d.tpl, d.cur.body || {}); // 前の版で作った資料は、いまの型に合わせる
-  const save = () => ctx.save();
+  const check = d.tpl === 'houkoku' ? hkCheckPart(ctx, d, b) : null;
+  const save = () => { ctx.save(); check?.draw(); };
   const parts = [h('p', { class: 'cap' }, `${d.no}　${revLabel(d.cur.rev)}　入れた内容は、すぐに保存されます。版を上げるときは、一覧の「改訂」を使います。`)];
+  if (check) parts.push(h('p', { class: 'msg' }, '社内の統一フォーマット（作業報告書）で、A4 縦の1ページに出します。予定した工事・部品交換・調整について、「何を交換・施工し、どうなったか」を、です・ます調で書きます（原因の調査は書きません。突発の対応は、トラブル報告書です）。'));
   const simple = tpl.fields.filter(f => f.type !== 'table' && f.type !== 'area');
   if (simple.length) parts.push(formGrid(simple, b, save));
   for (const f of tpl.fields) {
@@ -164,9 +230,11 @@ function editBody(ctx, d) {
       parts.push(h('h4', {}, f.label), tableEdit({ cols: f.cols, rows: b[f.k], onChange: save, newRow: () => Object.fromEntries(f.cols.map(c => [c.k, ''])), addLabel: '行を追加' }));
     }
   }
+  if (tpl.photos) parts.push(h('h4', {}, `状況写真（${HK_PHOTO_MAX}枚まで）`), hkPhotoPart(ctx, b, () => check?.draw()));
+  if (check) parts.push(check.box);
   dialog({
     title: `${d.title || tpl.name}`, wide: true, body: h('div', { class: 'docedit' }, parts),
-    buttons: [{ label: '閉じる', onClick: () => { ctx.render(); } }, { label: 'Excel', onClick: () => { docXlsx(ctx, d); return false; } }, { label: '印刷・PDF', primary: true, onClick: () => { showDoc(ctx.site, d); return false; } }]
+    buttons: [{ label: '閉じる', onClick: () => { ctx.render(); } }, { label: 'Excel', onClick: () => { docXlsx(ctx, d); return false; } }, { label: '印刷・PDF', primary: true, onClick: () => { showDoc(ctx, d); return false; } }]
   });
 }
 
@@ -226,7 +294,7 @@ function history(ctx, d) {
         h('td', {}, revLabel(r.rev)), h('td', {}, fmtDate(r.date)), h('td', {}, r.note), h('td', {}, r.by), h('td', {}, fmtDate(r.issued)),
         h('td', { class: 'cap' }, d.tpl ? 'このツールで作成' : r.file ? r.file.name : 'ファイルなし'),
         h('td', { class: 'ops' }, d.tpl
-          ? h('button', { onclick: () => showDoc(ctx.site, d, r) }, '見る・印刷')
+          ? h('button', { onclick: () => showDoc(ctx, d, r) }, '見る・印刷')
           : h('button', { disabled: !r.file, onclick: () => getFile(d, r) }, '取り出す'))))))
   });
 }
@@ -235,9 +303,8 @@ async function remove(ctx, d) {
   if (!await confirmDlg(`「${d.no} ${d.title}」を削除します。過去の版と、取り込んだファイルも消えます。`, '削除する', true)) return;
   const site = ctx.site;
   site.docs = site.docs.filter(x => x.id !== d.id);
-  const still = new Set(site.docs.flatMap(x => allRevs(x).map(r => r.file?.id).filter(Boolean)));
-  for (const r of allRevs(d)) if (r.file?.id && !still.has(r.file.id)) await db.delFile(r.file.id).catch(() => {});
   ctx.save(); ctx.render();
+  await ctx.files.drop(allRevs(d).flatMap(r => revFiles(r).map(f => f.id))); // 取り込んだファイルと写真。ほかの文書・現場で使っているものは、消さない
 }
 
 function issue(ctx, group, sel) {
