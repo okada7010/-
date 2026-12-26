@@ -1,4 +1,4 @@
-// 日報の時間計算、工事の月報、AL月報（氏名ごと）、工程表からの下書き
+// 日報の時間計算、工事の月報、工程表からの下書き
 import { uid, toMin, num, round2, fmtTime } from './util.js';
 import { siteLabel } from './model.js';
 import { tasksOnDate } from './schedule.js';
@@ -20,8 +20,12 @@ export function newWorker(init) {
   return { company: '', name: '', from: '09:00', to: '18:00', rest: 1, overtime: 0, route: '', fare: 0, stay: '', allowance: 0, ...init };
 }
 
+// 日報に貼れる写真の数（帳票では、2枚ずつ横に並べる）
+export const PHOTO_MAX = 4;
+
+// photos：[{ id（ファイル置き場の id）, name, cap（写真の説明）, w, h }]
 export function newDaily(date) {
-  return { id: uid(), date: date || '', weather: '', setsubi: '', naiyo: '', work: '', next: '', issues: '', workers: [], prog: {} }; // prog：その日に入れた、工程表の作業の進捗率（作業の id → %）
+  return { id: uid(), date: date || '', weather: '', setsubi: '', naiyo: '', work: '', next: '', issues: '', workers: [], prog: {}, photos: [] }; // prog：その日に入れた、工程表の作業の進捗率（作業の id → %）
 }
 
 // 作業時間（h）＝ 終了 − 開始 − 休憩。終了が開始より前なら、日をまたぐ勤務（夜間工事）とみなす。読めない・マイナスは 0
@@ -97,36 +101,3 @@ export function monthlyReport(site, ym) {
   return { ym, workDays: dates.size, manDays, hours: round2(hours), overtime: round2(overtime), byCompany, byPerson: [...person.values()], rows };
 }
 
-// AL月報：氏名を指定して、全現場のその月の日報から、日別の行を集める
-export function alMonthly(sites, name, ym) {
-  const want = String(name || '').trim();
-  const rows = [];
-  for (const site of sites || []) {
-    for (const d of site.daily || []) {
-      if (!(d.date || '').startsWith(ym)) continue;
-      for (const w of d.workers || []) {
-        if (!want || String(w.name || '').trim() !== want) continue;
-        rows.push({
-          date: d.date, genba: siteLabel(site), ankenNo: site.info?.ankenNo || '', from: w.from || '', to: w.to || '',
-          hours: workerHours(w), overtime: num(w.overtime), route: w.route || '', fare: num(w.fare), stay: w.stay || '', allowance: num(w.allowance)
-        });
-      }
-    }
-  }
-  rows.sort((a, b) => a.date.localeCompare(b.date) || a.from.localeCompare(b.from));
-  const totals = { days: new Set(rows.map(r => r.date)).size, hours: 0, overtime: 0, fare: 0, allowance: 0, stays: 0 };
-  for (const r of rows) {
-    totals.hours = round2(totals.hours + r.hours); totals.overtime = round2(totals.overtime + r.overtime);
-    totals.fare += r.fare; totals.allowance += r.allowance; if (String(r.stay).trim()) totals.stays += 1;
-  }
-  return { name: want, ym, rows, totals };
-}
-
-export function personNames(sites) {
-  const set = new Set();
-  for (const site of sites || []) for (const d of site.daily || []) for (const w of d.workers || []) {
-    const n = String(w.name || '').trim();
-    if (n) set.add(n);
-  }
-  return [...set].sort((a, b) => a.localeCompare(b, 'ja'));
-}

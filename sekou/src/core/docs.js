@@ -69,10 +69,11 @@ export function issueGroup(site, x) {
 
 export function docFolder(doc) { return doc.type || 'その他'; }
 
-// その現場が使っているファイルの id（いまの版と過去の版）
+// その現場が使っているファイルの id（文書のいまの版と過去の版、日報の写真）
 export function fileIdsOf(site) {
   const ids = new Set();
   for (const d of site.docs || []) for (const r of allRevs(d)) if (r.file?.id) ids.add(r.file.id);
+  for (const d of site.daily || []) for (const p of d.photos || []) if (p?.id) ids.add(p.id); // 日報の写真
   return [...ids];
 }
 

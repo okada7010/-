@@ -3,11 +3,12 @@ import { esc, nl2br, fmtDate, fmtMD, fmtYM, fmtTime, youbi, today, num } from '.
 import { INFO_FIELDS, EQUIP_COLS, DOC_GROUPS, siteLabel, sekoshaOf } from './model.js';
 import { scheduleDays, scheduleSpan, slotsPerDay, barRange, kubunList, crewNote, baseDate, isMilestone, planDays, taskStatus, actualRange, dayKind, dayName, planPeople, scheduleKpi, validDate } from './schedule.js';
 import { dayDiff } from './util.js';
-import { dailyTotals, workerHours, monthlyReport, alMonthly } from './daily.js';
+import { dailyTotals, workerHours, monthlyReport } from './daily.js';
 import { isOverdue } from './todo.js';
 import { allRevs, revLabel } from './docs.js';
 import { TEMPLATES } from './templates.js';
-import { crewWithDaily, dailyProgress } from './link.js';
+import { crewWithDaily, dailyAllProgress } from './link.js';
+import { FORMS_CSS, shijiHtml, kyHtml } from './forms.js';
 
 export const PRINT_CSS = `
 .rp { font: 9.5pt/1.45 "Meiryo UI", "Meiryo", "Yu Gothic UI", "Yu Gothic", "Hiragino Sans", "Noto Sans JP", sans-serif; color: #000; background: #fff; }
@@ -15,12 +16,25 @@ export const PRINT_CSS = `
 .rp .sheet { padding: .3mm .5mm; break-after: page; }
 .rp .sheet:last-child { break-after: auto; }
 .rp table { border-collapse: collapse; width: 100%; }
+/* 印刷：ひとまとまり（表の1行・1つの欄・写真・作業指示書の1枠）の途中で、ページを分けない（1ページより長いまとまりだけ、行の境目で分ける） */
+.rp tr { break-inside: avoid; }
 .rp th, .rp td { border: 1px solid #a6a6a6; padding: .9mm 1.6mm; vertical-align: top; text-align: left; word-break: break-all; }
 .rp th { background: #f2f2f2; font-weight: 700; font-size: 8.5pt; white-space: nowrap; text-align: center; vertical-align: middle; }
 .rp td.n, .rp th.n { text-align: right; white-space: nowrap; }
 .rp td.c, .rp th.c { text-align: center; }
 .rp td.none { text-align: center; color: #595959; }
 .rp tr.tot td { background: #f2f2f2; font-weight: 700; }
+/* 日報の「工程の進捗」：完了した作業は緑の字、それ以外は黒の字 */
+.rp table.prog tr.done td { color: #2e7d32; }
+.rp table.prog .key { font-weight: 400; font-size: 8pt; color: #595959; }
+/* 日報の写真：2枚ずつ横に並べる */
+.rp .ph { display: grid; grid-template-columns: 1fr 1fr; gap: 2mm; padding: 2mm; }
+.rp .ph figure { margin: 0; border: 1px solid #a6a6a6; break-inside: avoid; }
+.rp .ph img, .rp .ph .noimg { display: block; width: 100%; height: 60mm; object-fit: contain; background: #fff; }
+.rp .ph .noimg { display: flex; align-items: center; justify-content: center; color: #595959; font-size: 8.5pt; }
+.rp .ph figcaption { border-top: 1px solid #a6a6a6; padding: .8mm 1.6mm; font-size: 8.5pt; }
+.rp .sb > .sub { padding: .8mm 2.2mm; background: #f2f2f2; font-weight: 700; font-size: 8.5pt; border-bottom: 1px solid #a6a6a6; }
+.rp .sb > .sub + table { border-style: hidden; } .rp .sb > table + .sub { border-top: 1px solid #a6a6a6; }
 /* 一覧の帳票（TODO・台帳・月報の明細など）：見出しの行は、工程表と同じ紺 */
 .rp table.list { margin-top: 2mm; }
 .rp table.list > thead > tr > th, .rp table.list > tbody > tr > th { background: #1f3864; color: #fff; border-color: #1f3864; }
@@ -48,7 +62,7 @@ export const PRINT_CSS = `
 .rp .sb > table { border-style: hidden; }
 .rp .sb > .sum { padding: .8mm 2.2mm; border-top: 1px solid #a6a6a6; background: #f2f2f2; font-weight: 700; }
 /* 章立ての文書（施工要領書など）は、欄の名前を上に置く */
-.rp .fm.top .sec { display: block; margin-top: 2mm; break-inside: auto; }
+.rp .fm.top .sec { display: block; margin-top: 2mm; }
 .rp .fm.top .sl { justify-content: flex-start; text-align: left; font-size: 9.5pt; padding: .9mm 2.2mm; border-bottom: 1px solid #a6a6a6; break-after: avoid; }
 .rp .fm.top .sb { border-left: none; }
 .rp .fm.top .sl.j span { text-align: left; text-align-last: auto; }
@@ -160,7 +174,7 @@ export const PRINT_CSS = `
 .rp .legend i { display: inline-block; width: 9mm; height: 3mm; border: 1px solid #999; vertical-align: middle; margin-right: 1mm; }
 .rp .over { color: #c00; font-weight: 700; }
 .rp .right { text-align: right; }
-`;
+` + FORMS_CSS;
 
 // 題の帯・項目・押印欄（施工管理工程表と同じ並び）。pairs：[名前, 値, 'wide'（1行を使う）]。right：題の帯の右に出す文字（日付・番号など）
 const jl = k => (String(k).length <= 5 && !/[（(／/]/.test(k) ? ' j' : ''); // 短い名前は、欄の幅に均等に割り付ける
@@ -177,9 +191,9 @@ function head(title, pairs, { stamps = ['承認', '確認', '作成'], right = '
 }
 
 // cols: [{label, cls, w}]　rows: 文字の配列（HTML 済み）　cls：'list'＝一覧の帳票（紺の見出し）　foot：最後に足す行（HTML）
-function table(cols, rows, empty = '（記入なし）', { cls = '', foot = '' } = {}) {
+function table(cols, rows, empty = '（記入なし）', { cls = '', foot = '', rowCls = null } = {}) {
   const head = `<tr>${cols.map(c => `<th class="${c.cls || ''}"${c.w ? ` style="width:${c.w}"` : ''}>${esc(c.label)}</th>`).join('')}</tr>`;
-  const body = rows.length ? rows.map(r => `<tr>${r.map((v, i) => `<td class="${cols[i].cls || ''}">${v}</td>`).join('')}</tr>`).join('')
+  const body = rows.length ? rows.map((r, n) => `<tr${rowCls && rowCls(n) ? ` class="${rowCls(n)}"` : ''}>${r.map((v, i) => `<td class="${cols[i].cls || ''}">${v}</td>`).join('')}</tr>`).join('')
     : `<tr><td colspan="${cols.length}" class="none">${esc(empty)}</td></tr>`;
   return `<table${cls ? ` class="${cls}"` : ''}><thead>${head}</thead><tbody>${body}${foot}</tbody></table>`;
 }
@@ -363,7 +377,8 @@ export function scheduleHtml(site, s) {
 }
 
 // ── 日報 ──
-export function dailyHtml(site, d, kind) {
+// opt.photos：{ 写真の id: 画像の URL（data URL）}。日報に貼った写真を、帳票の最後に2枚ずつ並べる
+export function dailyHtml(site, d, kind, opt = {}) {
   const i = site.info, t = dailyTotals(d);
   if (kind === 'al') {
     const h = head('現場用日報', [['作業日', dayW(d.date)], ['プロジェクトNo.', i.ankenNo], ['現場名', [i.kyaku, i.genba].filter(Boolean).join('　')], ['作業内容', d.naiyo || i.koji]], { stamps: ['承認', '担当'] })
@@ -372,17 +387,22 @@ export function dailyHtml(site, d, kind) {
         undefined, `合計：${t.people}人　${t.hours}時間　時間外 ${t.overtime}時間　交通費 ${t.fare.toLocaleString()}円　出張手当 ${t.allowance.toLocaleString()}円`);
     return sheet(h);
   }
-  const prog = dailyProgress(site, d); // その日に入れた、工程表の作業の進捗率
-  const h = head('作業報告書', [['発行日', dayW(d.date)], ['天気', d.weather], ['顧客', i.kyaku ? `${i.kyaku} 様` : ''], ['作成', [sekoshaOf(i), i.tanto].filter(Boolean).join('　')], ['設備名称', d.setsubi || [i.maker, i.kata].filter(Boolean).join(' '), 'wide'], ['内容', d.naiyo || i.koji, 'wide']],
+  const all = dailyAllProgress(site, d); // その日の時点での、全工程の進み具合（1日刻みの工程表）
+  const range = (a, b) => (validDate(a) ? `${fmtMD(a)}${validDate(b) && b !== a ? `〜${fmtMD(b)}` : ''}` : '');
+  const progTable = ({ rows, plan, actual, done }) => table(
+    [{ label: 'No', cls: 'n', w: '8mm' }, { label: '区分', w: '24mm' }, { label: '作業内容' }, { label: '予定', cls: 'c', w: '25mm' }, { label: '実績', cls: 'c', w: '25mm' }, { label: '進捗率', cls: 'n', w: '15mm' }, { label: '状態', cls: 'c', w: '16mm' }],
+    rows.map(({ t, prog, st, asd, aed }, n) => [n + 1, esc(t.kubun), esc(t.name), range(t.sd, t.ed || t.sd), range(asd, aed) + (asd && !aed ? '〜' : ''), `${prog}%`, esc(st)]), undefined,
+    { cls: 'prog', rowCls: n => (rows[n].st === '完了' ? 'done' : ''), foot: `<tr class="tot"><td colspan="7">全体の進捗：実績 ${pct(actual)}（予定 ${pct(plan)}）　完了 ${done} ／ ${rows.length} 件　<span class="key">※ 完了した作業は緑の字、それ以外は黒の字</span></td></tr>` });
+  const h = head('日報', [['発行日', dayW(d.date)], ['天気', d.weather], ['顧客', i.kyaku ? `${i.kyaku} 様` : ''], ['作成', [sekoshaOf(i), i.tanto].filter(Boolean).join('　')], ['設備名称', d.setsubi || [i.maker, i.kata].filter(Boolean).join(' '), 'wide'], ['内容', d.naiyo || i.koji, 'wide']],
     { stamps: ['ご確認', '作成'] });
   const b = sec('本日の人員', table([{ label: '会社', w: '34%' }, { label: '人数', cls: 'n', w: '16mm' }, { label: '作業者' }],
       Object.entries(t.byCompany).map(([c, n]) => [esc(c), n, esc((d.workers || []).filter(w => (String(w.company || '').trim() || '（会社名なし）') === c).map(w => w.name).filter(Boolean).join('、'))]))
       + `<div class="sum">計 ${t.people}人</div>`)
     + sec('本日の作業内容', tx(d.work))
-    + (prog.length ? sec('工程の進捗', table([{ label: '区分', w: '28mm' }, { label: '作業内容' }, { label: '予定', cls: 'c', w: '30mm' }, { label: '進捗率', cls: 'n', w: '18mm' }],
-      prog.map(({ t, prog: p }) => [esc(t.kubun), esc(t.name), validDate(t.sd) ? `${fmtMD(t.sd)}${validDate(t.ed) && t.ed !== t.sd ? `〜${fmtMD(t.ed)}` : ''}` : '', `${p}%`]))) : '')
+    + (all.length ? sec('工程の進捗', all.map(a => (all.length > 1 ? `<div class="sub">${esc(a.s.name)}</div>` : '') + progTable(a)).join('')) : '')
     + sec('次回作業', tx(d.next))
-    + sec('課題等', tx(d.issues));
+    + sec('課題等', tx(d.issues))
+    + ((d.photos || []).length ? sec('写真', `<div class="ph">${d.photos.map(p => `<figure>${opt.photos?.[p.id] ? `<img src="${esc(opt.photos[p.id])}" alt="">` : '<div class="noimg">（写真のファイルが見つかりません）</div>'}<figcaption>${esc(p.cap) || '&nbsp;'}</figcaption></figure>`).join('')}</div>`) : '');
   return sheet(h + form(b));
 }
 
@@ -399,17 +419,6 @@ export function monthlyHtml(site, ym) {
     + sec('所見・進み具合', tx(m.shoken))
     + sec('翌月の予定', tx(m.yotei));
   return sheet(h + form(b));
-}
-
-// ── AL月報（氏名ごと、全現場） ──
-export function alMonthlyHtml(sites, name, ym) {
-  const r = alMonthly(sites, name, ym);
-  const h = head('月報', [['年月', fmtYM(ym)], ['氏名', name]], { stamps: ['承認', '担当'] })
-    + list([{ label: '日付', w: '24mm' }, { label: '現場・案件名' }, { label: '案件No' }, { label: '作業時間', cls: 'c' }, { label: '時間(h)', cls: 'n' }, { label: '時間外(h)', cls: 'n' }, { label: '通勤経路' }, { label: '交通費', cls: 'n' }, { label: '宿泊' }, { label: '出張手当', cls: 'n' }],
-      r.rows.map(x => [`${fmtMD(x.date)}（${youbi(x.date)}）`, esc(x.genba), esc(x.ankenNo), `${fmtTime(x.from)}〜${fmtTime(x.to)}`, x.hours, x.overtime || '', esc(x.route), x.fare ? x.fare.toLocaleString() : '', esc(x.stay), x.allowance ? x.allowance.toLocaleString() : '']),
-      'この月の記録はありません',
-      `合計：出勤 ${r.totals.days}日　${r.totals.hours}時間　時間外 ${r.totals.overtime}時間　交通費 ${r.totals.fare.toLocaleString()}円　宿泊 ${r.totals.stays}回　出張手当 ${r.totals.allowance.toLocaleString()}円`);
-  return sheet(h);
 }
 
 // ── TODO ──
@@ -445,6 +454,8 @@ export function issueHtml(site, issue) {
 
 // ── 施工資料（型から作った文書） ──
 export function docHtml(site, doc, rev) {
+  if (doc.tpl === 'shiji') return shijiHtml(site, doc, rev); // 社内の様式どおりに出す（forms.js）
+  if (doc.tpl === 'ky') return kyHtml(site, doc, rev);
   const i = site.info, r = rev || doc.cur, tpl = TEMPLATES[doc.tpl], b = r.body || {};
   let h = head(doc.title || tpl?.name || doc.type, [['文書番号', `${doc.no || ''}　　${revLabel(r.rev)}　　${fmtDate(r.date)}`, 'wide'], ['客先名称', i.kyaku], ['現場名', i.genba], ['工事名称', i.koji, 'wide'], ['工期', period(i), 'wide'], ['作成', `${sekoshaOf(i)}　${r.by || i.tanto || ''}`, 'wide']]);
   let pend = [], body = '';

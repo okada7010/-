@@ -4,7 +4,7 @@ import { fmtDate, addDays, dayDiff, esc, toMin } from '../src/core/util.js';
 import { normalizeSite, newSite, siteLabel, INFO_FIELDS } from '../src/core/model.js';
 import { parseCSV, toCSV, guessMapping, findHeaderRow, mapRows, parseDateCell, parseTimeCell, labelPairs } from '../src/core/table.js';
 import { newSchedule, newTask, scheduleDays, barRange, scheduleWarnings, tasksOnDate, scheduleFileName, importTasks, TASK_TARGETS, kubunList } from '../src/core/schedule.js';
-import { newDaily, newWorker, workerHours, dailyTotals, monthlyReport, alMonthly, personNames, draftFromSchedule } from '../src/core/daily.js';
+import { newDaily, newWorker, workerHours, dailyTotals, monthlyReport, draftFromSchedule } from '../src/core/daily.js';
 import { newTodo, isOverdue, filterTodos, importTodos, readStatus, todoStats, TODO_TARGETS } from '../src/core/todo.js';
 import { newDoc, autoDocNo, revUp, allRevs, newIssue, fileIdsOf, exportName } from '../src/core/docs.js';
 import { TEMPLATES, newBody, shijiRows } from '../src/core/templates.js';
@@ -72,9 +72,9 @@ test('table：見出しの行と列を当てる', () => {
 });
 
 test('table：見出しと値の対（現場カルテの形）', () => {
-  const rows = [['現場カルテ', '', ''], ['案件No', 'E26-001', '', '調査者', '', '岡田'], ['客先名称', '', 'A社'], ['住所'], ['東京都○○']];
+  const rows = [['現場カルテ', '', ''], ['案件No', 'E26-001', '', '調査者', '', '調査 一郎'], ['客先名称', '', 'A社'], ['住所'], ['東京都○○']];
   const p = labelPairs(rows, INFO_FIELDS);
-  assert.equal(p.ankenNo, 'E26-001'); assert.equal(p.kyaku, 'A社'); assert.equal(p.tanto, '岡田'); assert.equal(p.jusho, '東京都○○');
+  assert.equal(p.ankenNo, 'E26-001'); assert.equal(p.kyaku, 'A社'); assert.equal(p.tanto, '調査 一郎'); assert.equal(p.jusho, '東京都○○');
 });
 
 test('工程表：棒の位置', () => {
@@ -132,7 +132,7 @@ test('工程表：取り込み（区分の見出し行、追加と置き換え�
   assert.deepEqual(s2.tasks.map(t => [t.kubun, t.name]), [['機械工事', '搬入'], ['電気・制御', '試運転']]);
 });
 
-test('日報：時間と集計、月報、AL月報', () => {
+test('日報：時間と集計、月報', () => {
   assert.equal(workerHours(newWorker()), 8);
   assert.equal(workerHours(newWorker({ from: '', to: '' })), 0);
   assert.equal(workerHours(newWorker({ from: '18:00', to: '18:00' })), 0);
@@ -144,11 +144,6 @@ test('日報：時間と集計、月報、AL月報', () => {
   const m = monthlyReport(a, '2026-12');
   assert.equal(m.workDays, 2); assert.equal(m.manDays, 4); assert.equal(m.byCompany['株式会社APT'], 3); assert.equal(m.rows.length, 2);
   assert.equal(m.byPerson.find(p => p.name === '現場 太郎').days, 2);
-  const b = sampleSite(); b.info.koji = '別の現場'; b.daily[0].date = '2026-12-10';
-  const al = alMonthly([a, b], '現場 太郎', '2026-12');
-  assert.deepEqual(al.rows.map(r => r.date), ['2026-12-10', '2026-12-26', '2026-12-27']);
-  assert.equal(al.totals.days, 3); assert.equal(al.totals.hours, 24); assert.equal(al.totals.fare, 500);
-  assert.ok(personNames([a, b]).includes('協力 一郎'));
   assert.ok(draftFromSchedule(a, '2027-01-04').includes('本稼働立会'));
   assert.equal(monthlyReport(newSite(), '2026-12').workDays, 0);
 });
@@ -182,7 +177,7 @@ test('文書：番号、改訂、発行', () => {
   const c = newDoc({ group: 'zumen', type: '仕様書', title: '仕様書' }); c.no = autoDocNo(s.docs, c.type); s.docs.push(c);
   assert.deepEqual([a.no, b.no, c.no], ['図-001', '図-002', '仕-001']);
   const y = newDoc({ group: 'shiryo', type: '施工要領書', tpl: 'youryou', body: { sousoku: '初版' } }); s.docs.push(y);
-  revUp(y, { note: '手順を直した', by: '岡田', date: '2026-12-25' });
+  revUp(y, { note: '手順を直した', by: '施工 花子', date: '2026-12-25' });
   y.cur.body.sousoku = '改訂版';
   assert.equal(y.cur.rev, 2); assert.equal(y.history[0].rev, 1); assert.equal(y.history[0].body.sousoku, '初版'); assert.equal(y.status, '改訂中');
   revUp(a, { note: '寸法を直した', file: { id: 'f2', name: 'layout_r2.pdf', size: 4, mime: 'application/pdf' } });
@@ -216,7 +211,7 @@ test('帳票：空の現場でも出る・文字はエスケープされる', ()
   const doc = newDoc({ group: 'shiryo', type: '施工要領書', tpl: 'youryou', body: newBody('youryou', e), title: 'T' });
   e.docs.push(doc);
   const iss = newIssue(e, { docIds: [doc.id], to: 'X<社>' });
-  const all = [R.infoHtml(e), R.scheduleHtml(e, sc), R.dailyHtml(e, d, 'houkoku'), R.dailyHtml(e, d, 'al'), R.monthlyHtml(e, '2026-12'), R.alMonthlyHtml([e], '', '2026-12'),
+  const all = [R.infoHtml(e), R.scheduleHtml(e, sc), R.dailyHtml(e, d, 'houkoku'), R.dailyHtml(e, d, 'al'), R.monthlyHtml(e, '2026-12'),
     R.todoHtml(e, e.todos), R.ledgerHtml(e, 'zumen'), R.ledgerHtml(e, 'shiryo'), R.issueHtml(e, iss), R.docHtml(e, doc)];
   for (const h of all) { assert.equal(typeof h, 'string'); assert.ok(!h.includes('<A&B>')); assert.ok(!h.includes('undefined'), h.slice(0, 200)); assert.ok(!h.includes('NaN')); }
   assert.ok(R.infoHtml(e).includes('&lt;A&amp;B&gt;'));
@@ -254,7 +249,7 @@ test('Excel：工程表の往復、TODO の往復、空でも書ける', async (
 
   const empty = newSite();
   for (const wb of [X.scheduleWorkbook(empty, newSchedule()), X.scheduleWorkbook(empty, newSchedule('x', 'day')), X.todoWorkbook(empty), X.infoWorkbook(empty), X.ledgerWorkbook(empty, 'zumen'),
-    X.dailyWorkbook(empty, newDaily('')), X.monthlyWorkbook(empty, '2026-12'), X.alMonthlyWorkbook([empty], '', '2026-12'), X.dailyWorkbook(s, s.daily[0]), X.monthlyWorkbook(s, '2026-12'), X.ledgerWorkbook(s, 'shiryo')])
+    X.dailyWorkbook(empty, newDaily('')), X.monthlyWorkbook(empty, '2026-12'), X.dailyWorkbook(s, s.daily[0]), X.monthlyWorkbook(s, '2026-12'), X.ledgerWorkbook(s, 'shiryo')])
     assert.ok((await X.toBuffer(wb)).length > 1000);
   sc.unit = 'day';
   assert.ok((await X.toBuffer(X.scheduleWorkbook(s, sc))).length > 1000);
@@ -781,13 +776,13 @@ test('取り込み（予定・実績の2段の表）：日付のない作業を�
 test('ガント：改訂・作成者・作成日を工程表ごとに持ち、Excel と帳票に出る。取り込むと元に戻る', async () => {
   assert.equal(newSchedule('工程表', 'day').rev, '第1版'); assert.equal(newSchedule('工程表', 'day').author, '');
   assert.deepEqual([normalizeSite({ schedules: [{ name: 'x' }] }).schedules[0].rev, normalizeSite({ schedules: [{ name: 'x' }] }).schedules[0].author], ['', '']);
-  const { site, s } = ganttSite(); site.info.tanto = '岡田';
+  const { site, s } = ganttSite(); site.info.tanto = '担当 一郎';
   s.rev = '第2版'; s.author = '施工管理部'; s.created = '2026-12-01';
   const wb = X.scheduleWorkbook(site, s), g = wb.worksheets[0];
   assert.deepEqual([g.getCell('T2').value.toISOString().slice(0, 10), g.getCell('T3').value, g.getCell('T4').value], ['2026-12-01', '第2版', '施工管理部']);
   assert.match(R.scheduleHtml(site, s), /第2版/); assert.match(R.scheduleHtml(site, s), /施工管理部/);
   const s0 = ganttSample(); s0.author = ''; // 作成者が空なら、現場情報の担当者
-  assert.equal(X.scheduleWorkbook(site, s0).worksheets[0].getCell('T4').value, '岡田');
+  assert.equal(X.scheduleWorkbook(site, s0).worksheets[0].getCell('T4').value, '担当 一郎');
   const sheets = await X.readWorkbook(await X.toBuffer(wb));
   const rows = sheets[0].rows, head = findHeaderRow(rows, TASK_TARGETS);
   const s2 = newSchedule('y', 'day');
@@ -805,14 +800,14 @@ test('取り込み：人員の「2人」「３名」は数として読む（「2
 
 // ── Ver1.5：印刷・PDF も、Excel と同じ様式 ──
 test('ガント（帳票）：印刷・PDF も Excel の様式と同じ並び（題の帯・工事の項目・押印欄・人員の行・凡例）', () => {
-  const { site, s } = ganttSite(); site.info.tanto = '岡田';
+  const { site, s } = ganttSite(); site.info.tanto = '担当 一郎';
   s.name = '全体工程'; s.rev = '第2版'; s.author = ''; s.created = '2026-12-01';
   const h = R.scheduleHtml(site, s), text = h.replace(/<[^>]+>/g, '|');
   assert.match(h, /<div class="gf-title">施工管理工程表　全体工程<\/div>/);
   // 項目は、様式と同じ順（工事件名・発注者・作成日／工事場所・施工者・改訂／工期・基準日・作成者）
   assert.deepEqual([...h.matchAll(/<th class="lab">([^<]*)<\/th>/g)].map(m => m[1]),
     ['工事件名', '発 注 者', '作成日', '工事場所', '施 工 者', '改　訂', '工　　期', '基 準 日', '作成者']);
-  for (const w of ['|B物流センター　自動倉庫更新工事|', '株式会社APT', '2026年12月01日(火) ～ 2027年02月12日(金)', '2026年12月25日(金)', '|2026年12月01日|', '第2版', '|岡田|', '承認', '確認',
+  for (const w of ['|B物流センター　自動倉庫更新工事|', '株式会社APT', '2026年12月01日(火) ～ 2027年02月12日(金)', '2026年12月25日(金)', '|2026年12月01日|', '第2版', '|担当 一郎|', '承認', '確認',
     '予定人員（人）※工程から自動集計', '実績人員（人）※出面を入力', '天候（晴・曇・雨・雪）', '休工日（土日・祝日・会社休日）', '＜備考欄＞']) assert.ok(text.includes(w), w);
   assert.ok(!text.includes('（更新'));                               // 様式にない「更新日」は出さない
   // 入力の欄は青字、検査・立会の区分は紫、進捗率は棒つき（様式の見た目）
@@ -939,18 +934,46 @@ test('つながり：日報の作業日を直す・日報を削除すると、�
   assert.equal(broken.schedules[0].tasks[0].byDaily, undefined);
 });
 
-test('つながり：作業報告書に、その日に入れた作業ごとの進捗率が出る（入れていなければ出ない）', () => {
+test('日報：工程の進捗に、工程表の全部の作業が出る。完了は緑の字（その日の時点の進捗率・状態）', () => {
   const { site, s } = ganttSite();
   const t = s.tasks.find(x => x.name === '架台・レール据付'), d = newDaily('2027-01-06');
   site.daily.push(d);
-  assert.ok(!/工程の進捗/.test(R.dailyHtml(site, d, 'houkoku')));
-  L.setDailyProgress(site, d, t.id, 30);
-  const html = R.dailyHtml(site, d, 'houkoku');
-  assert.match(html, /<span>工程の進捗<\/span>[\s\S]*据付工[\s\S]*架台・レール据付[\s\S]*1\/5〜1\/15[\s\S]*30%/);
+  const named = s.tasks.filter(x => x.name.trim());
+  let all = L.dailyAllProgress(site, d);
+  assert.equal(all.length, 1); assert.equal(all[0].rows.length, named.length);          // 進捗率を入れていなくても、全部の作業が出る
+  let html = R.dailyHtml(site, d, 'houkoku');
+  assert.match(html, /class="gf-title"[^>]*>(<[^>]+>)*日報/);                              // 題は「日報」
+  assert.ok(!html.includes('作業報告書'));
+  for (const x of named) assert.ok(html.includes(`>${x.name}<`), x.name);
   assert.ok(html.indexOf('工程の進捗') > html.indexOf('本日の作業内容') && html.indexOf('工程の進捗') < html.indexOf('次回作業'));
-  assert.ok(!/工程の進捗/.test(R.dailyHtml(site, d, 'al')));           // 現場用日報（作業者の時間の表）には出さない
-  s.tasks = s.tasks.filter(x => x !== t);                               // 工程表から消えた作業は出さない
+  L.setDailyProgress(site, d, t.id, 30);
+  html = R.dailyHtml(site, d, 'houkoku');
+  assert.match(html, /<tr><td class="n">7<\/td><td class="">据付工<\/td><td class="">架台・レール据付<\/td><td class="c">1\/5〜1\/15<\/td><td class="c">1\/6〜<\/td><td class="n">30%<\/td><td class="c">進行中<\/td><\/tr>/);
+  // 完了した作業の行だけ、緑の字（class="done"）
+  L.setDailyProgress(site, d, t.id, 100);
+  html = R.dailyHtml(site, d, 'houkoku');
+  assert.match(html, /<tr class="done"><td class="n">7<\/td><td class="">据付工<\/td><td class="">架台・レール据付<\/td><td class="c">1\/5〜1\/15<\/td><td class="c">1\/6<\/td><td class="n">100%<\/td><td class="c">完了<\/td><\/tr>/);
+  const done = L.dailyAllProgress(site, d)[0];
+  assert.equal((html.match(/<tr class="done">/g) || []).length, done.done);
+  assert.ok(done.done >= 1 && done.done < done.rows.length);
+  assert.match(html, new RegExp(`完了 ${done.done} ／ ${done.rows.length} 件`));
+  assert.match(R.PRINT_CSS, /table\.prog tr\.done td \{ color: #2e7d32; \}/);
+  assert.ok(!/工程の進捗/.test(R.dailyHtml(site, d, 'al')));                              // 現場用日報（作業者の時間の表）には出さない
+  // 前の日の日報には、その日の時点の値が出る（後の日報で入れた 100% は出ない）
+  const d0 = newDaily('2027-01-05'); site.daily.push(d0);
+  assert.equal(L.dailyAllProgress(site, d0)[0].rows.find(r => r.t === t).prog, 0);
+  assert.equal(L.dailyAllProgress(site, d0)[0].rows.find(r => r.t === t).st, '進行中');   // 予定の開始日なので、工程表と同じく「進行中」
+  assert.equal(L.dailyAllProgress(site, d0)[0].rows.find(r => r.t === t).asd, '');        // 実績の開始（1/6）は、まだ出ない
+  L.setDailyProgress(site, d0, t.id, 20);
+  assert.equal(L.dailyAllProgress(site, d0)[0].rows.find(r => r.t === t).prog, 20);
+  assert.equal(L.dailyAllProgress(site, d)[0].rows.find(r => r.t === t).prog, 100);
+  assert.equal(L.progressAsOf(site, t, '2027-01-04'), 0);
+  // 時間刻みの工程表・名前のない作業は出さない。作業日のない日報では出さない
+  s.unit = 'hour';
+  assert.equal(L.dailyAllProgress(site, d).length, 0);
   assert.ok(!/工程の進捗/.test(R.dailyHtml(site, d, 'houkoku')));
+  s.unit = 'day';
+  assert.equal(L.dailyAllProgress(site, newDaily('')).length, 0);
 });
 
 test('ガント：Excel に、実績の終了だけ入った作業の終了日も出る（読み戻すと元に戻る）', async () => {
@@ -1029,16 +1052,28 @@ import { equipFromRows, equipFromJson, sekoshaOf } from '../src/core/model.js';
 import { packAll, unpackAny } from '../src/core/archive.js';
 import { createSaver } from '../src/core/saver.js';
 
-test('日報（Excel）：作業報告書のシートにも、その日に入れた作業ごとの進捗率が出る（入れていなければ出ない）', async () => {
+test('日報（Excel）：「日報」のシートに、全部の作業の進捗が出る。完了の行は緑の字', async () => {
   const { site, s } = ganttSite();
   const t = s.tasks.find(x => x.name === '架台・レール据付'), d = newDaily('2027-01-06');
   site.daily.push(d);
-  const text = async () => (await X.readWorkbook(await X.toBuffer(X.dailyWorkbook(site, d))))[0].rows.map(r => r.join('|')).join('\n');
-  assert.ok(!/工程の進捗/.test(await text()));
-  L.setDailyProgress(site, d, t.id, 30);
-  const a = await text();
-  assert.match(a, /工程の進捗\|[\s\S]*据付工[\s\S]*架台・レール据付[\s\S]*1\/5〜1\/15[\s\S]*30%/);
+  L.setDailyProgress(site, d, t.id, 100);
+  const buf = await X.toBuffer(X.dailyWorkbook(site, d));
+  const sheets = await X.readWorkbook(buf);
+  assert.deepEqual(sheets.map(x => x.name), ['日報', '現場用日報']);
+  const a = sheets[0].rows.map(r => r.join('|')).join('\n');
+  for (const x of s.tasks.filter(x => x.name.trim())) assert.ok(a.includes(`|${x.name}|`), x.name);
+  assert.match(a, /据付工\|架台・レール据付\|1\/5〜1\/15\|1\/6\|100%\|完了/);
   assert.ok(a.indexOf('工程の進捗') > a.indexOf('本日の作業内容') && a.indexOf('工程の進捗') < a.indexOf('次回作業'));
+  const wb = new ExcelJS.Workbook(); await wb.xlsx.load(buf);
+  const ws = wb.worksheets[0];
+  let green = 0, black = 0;
+  ws.eachRow(row => {
+    if (!/^\d+$/.test(String(row.getCell(1).value)) || !/%$/.test(String(row.getCell(6).value))) return;
+    const isGreen = row.getCell(3).font?.color?.argb === 'FF2E7D32';
+    assert.equal(isGreen, row.getCell(7).value === '完了', String(row.getCell(3).value));
+    isGreen ? green++ : black++;
+  });
+  assert.ok(green >= 1 && black >= 1);
 });
 
 test('つながり：前の版の日報で始まった作業は、その日報を全部削除すると未着手に戻る（進捗率だけが残らない）', () => {
@@ -1269,7 +1304,7 @@ test('報告メール（客先向け）：あいさつと宛先が変わり、�
   assert.match(b, /作業者：\d+名\n/);
   assert.ok(!b.includes('社内の宿題') && !b.includes('TODO'));
   assert.match(b, /以上、よろしくお願いいたします。/);
-  assert.match(reportMail(s, { date: '2026-12-23', kind: 'kyaku', to: '鈴木部長' }).body, /^サンプル物流株式会社\n鈴木部長 様\n/);
+  assert.match(reportMail(s, { date: '2026-12-23', kind: 'kyaku', to: '設備課 部長' }).body, /^サンプル物流株式会社\n設備課 部長 様\n/);
   assert.match(reportMail(s, { date: '2026-12-23', to: '山田課長 殿' }).body, /^山田課長 殿\n/);
 });
 
@@ -1288,10 +1323,10 @@ test('報告メール：日報のない日・工程表のない現場でも作�
 test('報告メール：送信者を入れると、あいさつと署名がその名前になる（空なら、現場情報の当社担当）', () => {
   const s = sampleSite(); Object.assign(s.info, { tanto: '施工 花子', sekosha: '' });
   const d = s.daily[0].date;
-  const a = reportMail(s, { date: d, from: '岡田 太郎' }).body;
-  assert.match(a, /お疲れ様です。株式会社APT 岡田 太郎です。/); assert.match(a, /-- \n株式会社APT\n岡田 太郎$/); assert.ok(!a.includes('施工 花子です'));
-  const k = reportMail(s, { date: d, from: ' 岡田 太郎 ', kind: 'kyaku' }).body;
-  assert.match(k, /いつもお世話になっております。株式会社APTの岡田 太郎です。/);
+  const a = reportMail(s, { date: d, from: '送信 太郎' }).body;
+  assert.match(a, /お疲れ様です。株式会社APT 送信 太郎です。/); assert.match(a, /-- \n株式会社APT\n送信 太郎$/); assert.ok(!a.includes('施工 花子です'));
+  const k = reportMail(s, { date: d, from: ' 送信 太郎 ', kind: 'kyaku' }).body;
+  assert.match(k, /いつもお世話になっております。株式会社APTの送信 太郎です。/);
   assert.match(reportMail(s, { date: d, from: '  ' }).body, /株式会社APT 施工 花子です。[\s\S]*\n施工 花子$/);
 });
 
@@ -1331,4 +1366,235 @@ test('報告メール：メールアプリで開く URL（mailto）。宛先は�
   const long = mailtoUrl({ to: 'a@b.co.jp', subject: '件名', body: 'あ'.repeat(300) });
   assert.deepEqual([long.body, long.url], [false, `mailto:a@b.co.jp?subject=${encodeURIComponent('件名')}`]);
   assert.equal(mailtoUrl({ subject: '件名', body: 'あ'.repeat(300) }, 5000).body, true);
+});
+
+// ── Ver1.15：作業指示書・KYシート（社内の様式の並び）、日報の写真、資料の Excel・PDF ──
+import * as F from '../src/core/forms.js';
+import * as FX from '../src/core/forms_xlsx.js';
+import { migrateBody, KY_GYOMU, SHIJI_CHUI } from '../src/core/templates.js';
+import { imagesToPdf, pageSlices } from '../src/core/pdf.js';
+import { bundleJobs } from '../src/core/bundle.js';
+import { PHOTO_MAX } from '../src/core/daily.js';
+
+const tplDoc = (site, tpl, opt) => { const d = newDoc({ group: 'shiryo', type: TEMPLATES[tpl].type, title: TEMPLATES[tpl].name, tpl, body: newBody(tpl, site, opt), date: '2026-12-25' }); d.no = autoDocNo(site.docs, d.type); site.docs.push(d); return d; };
+
+test('作業指示書：様式の並び（題・現場名・作業名・作業日・作成日・押印欄・時間割の枠）で出る', () => {
+  const s = sampleSite(), d = s.docs.find(x => x.tpl === 'shiji');
+  const html = R.docHtml(s, d);
+  assert.match(html, /【　作　業　指　示　書　】/);
+  assert.match(html, /<th>現場名<\/th><td>サンプル物流株式会社　第一物流センター<\/td><th>作業名<\/th><td>走行レール交換（1日目）<\/td>/);
+  assert.match(html, /<th>作業日<\/th><td>2026年12月26日（土）<\/td><th>作成日<\/th><td>2026年12月25日<\/td>/);
+  assert.match(html, /<th>現場責任者<\/th><th>作 成 者<\/th>/);
+  assert.match(html, /<th colspan="2">作　業　時　間<\/th><th rowspan="2">場所、作業内容 等<\/th><th rowspan="2">作　　業　　者<\/th><th rowspan="2">特記事項、安全対策<\/th>/);
+  assert.match(html, /<th>作業責任者<\/th><th>人　員<\/th>/);
+  // 1枠：上に時間、下に作業責任者と人員。右の3つの欄は2行ぶん
+  assert.match(html, /<td class="time" colspan="2">9：00 ～ 10：00<\/td><td class="work" rowspan="2">【搬入口〜クレーン通路】<br>・レール搬入（フォークリフト）<\/td>/);
+  assert.match(html, /<td class="leader">現場 太郎<\/td><td class="nin">5<span>名<\/span><\/td>/);
+  assert.equal((html.match(/class="time"/g) || []).length, d.cur.body.rows.length); // 枠は、入れた行の数だけ（空の枠は出さない）
+  assert.ok(html.includes(SHIJI_CHUI));
+  assert.ok(!html.includes('undefined') && !html.includes('NaN'));
+  assert.equal(F.shijiTime('9:00〜10:30'), '9：00 ～ 10：30');
+  assert.equal(F.shijiTime('13:00-17:00'), '13：00 ～ 17：00');
+  assert.equal(F.shijiTime(''), '：　　～　　：');
+  // 複数日：日の見出しが、枠の上に通しで入る
+  d.cur.body.rows[2].day = '2日目（2026年12月27日）';
+  assert.match(R.docHtml(s, d), /<tr class="day"><td colspan="5">2日目（2026年12月27日）<\/td><\/tr><tr><td class="time" colspan="2">10：00 ～ 17：00/);
+  // 何も入れていなければ、手書き用に4枠
+  d.cur.body.rows = [];
+  assert.equal((R.docHtml(s, d).match(/class="time"/g) || []).length, 4);
+  // 利用者の文字は、そのまま HTML にしない
+  d.cur.body.rows = [{ work: '<b>x</b>', leader: 'A&B' }];
+  assert.ok(R.docHtml(s, d).includes('&lt;b&gt;x&lt;/b&gt;') && R.docHtml(s, d).includes('A&amp;B'));
+});
+
+test('作業指示書：下書きは、時間刻みの工程表のその日の作業（時刻つき）。前の版の「必要資格」は特記事項へ移る', () => {
+  const s = sampleSite();
+  const b = newBody('shiji', s, { date: '2026-12-26' });
+  assert.equal(b.rows[0].work, '朝礼、KY活動');
+  assert.ok(b.rows.some(r => r.work === 'レール搬入' && /9:00/.test(r.time) && /10:00/.test(r.time)), JSON.stringify(b.rows.map(r => [r.time, r.work])));
+  assert.equal(b.chui, SHIJI_CHUI);
+  for (const r of b.rows) assert.deepEqual(Object.keys(r).sort(), ['day', 'leader', 'nin', 'safety', 'time', 'work', 'workers']);
+  const old = { date: '2026-12-26', sagyo: 'x', rows: [{ time: '9:00〜', leader: 'L', work: 'W', workers: '全員', shikaku: '玉掛け', safety: '足元注意' }, { time: '', leader: '', work: 'V', workers: '', shikaku: '', safety: '' }] };
+  migrateBody('shiji', old);
+  assert.equal(old.rows[0].safety, '必要資格：玉掛け\n足元注意');
+  assert.ok(!('shikaku' in old.rows[0]) && !('shikaku' in old.rows[1]));
+  assert.equal(old.chui, SHIJI_CHUI);
+  const again = JSON.stringify(old); migrateBody('shiji', old);
+  assert.equal(JSON.stringify(old), again);                                  // 何度呼んでも同じ
+  old.chui = ''; migrateBody('shiji', old); assert.equal(old.chui, '');     // 消した注意書きは、戻さない
+});
+
+test('KYシート：様式の並びで出る。作業者名・体調状況は直筆の欄なので、いつも空欄', () => {
+  const s = sampleSite(), d = s.docs.find(x => x.tpl === 'ky');
+  const html = R.docHtml(s, d);
+  for (const w of ['Ｋ Ｙ （危険予知）シート', '客先名', '工事名称', '作業場所', '作業年月日', '作業指揮者', '協力会社', '労災番号：', 'ヒアリハット確認', '昼礼実施', '監督→協力会社(作業者)',
+    '【どんな危険がひそんでいるか？】', '【危険に対してどうする】', '【これが危険のポイントだ】', '【私たちはこうする】', '危険・有害要因の特定', '危険・有害要因の防止策', 'ワンポイント', '指差唱和',
+    '作業者名', '体調状況', '挨拶→体調確認→資格所確認→監督から一言→作業者から→各KY開始', ...KY_GYOMU]) assert.ok(html.includes(w), w);
+  assert.match(html, /<th class="j">確認<\/th><th>現場責任者<\/th><th>作業責任者<\/th>/);
+  assert.match(html, /<td class="c">2026年12月26日（土）<\/td>/);
+  assert.match(html, /<td class="mk">◎<\/td><td>レールを運ぶとき、足元の段差に気づかず、つまずいて転ぶ<\/td><td class="mk">◎<\/td>/);
+  assert.match(html, /ヒアリハット確認<\/td><td class="yn"><span class="">有<\/span><\/td><td class="yn"><span class="on">無<\/span><\/td>/);   // 選んだほうに丸
+  assert.match(html, /昼礼実施<\/td><td class="yn"><span class="on">有<\/span>/);
+  assert.match(html, /『　足元ヨシ　』 ： 指差唱和/);
+  assert.equal((html.match(/<td class="mk">/g) || []).length, 12);          // 1R・3R は、様式どおり6行（空の行も出す）
+  // 作業者名・体調状況：7行、どの行も空欄で、丸も付かない（前の版で入れた名前があっても出さない）
+  d.cur.body.sagyosha = [{ name: '現場 太郎', taicho: '良' }];
+  const h2 = R.docHtml(s, d), tbl = h2.slice(h2.indexOf('class="ky-b2"'), h2.indexOf('class="ky-flow"'));
+  assert.equal((tbl.match(/<tr><td><\/td><td class="t"><span>良<\/span><span>悪<\/span><\/td><td><\/td><td class="t"><span>良<\/span><span>悪<\/span><\/td><\/tr>/g) || []).length, 7);
+  assert.ok(!tbl.includes('現場 太郎') && !tbl.includes('class="on"'));
+  assert.ok(!TEMPLATES.ky.fields.some(f => f.k === 'sagyosha'));             // 画面でも入れない
+  assert.ok(TEMPLATES.ky.landscape && TEMPLATES.ky.onePage && TEMPLATES.shiji.landscape);
+  // 作業内容は5行まで。6つめからは5行めに続ける
+  d.cur.body.sagyo = 'a\nb\nc\nd\ne\nf';
+  assert.match(R.docHtml(s, d), /<td class="c" colspan="3">e　f<\/td>/);
+});
+
+test('KYシート：下書き（作業場所・指揮者・協力会社・その日の作業・指名業務）。労災番号は前の KYシートから引き継ぐ', () => {
+  const s = sampleSite();
+  const b = newBody('ky', s, { date: '2026-12-27' });
+  assert.equal(b.basho, s.info.genba); assert.equal(b.shiki, '現場 太郎'); assert.equal(b.kaisha, 'サンプル工業');
+  assert.ok(b.sagyo.split('\n').includes('レール交換・芯出し') && b.sagyo.split('\n').length <= 5);
+  assert.deepEqual(b.shikakusha.map(x => x.gyomu), KY_GYOMU);
+  assert.equal(b.rousai, ''); assert.ok(!('sagyosha' in b));
+  s.docs.find(x => x.tpl === 'ky').cur.body.rousai = '00-0-00-000000-000';
+  assert.equal(newBody('ky', s, { date: '2026-12-27' }).rousai, '00-0-00-000000-000');
+  // 前の版：ヒヤリハットに文が入っていたら、内容の欄へ移す
+  const old = { hiyari: '搬入時に荷がずれた', rounds: [{ danger: 'x', level: 'A', mark: '◎', taisaku: 'y' }], sagyosha: '現場 太郎\n施工 花子' };
+  migrateBody('ky', old);
+  assert.equal(old.hiyari, ''); assert.equal(old.hiyariMemo, '搬入時に荷がずれた');
+  assert.equal(old.rounds[0].level, 'A'); assert.equal(old.sagyosha, '現場 太郎\n施工 花子');   // 前の値は消さない
+  assert.ok(!R.docHtml(s, { tpl: 'ky', no: 'KY-9', cur: { rev: 1, date: '2026-12-26', body: old } }).includes('施工 花子'));
+});
+
+test('施工資料（Excel）：作業指示書・KYシートは様式の並び。そのほかの型は、項目を上から順に', async () => {
+  const s = sampleSite();
+  const text = async d => { const sh = await X.readWorkbook(await X.toBuffer(FX.docWorkbook(s, d))); return [sh.map(x => x.name), sh[0].rows.map(r => r.join('|')).join('\n')]; };
+  const [n1, a] = await text(s.docs.find(x => x.tpl === 'shiji'));
+  assert.deepEqual(n1, ['作業指示書']);
+  for (const w of ['【　作　業　指　示　書　】', '現場名', '作業名', '作業日', '作成日', '現場責任者', '作 成 者', '作　業　時　間', '作業責任者', '人　員', '場所、作業内容 等', '特記事項、安全対策', '9：00 ～ 10：00', '5　名', 'レール搬入（フォークリフト）', SHIJI_CHUI]) assert.ok(a.includes(w), w);
+  const ky = s.docs.find(x => x.tpl === 'ky'); ky.cur.body.sagyosha = [{ name: '現場 太郎', taicho: '良' }];
+  const [n2, b] = await text(ky);
+  assert.deepEqual(n2, ['KYシート']);
+  for (const w of ['Ｋ Ｙ （危険予知）シート', '客　先　名', '労災番号：', 'ヒアリハット確認', '（無）', '（有）', '１Ｒ', '２Ｒ', '３Ｒ', '４Ｒ', 'チーム\n行動目標'.split('\n')[0], '『　足元ヨシ　』 ： 指差唱和', '本日の指名業務', '作業者名', '体調状況', ...KY_GYOMU]) assert.ok(b.includes(w), w);
+  assert.equal((b.match(/良　　悪/g) || []).length, 14);                       // 体調状況：7行 × 2列、どれも丸なし
+  assert.ok(!b.split('作業者名').pop().includes('現場 太郎'));                 // 作業者名は空欄（直筆）
+  const wb = new ExcelJS.Workbook(); await wb.xlsx.load(await X.toBuffer(FX.kyWorkbook(s, ky)));
+  const ps = wb.worksheets[0].pageSetup;
+  assert.equal(ps.orientation, 'landscape'); assert.equal(ps.fitToWidth, 1); assert.equal(ps.fitToHeight, 1);   // A4 横・1ページ
+  const [n3, c] = await text(s.docs.find(x => x.tpl === 'youryou'));
+  assert.deepEqual(n3, ['施工要領書']);
+  for (const f of TEMPLATES.youryou.fields) assert.ok(c.includes(f.label), f.label);
+  assert.ok(c.includes('改訂履歴') && c.includes('要-001'));
+  for (const k of Object.keys(TEMPLATES)) assert.ok((await X.toBuffer(FX.docWorkbook(s, tplDoc(s, k, { date: '2026-12-27' })))).length > 1000, k);
+  // 作業指示書：8 枠までは1ページ。それより多いときは、枠の境目（2行めの下）にだけ改ページを入れる
+  const sj = s.docs.find(x => x.tpl === 'shiji'), base = sj.cur.body.rows;
+  const load = async () => { const buf = await X.toBuffer(FX.shijiWorkbook(s, sj)), w = new ExcelJS.Workbook(); await w.xlsx.load(buf);
+    const xml = await (await JSZip.loadAsync(buf)).file('xl/worksheets/sheet1.xml').async('string');
+    return [w.worksheets[0], [...xml.matchAll(/<brk id="(\d+)"/g)].map(m => +m[1])]; };
+  let [w1, brk] = await load();
+  assert.equal(w1.pageSetup.fitToHeight, 1); assert.deepEqual(brk, []);
+  sj.cur.body.rows = [...base, ...base, ...base].slice(0, 14);
+  [w1, brk] = await load();
+  assert.notEqual(w1.pageSetup.fitToHeight, 1);
+  assert.ok(brk.length >= 1, JSON.stringify(brk));
+  for (const id of brk) { assert.match(String(w1.getCell(id + 1, 1).value), /：.*～/); assert.ok(w1.getCell(id, 3).isMerged && w1.getCell(id, 3).master.row === id - 1); } // 改ページの次の行は、枠の1行め（時間）
+  sj.cur.body.rows = base;
+});
+
+test('日報の写真：帳票の最後に2枚ずつ並ぶ。ファイルは現場ファイルに入る', async () => {
+  const s = sampleSite(), d = s.daily[0];
+  assert.deepEqual(newDaily('2026-12-27').photos, []);
+  assert.equal(PHOTO_MAX, 4);
+  assert.ok(!R.dailyHtml(s, d, 'houkoku').includes('class="ph"'));          // 写真がなければ、欄も出さない
+  d.photos = [{ id: 'p1', name: 'a.jpg', cap: '搬入<状況>', w: 1600, h: 1200 }, { id: 'p2', name: 'b.jpg', cap: '', w: 900, h: 1600 }];
+  const html = R.dailyHtml(s, d, 'houkoku', { photos: { p1: 'data:image/jpeg;base64,AAAA' } });
+  assert.match(html, /<span>写真<\/span>[\s\S]*<div class="ph"><figure><img src="data:image\/jpeg;base64,AAAA" alt=""><figcaption>搬入&lt;状況&gt;<\/figcaption><\/figure><figure><div class="noimg">（写真のファイルが見つかりません）<\/div>/);
+  assert.ok(html.indexOf('class="ph"') > html.indexOf('課題等'));
+  assert.ok(!R.dailyHtml(s, d, 'al').includes('class="ph"'));
+  assert.deepEqual(fileIdsOf(s).filter(x => x === 'p1' || x === 'p2'), ['p1', 'p2']);   // 現場を消す・保存するときに、写真も対象になる
+  const n = normalizeSite(JSON.parse(JSON.stringify({ ...s, daily: [{ ...d, photos: [null, { name: 'x' }, { id: 'p1' }] }, { id: 'z', date: '2026-12-27' }] })));
+  assert.deepEqual(n.daily[0].photos, [{ id: 'p1' }]); assert.deepEqual(n.daily[1].photos, []);
+  // Excel：写真が入る（2枚）。説明が下に出る
+  const jpg = Uint8Array.from(Buffer.from('/9j/4AAQSkZJRgABAQEASABIAAD/2wBDAP//////////////////////////////////////////////////////////////////////////////////////wgALCAABAAEBAREA/8QAFBABAAAAAAAAAAAAAAAAAAAAAP/aAAgBAQABPxA=', 'base64'));
+  const buf = await X.toBuffer(X.dailyWorkbook(s, d, { photos: { p1: jpg, p2: jpg } }));
+  const zip = await JSZip.loadAsync(buf);
+  assert.equal(Object.keys(zip.files).filter(p => /^xl\/media\/image\d+\.jpeg$/.test(p)).length, 2);
+  const rows = (await X.readWorkbook(buf))[0].rows.map(r => r.join('|')).join('\n');
+  assert.ok(rows.includes('写真') && rows.includes('搬入<状況>') && rows.indexOf('写真') > rows.indexOf('課題等'));
+  assert.equal(Object.keys((await JSZip.loadAsync(await X.toBuffer(X.dailyWorkbook(s, d)))).files).filter(p => /^xl\/media\//.test(p)).length, 0); // ファイルがなければ、絵は入れない
+  // 写真が途中でページに切れないように：短い日報は1ページに収め、長い日報は「写真」のシートに分ける
+  const one = new ExcelJS.Workbook(); await one.xlsx.load(buf);
+  assert.deepEqual(one.worksheets.map(w => w.name), ['日報', '現場用日報']); assert.equal(one.worksheets[0].pageSetup.fitToHeight, 1);
+  d.work = Array.from({ length: 40 }, (_, k) => `・作業${k + 1}`).join('\n');
+  const two = new ExcelJS.Workbook(); await two.xlsx.load(await X.toBuffer(X.dailyWorkbook(s, d, { photos: { p1: jpg, p2: jpg } })));
+  assert.deepEqual(two.worksheets.map(w => w.name), ['日報', '写真', '現場用日報']);
+  assert.equal(two.worksheets[0].getImages().length, 0); assert.equal(two.worksheets[1].getImages().length, 2); assert.equal(two.worksheets[1].pageSetup.fitToHeight, 1);
+});
+
+test('PDF：画像を1ページに1枚ずつ置く。ページの切れ目は、行・欄の境目', () => {
+  const jpg = new Uint8Array([0xFF, 0xD8, 0xFF, 0xD9]);
+  const pdf = imagesToPdf([{ w: 595.28, h: 841.89, x: 28.35, y: 28.35, iw: 538.58, ih: 400, jpeg: jpg, pw: 1436, ph: 1066 }, { w: 841.89, h: 595.28, x: 28.35, y: 28.35, iw: 785.2, ih: 100, jpeg: jpg, pw: 2094, ph: 267 }], { title: '日報' });
+  const t = Buffer.from(pdf).toString('latin1');
+  assert.ok(t.startsWith('%PDF-1.4\n') && t.trimEnd().endsWith('%%EOF'));
+  assert.equal((t.match(/\/Type \/Page /g) || []).length, 2);
+  assert.match(t, /\/Count 2 /); assert.match(t, /\/MediaBox \[0 0 595\.28 841\.89\]/); assert.match(t, /\/MediaBox \[0 0 841\.89 595\.28\]/);
+  assert.match(t, /q 538\.58 0 0 400 28\.35 413\.54 cm \/Im0 Do Q/);            // 画像は、上の余白の下に置く（PDF は下が原点）
+  assert.match(t, /\/Subtype \/Image \/Width 1436 \/Height 1066 \/ColorSpace \/DeviceRGB \/BitsPerComponent 8 \/Filter \/DCTDecode \/Length 4 /);
+  assert.match(t, /\/Title <FEFF65E55831>/);
+  // 相互参照表：書いてある位置に、その番号のオブジェクトがある
+  const at = +/startxref\n(\d+)\n/.exec(t)[1];
+  assert.ok(t.slice(at).startsWith('xref\n0 10\n'));
+  const offs = t.slice(at).split('\n').slice(2, 12).map(l => +l.slice(0, 10));
+  for (let k = 1; k < 10; k++) assert.ok(t.slice(offs[k]).startsWith(`${k} 0 obj\n`), `obj ${k}`);
+  assert.throws(() => imagesToPdf([]), /ページがありません/);
+  // 切れ目
+  assert.deepEqual(pageSlices(500, 1000), [[0, 500]]);
+  assert.deepEqual(pageSlices(2500, 1000, [300, 950, 1400, 1900, 2400]), [[0, 950], [950, 1900], [1900, 2500]]);
+  assert.deepEqual(pageSlices(2500, 1000, []), [[0, 1000], [1000, 2000], [2000, 2500]]);          // 境目がなければ、ページの高さで切る
+  assert.deepEqual(pageSlices(2500, 1000, [100]), [[0, 1000], [1000, 2000], [2000, 2500]]);       // 上すぎる境目では切らない
+  assert.deepEqual(pageSlices(1500, 1000, [900], [400]), [[0, 400], [400, 900], [900, 1500]]);
+  assert.deepEqual(pageSlices(1500, 1000, [], [400])[0], [0, 400]);                              // 改ページの位置では、必ず切る
+  // ひとまとまりの途中では切らない：まとまりの境目（cuts）を先に使い、中の行（fine）は、まとまりが1ページより長いときだけ
+  assert.deepEqual(pageSlices(1500, 1000, [600], [], [700, 800, 900]), [[0, 600], [600, 1500]]);     // 600〜1500 のまとまりは、900 の行で切らず、まるごと次のページへ送る…
+  assert.deepEqual(pageSlices(1800, 1000, [200], [], [700, 800, 900])[0], [0, 900]);                // …送っても1ページに入らない長さ（200〜1800）なら、行の境目で切る
+  assert.deepEqual(pageSlices(1700, 1000, [200, 1100], [], [900]), [[0, 200], [200, 1100], [1100, 1700]]); // 上のほうでも、次のまとまりが1ページに入るなら、境目で切る
+  // 作業指示書：1枠が1つのまとまり（tbody）。印刷で、枠の途中・表の行の途中でページを分けない
+  const sj = sampleSite(), sd = sj.docs.find(x => x.tpl === 'shiji');
+  assert.equal((R.docHtml(sj, sd).match(/<tbody class="blk">/g) || []).length, sd.cur.body.rows.length);
+  assert.match(R.PRINT_CSS, /\.rp tr \{ break-inside: avoid; \}/); assert.match(R.PRINT_CSS, /\.rp \.fs-main tbody\.blk \{ break-inside: avoid; \}/);
+  assert.match(R.PRINT_CSS, /\.rp \.sec \{ break-inside: avoid; \}/); assert.ok(!/break-inside: auto/.test(R.PRINT_CSS));
+});
+
+test('保存：これまでに作った資料の一覧（Excel・PDF）。現場ファイルの「資料」フォルダに入り、開くときは読まない', async () => {
+  const s = sampleSite();
+  const jobs = bundleJobs(s);
+  const names = jobs.map(j => `${j.folder}/${j.name}`);
+  assert.deepEqual(names, ['01_現場情報/現場情報', '02_工程表/工程表', '02_工程表/工程表（時間刻み）', '03_日報/日報_2026-12-26', '04_月報/工事月報_2026年12月', '05_TODO/課題管理表（TODO）', '06_台帳/施工資料台帳',
+    '07_施工資料/要-001_走行レール・車輪・昇降装置交換工事 施工要領書_第1版', '07_施工資料/指-001_作業指示書（1226 走行レール交換 1日目）_第1版', '07_施工資料/KY-001_KYシート（1226）_第1版']);
+  const by = n => jobs.find(j => j.name.startsWith(n));
+  assert.deepEqual([by('工程表').landscape, by('工程表').paper, by('工程表').fit], [true, 'A3', true]);       // 1日刻みの工程表は、印刷と同じ A3 横・1ページ
+  assert.deepEqual([by('工程表（時間刻み）').paper, by('工程表（時間刻み）').fit], ['A4', false]);
+  assert.deepEqual([by('KY-001').landscape, by('KY-001').fit, by('指-001').landscape, by('指-001').fit], [true, true, true, false]);
+  assert.equal(by('日報_').daily, s.daily[0]);
+  for (const j of jobs) {
+    const html = j.html(), wb = j.wb();
+    assert.ok(html.startsWith('<div class="rp">') && !html.includes('undefined'), j.name);
+    assert.ok((await X.toBuffer(wb)).length > 1000, j.name);
+  }
+  assert.match(by('日報_').html({ urls: {} }), /class="gf-title"[^>]*>(<[^>]+>)*日報/);
+  // 同じ名前は (2) を付ける。発行の記録があれば、通知書（PDF だけ）も出す。空の現場は、何も出さない
+  s.daily.push({ ...newDaily('2026-12-26') });
+  s.issues.push(newIssue(s, { docIds: [s.docs[0].id], to: 'サンプル物流株式会社' }));
+  const j2 = bundleJobs(s);
+  assert.ok(j2.some(j => j.name === '日報_2026-12-26(2)'));
+  const iss = j2.find(j => j.folder === '08_発行');
+  assert.ok(iss && iss.wb === null && iss.html().includes('図書発行通知書'));
+  assert.deepEqual(bundleJobs(newSite()), []);
+  // zip：資料フォルダに入る。開くときは、genba.json と files だけを読む
+  const buf = await packSite(s, [{ id: 'p1', name: 'a.jpg', data: new Uint8Array([1, 2, 3]) }], [{ path: '03_日報/日報_2026-12-26.pdf', data: new Uint8Array([37, 80, 68, 70]) }, { path: '07_施工資料/a:b?.xlsx', data: new Uint8Array([1]) }]);
+  const zip = await JSZip.loadAsync(buf);
+  assert.deepEqual(Object.keys(zip.files).filter(p => !zip.files[p].dir).sort(), ['files/p1_a.jpg', 'genba.json', '資料/03_日報/日報_2026-12-26.pdf', '資料/07_施工資料/a_b_.xlsx'].sort());
+  const back = await unpackSite(buf);
+  assert.deepEqual(back.files.map(f => f.id), ['p1']);
+  assert.equal(back.site.docs.length, s.docs.length);
 });

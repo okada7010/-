@@ -166,3 +166,16 @@ table.edit td.calc.warn { color: var(--warn); font-weight: 700; }
 .mail textarea.mailbody { min-height: 46vh; line-height: 1.55; resize: vertical; white-space: pre-wrap; }
 .mail .grp.grow { flex: 1 1 260px; }
 .mail .grp.grow input { flex: 1 1 auto; min-width: 0; }
+
+/* 日報の「工程表の作業」：完了した作業は緑の字 */
+table.edit.view tr.done td { color: #2e7d32; }
+@media (prefers-color-scheme: dark) { table.edit.view tr.done td { color: #7fd08a; } }
+
+/* 日報の写真 */
+.photos { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 12px; margin: 8px 0; }
+.photos figure { margin: 0; border: 1px solid var(--line); background: var(--panel, transparent); }
+.photos img, .photos .noimg { display: block; width: 100%; height: 170px; object-fit: contain; background: #fff; }
+.photos .noimg { display: flex; align-items: center; justify-content: center; color: #595959; font-size: 12px; }
+.photos figcaption { padding: 6px; border-top: 1px solid var(--line); }
+.photos figcaption input { width: 100%; }
+.photos figcaption .bar { margin: 6px 0 0; }

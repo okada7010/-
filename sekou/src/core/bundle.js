@@ -1,0 +1,48 @@
+// 「保存」で、現場ファイル（zip）の「資料」フォルダに入れる、これまでに作った資料の一覧。
+//   1件ごとに、PDF にする帳票（html）と、Excel（wb）を返す。入れていないもの（工程表がない、日報がない…）は出さない
+//   返す値：[{ folder, name（拡張子なし）, title, html(opt) → 帳票の HTML ／ null, wb(opt) → Excel のブック ／ null, landscape, paper, fit, daily（日報なら、その日報）}]
+//   opt：{ urls: { 写真の id: data URL }, bytes: { 写真の id: Uint8Array } }（日報の写真）
+import { safeName, fmtYM } from './util.js';
+import { DOC_GROUPS } from './model.js';
+import { TEMPLATES } from './templates.js';
+import { revLabel } from './docs.js';
+import { infoHtml, scheduleHtml, dailyHtml, monthlyHtml, todoHtml, ledgerHtml, issueHtml, docHtml } from './report.js';
+import { infoWorkbook, scheduleWorkbook, dailyWorkbook, monthlyWorkbook, todoWorkbook, ledgerWorkbook } from './xlsx.js';
+import { docWorkbook } from './forms_xlsx.js';
+
+export const BUNDLE_DIR = '資料';
+
+export function bundleJobs(site) {
+  const jobs = [], used = new Set();
+  const add = (folder, name, job) => {
+    let n = safeName(name) || '名称なし';
+    for (let k = 2; used.has(`${folder}/${n}`); k++) n = `${safeName(name) || '名称なし'}(${k})`;
+    used.add(`${folder}/${n}`);
+    jobs.push({ folder, name: n, title: name, html: null, wb: null, landscape: false, paper: 'A4', fit: false, daily: null, ...job });
+  };
+  const info = site.info || {};
+  if (Object.values(info).some(v => (Array.isArray(v) ? v.length : String(v ?? '').trim()))) add('01_現場情報', '現場情報', { html: () => infoHtml(site), wb: () => infoWorkbook(site) });
+  for (const s of site.schedules || []) {
+    if (!(s.tasks || []).some(t => String(t.name || '').trim())) continue;
+    const day = s.unit === 'day';
+    add('02_工程表', s.name || '工程表', { html: () => scheduleHtml(site, s), wb: () => scheduleWorkbook(site, s), landscape: true, paper: day ? 'A3' : 'A4', fit: day });
+  }
+  const daily = [...(site.daily || [])].sort((a, b) => String(a.date).localeCompare(String(b.date)));
+  for (const d of daily) {
+    add('03_日報', `日報_${d.date || '日付なし'}`, { daily: d, html: o => dailyHtml(site, d, 'houkoku', { photos: o?.urls }), wb: o => dailyWorkbook(site, d, { photos: o?.bytes }) });
+  }
+  for (const ym of [...new Set(daily.map(d => String(d.date || '').slice(0, 7)).filter(x => /^\d{4}-\d{2}$/.test(x)))]) {
+    add('04_月報', `工事月報_${fmtYM(ym)}`, { html: () => monthlyHtml(site, ym), wb: () => monthlyWorkbook(site, ym) });
+  }
+  if ((site.todos || []).length) add('05_TODO', '課題管理表（TODO）', { html: () => todoHtml(site, site.todos), wb: () => todoWorkbook(site, site.todos), landscape: true });
+  for (const [g, label] of Object.entries(DOC_GROUPS)) {
+    if ((site.docs || []).some(d => d.group === g)) add('06_台帳', `${label}台帳`, { html: () => ledgerHtml(site, g), wb: () => ledgerWorkbook(site, g), landscape: true });
+  }
+  for (const d of site.docs || []) {
+    const tpl = TEMPLATES[d.tpl];
+    if (!tpl) continue; // 取り込んだファイルは、zip の files に元のまま入る
+    add('07_施工資料', [d.no, d.title || tpl.name, revLabel(d.cur.rev)].filter(Boolean).join('_'), { html: () => docHtml(site, d), wb: () => docWorkbook(site, d), landscape: !!tpl.landscape, fit: !!tpl.onePage });
+  }
+  for (const x of site.issues || []) add('08_発行', `図書発行通知書_${x.no || ''}`, { html: () => issueHtml(site, x) });
+  return jobs;
+}

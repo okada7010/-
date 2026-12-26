@@ -6,9 +6,9 @@ import { INFO_FIELDS, EQUIP_COLS, DOC_GROUPS } from './model.js';
 import { scheduleDays, scheduleSpan, slotsPerDay, barRange, kubunList } from './schedule.js';
 import { buildGanttSheets } from './gantt_xlsx.js';
 import { dayDiff } from './util.js';
-import { dailyTotals, workerHours, monthlyReport, alMonthly } from './daily.js';
+import { dailyTotals, workerHours, monthlyReport } from './daily.js';
 import { TODO_COLS } from './todo.js';
-import { dailyProgress } from './link.js';
+import { dailyAllProgress } from './link.js';
 import { validDate } from './schedule.js';
 import { revLabel, issueGroup } from './docs.js';
 
@@ -31,6 +31,7 @@ function addSheet(wb, name, landscape, onePage = false) {
   });
   return ws;
 }
+export { book, addSheet, put, deco, FONT, HEAD }; // 様式の Excel（forms_xlsx.js）でも使う
 // 値は触らずに、見た目だけ付ける（結合したセルの2つめ以降に値を書くと、先頭の値が消えるため）
 function deco(ws, r, c, style = {}) { return put(ws, r, c, undefined, style); }
 function put(ws, r, c, v, style = {}) {
@@ -236,16 +237,86 @@ export function ledgerWorkbook(site, group) {
   return wb;
 }
 
-// ── 日報（作業報告書と AL日報の2シート） ──
-export function dailyWorkbook(site, d) {
-  const wb = book(), i = site.info, t = dailyTotals(d), prog = dailyProgress(site, d);
+// ── 日報（日報と現場用日報の2シート） ──
+const GREEN = 'FF2E7D32';
+// opt.photos：{ 写真の id: Uint8Array（JPEG）}
+export function dailyWorkbook(site, d, opt = {}) {
+  const wb = book(), i = site.info, t = dailyTotals(d), all = dailyAllProgress(site, d);
   const when = `${fmtDate(d.date)}${d.date ? `（${youbi(d.date)}）` : ''}`;
-  tableSheet(wb, '作業報告書', '作業報告書', [['発行日', `${when}　天気：${d.weather || ''}`], ['顧客', i.kyaku], ['設備名称', d.setsubi || [i.maker, i.kata].filter(Boolean).join(' ')], ['内容', d.naiyo || i.koji], ['作成', i.tanto],
-    ['本日の人員', Object.entries(t.byCompany).map(([c, n]) => `${c} ${n}人`).join('、') + `　計 ${t.people}人`]],
-    [{ label: '項目', w: 20 }, { label: '内容', w: 90 }], [['本日の作業内容', d.work],
-      // その日に入れた、工程表の作業の進捗率（印刷・PDF の「工程の進捗」と同じ内容）
-      ...(prog.length ? [['工程の進捗', prog.map(({ t: k, prog: p }) => `${[k.kubun, k.name].filter(Boolean).join('／')}${validDate(k.sd) ? `（予定 ${fmtMD(k.sd)}${validDate(k.ed) && k.ed !== k.sd ? `〜${fmtMD(k.ed)}` : ''}）` : ''}：${p}%`).join('\n')]] : []),
-      ['次回作業', d.next], ['課題等', d.issues]], false);
+  // 日報：上に項目、つぎに作業内容、全工程の進捗（完了は緑の字）、次回作業・課題等
+  let ws = addSheet(wb, '日報', false);
+  const N = 7;
+  [6, 14, 40, 14, 14, 10, 10].forEach((w, c) => { ws.getColumn(c + 1).width = w; });
+  let r = 1;
+  ws.mergeCells(r, 1, r, N);
+  put(ws, r, 1, '日報', { font: { size: 16, bold: true }, alignment: { horizontal: 'center' }, border: false });
+  ws.getRow(r).height = 28; r++;
+  const line = (k, v, top = false) => {
+    ws.mergeCells(r, 1, r, 2); ws.mergeCells(r, 3, r, N);
+    put(ws, r, 1, k, { fill: HEAD, font: { bold: true } }); deco(ws, r, 2, { fill: HEAD });
+    put(ws, r, 3, v ?? '', { alignment: { vertical: top ? 'top' : 'middle' } });
+    for (let c = 4; c <= N; c++) deco(ws, r, c);
+    if (top) ws.getRow(r).height = Math.max(18, Math.min(300, String(v ?? '').split('\n').length * 16 + 4));
+    r++;
+  };
+  line('発行日', `${when}　天気：${d.weather || ''}`); line('顧客', i.kyaku); line('設備名称', d.setsubi || [i.maker, i.kata].filter(Boolean).join(' '));
+  line('内容', d.naiyo || i.koji); line('作成', i.tanto);
+  line('本日の人員', Object.entries(t.byCompany).map(([c, n]) => `${c} ${n}人`).join('、') + `　計 ${t.people}人`);
+  line('本日の作業内容', d.work, true);
+  const range = (a, b) => (validDate(a) ? `${fmtMD(a)}${validDate(b) && b !== a ? `〜${fmtMD(b)}` : ''}` : '');
+  for (const a of all) {
+    r++;
+    ws.mergeCells(r, 1, r, N);
+    put(ws, r, 1, `工程の進捗${all.length > 1 ? `（${a.s.name}）` : ''}　全体：実績 ${Math.round(a.actual * 100)}%（予定 ${Math.round(a.plan * 100)}%）　完了 ${a.done} ／ ${a.rows.length} 件　※完了は緑の字`, { fill: HEAD, font: { bold: true } });
+    for (let c = 2; c <= N; c++) deco(ws, r, c, { fill: HEAD });
+    r++;
+    ['No', '区分', '作業内容', '予定', '実績', '進捗率', '状態'].forEach((x, c) => put(ws, r, c + 1, x, { fill: HEAD, font: { bold: true }, alignment: { horizontal: 'center' } }));
+    r++;
+    a.rows.forEach(({ t: k, prog, st, asd, aed }, n) => {
+      const font = st === '完了' ? { color: { argb: GREEN } } : {};
+      [n + 1, k.kubun || '', k.name, range(k.sd, k.ed || k.sd), range(asd, aed) + (asd && !aed ? '〜' : ''), `${prog}%`, st].forEach((x, c) =>
+        put(ws, r, c + 1, x, { font, alignment: { horizontal: c === 2 || c === 1 ? 'left' : 'center' } }));
+      r++;
+    });
+  }
+  r++;
+  line('次回作業', d.next, true); line('課題等', d.issues, true);
+  // 写真：2枚ずつ横に並べる（左は A〜C 列、右は D〜G 列）。下に説明。
+  //   Excel は、行の境目でページを分ける。写真は何行にもまたがるので、途中で切れないように、
+  //   全体が1ページに収まる長さなら1ページに収め（少し縮む）、長いときは「写真」のシートに分ける
+  const shots = (d.photos || []).filter(p => opt.photos?.[p.id]);
+  if (shots.length) {
+    const tall = k => { let t = 0; for (let n = 1; n <= k; n++) t += ws.getRow(n).height || 18.75; return t; };
+    const need = 20 + Math.ceil(shots.length / 2) * (13 * 18 + 2 * 18.75);
+    let target = ws;
+    if (tall(r) + need <= 1000) ws.pageSetup.fitToHeight = 1;       // A4 縦に入るのは 770pt ほど。1000pt までは、縮めて1ページに収める
+    else {
+      target = addSheet(wb, '写真', false, true);
+      [6, 14, 40, 14, 14, 10, 10].forEach((w, c) => { target.getColumn(c + 1).width = w; });
+      r = 0;
+    }
+    const ws0 = ws; ws = target; // ここから下は、写真を置くシートに書く
+    r++;
+    ws.mergeCells(r, 1, r, N);
+    put(ws, r, 1, target === ws0 ? '写真' : `写真（日報 ${when}）`, { fill: HEAD, font: { bold: true } });
+    for (let c = 2; c <= N; c++) deco(ws, r, c, { fill: HEAD });
+    r++;
+    const ROWS = 13, BOX_W = [410, 320], BOX_H = ROWS * 24 - 8; // 写真の枠（px）。行の高さは 18pt＝24px
+    for (let n = 0; n < shots.length; n += 2) {
+      for (let k = 0; k < ROWS; k++) ws.getRow(r + k).height = 18;
+      [shots[n], shots[n + 1]].forEach((p, side) => {
+        if (!p) return;
+        const pw = +p.w || 4, ph = +p.h || 3, z = Math.min(BOX_W[side] / pw, BOX_H / ph);
+        const id = wb.addImage({ buffer: opt.photos[p.id], extension: 'jpeg' });
+        ws.addImage(id, { tl: { col: side ? 3.05 : 0.1, row: r - 1 + 0.15 }, ext: { width: Math.round(pw * z), height: Math.round(ph * z) }, editAs: 'oneCell' });
+      });
+      r += ROWS;
+      ws.mergeCells(r, 1, r, 3); ws.mergeCells(r, 4, r, N);
+      put(ws, r, 1, shots[n].cap || ''); put(ws, r, 4, shots[n + 1]?.cap || '');
+      for (const c of [2, 3, 5, 6, 7]) deco(ws, r, c);
+      r += 2;
+    }
+  }
   tableSheet(wb, '現場用日報', '現場用日報', [['作業日', when], ['プロジェクトNo.', i.ankenNo], ['現場名', [i.kyaku, i.genba].filter(Boolean).join('　')], ['作業内容', d.naiyo || i.koji]],
     [{ label: '会社', w: 18 }, { label: '氏名', w: 14 }, { label: '開始', w: 8 }, { label: '終了', w: 8 }, { label: '時間(h)', w: 9 }, { label: '時間外(h)', w: 10 }, { label: '通勤経路', w: 26 }, { label: '交通費', w: 10 }, { label: '宿泊', w: 12 }, { label: '出張手当', w: 10 }],
     (d.workers || []).map(w => [w.company, w.name, fmtTime(w.from), fmtTime(w.to), workerHours(w), num(w.overtime), w.route, num(w.fare), w.stay, num(w.allowance)]));
@@ -262,15 +333,6 @@ export function monthlyWorkbook(site, ym) {
   tableSheet(wb, '作業者別', '作業者別の集計', [['対象月', fmtYM(ym)]],
     [{ label: '会社', w: 20 }, { label: '氏名', w: 16 }, { label: '日数', w: 8 }, { label: '時間(h)', w: 10 }, { label: '時間外(h)', w: 10 }, { label: '交通費', w: 12 }],
     r.byPerson.map(p => [p.company, p.name, p.days, p.hours, p.overtime, p.fare]), false);
-  return wb;
-}
-
-// ── AL月報（氏名ごと） ──
-export function alMonthlyWorkbook(sites, name, ym) {
-  const wb = book(), r = alMonthly(sites, name, ym);
-  tableSheet(wb, '月報', '月報', [['年月', fmtYM(ym)], ['氏名', name], ['合計', `出勤 ${r.totals.days}日　${r.totals.hours}時間　時間外 ${r.totals.overtime}時間　交通費 ${r.totals.fare}円　宿泊 ${r.totals.stays}回　出張手当 ${r.totals.allowance}円`]],
-    [{ label: '日付', w: 14 }, { label: '現場・案件名', w: 34 }, { label: '案件No', w: 14 }, { label: '開始', w: 8 }, { label: '終了', w: 8 }, { label: '時間(h)', w: 9 }, { label: '時間外(h)', w: 10 }, { label: '通勤経路', w: 26 }, { label: '交通費', w: 10 }, { label: '宿泊', w: 12 }, { label: '出張手当', w: 10 }],
-    r.rows.map(x => [`${fmtMD(x.date)}（${youbi(x.date)}）`, x.genba, x.ankenNo, fmtTime(x.from), fmtTime(x.to), x.hours, x.overtime, x.route, x.fare, x.stay, x.allowance]));
   return wb;
 }
 

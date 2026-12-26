@@ -4,7 +4,7 @@
 //   工程表 → 日報：その日の作業（予定がかかる作業・遅れている作業）が、日報に出る。
 //                  時間刻みの工程表は、その日の予定（作業の時間・入場人数）だけを日報に出す（進捗率・実績の欄がない様式のため）。
 import { dailyTotals } from './daily.js';
-import { validDate, tasksOnDate } from './schedule.js';
+import { validDate, tasksOnDate, taskStatus, scheduleKpi } from './schedule.js';
 import { fmtTime } from './util.js';
 
 const blank = v => v === '' || v == null;
@@ -109,6 +109,40 @@ export function dailyProgress(site, d) {
   for (const s of site?.schedules || []) {
     if (s.unit !== 'day') continue;
     for (const t of s.tasks || []) if (d?.prog?.[t.id] != null && String(t.name || '').trim()) out.push({ s, t, prog: d.prog[t.id] });
+  }
+  return out;
+}
+
+// その日報の作業日の時点での、作業の進捗率（0〜100）。
+//   その日までの日報のうち、いちばん新しい日の値。それがいちばん新しい日報なら、工程表のいまの値（工程表でじかに直した値も出る）。
+//   その日より後の日報にしか値がなければ、日報で入れる前の値。日報に値がない作業は、工程表のいまの値。
+const pct100 = v => Math.min(100, Math.max(0, Math.round(+v) || 0));
+export function progressAsOf(site, t, date) {
+  const snaps = (site?.daily || []).filter(x => validDate(x.date) && x.prog && x.prog[t.id] != null).sort((a, b) => a.date.localeCompare(b.date));
+  if (!snaps.length || !validDate(date)) return pct100(t.prog);
+  const prior = snaps.filter(x => x.date <= date);
+  if (!prior.length) return pct100(t.byDaily?.base);
+  return prior.length === snaps.length ? pct100(t.prog) : pct100(prior[prior.length - 1].prog[t.id]);
+}
+
+// 日報に出す、全工程の進み具合（1日刻みの工程表ごと）：[{ s, rows: [{ t, prog, st, asd, aed }], plan, actual, done }]
+//   st：その日の時点の状態（完了・進行中・遅延・未着手）。plan・actual：全体の予定進捗・実績進捗（0〜1）。done：完了した作業の数
+export function dailyAllProgress(site, d) {
+  const date = d?.date, out = [];
+  if (!validDate(date)) return out;
+  for (const s of site?.schedules || []) {
+    if (s.unit !== 'day') continue;
+    const rows = [];
+    for (const t of s.tasks || []) {
+      if (!String(t.name || '').trim()) continue;
+      const prog = progressAsOf(site, t, date);
+      const asd = validDate(t.asd) && t.asd <= date ? t.asd : '';
+      const aed = prog >= 100 && validDate(t.aed) && t.aed <= date ? t.aed : '';
+      rows.push({ t, prog, asd, aed, st: taskStatus({ ...t, prog, asd, aed }, date) || (prog >= 100 ? '完了' : '') });
+    }
+    if (!rows.length) continue;
+    const k = scheduleKpi(site, { ...s, tasks: rows.map(r => ({ ...r.t, prog: r.prog, asd: r.asd, aed: r.aed })) }, date);
+    out.push({ s, rows, plan: k.plan, actual: k.actual, done: rows.filter(r => r.st === '完了').length });
   }
   return out;
 }

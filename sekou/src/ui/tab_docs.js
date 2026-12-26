@@ -3,8 +3,9 @@ import { h, clear, control, formGrid, tableEdit, dialog, confirmDlg, toast, down
 import * as db from './db.js';
 import { DOC_GROUPS, DOC_TYPES, DOC_STATUS, ISSUE_PURPOSE, siteLabel } from '../core/model.js';
 import { newDoc, autoDocNo, revUp, allRevs, revLabel, newIssue, issueGroup, docFolder, exportName } from '../core/docs.js';
-import { TEMPLATES, newBody } from '../core/templates.js';
+import { TEMPLATES, newBody, migrateBody } from '../core/templates.js';
 import { ledgerHtml, issueHtml, docHtml } from '../core/report.js';
+import { docWorkbook } from '../core/forms_xlsx.js';
 import { ledgerWorkbook } from '../core/xlsx.js';
 import { zipFiles } from '../core/archive.js';
 import { today, fmtDate, safeName } from '../core/util.js';
@@ -44,7 +45,8 @@ export function renderDocs(root, ctx, group) {
           h('td', { class: 'cap' }, d.tpl ? 'このツールで作成' : d.cur.file ? `${d.cur.file.name}（${kb(d.cur.file.size)}）` : 'ファイルなし'),
           h('td', { class: 'ops' },
             d.tpl ? h('button', { 'data-act': 'docEdit', onclick: () => editBody(ctx, d) }, '書く・直す') : h('button', { 'data-act': 'docGet', disabled: !d.cur.file, onclick: () => getFile(d, d.cur) }, '取り出す'),
-            d.tpl ? h('button', { 'data-act': 'docPrint', onclick: () => preview(d.title || d.type, docHtml(site, d)) }, '印刷') : null,
+            d.tpl ? h('button', { 'data-act': 'docPrint', onclick: () => showDoc(site, d) }, '印刷') : null,
+            d.tpl ? h('button', { 'data-act': 'docXlsx', title: 'この資料を Excel にする', onclick: () => docXlsx(ctx, d) }, 'Excel') : null,
             h('button', { 'data-act': 'docMeta', onclick: () => editMeta(ctx, d) }, '項目'),
             h('button', { 'data-act': 'docRev', onclick: () => revise(ctx, d) }, '改訂'),
             h('button', { 'data-act': 'docHist', onclick: () => history(ctx, d) }, '履歴'),
@@ -138,10 +140,18 @@ function createFromTemplate(ctx) {
 }
 
 // 型から作った資料を、画面で書く・直す
+const docXlsx = (ctx, d) => ctx.xlsx(`${safeName([d.no, d.title || d.type].filter(Boolean).join('_'))}.xlsx`, docWorkbook(ctx.site, d));
+
+// 型から作った資料の確認画面（作業指示書・KYシートは A4 横）
+function showDoc(site, d, r) {
+  const tpl = TEMPLATES[d.tpl];
+  preview(r ? `${d.title}（${revLabel(r.rev)}）` : d.title || tpl?.name || d.type, docHtml(site, d, r), { landscape: !!tpl?.landscape, fit: !!tpl?.onePage });
+}
+
 function editBody(ctx, d) {
   const tpl = TEMPLATES[d.tpl];
   if (!tpl) { toast('この資料の型が見つかりません。', 'err'); return; }
-  const b = d.cur.body = d.cur.body || {};
+  const b = d.cur.body = migrateBody(d.tpl, d.cur.body || {}); // 前の版で作った資料は、いまの型に合わせる
   const save = () => ctx.save();
   const parts = [h('p', { class: 'cap' }, `${d.no}　${revLabel(d.cur.rev)}　入れた内容は、すぐに保存されます。版を上げるときは、一覧の「改訂」を使います。`)];
   const simple = tpl.fields.filter(f => f.type !== 'table' && f.type !== 'area');
@@ -155,7 +165,7 @@ function editBody(ctx, d) {
   }
   dialog({
     title: `${d.title || tpl.name}`, wide: true, body: h('div', { class: 'docedit' }, parts),
-    buttons: [{ label: '閉じる', onClick: () => { ctx.render(); } }, { label: '印刷・PDF', primary: true, onClick: () => { preview(d.title || tpl.name, docHtml(ctx.site, d)); return false; } }]
+    buttons: [{ label: '閉じる', onClick: () => { ctx.render(); } }, { label: 'Excel', onClick: () => { docXlsx(ctx, d); return false; } }, { label: '印刷・PDF', primary: true, onClick: () => { showDoc(ctx.site, d); return false; } }]
   });
 }
 
@@ -215,7 +225,7 @@ function history(ctx, d) {
         h('td', {}, revLabel(r.rev)), h('td', {}, fmtDate(r.date)), h('td', {}, r.note), h('td', {}, r.by), h('td', {}, fmtDate(r.issued)),
         h('td', { class: 'cap' }, d.tpl ? 'このツールで作成' : r.file ? r.file.name : 'ファイルなし'),
         h('td', { class: 'ops' }, d.tpl
-          ? h('button', { onclick: () => preview(`${d.title}（${revLabel(r.rev)}）`, docHtml(ctx.site, d, r)) }, '見る・印刷')
+          ? h('button', { onclick: () => showDoc(ctx.site, d, r) }, '見る・印刷')
           : h('button', { disabled: !r.file, onclick: () => getFile(d, r) }, '取り出す'))))))
   });
 }

@@ -77,5 +77,33 @@ export function sampleSite() {
   const y = newDoc({ group: 'shiryo', type: '施工要領書', title: '走行レール・車輪・昇降装置交換工事 施工要領書', tpl: 'youryou', body: newBody('youryou', s), by: '施工 花子', date: '2026-12-22' });
   y.no = autoDocNo(s.docs, y.type);
   s.docs.push(y);
+
+  // 作業指示書・KYシート（社内の様式の並び。中身は架空）
+  const sj = newDoc({ group: 'shiryo', type: '作業指示書', title: '作業指示書（12/26 走行レール交換 1日目）', tpl: 'shiji', body: newBody('shiji', s, { date: '2026-12-26', schedId: sc.id }), by: '施工 花子', date: '2026-12-25' });
+  sj.cur.body.sagyo = '走行レール交換（1日目）';
+  sj.cur.body.rows = [
+    { day: '', time: '8:30〜9:00', leader: '現場 太郎', nin: 9, work: '・入場、朝礼\n・KY活動、作業内容の周知', workers: '全員', safety: '・体調の確認\n・保護具（ヘルメット・安全靴・手袋）の点検' },
+    { day: '', time: '9:00〜10:00', leader: '現場 太郎', nin: 5, work: '【搬入口〜クレーン通路】\n・レール搬入（フォークリフト）', workers: 'サンプル工業　協力 一郎　ほか4名', safety: '・搬入ルートの立入禁止（誘導員を置く）\n・フォークリフトの作業範囲に入らない' },
+    { day: '', time: '10:00〜17:00', leader: '協力 一郎', nin: 2, work: '【クレーン通路】\n・レール交換・芯出し', workers: 'サンプル工業　2名', safety: '・電源遮断の確認、操作盤に「作業中」の札\n・レールの仮置きは転倒防止をする' },
+    { day: '', time: '13:00〜17:00', leader: '施工 花子', nin: 2, work: '【従動側 制御盤】\n・従動側盤解線', workers: 'APT 機械制御部　2名', safety: '・検電してから作業する\n・外した線に行先の札を付ける' },
+    { day: '', time: '17:00〜17:30', leader: '現場 太郎', nin: 9, work: '・片付け、清掃\n・工具の数の確認、終礼', workers: '全員', safety: '・工具・部材の置き忘れがないか、2人で確認する' }
+  ];
+  sj.no = autoDocNo(s.docs, sj.type);
+  s.docs.push(sj);
+
+  const ky = newDoc({ group: 'shiryo', type: 'KYシート', title: 'KYシート（12/26）', tpl: 'ky', body: newBody('ky', s, { date: '2026-12-26', schedId: g.id }), by: '現場 太郎', date: '2026-12-26' });
+  Object.assign(ky.cur.body, {
+    basho: 'クレーン通路・従動側 制御盤', hiyari: '無', chuurei: '有', kantoku: '搬入の時間帯は、搬入ルートに入らないこと。',
+    rounds: [
+      { mark: '◎', danger: 'レールを運ぶとき、足元の段差に気づかず、つまずいて転ぶ', juten: '◎', taisaku: '運ぶ前に通り道を片付け、段差に目印を付ける。声を掛け合って運ぶ' },
+      { mark: '○', danger: 'フォークリフトの後ろを通って、接触する', juten: '', taisaku: '誘導員を置き、作業範囲をコーンで区切る' },
+      { mark: '○', danger: '盤の線を外すとき、電気が残っていて感電する', juten: '', taisaku: '電源を切り、検電してから作業する' }
+    ],
+    mokuhyo: '運ぶ前に、通り道と足元を確認する', onepoint: '足元ヨシ'
+  });
+  ky.cur.body.shikakusha.find(x => x.gyomu === 'ﾌｫｰｸﾘﾌﾄ運転手').name = '協力 一郎';
+  ky.cur.body.shikakusha.find(x => x.gyomu === '低圧電気取扱').name = '施工 花子';
+  ky.no = autoDocNo(s.docs, ky.type);
+  s.docs.push(ky);
   return s;
 }

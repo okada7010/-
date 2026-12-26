@@ -1,14 +1,16 @@
-// 現場ファイル（zip）：genba.json ＋ files/（取り込んだファイル）
+// 現場ファイル（zip）：genba.json ＋ files/（取り込んだファイル・日報の写真）＋ 資料/（作った資料の Excel・PDF。見るためのもので、開くときは読まない）
 import JSZip from 'jszip';
 import { normalizeSite } from './model.js';
 
+export const DOCS_DIR = '資料';
 const safe = s => String(s || 'file').replace(/[\\/:*?"<>|\r\n\t]/g, '_');
 
-// files: [{id, name, data: Uint8Array | ArrayBuffer | Blob}]
-export async function packSite(site, files = []) {
+// files: [{id, name, data: Uint8Array | ArrayBuffer | Blob}]　docs: [{ path（資料フォルダの中の場所）, data }]
+export async function packSite(site, files = [], docs = []) {
   const zip = new JSZip();
   zip.file('genba.json', JSON.stringify({ app: 'sekou-shiryo', ver: 1, site }, null, 1));
   for (const f of files) zip.file(`files/${f.id}_${safe(f.name)}`, f.data);
+  for (const d of docs) zip.file(`${DOCS_DIR}/${String(d.path).split('/').map(safe).join('/')}`, d.data);
   return zip.generateAsync({ type: 'uint8array', compression: 'DEFLATE', compressionOptions: { level: 6 } });
 }
 

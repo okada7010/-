@@ -16,6 +16,7 @@ import * as tabDaily from './tab_daily.js';
 import * as tabTodo from './tab_todo.js';
 import { renderDocs } from './tab_docs.js';
 import { renderHelp } from './help.js';
+import { buildDocs } from './bundle.js';
 
 const TABS = [
   ['info', '現場情報', (r, c) => tabInfo.render(r, c)],
@@ -61,7 +62,9 @@ const ctx = {
       await db.putFile(id, file);
       return { id, name: file.name, size: file.size, mime: file.type || '' };
     },
-    blob: id => db.getFile(id)
+    blob: id => db.getFile(id),
+    // 使わなくなったファイルを消す（現場の一覧を保存できてから）
+    drop: ids => saveThenDrop(ids)
   }
 };
 
@@ -241,6 +244,13 @@ async function filesOf(s) {
     if (blob) files.push({ id: r.file.id, name: r.file.name, data: new Uint8Array(await blob.arrayBuffer()) });
     else missing.push(r.file.name);
   }
+  for (const d of s.daily || []) for (const p of d.photos || []) { // 日報の写真
+    if (!p?.id || seen.has(p.id)) continue;
+    seen.add(p.id);
+    const blob = await db.getFile(p.id);
+    if (blob) files.push({ id: p.id, name: p.name || '写真.jpg', data: new Uint8Array(await blob.arrayBuffer()) });
+    else missing.push(p.name || '写真');
+  }
   return { files, missing };
 }
 
@@ -291,10 +301,20 @@ async function saveSite() {
   if (!s) return;
   try {
     const { files, missing } = await filesOf(s);
-    const buf = await packSite(s, files);
+    // これまでに作った資料を、Excel と PDF にして「資料」フォルダに入れる（できなかったものは、あとで知らせる）
+    const prog = h('p', { id: 'saveProg', class: 'msg' }, '資料（Excel・PDF）を作っています…');
+    const dlg = dialog({ title: '保存', body: h('div', {}, prog, h('p', { class: 'cap' }, '現場のデータ（JSON）と取り込んだファイルに加えて、これまでに作った資料を Excel と PDF にして、同じファイル（zip）の「資料」フォルダに入れます。')), buttons: [] });
+    let made = { docs: [], failed: [], total: 0 };
+    let buf;
+    try {
+      try { made = await buildDocs(ctx, s, (n, all, name) => { prog.textContent = name ? `資料（Excel・PDF）を作っています… ${n + 1} ／ ${all}　${name}` : 'ファイルにまとめています…'; }); }
+      catch { made.failed.push('資料（Excel・PDF）'); }
+      buf = await packSite(s, files, made.docs);
+    } finally { dlg.close(); }
     download(`${safeName(siteLabel(s))}_${today().replace(/-/g, '')}.zip`, buf, 'application/zip');
-    if (missing.length) toast(`現場ファイルを書き出しましたが、${missing.length} 件のファイルがこのブラウザに残っておらず、入っていません：${missing.slice(0, 5).join('、')}${missing.length > 5 ? ' ほか' : ''}`, 'err');
-    else toast('現場ファイルを書き出しました。');
+    if (made.failed.length) toast(`現場ファイルを書き出しましたが、${made.failed.length} 件の資料を作れませんでした（各タブの「印刷・PDF」「Excel」から出してください）：${made.failed.slice(0, 4).join('、')}${made.failed.length > 4 ? ' ほか' : ''}`, 'err');
+    else if (missing.length) toast(`現場ファイルを書き出しましたが、${missing.length} 件のファイルがこのブラウザに残っておらず、入っていません：${missing.slice(0, 5).join('、')}${missing.length > 5 ? ' ほか' : ''}`, 'err');
+    else toast(`現場ファイルを書き出しました（現場のデータと、資料の Excel・PDF ${made.docs.length} 件）。`);
   } catch (e) { toast(`保存できませんでした：${e.message}`, 'err'); return; }
   senderDlg(); // 保存のあと：送信者を入れて、報告メールの本文を作れる
 }

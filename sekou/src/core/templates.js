@@ -58,32 +58,39 @@ export const TEMPLATES = {
       }
     ]
   },
+  // 作業指示書・KYシートは、社内の様式（Excel）と同じ並びで出す（印刷・PDF・Excel。forms.js / forms_xlsx.js）
   shiji: {
-    name: '作業指示書', type: '作業指示書',
+    name: '作業指示書', type: '作業指示書', landscape: true,
     fields: [
       { k: 'date', label: '作業日', type: 'date' }, { k: 'sagyo', label: '作業名' },
       {
-        k: 'rows', label: '作業の時間割', type: 'table', cols: [
-          { k: 'time', label: '作業時間', w: 110 }, { k: 'leader', label: '作業責任者・人員', w: 130 }, { k: 'work', label: '場所・作業内容', type: 'area', w: 240 },
-          { k: 'workers', label: '作業者', w: 150 }, { k: 'shikaku', label: '必要資格', w: 110 }, { k: 'safety', label: '特記事項・安全対策', type: 'area', w: 220 }
+        k: 'rows', label: '作業の時間割（1行が、様式の1枠）', type: 'table', cols: [
+          { k: 'day', label: '日の見出し（複数日のとき。例：1日目）', w: 150 },
+          { k: 'time', label: '作業時間（例：9:00〜9:30）', w: 120 }, { k: 'leader', label: '作業責任者', w: 110 }, { k: 'nin', label: '人員（名）', w: 76 },
+          { k: 'work', label: '場所、作業内容 等', type: 'area', w: 240 }, { k: 'workers', label: '作業者', type: 'area', w: 170 }, { k: 'safety', label: '特記事項、安全対策', type: 'area', w: 220 }
         ]
-      }
+      },
+      { k: 'chui', label: '注意事項（表の下に出す文）', type: 'area' }
     ]
   },
   ky: {
-    name: 'KYシート', type: 'KYシート',
+    name: 'KYシート', type: 'KYシート', landscape: true, onePage: true,
     fields: [
       { k: 'date', label: '作業年月日', type: 'date' }, { k: 'basho', label: '作業場所' }, { k: 'shiki', label: '作業指揮者' }, { k: 'kaisha', label: '協力会社' },
-      { k: 'sagyo', label: '本日の作業内容', type: 'area' }, { k: 'hiyari', label: 'ヒヤリハットの確認・昼礼' },
+      { k: 'rousai', label: '労災番号' },
+      { k: 'hiyari', label: 'ヒヤリハット確認', type: 'select', opts: ['', '有', '無'] }, { k: 'hiyariMemo', label: 'ヒヤリハットの内容' },
+      { k: 'chuurei', label: '昼礼実施', type: 'select', opts: ['', '有', '無'] }, { k: 'chuureiMemo', label: '昼礼の内容' },
+      { k: 'sagyo', label: '本日の作業内容（1行に1つ。5行まで）', type: 'area' },
+      { k: 'kantoku', label: '監督→協力会社（作業者）', type: 'area' },
       {
-        k: 'rounds', label: '危険予知（1R どんな危険がひそんでいるか → 2R 重要な危険 → 3R 対策）', type: 'table', cols: [
-          { k: 'danger', label: '危険のポイント（〜なので〜して〜になる）', type: 'area', w: 330 }, { k: 'level', label: '危険レベル', type: 'select', opts: ['', '1', '2', '3', '4'], w: 84 },
-          { k: 'mark', label: '重要', type: 'select', opts: ['', '○', '◎'], w: 64 }, { k: 'taisaku', label: '対策（私たちはこうする）', type: 'area', w: 330 }
+        k: 'rounds', label: '危険予知（1R どんな危険がひそんでいるか ／ 2R 重要な危険に ○・◎ ／ 3R 危険に対してどうする ／ 4R 最重点に ◎）', type: 'table', cols: [
+          { k: 'mark', label: '危険項目（2R：○・◎）', type: 'select', opts: ['', '○', '◎'], w: 110 }, { k: 'danger', label: '危険・有害要因の特定（〜なので〜になる）', type: 'area', w: 330 },
+          { k: 'juten', label: '重点項目（4R：◎）', type: 'select', opts: ['', '◎'], w: 96 }, { k: 'taisaku', label: '危険・有害要因の防止策', type: 'area', w: 330 }
         ]
       },
-      { k: 'mokuhyo', label: '4R チーム行動目標' }, { k: 'onepoint', label: 'ワンポイント指差唱和' },
-      { k: 'shikakusha', label: '指名業務の資格者', type: 'table', cols: [{ k: 'gyomu', label: '業務', w: 170 }, { k: 'name', label: '氏名', w: 220 }] },
-      { k: 'sagyosha', label: '作業者名（体調の確認）', type: 'area' }
+      { k: 'mokuhyo', label: 'チーム行動目標' }, { k: 'onepoint', label: 'ワンポイント（指差唱和）' },
+      { k: 'shikakusha', label: '本日の指名業務', type: 'table', cols: [{ k: 'gyomu', label: '業務', w: 200 }, { k: 'name', label: '氏名', w: 280 }] }
+      // 作業者名・体調状況は、朝礼で本人が直筆で書く欄。画面では入れない（帳票では、いつも空欄で出す）
     ]
   },
   kanryo: {
@@ -137,9 +144,30 @@ export function shijiRows(site, sched, date) {
   if (!sched) return [];
   const rows = tasksOnDate(sched, date).map(t => ({
     time: sched.unit === 'hour' ? `${t.sd === date ? fmtTime(t.st) : fmtTime(`${String(sched.hourFrom).padStart(2, '0')}:00`)}〜${(t.ed || t.sd) === date ? fmtTime(t.et) : ''}` : '',
-    leader: t.tanto || '', work: t.name, workers: '', shikaku: '', safety: t.memo || ''
+    day: '', leader: t.tanto || '', nin: t.nin ?? '', work: t.name, workers: '', safety: t.memo || ''
   }));
   return rows;
+}
+
+// 様式に刷ってある文・項目
+export const SHIJI_CHUI = '・試運転は必ず工具チェック後に行なうこと、使用した工具は責任をもって元の場所に戻すこと。';
+export const KY_GYOMU = ['高 所 作 業 者', '低圧電気取扱', 'ｸﾚｰﾝ運転士/技能講習', 'ﾌｫｰｸﾘﾌﾄ運転手', '玉 掛 け 作 業 者', '研削砥石取替作業者', '火 気 監 視 人'];
+
+// 前の版で作った資料の本文を、いまの型に合わせる（何度呼んでも同じ。中身は消さない）
+//   作業指示書：「必要資格」の列はやめた → 入っていれば、特記事項の先頭へ移す
+//   KYシート：ヒヤリハット（文）→ 内容の欄へ。危険レベルの列・作業者名の欄はやめた（作業者名は直筆。前の値は残すが、帳票には出さない）
+export function migrateBody(key, b) {
+  if (!b || typeof b !== 'object') return b;
+  if (key === 'shiji') {
+    for (const r of Array.isArray(b.rows) ? b.rows : []) {
+      if (r && String(r.shikaku || '').trim()) { r.safety = [`必要資格：${String(r.shikaku).trim()}`, r.safety].filter(x => String(x || '').trim()).join('\n'); }
+      if (r) delete r.shikaku;
+    }
+    if (b.chui === undefined) b.chui = SHIJI_CHUI;
+  } else if (key === 'ky') {
+    if (b.hiyari && !['有', '無'].includes(b.hiyari)) { b.hiyariMemo = [b.hiyariMemo, b.hiyari].filter(x => String(x || '').trim()).join('　'); b.hiyari = ''; }
+  }
+  return b;
 }
 
 // 型から本文の下書きを作る。現場情報と工程表の内容を入れる
@@ -167,14 +195,20 @@ export function newBody(key, site, opt = {}) {
     b.jisshi = date; b.sagyo = i.koji || '';
     b.steps = [{ kubun: '準備', tejun: '朝礼・KY、作業範囲の区画', kyusho: '', danger: '', kanou: '', judai: '', risk: '', taisaku: '', sekinin: '' }];
   } else if (key === 'shiji') {
-    const sched = (site.schedules || []).find(s => s.id === opt.schedId) || (site.schedules || []).find(s => tasksOnDate(s, date).length) || null;
+    // 時間刻みの工程表があれば、そちらから（作業の時刻が入る）
+    const on = (site.schedules || []).filter(s => tasksOnDate(s, date).length);
+    const sched = (site.schedules || []).find(s => s.id === opt.schedId) || on.find(s => s.unit === 'hour') || on[0] || null;
     b.date = date; b.sagyo = i.koji || '';
-    b.rows = [{ time: '', leader: i.sekinin || '', work: '朝礼・KY（危険予知活動）', workers: '全員', shikaku: '', safety: '' }, ...shijiRows(site, sched, date)];
+    b.rows = [{ day: '', time: '', leader: i.sekinin || '', nin: '', work: '朝礼、KY活動', workers: '全員', safety: '' }, ...shijiRows(site, sched, date)];
+    b.chui = SHIJI_CHUI;
   } else if (key === 'ky') {
     b.date = date; b.basho = i.genba || ''; b.shiki = i.sekinin || '';
-    b.sagyo = pickScheds(site, opt.schedId).flatMap(s => tasksOnDate(s, date).map(t => `・${t.name}`)).join('\n');
-    b.rounds = [{ danger: '', level: '', mark: '', taisaku: '' }, { danger: '', level: '', mark: '', taisaku: '' }, { danger: '', level: '', mark: '', taisaku: '' }];
-    b.shikakusha = ['高所作業', '低圧電気', 'クレーン', 'フォークリフト', '玉掛け', '砥石', '火気監視'].map(g => ({ gyomu: g, name: '' }));
+    b.kaisha = String(i.kyoryoku || '').split(/\r?\n/).map(x => x.trim()).filter(Boolean).join('、');
+    // 労災番号は、この現場でいちばん新しい KYシートから引き継ぐ
+    b.rousai = [...(site.docs || [])].reverse().map(d => d.tpl === 'ky' && String(d.cur?.body?.rousai || '').trim()).find(Boolean) || '';
+    b.sagyo = [...new Set(pickScheds(site, opt.schedId).flatMap(s => tasksOnDate(s, date).map(t => t.name)))].slice(0, 5).join('\n');
+    b.rounds = Array.from({ length: 2 }, () => ({ mark: '', danger: '', juten: '', taisaku: '' }));
+    b.shikakusha = KY_GYOMU.map(g => ({ gyomu: g, name: '' }));
   } else if (key === 'kanryo') {
     b.kanriNo = i.ankenNo || ''; b.setsubi = [i.maker, i.kata].filter(Boolean).join(' '); b.naiyo = i.koji || ''; b.sagyosha = i.sekinin || '';
   }
