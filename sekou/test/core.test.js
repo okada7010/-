@@ -4,7 +4,7 @@ import { fmtDate, addDays, dayDiff, esc, toMin } from '../src/core/util.js';
 import { normalizeSite, newSite, siteLabel, INFO_FIELDS } from '../src/core/model.js';
 import { parseCSV, toCSV, guessMapping, findHeaderRow, mapRows, parseDateCell, parseTimeCell, labelPairs } from '../src/core/table.js';
 import { newSchedule, newTask, scheduleDays, barRange, scheduleWarnings, tasksOnDate, scheduleFileName, importTasks, TASK_TARGETS, kubunList } from '../src/core/schedule.js';
-import { newDaily, newWorker, workerHours, dailyTotals, monthlyReport, draftFromSchedule } from '../src/core/daily.js';
+import { newDaily, newWorker, workerHours, dailyTotals, monthlyReport, draftFromSchedule, nextFromSchedule, addLines } from '../src/core/daily.js';
 import { newTodo, isOverdue, filterTodos, importTodos, readStatus, todoStats, TODO_TARGETS } from '../src/core/todo.js';
 import { newDoc, autoDocNo, revUp, allRevs, newIssue, fileIdsOf, exportName } from '../src/core/docs.js';
 import { TEMPLATES, newBody, shijiRows } from '../src/core/templates.js';
@@ -1597,4 +1597,41 @@ test('保存：これまでに作った資料の一覧（Excel・PDF）。現場
   const back = await unpackSite(buf);
   assert.deepEqual(back.files.map(f => f.id), ['p1']);
   assert.equal(back.site.docs.length, s.docs.length);
+});
+
+// ── Ver1.16：日報の次回作業を、工程表から入れる ──
+test('日報：次回作業は、その日より後で、工程表に作業が入っているいちばん近い日の作業（続きの印・重なりなし）', () => {
+  const s = newSite();
+  const day = newSchedule('工程表'); day.unit = 'day';
+  const T = (name, sd, ed) => ({ ...newTask(), name, sd, ed: ed || sd });
+  day.tasks = [T('搬入', '2026-12-25'), T('据付', '2026-12-25', '2026-12-28'), T('配線', '2026-12-28'), T('試運転', '2027-01-04'), T('', '2026-12-26'), { ...T('日付なし', ''), ed: '' }];
+  const hour = newSchedule('時間刻み'); hour.unit = 'hour';
+  hour.tasks = [{ ...T('据付', '2026-12-28'), st: '09:00', et: '12:00' }, { ...T('清掃', '2026-12-28'), st: '16:00', et: '17:00' }];
+  s.schedules = [day, hour];
+  // 12/25 の次は 12/26（据付が続く）
+  assert.deepEqual(nextFromSchedule(s, '2026-12-25'), { date: '2026-12-26', names: ['据付（続き）'], text: '12/26（土）\n・据付（続き）' });
+  // 12/27 の次は 12/28：据付は続き（2つの工程表にあっても1行）、配線・清掃はその日から
+  assert.deepEqual(nextFromSchedule(s, '2026-12-27').names, ['据付（続き）', '配線', '清掃']);
+  assert.equal(nextFromSchedule(s, '2026-12-27').text, '12/28（月）\n・据付（続き）\n・配線\n・清掃');
+  // 作業のない日は飛ばす（年をまたいでも）
+  assert.deepEqual(nextFromSchedule(s, '2026-12-28'), { date: '2027-01-04', names: ['試運転'], text: '1/4（月）\n・試運転' });
+  // 工程より前の日からでも、最初の作業の日が出る。最後の日のあと・日付なし・工程表なしは null
+  assert.equal(nextFromSchedule(s, '2026-12-01').date, '2026-12-25');
+  assert.equal(nextFromSchedule(s, '2027-01-04'), null);
+  assert.equal(nextFromSchedule(s, ''), null); assert.equal(nextFromSchedule(newSite(), '2026-12-25'), null);
+  // 終了日が開始日より前（入れ間違い）は、開始日だけの作業として扱う
+  day.tasks.push({ ...T('逆', '2026-12-30'), ed: '2026-12-20' });
+  assert.deepEqual(nextFromSchedule(s, '2026-12-28').names, ['逆']);
+  // サンプルの現場：12/26 の次は 12/27
+  const sm = sampleSite(), nx = nextFromSchedule(sm, '2026-12-26');
+  assert.equal(nx.date, '2026-12-27'); assert.ok(nx.names.includes('レール交換・芯出し（続き）') && nx.names.includes('駆動側盤解線'));
+  assert.equal(new Set(nx.names.map(n => n.replace('（続き）', ''))).size, nx.names.length);   // 1日刻みと時間刻みで、同じ作業が重ならない
+});
+
+test('日報：工程表から入れる行は、まだ入っていない行だけ（2回押しても重ならない。書いた文は消さない）', () => {
+  assert.deepEqual(addLines('', '・a\n・b'), ['・a\n・b', 2]);
+  assert.deepEqual(addLines('・a\n自分で書いた文\n', '・a\n・b'), ['・a\n自分で書いた文\n・b', 1]);
+  assert.deepEqual(addLines('・a\n・b', '・a\n・b'), ['・a\n・b', 0]);
+  assert.deepEqual(addLines(' ・a ', '・a'), [' ・a ', 0]);
+  assert.deepEqual(addLines('x', ''), ['x', 0]); assert.deepEqual(addLines(undefined, undefined), ['', 0]);
 });

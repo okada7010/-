@@ -1,7 +1,7 @@
 // 日報の時間計算、工事の月報、工程表からの下書き
-import { uid, toMin, num, round2, fmtTime } from './util.js';
+import { uid, toMin, num, round2, fmtTime, fmtMD, youbi, addDays } from './util.js';
 import { siteLabel } from './model.js';
-import { tasksOnDate } from './schedule.js';
+import { tasksOnDate, validDate } from './schedule.js';
 
 export const WORKER_COLS = [
   { k: 'company', label: '会社', w: 130 },
@@ -77,6 +77,45 @@ export function draftFromSchedule(site, date) {
     }
   }
   return lines.join('\n');
+}
+
+// 次回の作業：その日より後で、工程表に作業が入っている、いちばん近い日（休みの日は飛ばす）と、その日の作業。
+//   同じ作業が2つの工程表（1日刻み・時間刻み）に入っていても、1行にする。その日から続く作業には「（続き）」を付ける
+//   返す値：{ date, names, text }。text は「12/27（日）」の行と、作業を1行ずつ。次の作業がなければ null
+export function nextFromSchedule(site, date) {
+  if (!validDate(date)) return null;
+  const end = t => (validDate(t.ed) && t.ed >= t.sd ? t.ed : t.sd);
+  let next = '';
+  for (const s of site.schedules || []) {
+    for (const t of s.tasks || []) {
+      if (!t || !validDate(t.sd) || !String(t.name || '').trim() || end(t) <= date) continue;
+      const c = t.sd > date ? t.sd : addDays(date, 1);
+      if (!next || c < next) next = c;
+    }
+  }
+  if (!next) return null;
+  const names = [];
+  for (const s of site.schedules || []) {
+    const on = (s.tasks || []).filter(t => t && validDate(t.sd) && t.sd <= next && end(t) >= next)
+      .sort((x, y) => (x.sd + (x.st || '')).localeCompare(y.sd + (y.st || '')));
+    for (const t of on) {
+      const n = String(t.name || '').trim();
+      if (!n) continue;
+      const line = t.sd <= date ? `${n}（続き）` : n;
+      const at = names.findIndex(x => x === n || x === `${n}（続き）`);
+      if (at < 0) names.push(line);
+      else if (line.length > names[at].length) names[at] = line; // どちらかの工程表で続きなら、「（続き）」のほうにする
+    }
+  }
+  return { date: next, names, text: [`${fmtMD(next)}（${youbi(next)}）`, ...names.map(n => `・${n}`)].join('\n') };
+}
+
+// 文に、まだ入っていない行だけを足す（同じボタンを2回押しても、同じ行が重ならない）。返す値：[足したあとの文, 足した行の数]
+export function addLines(text, more) {
+  const have = new Set(String(text || '').split(/\r?\n/).map(x => x.trim()).filter(Boolean));
+  const add = String(more || '').split(/\r?\n/).filter(x => x.trim() && !have.has(x.trim()));
+  if (!add.length) return [String(text || ''), 0];
+  return [String(text || '').trim() ? `${String(text).replace(/\s+$/, '')}\n${add.join('\n')}` : add.join('\n'), add.length];
 }
 
 // 工事の月報：その現場の、その月（'yyyy-MM'）の日報を集計する

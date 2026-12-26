@@ -1,7 +1,7 @@
 // 日報・月報：日報の入力と出力（日報・現場用日報）、月報（工事月報）
 import { h, clear, formGrid, tableEdit, confirmDlg, toast, preview } from './ui.js';
 import { addPhotos, photoUrls, photoBytes } from './photo.js';
-import { WORKER_COLS, PHOTO_MAX, newDaily, newWorker, dailyTotals, draftFromSchedule, monthlyReport, carryDaily, workerHours, isOvernight } from '../core/daily.js';
+import { WORKER_COLS, PHOTO_MAX, newDaily, newWorker, dailyTotals, draftFromSchedule, nextFromSchedule, addLines, monthlyReport, carryDaily, workerHours, isOvernight } from '../core/daily.js';
 import { dailyHtml, monthlyHtml } from '../core/report.js';
 import { dailyWorkbook, monthlyWorkbook } from '../core/xlsx.js';
 import { siteLabel } from '../core/model.js';
@@ -144,11 +144,19 @@ function daily(root, ctx) {
       h('button', { 'data-act': 'dailyAl', onclick: () => preview('現場用日報', dailyHtml(site, d, 'al')) }, '現場用日報'),
       h('button', { class: 'primary', 'data-act': 'dailyPrint', onclick: async () => preview('日報', dailyHtml(site, d, 'houkoku', { photos: await photoUrls(ctx, d) })) }, '日報（印刷・PDF）')),
     h('section', { class: 'card' }, h('h3', {}, '作業の内容'),
-      h('div', { class: 'bar' }, h('button', { 'data-act': 'dailyDraft', title: '工程表の、この日の作業を「本日の作業内容」に入れる', onclick: () => {
-        const t = draftFromSchedule(site, d.date);
-        if (!t) { toast('工程表に、この日の作業がありません。', 'err'); return; }
-        d.work = d.work ? `${d.work}\n${t}` : t; ctx.save(); ctx.render();
-      } }, '工程表から下書き')),
+      h('div', { class: 'bar' }, h('button', { 'data-act': 'dailyDraft', title: '工程表の、この日の作業を「本日の作業内容」に、次に作業のある日の作業を「次回作業」に入れる（もう入っている行は足しません）', onclick: () => {
+        if (!validDate(d.date)) { toast('先に、作業日を入れてください。', 'err'); return; }
+        const t = draftFromSchedule(site, d.date), nx = nextFromSchedule(site, d.date);
+        if (!t && !nx) { toast('工程表に、この日の作業も、次の作業もありません。', 'err'); return; }
+        // 次回作業：空なら、日付の行と作業を入れる。もう何か書いてあれば、まだ入っていない作業の行だけを足す（日付の行は足さない）
+        const blank = !String(d.next || '').trim();
+        const [work, a] = addLines(d.work, t), [more, b] = addLines(d.next, nx ? nx.names.map(n => `・${n}`).join('\n') : '');
+        if (!a && !b) { toast('工程表の作業は、もう入っています。'); return; }
+        d.work = work; d.next = b && blank ? nx.text : more; ctx.save(); ctx.render();
+        toast([a ? `本日の作業内容に ${a} 行` : '', b ? `次回作業に ${b} 件（${fmtMD(nx.date)}（${youbi(nx.date)}）の作業）` : ''].filter(Boolean).join('、') + 'を入れました。'
+          + (!t ? '工程表に、この日の作業はありません。' : '') + (!nx ? '工程表に、この日より後の作業はありません。' : ''));
+      } }, '工程表から下書き'),
+        h('span', { class: 'cap' }, '「本日の作業内容」と「次回作業」に、工程表の作業を入れます。')),
       // 作業日を直しても画面は作り直さず、上の一覧の文字だけを直す（日付をキーで打つ途中で、入力が途切れないように）
       formGrid(DAILY_FIELDS, d, k => { if (k === 'date') syncDaily(site, d); ctx.save(); if (k === 'date') { const o = document.querySelector('#dailySel option:checked'); if (o) o.textContent = dayLabel(d); drawLink(); drawPlan(); drawDup(); } }), dup),
     h('section', { class: 'card' }, h('h3', {}, '工程表の作業（この日）'), link, plan),

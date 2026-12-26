@@ -153,6 +153,24 @@ await page.fill('[aria-label="作業日"]', '2026-12-26');
 await page.locator('[aria-label="作業日"]').dispatchEvent('change');
 await act('dailyDraft').click();
 assert.match(await page.inputValue('[aria-label="本日の作業内容"]'), /搬入・準備[\s\S]*コンベヤ据付/);
+{
+  // 次回作業にも、工程表の次の作業が入る（日付の行と、作業を1行ずつ）。もう一度押しても、同じ行は重ならない
+  const nx = await page.evaluate(() => window.__sekou.ctx.site.daily.at(-1).next);
+  assert.match(nx, /^\d+\/\d+（[日月火水木金土]）\n・/);
+  const work = await page.inputValue('[aria-label="本日の作業内容"]');
+  assert.equal(await page.inputValue('[aria-label="次回作業"]'), nx);
+  await page.fill('[aria-label="次回作業"]', nx + '\n・自分で足した作業'); await page.locator('[aria-label="次回作業"]').dispatchEvent('change');
+  await act('dailyDraft').click();
+  await page.waitForFunction(() => /もう入っています/.test(document.querySelector('#toasts')?.textContent || ''));
+  assert.equal(await page.inputValue('[aria-label="本日の作業内容"]'), work);
+  assert.equal(await page.inputValue('[aria-label="次回作業"]'), nx + '\n・自分で足した作業');
+  // 何か書いてあるときは、足りない作業の行だけを足す（日付の行は足さない）
+  await page.fill('[aria-label="次回作業"]', '・自分で足した作業'); await page.locator('[aria-label="次回作業"]').dispatchEvent('change');
+  await act('dailyDraft').click();
+  await page.waitForFunction(() => /次回作業に \d+ 件/.test(document.querySelector('#toasts')?.textContent || ''));
+  assert.equal(await page.inputValue('[aria-label="次回作業"]'), '・自分で足した作業\n' + nx.split('\n').slice(1).join('\n'));
+  await page.fill('[aria-label="次回作業"]', nx); await page.locator('[aria-label="次回作業"]').dispatchEvent('change');
+}
 const workersCard = () => page.locator('#view section.card', { has: page.locator('h3', { hasText: /^作業者$/ }) });
 const workers = workersCard();
 for (const w of [['株式会社APT', '試験 太郎'], ['協力工業', '協力 次郎']]) {
@@ -161,7 +179,7 @@ for (const w of [['株式会社APT', '試験 太郎'], ['協力工業', '協力 
 }
 await fillLast(workers, '時間外(h)', '2');
 assert.match(await workers.locator('.cap').last().innerText(), /人員 2人.*作業時間 16h.*時間外 2h/);
-ok('日報：工程表から下書きが入り、作業者の時間が集計される');
+ok('日報：工程表から下書き（本日の作業内容・次回作業）が入り、作業者の時間が集計される');
 assert.match(await page.locator('#dailyPlan').innerText(), /（時間刻み）の、この日の予定[\s\S]*搬入・準備[\s\S]*コンベヤ据付/);
 ok('日報：時間刻みの工程表の、この日の予定（時間・作業・入場人数）が出る');
 await shot('daily');
