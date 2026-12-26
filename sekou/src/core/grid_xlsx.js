@@ -20,6 +20,7 @@ import { book } from './xlsx.js';
 const COL_MIN = 24, ROW_MIN = 13;                                               // これより狭い列・行（px）は、できるだけ作らない
 const EMU = 9525, SNAP = 1.6, SPAN = 3.2;                                       // 1px。近い端をまとめる幅（px）
 const RANK = ['hair', 'dotted', 'dashed', 'thin', 'double', 'medium'];
+const STRONG = 1e5;                                                             // 動かさない境目（押印欄・改ページ）の重み
 const ROW_MAX = 500;                                                            // 1行の高さの上限（px）。Excel は 409pt（545px）まで。高い行は、いくつかに分ける
 const MM = 1 / 25.4;
 export const GRID_FONT = 'Meiryo UI';
@@ -76,7 +77,7 @@ function tidy(edges, min, items, rules, isGap) {
     let ok = !(first && last) && !(d >= 5 && !first && !last && L.b + 1 === R.a && isGap(L.b));
     if (ok) ok = !items.some(it => it.keep && it.lo >= lo && it.hi <= hi);        // つぶれるマスがある
     if (ok && d > 4) ok = !rules.some(x => x.at >= L.a && x.at <= L.b && rules.some(y => y.at >= R.a && y.at <= R.b && Math.min(x.b, y.b) - Math.max(x.a, y.a) > 6));   // 同じ表の、となり合う罫線
-    const pos = ok ? (first ? [edges[0]] : last ? [edges[n - 1]] : L.w >= R.w ? [L.pos, R.pos] : [R.pos, L.pos]).find(p => fits(i, p)) : undefined;
+    const pos = ok ? (first ? [edges[0]] : last ? [edges[n - 1]] : (L.w >= STRONG) !== (R.w >= STRONG) ? [L.w >= STRONG ? L.pos : R.pos] : L.w >= R.w ? [L.pos, R.pos] : [R.pos, L.pos]).find(p => fits(i, p)) : undefined;
     if (pos === undefined) { no.add(key(i)); continue; }
     gs.splice(i, 2, { a: lo, b: hi, pos, w: L.w + R.w });
   }
@@ -120,7 +121,7 @@ export function gridSheet(wb, m) {
   const over = (list, edges, i) => list.some(v => v.a < edges[i + 1] - 1 && v.b > edges[i] + 1);
   const gx = tidy(xs, COL_MIN, [
     ...T.map(({ t, x }) => ({ lo: x[0], hi: x[1], w: t.h, keep: true, need: t.wrap ? t.w * 0.85 : (t.tw || 0) + (t.tw ? 6 + (t.align === 'center' ? 0 : 9 * (t.indent || 0)) : 0) })),
-    ...F.map(({ f, x }) => ({ lo: x[0], hi: x[1], w: f.strong ? 1e5 : f.h, keep: f.w > 5 }))   // strong（押印欄）：近い境目は、こちらにそろえる
+    ...F.map(({ f, x }) => ({ lo: x[0], hi: x[1], w: f.strong ? STRONG : f.h, keep: f.w > 5 }))   // strong（押印欄）：近い境目は、こちらにそろえる
   ], Vs, () => false);
   const gy = tidy(ys, ROW_MIN, [
     ...T.map(({ t, y }) => ({ lo: y[0], hi: y[1], w: t.w, keep: true, need: t.wrap ? 0 : size(t) * 1.3 })),

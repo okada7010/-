@@ -3054,3 +3054,12 @@ test('Excel の升目：押印欄（strong）の境目は、近くにあるほ�
   };
   assert.deepEqual(widths(true), [300, 60, 60, 60]);
 });
+
+test('Excel の升目：近い列の幅が足りなくても、押印欄（strong）の境目は動かさない（3つの欄が同じ幅のまま）', async () => {
+  // 押印欄の左端 300 の近くに、下の表の境目 311。左の列（265〜311）は、文字の幅があって 300 までは縮められない
+  const fills = [[300, 60], [360, 60], [420, 60]].map(([x, w]) => ({ x, y: 0, w, h: 20, color: '#e7e6e6', strong: true }));
+  const lower = [0, 1, 2, 3, 4].flatMap(n => [[0, 265, 20], [265, 46, 38], [311, 169, 20]].map(([x, w, tw]) => ({ x, y: 40 + n * 20, w, h: 20, text: 'あ', tw, align: 'center' })));
+  const ws = gridSheet(new ExcelJS.Workbook(), { name: 'a', width: 480, height: 140, fills, texts: [...fills.map(f => ({ ...f, text: '印' })), ...lower], lines: [] });
+  const w = ws.columns.map(c => Math.round(c.width * 7)), at = [0]; for (const x of w) at.push(at.at(-1) + x);
+  for (const x of [300, 360, 420, 480]) assert.ok(at.some(a => Math.abs(a - x) <= 1), `境目 ${x} が無い：${at}`);
+});
