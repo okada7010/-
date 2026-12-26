@@ -1,0 +1,254 @@
+// 画面の部品：要素を作る、入力欄、編集できる表、ダイアログ、ファイルの出し入れ、印刷
+import { leave } from './motion.js';
+import { PRINT_CSS, fitRows } from '../core/report.js';
+
+export function h(tag, attrs, ...kids) {
+  const el = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (v == null || v === false) continue;
+    if (k === 'class') el.className = v;
+    else if (k === 'html') el.innerHTML = v;
+    else if (k.startsWith('on')) el.addEventListener(k.slice(2), v);
+    else if (k === 'value') el.value = v;
+    else if (k === 'checked' || k === 'disabled' || k === 'selected' || k === 'hidden') el[k] = !!v;
+    else if (k === 'style' && typeof v === 'object') Object.assign(el.style, v);
+    else el.setAttribute(k, v === true ? '' : v);
+  }
+  add(el, kids);
+  return el;
+}
+function add(el, kids) {
+  for (const k of kids) {
+    if (k == null || k === false) continue;
+    if (Array.isArray(k)) add(el, k);
+    else el.append(k instanceof Node ? k : document.createTextNode(String(k)));
+  }
+}
+export function clear(el) { el.replaceChildren(); return el; }
+
+// 入力欄を1つ作る。def: {type:'text'|'date'|'time'|'number'|'area'|'select'|'month', opts, ph}
+export function control(def, value, onInput) {
+  const v = value == null ? '' : value;
+  let el;
+  if (def.type === 'area') {
+    el = h('textarea', { rows: def.rows || 2, placeholder: def.ph });
+    el.value = v;
+  } else if (def.type === 'select') {
+    // opts は、文字か [値, 見せる名前]。一覧にない今の値も、選択肢に出す（取り込んだ値を消さないため）
+    const opts = (def.opts || []).map(o => Array.isArray(o) ? o : [o, o === '' ? '—' : o]);
+    if (v !== '' && !opts.some(o => o[0] === v)) opts.push([v, v]);
+    el = h('select', {}, opts.map(o => h('option', { value: o[0] }, o[1])));
+    el.value = v;
+  } else {
+    el = h('input', { type: def.type === 'number' ? 'number' : def.type || 'text', placeholder: def.ph, step: def.type === 'number' ? 'any' : null });
+    el.value = v;
+  }
+  if (def.aria) el.setAttribute('aria-label', def.aria);
+  const ev = def.type === 'select' || def.type === 'date' || def.type === 'time' || def.type === 'month' ? 'change' : 'input';
+  el.addEventListener(ev, () => onInput(def.type === 'number' ? (el.value === '' ? '' : +el.value) : el.value));
+  return el;
+}
+
+// def.act：{ id, label, title, onClick(set) }。項目名の横に小さいボタンを置く。set(値) で、この欄に値を入れる（画面の欄も書き換わる）
+export function field(def, obj, onChange) {
+  const put = v => { obj[def.k] = v; onChange && onChange(def.k, v); };
+  const el = control({ ...def, aria: def.label }, obj[def.k], put);
+  if (!def.act) return h('label', { class: 'fld' + (def.type === 'area' ? ' wide' : '') }, h('span', { class: 'cap' }, def.label), el);
+  // ボタンを置くときは label にしない（label の中のボタンは、項目名を押しただけで動いてしまう）。入力欄の名前は aria-label で付いている
+  const act = h('button', { type: 'button', 'data-act': def.act.id, 'data-k': def.k, title: def.act.title, 'aria-label': `${def.act.label}（${def.label}）`,
+    onclick: () => def.act.onClick(v => { el.value = v; put(v); }) }, def.act.label);
+  return h('div', { class: 'fld' + (def.type === 'area' ? ' wide' : '') }, h('span', { class: 'cap act' }, h('span', {}, def.label), act), el);
+}
+
+export function formGrid(defs, obj, onChange) {
+  return h('div', { class: 'form' }, defs.map(d => field(d, obj, onChange)));
+}
+
+// 編集できる表。cols: [{k,label,type,w,opts}]　rows は配列そのものを書き換える。
+// 列に calc: 行 => 文字 か {text, warn} を付けると、入力欄の代わりに、その行から計算した値を見せる（同じ行を直すたびに計算し直す）
+// tail：{ head(), cell(行) }。操作のボタンの右に、その行から描く欄（ガントチャートの棒など）を足す。root.redrawTail() で描き直す
+// 列に stick: true を付けると、横に送っても、その列は左に残る
+// onChange(kind)：kind は 'cell'（文字の変更）か 'rows'（行の追加・削除・並べ替え）
+export function tableEdit({ cols, rows, onChange, newRow, filter, rowClass, addLabel = '行を追加', actions, empty = '行がありません。', tail }) {
+  const root = h('div', { class: 'tedit' });
+  let allCalcs = [];
+  let tails = [];   // 右に足した欄：[td, 行]（見出しは、行が null）
+  const fire = kind => onChange && onChange(kind);
+  const added = new WeakSet(); // この画面で足した行は、絞り込みに合わなくても見せる（足した行が隠れて、別の行に入力してしまうのを防ぐ）
+  function draw(focusRow) {
+    clear(root);
+    const shown = rows.map((r, i) => [r, i]).filter(([r]) => !filter || added.has(r) || filter(r));
+    const swap = (a, b) => { [rows[a], rows[b]] = [rows[b], rows[a]]; draw(); fire('rows'); };
+    let focusTr = null;
+    tails = []; allCalcs = [];
+    const tailCell = (tag, r) => { if (!tail) return null; const el = h(tag, { class: 'tail' }); tails.push([el, r]); return el; };
+    const table = h('table', { class: 'edit' },
+      h('thead', {}, h('tr', {}, cols.map(c => h('th', { class: c.stick ? 'stick' : '', style: c.w ? { minWidth: c.w + 'px' } : null }, c.head || c.label)), h('th', { class: 'ops' }, ''), tailCell('th', null))),
+      h('tbody', {}, shown.map(([r, i], n) => {
+        // 上下の入れ替えは、見えている前後の行と行う（絞り込み中に、隠れた行と入れ替わって動かないように見えるのを防ぐ）
+        const prev = shown[n - 1]?.[1], next = shown[n + 1]?.[1];
+        const calcs = [];
+        const tr = h('tr', { class: rowClass ? rowClass(r) : '' },
+          cols.map(c => {
+            if (c.calc) {
+              const td = h('td', { class: 'calc' });
+              const show = () => { const v = c.calc(r); if (v && v.tag) clear(td).append(h('span', { class: `tag ${v.tag}` }, v.text)); else td.textContent = v && typeof v === 'object' ? v.text : v; td.classList.toggle('warn', !!(v && v.warn)); };
+              show(); calcs.push(show); allCalcs.push(show);
+              return td;
+            }
+            return h('td', { class: c.stick ? 'stick' : '' }, control({ ...c, aria: c.label }, r[c.k], v => { r[c.k] = v; if (rowClass) tr.className = rowClass(r); for (const f of calcs) f(); fire('cell'); }));
+          }),
+          h('td', { class: 'ops' },
+            actions ? actions(r, i) : null,
+            h('button', { title: '上へ', 'aria-label': '上へ', disabled: prev == null, onclick: () => swap(prev, i) }, '↑'),
+            h('button', { title: '下へ', 'aria-label': '下へ', disabled: next == null, onclick: () => swap(next, i) }, '↓'),
+            h('button', { class: 'danger', title: 'この行を削除', 'aria-label': 'この行を削除', onclick: () => { rows.splice(i, 1); draw(); fire('rows'); } }, '×')),
+          tailCell('td', r));
+        if (r === focusRow) focusTr = tr;
+        return tr;
+      })));
+    root.append(h('div', { class: 'scroll' }, table));
+    drawTail();
+    if (!shown.length) root.append(h('div', { class: 'empty' }, rows.length ? '条件に合う行がありません。' : empty));
+    if (newRow) root.append(h('div', { class: 'bar' }, h('button', { onclick: () => { const r = newRow(); added.add(r); rows.push(r); draw(r); fire('rows'); } }, '＋ ' + addLabel)));
+    (focusTr?.querySelector('input[type=text], textarea') || focusTr?.querySelector('input, select'))?.focus();
+  }
+  function drawTail() { for (const [el, r] of tails) clear(el).append(...[r ? tail.cell(r) : tail.head()].filter(Boolean)); }
+  draw();
+  root.redraw = () => draw();
+  root.redrawTail = () => { for (const f of allCalcs) f(); drawTail(); };
+  return root;
+}
+
+// ダイアログ。buttons: [{label, primary, danger, onClick}]　onClick が false を返すと閉じない
+const openDialogs = []; // 開いているダイアログ（最後が、いちばん手前）
+export function dialog({ title, body, buttons = [{ label: '閉じる' }], wide }) {
+  const prev = document.activeElement;
+  const close = () => {
+    wrap.remove(); document.removeEventListener('keydown', onKey, true);
+    const i = openDialogs.indexOf(wrap); if (i >= 0) openDialogs.splice(i, 1);
+    prev?.focus?.();
+  };
+  const onKey = e => { if (e.key === 'Escape' && openDialogs[openDialogs.length - 1] === wrap) { e.stopPropagation(); close(); } };
+  let busy = false; // 処理の途中でもう一度押されても、二重に実行しない
+  const foot = h('div', { class: 'foot' }, buttons.map(b => h('button', {
+    class: b.primary ? 'primary' : b.danger ? 'danger' : '',
+    onclick: async () => {
+      if (busy) return;
+      busy = true;
+      try { if ((await b.onClick?.()) !== false) close(); }
+      catch (e) { toast(e.message || String(e), 'err'); }
+      finally { busy = false; }
+    }
+  }, b.label)));
+  const dlg = h('div', { class: 'dlg' + (wide ? ' wide' : ''), role: 'dialog', 'aria-modal': 'true', 'aria-label': title },
+    h('div', { class: 'head' }, h('b', {}, title), h('button', { class: 'x', 'aria-label': '閉じる', onclick: close }, '×')),
+    h('div', { class: 'body' }, body), foot);
+  const wrap = h('div', { class: 'modal' }, dlg);
+  document.body.append(wrap);
+  openDialogs.push(wrap);
+  document.addEventListener('keydown', onKey, true);
+  (dlg.querySelector('.body input, .body textarea, .body select') || foot.querySelector('button.primary') || foot.querySelector('button'))?.focus();
+  return { close, el: dlg };
+}
+
+export function confirmDlg(message, okLabel = 'OK', danger = false) {
+  return new Promise(res => {
+    let done = false;
+    const d = dialog({
+      title: '確認', body: h('p', { class: 'msg' }, message),
+      buttons: [{ label: 'やめる', onClick: () => { done = true; res(false); } }, { label: okLabel, primary: !danger, danger, onClick: () => { done = true; res(true); } }]
+    });
+    const mo = new MutationObserver(() => { if (!d.el.isConnected) { mo.disconnect(); if (!done) res(false); } });
+    mo.observe(document.body, { childList: true });
+  });
+}
+
+export function toast(msg, kind) {
+  let box = document.getElementById('toasts');
+  if (!box) { box = h('div', { id: 'toasts', 'aria-live': 'polite' }); document.body.append(box); }
+  const t = h('div', { class: 'toast' + (kind === 'err' ? ' err' : '') }, msg);
+  box.append(t);
+  while (box.children.length > 3) box.firstChild.remove();
+  setTimeout(() => leave(t), kind === 'err' ? 8000 : 3500);
+}
+
+export function download(name, data, mime = 'application/octet-stream') {
+  const blob = data instanceof Blob ? data : new Blob([data], { type: mime });
+  const url = URL.createObjectURL(blob);
+  const a = h('a', { href: url, download: name });
+  document.body.append(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 10000);
+}
+
+export function pickFiles(accept, multiple) {
+  return new Promise(res => {
+    const inp = h('input', { type: 'file', accept, multiple, style: { display: 'none' } });
+    inp.addEventListener('change', () => { res([...inp.files]); inp.remove(); });
+    inp.addEventListener('cancel', () => { res([]); inp.remove(); });
+    document.body.append(inp);
+    inp.click();
+  });
+}
+
+// 印刷・PDF。A4 の向きを指定して、帳票だけを印刷する
+// paper：'A4'（既定）か 'A3'。A3 は、A4 の割り付けをそのまま 1.414 倍にして刷る（様式の Excel と同じ A3）
+// fit：1ページに収める（Excel の「1ページに印刷」と同じ）。入りきらないときは、工程表の行を1段ずつ低くし、それでも入らなければ全体を縮める
+// name：ブラウザで「PDF に保存」するときのファイル名にしたい名前（印刷のあいだだけ、ページの題にする）
+export function printHtml(html, landscape, paper = 'A4', fit = false, name = '') {
+  let area = document.getElementById('printArea');
+  if (!area) { area = h('div', { id: 'printArea' }); document.body.append(area); }
+  let st = document.getElementById('pageStyle');
+  if (!st) { st = h('style', { id: 'pageStyle' }); document.head.append(st); }
+  const a3 = paper === 'A3';
+  st.textContent = `@page { size: ${a3 ? 'A3' : 'A4'} ${landscape ? 'landscape' : 'portrait'}; margin: ${a3 ? 14 : 10}mm; }`;
+  area.style.zoom = '';
+  area.innerHTML = html;
+  let k = 1;
+  if (fit) {
+    const W = landscape ? 277 : 190, H = (landscape ? 190 : 277) - 1.5; // A4 の内のり（mm）。高さは少し余裕を見る
+    Object.assign(area.style, { display: 'block', position: 'absolute', left: '-99999px', top: '0', visibility: 'hidden', width: `${W}mm` });
+    const mm = () => area.scrollHeight * 25.4 / 96;
+    fitRows(area, () => mm() > H);                      // 工程表の行は、入りきらなければ、1段ずつ低くする
+    if (mm() > H) {
+      // 縮めると横に余裕ができて折り返しが減る。必ず収まる縮尺（lo）から、収まるいちばん大きい縮尺を探す
+      const hAt = z => { area.style.width = `${W / z}mm`; return mm(); };
+      let lo = Math.max(0.3, H / mm()), hi = Math.min(1, H / hAt(lo));
+      for (let n = 0; n < 6 && hi - lo > 0.01; n++) { const mid = (lo + hi) / 2; if (hAt(mid) * mid <= H) lo = mid; else hi = mid; }
+      k = lo;
+    }
+    Object.assign(area.style, { display: '', position: '', left: '', top: '', visibility: '', width: '' });
+  }
+  area.style.zoom = a3 || k < 1 ? String(Math.round((a3 ? 1.414 : 1) * k * 1000) / 1000) : '';
+  if (!name) { window.print(); return; }
+  const title = document.title;
+  let done = false;
+  const back = () => { if (done) return; done = true; window.removeEventListener('afterprint', back); document.title = title; };
+  window.addEventListener('afterprint', back);
+  document.title = name;
+  window.print();
+  setTimeout(back, 500); // 印刷の画面を閉じるまで、ここへは来ない（閉じたあとで、元の題に戻す）
+}
+
+// 帳票を画面で確かめてから、印刷・PDF や Excel に出す
+// papers：用紙を選べる帳票（['A3', 'A4'] など。最初のものが既定）。選んだ用紙は、画面を閉じるまで覚えておく
+const paperChoice = {};
+// name：ブラウザで PDF に保存するときのファイル名（決まりの名前がある帳票）
+export function preview(title, html, { landscape, buttons = [], papers, fit, name } = {}) {
+  const paper = h('div', { class: 'paper' + (landscape ? ' land' : ''), html });
+  const key = (papers || []).join('/');
+  let size = papers ? (papers.includes(paperChoice[key]) ? paperChoice[key] : papers[0]) : 'A4';
+  const bar = papers ? h('div', { class: 'paperbar' }, h('label', {}, '用紙　',
+    h('select', { id: 'paperSel', onchange: e => { size = e.target.value; paperChoice[key] = size; } },
+      papers.map(p => h('option', { value: p, selected: p === size }, `${p} ${landscape ? '横' : '縦'}`)))),
+    h('span', {}, fit ? '見た目は同じで、大きさだけが変わります。作業が多いときは、1ページに収まるように全体を縮めます。' : '見た目は同じで、大きさだけが変わります。')) : null;
+  return dialog({
+    title, wide: true, body: bar ? [bar, paper] : paper,
+    buttons: [{ label: '閉じる' }, ...buttons.map(b => ({ ...b, onClick: async () => { await b.onClick(); return false; } })),
+      { label: '印刷・PDF', primary: true, onClick: () => { printHtml(html, landscape, size, fit, name); return false; } }]
+  });
+}
+
+export function installPrintCss() {
+  document.head.append(h('style', {}, PRINT_CSS));
+}
