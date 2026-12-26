@@ -147,7 +147,7 @@ test('日報：時間と集計、月報、AL月報', () => {
   assert.deepEqual(al.rows.map(r => r.date), ['2026-12-10', '2026-12-26', '2026-12-27']);
   assert.equal(al.totals.days, 3); assert.equal(al.totals.hours, 24); assert.equal(al.totals.fare, 500);
   assert.ok(personNames([a, b]).includes('協力 一郎'));
-  assert.ok(draftFromSchedule(a, '2026-12-28').includes('稼働立会'));
+  assert.ok(draftFromSchedule(a, '2027-01-04').includes('本稼働立会'));
   assert.equal(monthlyReport(newSite(), '2026-12').workDays, 0);
 });
 
@@ -200,10 +200,10 @@ test('施工資料の型：下書き', () => {
     for (const f of TEMPLATES[k].fields) assert.ok(f.type === 'table' ? Array.isArray(b[f.k]) : typeof b[f.k] === 'string', `${k}.${f.k}`);
   }
   const y = newBody('youryou', s);
-  assert.ok(y.gaiyo.includes('サンプル物流株式会社') && y.gaiyo.includes('2号機 昇降ワイヤ交換工事') && y.gaiyo.includes('2026年12月26日'));
+  assert.ok(y.gaiyo.includes('サンプル物流株式会社') && y.gaiyo.includes('走行レール・車輪・昇降装置交換工事') && y.gaiyo.includes('2026年12月26日'));
   const rows = shijiRows(s, s.schedules[0], '2026-12-27');
-  assert.deepEqual(rows.map(r => r.work), ['新しいワイヤの取付け・張り調整', '原点・位置の再学習', '試運転']);
-  assert.equal(rows[1].time, '13:00〜15:00');
+  assert.deepEqual(rows.map(r => r.work), ['レール交換・芯出し', '従動側組み換え・復旧', '駆動側盤解線']);
+  assert.equal(rows[2].time, '9:00〜12:00');
   assert.equal(newBody('shiji', s, { date: '2026-12-27' }).rows.length, 4);
   assert.throws(() => newBody('none', s));
 });
@@ -1288,4 +1288,11 @@ test('報告メール：送信者を入れると、あいさつと署名がそ�
   const k = reportMail(s, { date: d, from: ' 岡田 太郎 ', kind: 'kyaku' }).body;
   assert.match(k, /いつもお世話になっております。株式会社APTの岡田 太郎です。/);
   assert.match(reportMail(s, { date: d, from: '  ' }).body, /株式会社APT 施工 花子です。[\s\S]*\n施工 花子$/);
+});
+
+test('時間刻みの工程表：日数が多いときは、日付の見出しを2段にする（細い枠で、日付・曜日が切れないように）', () => {
+  const mk = n => { const s = newSchedule('工程表', 'hour'); s.tasks.push(newTask({ name: 'a', sd: '2026-12-26', st: '09:00', ed: addDays('2026-12-26', n - 1), et: '12:00' })); return R.ganttTable(s); };
+  assert.match(mk(3), /<th class="day" colspan="9">1日目　12\/26（土）<\/th>/); assert.ok(!mk(3).includes('hr tight'));
+  assert.match(mk(10), /<th class="day" colspan="9">1日目<br>12\/26（土）<\/th>/); assert.match(mk(10), /<th class="day" colspan="9">10日目<br>1\/4（月）<\/th>/);
+  assert.match(mk(10), /<th class="hr tight">9<\/th>/);
 });

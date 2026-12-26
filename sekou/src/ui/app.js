@@ -120,16 +120,17 @@ function renderTab() {
 }
 function renderAll() { renderTop(); renderTab(); }
 
-function addSite() {
-  const s = newSite();
+// 現場を1つ足して、開く
+function pushSite(s) {
   store.sites.push(s); store.cur = s.id; tab = 'info'; ctx.ui = {};
   ctx.save(); renderAll();
+}
+function addSite() {
+  pushSite(newSite());
   toast('新しい現場を作りました。現場情報を入れてください。');
 }
 function addSample() {
-  const s = sampleSite();
-  store.sites.push(s); store.cur = s.id; tab = 'info'; ctx.ui = {};
-  ctx.save(); renderAll();
+  pushSite(sampleSite());
   toast('サンプルの現場（架空の内容）を追加しました。');
 }
 // 文字をクリップボードに入れる。入れられたら true
@@ -359,6 +360,6 @@ async function boot() {
   });
   // 別のタブ・別のアプリに切り替えたとき（スマホでは、そのまま閉じられることがある）も、待たずに保存する
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden' && saveTimer) flush(); });
-  window.__sekou = { ctx, flush }; // 画面の確認（test/e2e.mjs）用
+  window.__sekou = { ctx, flush, addSite: pushSite }; // 画面の確認（test/e2e.mjs）用
 }
 boot();

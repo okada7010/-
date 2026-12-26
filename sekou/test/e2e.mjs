@@ -8,6 +8,7 @@ import assert from 'node:assert/strict';
 import { readWorkbook } from '../src/core/xlsx.js';
 import { unpackSite, unpackAny } from '../src/core/archive.js';
 import { crewWithDaily } from '../src/core/link.js';
+import { fixtureSite } from './fixture_site.mjs';
 const { chromium } = createRequire(import.meta.url)('playwright');
 const here = dirname(fileURLToPath(import.meta.url));
 const out = process.argv[2] || null;
@@ -24,6 +25,9 @@ page.on('pageerror', e => errors.push('pageerror: ' + e.message));
 let n = 0;
 const shot = async name => { if (out) await page.screenshot({ path: join(out, `${String(++n).padStart(2, '0')}_${name}.png`) }); };
 const ok = msg => console.log('  ok  ' + msg);
+// テスト用の決まった現場（test/fixture_site.mjs）を足して、開く。画面の「サンプル」の中身を変えても、下の数字が変わらないようにするため
+const FIX = JSON.parse(JSON.stringify(fixtureSite()));
+const addFixture = pg => pg.evaluate(s => window.__sekou.addSite(s), FIX);
 const site = () => page.evaluate(() => JSON.parse(JSON.stringify(window.__sekou.ctx.site)));
 const act = a => page.locator(`#view [data-act="${a}"], #top [data-act="${a}"]`).first();
 const tab = async k => { await page.click(`#tabs [data-tab="${k}"]`); };
@@ -342,9 +346,25 @@ assert.match(await page.locator('#siteSel option:checked').innerText(), /サン�
 await tab('sched');
 assert.ok(await page.locator('#gantt .slot.gbar').count() > 10);
 await shot('sample_schedule');
+const smp = await site();
+assert.equal(smp.info.koji, '走行レール・車輪・昇降装置交換工事');
+assert.deepEqual([smp.schedules[0].tasks.length, smp.schedules[0].crew.length, smp.schedules[0].notes.length, smp.schedules[1].tasks.length], [11, 10, 9, 14]);
+assert.equal(await page.locator('#gantt th', { hasText: '日目' }).count(), 10); // 12/26〜1/4 の 10 日
+await act('schedPrint').click();
+assert.match(await dlg().locator('.paper').innerText(), /レール交換・芯出し[\s\S]*昇降装置工事[\s\S]*走行・昇降 位置学習[\s\S]*本稼働立会[\s\S]*フォークリフトの貸出をお願いします。[\s\S]*要確認/);
+await shot('sample_schedule_print');
+await closeDlg();
+await page.selectOption('#schedSel', { label: '全体工程（ガントチャート）' });
+assert.match((await page.locator('#schedKpi').innerText()).replace(/\s+/g, ' '), /次の検査・立会 1\/4（月） 本稼働立会/);
+assert.match((await page.locator('#schedKpi').innerText()).replace(/\s+/g, ' '), /遅延工程 1件/);
+await shot('sample_gantt');
 await tab('help');
 assert.match(await page.locator('#view').innerText(), /このツールでできること/);
-ok('サンプルの現場と、使い方が開く');
+ok('サンプルの現場（走行レール・車輪・昇降装置交換工事：10 日間の工程表と全体工程）と、使い方が開く');
+// ここから下は、テスト用の決まった現場で確かめる（サンプルは消して、入れ替える）
+await act('delSite').click();
+await dlgBtn('削除する');
+await addFixture(page);
 
 // ── ガントチャート（1日刻み：予定・実績） ──
 await tab('sched');
@@ -610,7 +630,7 @@ const page3 = await ctx3.newPage();
 await page3.addInitScript(() => { indexedDB.open = () => { const r = {}; setTimeout(() => r.onerror && r.onerror(), 0); return r; }; });
 await page3.goto(url);
 await page3.waitForFunction(() => window.__sekou);
-await page3.click('[data-act="sample"]');
+await addFixture(page3);
 await page3.click('#tabs [data-tab="zumen"]');
 {
   const [fc] = await Promise.all([page3.waitForEvent('filechooser'), page3.click('#view [data-act="docImport"]')]);
@@ -635,7 +655,7 @@ ok('保存場所が使えないブラウザでも、ファイルの取り出し�
   p.on('console', m => { if (m.type() === 'error') errors.push('v19: ' + m.text()); });
   p.on('pageerror', e => errors.push('v19 pageerror: ' + e.message));
   await p.goto(url); await p.waitForFunction(() => window.__sekou);
-  await p.click('[data-act="sample"]');
+  await addFixture(p);
   const st = () => p.evaluate(() => JSON.parse(JSON.stringify(window.__sekou.ctx.site)));
   const cur = () => p.evaluate(() => { const c = window.__sekou.ctx; return JSON.parse(JSON.stringify(c.site.daily.find(x => x.id === c.ui.dailyId))); });
   const pdlg = () => p.locator('.modal').last();
@@ -821,7 +841,7 @@ ok('保存場所が使えないブラウザでも、ファイルの取り出し�
   ok('保存：同じ名前のファイルの片方がブラウザに無くても、残っている方は現場ファイルに入る');
 
   // 工程表の取り込み：置き換えで作業が 0 件になる表は取り込まない（工程表も、日報の進捗率も、そのまま）
-  await A.click('#top [data-act="sample"]');
+  await addFixture(A);
   await A.click('#tabs [data-tab="sched"]'); await A.selectOption('#schedSel', { index: 1 });
   const snap = () => A.evaluate(() => { const c = window.__sekou.ctx; const s = c.site.schedules.find(x => x.id === c.ui.schedId) || c.site.schedules[1]; return JSON.stringify([s.tasks.map(t => t.id), c.site.daily.map(d => d.prog)]); });
   const before0 = await snap();
@@ -858,7 +878,7 @@ ok('保存場所が使えないブラウザでも、ファイルの取り出し�
   const dl = m.locator('.modal').last();
   assert.equal(await dl.locator('[aria-label="報告の対象日"]').inputValue(), dDate); // いちばん新しい日報の日
   const subj = () => dl.locator('[aria-label="報告の件名"]').inputValue(), body = () => dl.locator('[aria-label="報告の本文"]').inputValue();
-  assert.match(await subj(), /^【作業報告】2号機 昇降ワイヤ交換工事　\d+\/\d+（.）$/);
+  assert.match(await subj(), /^【作業報告】走行レール・車輪・昇降装置交換工事　\d+\/\d+（.）$/);
   assert.match(await body(), /^関係者各位\n\nお疲れ様です。[\s\S]*■ 作業内容\n[\s\S]*■ 工程の進捗[\s\S]*未完了の TODO[\s\S]*以上、よろしくお願いします。/);
   await dl.locator('[aria-label="報告の向き"]').selectOption('kyaku');
   assert.match(await body(), /^サンプル物流株式会社\n[^\n]* 様\n\nいつもお世話になっております。/);

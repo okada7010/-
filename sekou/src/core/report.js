@@ -38,6 +38,8 @@ export const PRINT_CSS = `
 .rp .gantt .hol { background: #eee; }
 .rp .gantt th.day { text-align: center; font-size: 8pt; }
 .rp .gantt th.hr { text-align: center; font-size: 7pt; font-weight: 400; padding: 0; }
+.rp .gantt th.hr.tight { font-size: 5.2pt; letter-spacing: -.3pt; white-space: nowrap; }
+.rp .gantt th.day { line-height: 1.25; }
 .rp .gantt td.name { white-space: normal; }
 .rp .gantt.gd { font-size: 6.5pt; }
 .rp .gantt.gd th, .rp .gantt.gd td { padding: 0 .3mm; line-height: 1.12; vertical-align: middle; }
@@ -239,8 +241,9 @@ export function ganttTable(s, { minSlots = 0, site = null } = {}) {
   const cols = `<colgroup><col style="width:22%"><col style="width:${hour ? 8 : 6}%"><col style="width:${hour ? 8 : 6}%">${'<col>'.repeat(total)}</colgroup>`;
   let head;
   if (hour) {
-    head = `<tr><th rowspan="2">作業内容</th><th rowspan="2">開始</th><th rowspan="2">終了</th>${days.map((d, n) => `<th class="day" colspan="${spd}">${n + 1}日目　${fmtMD(d)}（${youbi(d)}）</th>`).join('')}</tr>`
-      + `<tr>${days.map(() => Array.from({ length: spd }, (_, k) => `<th class="hr">${s.hourFrom + k}</th>`).join('')).join('')}</tr>`;
+    const tight = days.length > 5; // 日数が多いと枠が細くなるので、見出しを2段にして、時刻の数字を詰める（日付・曜日が切れるのを防ぐ）
+    head = `<tr><th rowspan="2">作業内容</th><th rowspan="2">開始</th><th rowspan="2">終了</th>${days.map((d, n) => `<th class="day" colspan="${spd}">${n + 1}日目${tight ? '<br>' : '　'}${fmtMD(d)}（${youbi(d)}）</th>`).join('')}</tr>`
+      + `<tr>${days.map(() => Array.from({ length: spd }, (_, k) => `<th class="hr${tight ? ' tight' : ''}">${s.hourFrom + k}</th>`).join('')).join('')}</tr>`;
   } else {
     const months = [];
     for (const d of days) { const m = d.slice(0, 7); if (months.length && months[months.length - 1].m === m) months[months.length - 1].n++; else months.push({ m, n: 1 }); }
