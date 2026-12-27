@@ -3096,3 +3096,11 @@ test('現場情報：施工者が空なら 株式会社APT を出す。設備概
   assert.match(R0.infoHtml({ ...s, info: { ...s.info, sekosha: 'サンプル工業' } }), /<th>施工者（自社名）<\/th><td>サンプル工業<\/td>/);
   assert.deepEqual([...h.matchAll(/<th class="([^"]*)"[^>]*>(設備の名称|数量|号機|備考)<\/th>/g)].map(m => [m[2], m[1]]), [['設備の名称', ''], ['数量', 'c'], ['号機', 'c'], ['備考', '']]);
 });
+
+import { PREFS, readPrefs } from '../src/core/prefs.js';
+test('画面の設定：無い・壊れている・知らない値は、標準に戻す。知っている値は、そのまま使う', () => {
+  const std = { theme: 'auto', tone: 'teal', bg: 'pic', size: 'm', motion: 'on', start: 'home', ask: 'on' };
+  for (const t of [null, '', '{', '[]', '"x"', 'null', '{"theme":"pink","size":3}']) assert.deepEqual(readPrefs(t), std, String(t));
+  assert.deepEqual(readPrefs('{"theme":"dark","tone":"green","x":1}'), { ...std, theme: 'dark', tone: 'green' });
+  for (const d of PREFS) { assert.equal(new Set(d.opts.map(o => o[0])).size, d.opts.length); assert.ok(d.label && d.opts.every(o => o[1])); }
+});
