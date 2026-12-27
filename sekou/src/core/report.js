@@ -3,14 +3,15 @@ import { esc, nl2br, fmtDate, fmtMD, fmtYM, fmtTime, youbi, today, num } from '.
 import { INFO_FIELDS, EQUIP_COLS, DOC_GROUPS, siteLabel, sekoshaOf } from './model.js';
 import { scheduleDays, scheduleSpan, slotsPerDay, barRange, kubunList, crewNote, baseDate, isMilestone, planDays, taskStatus, actualRange, dayKind, dayName, planPeople, scheduleKpi, validDate } from './schedule.js';
 import { dayDiff } from './util.js';
-import { dailyTotals, workerHours, monthlyReport } from './daily.js';
+import { dailyTotals, workerHours, monthlyReport, skyMark } from './daily.js';
 import { isOverdue } from './todo.js';
-import { allRevs, revLabel } from './docs.js';
+import { allRevs, revLabel, issueGroup } from './docs.js';
 import { TEMPLATES } from './templates.js';
 import { crewWithDaily, dailyAllProgress } from './link.js';
 import { FORMS_CSS, shijiHtml, kyHtml } from './forms.js';
 import { HOUKOKU_CSS, houkokuHtml, zenWidth } from './houkoku.js';
 import { SEAL_CSS, stampCells } from './seal.js';
+import { ALBUM_CSS } from './album.js';
 import { keepWhole } from './nobreak.js';
 
 export const PRINT_CSS = `
@@ -222,7 +223,7 @@ export const PRINT_CSS = `
 .rp .legend i::before { border-top-color: #999; }
 .rp .over { color: #c00; font-weight: 700; }
 .rp .right { text-align: right; }
-` + FORMS_CSS + HOUKOKU_CSS + SEAL_CSS;
+` + FORMS_CSS + HOUKOKU_CSS + SEAL_CSS + ALBUM_CSS;
 
 // 題・項目・押印欄（社内の作業指示書と同じ並び）。pairs：[名前, 値, 'wide'（1行を使う）]。right：会社名の左に出す文字（日付など）。co：会社名（施工者）。どちらも紙の右上に出す（工程表と同じ）
 const jl = k => (String(k).length <= 5 && !/[（(／/]/.test(k) ? ' j' : ''); // 短い名前は、欄の幅に均等に割り付ける
@@ -334,7 +335,7 @@ function ganttDayTable(s, days, site = null) {
   const wcls = { 晴: 'in w-sun', 雨: 'in w-rain' };
   body += sum('予定人員（人）※工程から自動集計', d => planPeople(s, d) || '', () => 'pp', d => { const v = pp[days.indexOf(d)]; return v > 0 ? tint(v) : ''; })
     + sum('実績人員（人）※出面を入力', d => esc(crew.get(d)?.people ?? ''), () => 'in')
-    + sum('天候（晴・曇・雨・雪）', d => esc(crew.get(d)?.weather ?? ''), d => wcls[crew.get(d)?.weather] || 'in');
+    + sum('天候（晴・曇・雨・雪）', d => esc(skyMark(crew.get(d)?.weather)), d => wcls[skyMark(crew.get(d)?.weather)] || 'in');
   return `<table class="gantt gd${k < 1 ? ' dense' : ''}${far ? ` d110${days.length > 180 ? ' d180' : ''}` : days.length > 90 ? ' d90' : ''}">${cols}<thead>${head}</thead><tbody>${body}</tbody></table>`;
 }
 
@@ -515,6 +516,16 @@ export function ledgerHtml(site, group) {
   const h = head(`${DOC_GROUPS[group]}台帳`, [...basic(i), ['担当', i.tanto]], { stamps: false, right: `${fmtDate(today())}現在`, co: sekoshaOf(i) })
     + list(LEDGER_PAPER.map(([label, w, cls]) => ({ label, cls, w: `${w}%` })),
       docs.map(d => [nobr(d.no), nobr(d.type), esc(d.title), esc(revLabel(d.cur.rev)), fmtDate(d.cur.date), nl2br(d.cur.note), nobr(d.status), fmtDate(d.cur.issued), esc(d.cur.file?.name || '')]), '該当なし');
+  return sheet(h);
+}
+
+// 発行の記録の一覧（台帳の Excel の2枚目。記録が無ければ空）
+export function issuesHtml(site, group) {
+  const i = site.info, rows = (site.issues || []).filter(x => issueGroup(site, x) === group).flatMap(x => (x.items || []).map(it => [x, it]));
+  if (!rows.length) return '';
+  const h = head('発行の記録', [...basic(i), ['担当', i.tanto]], { stamps: false, right: `${fmtDate(today())}現在`, co: sekoshaOf(i) })
+    + list([['発行番号', 8, 'c'], ['発行日', 12, 'c'], ['発行先', 17], ['目的', 8, 'c'], ['番号', 9, 'c'], ['名称', 24], ['版', 6, 'c'], ['備考', 16]].map(([label, w, cls]) => ({ label, cls, w: `${w}%` })),
+      rows.map(([x, it]) => [nobr(x.no), fmtDate(x.date), esc(x.to), esc(x.purpose), nobr(it.no), esc(it.title), esc(revLabel(it.rev)), nl2br(x.memo)]));
   return sheet(h);
 }
 

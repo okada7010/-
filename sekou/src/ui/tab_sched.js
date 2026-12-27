@@ -1,5 +1,5 @@
 // 工程表：作業の表とガント、備考、入場人数、取り込み、出力
-import { h, clear, tableEdit, confirmDlg, toast, preview } from './ui.js';
+import { h, clear, tableEdit, confirmDlg, dialog, toast, preview } from './ui.js';
 import { importTable } from './importer.js';
 import { newSchedule, newTask, taskStatus, actualRange, dayKind, dayName, isMilestone, validDate, scheduleDays, scheduleWarnings, scheduleFileName, importTasks, TASK_TARGETS, readGanttExtras, applyGanttExtras, baseDate } from '../core/schedule.js';
 import { ganttTable, scheduleHtml, kpiHtml, ganttLegend } from '../core/report.js';
@@ -9,6 +9,7 @@ import { reportWorkbook } from './html_xlsx.js';
 import { sealPng } from './seal.js';
 import { today, clone, uid, dayDiff, fmtMD, youbi } from '../core/util.js';
 import { pruneDailyProgress } from '../core/link.js';
+import { slidePlan, applySlide, slideSkipDefault } from '../core/slide.js';
 
 const TASK_COLS = [
   { k: 'kubun', label: '区分', w: 120, ph: '機械工事 など' },
@@ -77,6 +78,38 @@ function barTail(s) {
 }
 const IMPORT_NOTE = '「施工管理工程表」（予定・実績の2段のガントチャート）の Excel は、作業・人員・進捗率・実績に加えて、日ごとの実績人員・天候、休工日、工事件名・工期も読みます。開始・終了の列に日時（12/26 9:00 など）が入っていれば、日付と時刻の両方を読みます。';
 
+// 日程をまとめてずらす：動かしたあとの日付を一覧で見せて、選んだ作業だけに入れる
+function slideDlg(site, s, done) {
+  const v = { from: today(), days: 1, dir: 1, skip: slideSkipDefault(s, today()) }, off = new Set();   // off：外した作業
+  const list = h('div', { id: 'slideList' }), md = d => (d ? `${fmtMD(d)}（${youbi(d)}）` : ''), range = (a, b) => (b && b !== a ? [`${md(a)}〜`, h('wbr'), md(b)] : md(a));
+  let plan = [];
+  const draw = () => {
+    plan = slidePlan(s, { from: v.from, days: v.days * v.dir, skip: v.skip });
+    const over = validDate(site.info.to) ? plan.filter(x => !off.has(x.t.id) && (x.ed || x.sd) > site.info.to).length : 0;
+    clear(list).append(...[plan.length ? h('div', { class: 'scroll' }, h('table', { class: 'edit view' }, h('thead', {}, h('tr', {}, ['', '作業内容', 'いまの日程', 'ずらしたあと'].map(x => h('th', {}, x)))),
+      h('tbody', {}, plan.map(x => h('tr', {}, h('td', {}, h('input', { type: 'checkbox', 'aria-label': `${x.t.name} をずらす`, checked: !off.has(x.t.id), onchange: e => { off[e.target.checked ? 'delete' : 'add'](x.t.id); draw(); } })),
+        h('td', {}, x.t.name), h('td', { class: 'nw' }, range(x.t.sd, x.t.ed)), h('td', { class: 'nw' }, h('b', {}, range(x.sd, x.ed)), x.started ? h('small', {}, '　始まっているので、終わりだけ') : null)))))) : h('div', { class: 'empty' }, v.from && v.days ? 'この日から後に、終わっていない作業はありません。' : 'ずらしはじめる日と、日数を入れてください。'),
+    over ? h('p', { class: 'warnline' }, `⚠ 工期の終わり（${md(site.info.to)}）を過ぎる作業が ${over} 件あります。工期が変わるときは、現場情報も直してください。`) : null].filter(Boolean));
+  };
+  const crew = s.unit === 'hour' && s.crew.some(c => c.date);
+  draw();
+  dialog({
+    title: '日程をまとめてずらす', wide: true,
+    body: h('div', {},
+      h('div', { class: 'bar' },
+        h('span', { class: 'grp' }, h('input', { type: 'date', 'aria-label': 'ずらしはじめる日', value: v.from, onchange: e => { v.from = e.target.value; draw(); } }), 'から後の、終わっていない作業を'),
+        h('span', { class: 'grp' }, h('input', { type: 'number', min: 1, max: 365, 'aria-label': 'ずらす日数', value: v.days, style: { width: '72px' }, oninput: e => { v.days = Math.min(365, Math.max(0, Math.trunc(+e.target.value) || 0)); draw(); } }), '日',
+          h('select', { 'aria-label': 'ずらす向き', onchange: e => { v.dir = +e.target.value; draw(); } }, h('option', { value: 1 }, 'あとにずらす'), h('option', { value: -1 }, '前にずらす')))),
+      h('label', { class: 'chk' }, h('input', { type: 'checkbox', 'aria-label': '休みを飛ばす', checked: v.skip, onchange: e => { v.skip = e.target.checked; draw(); } }), h('span', {}, '土日・祝日・休工日を飛ばす', h('small', {}, '休みの日には作業を置かず、作業日の数を変えません。'))),
+      list, crew ? h('p', { class: 'cap' }, '入場人数・車両台数（日別）の日付は、動きません。下の表で直してください。') : null),
+    buttons: [{ label: 'やめる' }, { label: 'ずらす', primary: true, onClick: () => {
+      const n = applySlide(plan, new Set(plan.filter(x => !off.has(x.t.id)).map(x => x.t.id)));
+      if (!n) { toast('ずらす作業がありません。', 'err'); return false; }
+      done(); toast(`${n} 件の作業の日程をずらしました。`);
+    } }]
+  });
+}
+
 export function render(root, ctx) {
   const site = ctx.site;
   let s = site.schedules.find(x => x.id === ctx.ui.schedId) || site.schedules[0];
@@ -119,6 +152,7 @@ export function render(root, ctx) {
   const gantt = h('div', { class: 'paper land rp', id: 'gantt' });
   const kpi = h('div', { class: 'rp', id: 'schedKpi' });
   const warn = h('div', { class: 'warns' });
+  const slide = h('button', { 'data-act': 'schedSlide', title: '雨天順延・着工のずれなど、まだ終わっていない作業の日付を、まとめて前後に動かす', disabled: !s.tasks.length, onclick: () => slideDlg(site, s, () => { touch(); ctx.render(); }) }, '日程をまとめてずらす');
   let grid = null;   // 作業の表（右に棒が付く）
   const drawGantt = () => {
     grid?.redrawTail();
@@ -169,8 +203,8 @@ export function render(root, ctx) {
       h('button', { 'data-act': 'schedXlsx', onclick: toXlsx }, 'Excel'),
       h('button', { class: 'primary', 'data-act': 'schedPrint', onclick: () => preview('工程表', scheduleHtml(site, s), { landscape: true, papers: day ? ['A3', 'A4'] : undefined, fit: day, buttons: [{ label: 'Excel', onClick: toXlsx }] }) }, '印刷・PDF'))),
     day ? kpi : null,
-    h('section', { class: `card${day ? ' gcard' : ''}` }, h('h3', {}, '作業'), day ? h('div', { class: 'h3sub' }, h('span', { class: 'lg bp' }), '予定', h('span', { class: 'lg ba' }), '実績',
-      h('button', { 'data-act': 'schedMore', 'aria-pressed': more ? 'true' : 'false', onclick: () => { try { localStorage.setItem(MORE_KEY, more ? '' : '1'); } catch { /* 覚えられなくても切り替える */ } ctx.ui.schedMore = !more; ctx.render(); } }, more ? '人員・実績・備考の列を隠す' : '人員・実績・備考の列も出す')) : null,
+    h('section', { class: `card ${day ? 'gcard' : 'hcard'}` }, h('h3', {}, '作業'), day ? h('div', { class: 'h3sub' }, h('span', { class: 'lg bp' }), '予定', h('span', { class: 'lg ba' }), '実績',
+      slide, h('button', { 'data-act': 'schedMore', 'aria-pressed': more ? 'true' : 'false', onclick: () => { try { localStorage.setItem(MORE_KEY, more ? '' : '1'); } catch { /* 覚えられなくても切り替える */ } ctx.ui.schedMore = !more; ctx.render(); } }, more ? '人員・実績・備考の列を隠す' : '人員・実績・備考の列も出す')) : h('div', { class: 'h3sub' }, slide),
       grid = tableEdit({
         cols: day ? [...GANTT_COLS.filter(c => more || !c.more), { k: 'state', label: '状態', w: 62, calc: t => { const st = taskStatus(t, baseDate(s)); return st ? { text: st, tag: ST_TAG[st] } : ''; } }] : TASK_COLS,
         tail: day ? barTail(s) : null, rows: s.tasks,

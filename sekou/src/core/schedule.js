@@ -2,6 +2,7 @@
 import { uid, today, addDays, dayDiff, toMin, safeName, parseYmd } from './util.js';
 import { parseDateCell, parseDateNear, parseTimeCell } from './table.js';
 import { holidayName } from './holidays.js';
+import { sekoshaOf } from './model.js';
 
 export const DEFAULT_NOTES = [
   '作業工程は予定であり、現地の状況により前後する場合があります。'
@@ -349,9 +350,9 @@ export function readGanttExtras(sheets, si, headIdx) {
     }
   }
   // 工事の項目（見出しの右で、最初に値のあるセル）
-  const LABELS = { 工事件名: 'koji', 工事名: 'koji', 工事場所: 'jusho', 発注者: 'kyaku', 工期: 'from' };
+  const LABELS = { 工事件名: 'koji', 工事名: 'koji', 工事場所: 'jusho', 発注者: 'kyaku', 施工者: 'sekosha', 工期: 'from' };
   const SLABELS = { 作成日: 'created', 改訂: 'rev', 作成者: 'author' }; // 工程表ごとの項目
-  const isLabel = v => !!LABELS[nk(v)] || !!SLABELS[nk(v)] || /^(施工者|基準日)$/.test(nk(v));
+  const isLabel = v => !!LABELS[nk(v)] || !!SLABELS[nk(v)] || /^基準日$/.test(nk(v));
   for (const row of rows.slice(0, headIdx)) {
     for (let c = 0; c < row.length; c++) {
       const sk = SLABELS[nk(row[c])];
@@ -366,13 +367,14 @@ export function readGanttExtras(sheets, si, headIdx) {
       const k = LABELS[nk(row[c])];
       if (!k || k in out.info) continue;
       const vals = [];
-      for (let j = c + 1; j < row.length && j <= c + 6 && !LABELS[nk(row[j])] && !/^(施工者|基準日|作成日|改訂|作成者)$/.test(nk(row[j])); j++) if (String(row[j] ?? '').trim() !== '') vals.push(row[j]);
+      for (let j = c + 1; j < row.length && j <= c + 6 && !LABELS[nk(row[j])] && !/^(基準日|作成日|改訂|作成者)$/.test(nk(row[j])); j++) if (String(row[j] ?? '').trim() !== '') vals.push(row[j]);
       if (!vals.length) continue;
       if (k === 'from') {
         const ds = vals.map(v => parseDateCell(v)).filter(Boolean);
         if (ds[0]) out.info.from = ds[0];
         if (ds[1]) out.info.to = ds[1];
-      } else out.info[k] = String(vals[0]).trim().replace(/[\s　]*(様|御中)$/, '');
+      } else if (k === 'sekosha' && String(vals[0]).trim() === sekoshaOf()) continue; // 標準の社名は、空のまま（空なら、この社名で出る）
+      else out.info[k] = String(vals[0]).trim().replace(/[\s　]*(様|御中)$/, '');
     }
   }
   return out;

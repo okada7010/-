@@ -124,7 +124,8 @@ export function render(root, ctx) {
     s.docs.length
       ? h('ul', { class: 'rows' }, s.docs.map(d => h('li', {}, h('button', { class: 'rowbtn', 'data-doc': d.id, onclick: () => ctx.go(d.group) },
         icon(d.group === 'zumen' ? 'zumen' : 'shiryo'), h('span', { class: 'tx' }, h('b', {}, d.no || d.type), ` ${d.title}`), h('span', { class: 'cap' }, [revLabel(d.rev), fmtMD(d.date), d.status].filter(Boolean).join(' ')), icon('go', 'go')))))
-      : h('p', { class: 'msg' }, '図面・仕様書、施工資料は、まだありません。'));
+      : h('p', { class: 'msg' }, '図面・仕様書、施工資料は、まだありません。'),
+    h('div', { class: 'bar' }, h('button', { 'data-act': 'homeOut', onclick: () => ctx.out() }, '資料をまとめて出す')));
 
   // 連絡先（現場情報から。電話番号は、押すと電話アプリが開く）
   const tel = v => { const n = String(v || '').replace(/[^\d+]/g, ''); return n.length >= 9 ? `tel:${n}` : ''; };

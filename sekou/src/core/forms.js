@@ -136,7 +136,7 @@ export function kyHtml(site, doc, rev) {
     + `<tr><th class="j">工事名称</th><td class="c" colspan="3">${esc(i.koji)}</td>${st}</tr>`
     + `<tr><th class="j">作業場所</th><td class="c">${esc(b.basho)}</td><th>作業年月日</th><td class="c">${esc(dayW(b.date))}</td></tr>`
     + `<tr><th class="j">作業指揮者</th><td class="c">${esc(b.shiki)}</td><th>協力会社</th><td class="c">${esc(b.kaisha)}</td><td class="ro" colspan="4">労災番号：${esc(b.rousai)}</td></tr></table>`;
-  const right = [`<td class="c">ヒアリハット確認</td>${yn(b.hiyari)}<td>${esc(b.hiyariMemo)}</td>`, `<td class="c">昼礼実施</td>${yn(b.chuurei)}<td>${esc(b.chuureiMemo)}</td>`,
+  const right = [`<td class="c">ヒヤリハット確認</td>${yn(b.hiyari)}<td>${esc(b.hiyariMemo)}</td>`, `<td class="c">昼礼実施</td>${yn(b.chuurei)}<td>${esc(b.chuureiMemo)}</td>`,
     `<th>監督→協力会社(作業者)</th><td class="kan" colspan="3" rowspan="3">${nl2br(b.kantoku)}</td>`, '<td rowspan="2"></td>', ''];
   const t2 = `<table class="ky-t2">${cols(9.5, 40.5, 17, 4.4, 4.4, 24.2)}`
     + work.map((w, n) => `<tr>${n === 0 ? '<th rowspan="5">本日の<br><br>作業内容</th>' : ''}<td class="c">${esc(w)}</td>${right[n]}</tr>`).join('') + `</table>`;
@@ -157,6 +157,6 @@ export function kyHtml(site, doc, rev) {
     + `</table>`;
   const h = `<div class="ky"><div class="ky-hd"><div class="ky-title"><span>Ｋ Ｙ （危険予知）シート</span></div><div class="ky-co">${esc(sekoshaOf(i))}</div></div>`
     + t1 + t2 + rr + bt
-    + `<div class="ky-flow">挨拶→体調確認→資格所確認→監督から一言→作業者から→各KY開始</div>` + formNo(doc, r) + `</div>`;
+    + `<div class="ky-flow">挨拶→体調確認→資格証確認→監督から一言→作業者から→各KY開始</div>` + formNo(doc, r) + `</div>`;
   return sheet(h);
 }

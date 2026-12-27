@@ -120,7 +120,7 @@ export function kyWorkbook(site, doc, rev, opt = {}) {
   box(ws, r, 7, r, 13, `労災番号：${b.rousai ?? ''}`, { h: 'left', bold: true, size: 9, border: false }); r++;
   box(ws, r, 1, r + 4, 2, '本日の\n\n作業内容', L);
   work5.forEach((w, n) => box(ws, r + n, 3, r + n, 6, w, { fit: true }));
-  box(ws, r, 7, r, 9, 'ヒアリハット確認'); box(ws, r, 10, r, 10, pick(b.hiyari, '有')); box(ws, r, 11, r, 11, pick(b.hiyari, '無')); box(ws, r, 12, r, 13, b.hiyariMemo, { h: 'left' });
+  box(ws, r, 7, r, 9, 'ヒヤリハット確認'); box(ws, r, 10, r, 10, pick(b.hiyari, '有')); box(ws, r, 11, r, 11, pick(b.hiyari, '無')); box(ws, r, 12, r, 13, b.hiyariMemo, { h: 'left' });
   box(ws, r + 1, 7, r + 1, 9, '昼礼実施'); box(ws, r + 1, 10, r + 1, 10, pick(b.chuurei, '有')); box(ws, r + 1, 11, r + 1, 11, pick(b.chuurei, '無')); box(ws, r + 1, 12, r + 1, 13, b.chuureiMemo, { h: 'left' });
   box(ws, r + 2, 7, r + 2, 9, '監督→協力会社(作業者)', { bold: true });
   box(ws, r + 2, 10, r + 4, 13, b.kantoku, { h: 'left', v: 'top' }); box(ws, r + 3, 7, r + 4, 9, '');
@@ -170,7 +170,7 @@ export function kyWorkbook(site, doc, rev, opt = {}) {
   }
   for (let k = top; k < top + rowsB; k++) ws.getRow(k).height = H;
   r = top + rowsB;
-  box(ws, r, 1, r, 13, '挨拶→体調確認→資格所確認→監督から一言→作業者から→各KY開始', { size: 11, border: false });
+  box(ws, r, 1, r, 13, '挨拶→体調確認→資格証確認→監督から一言→作業者から→各KY開始', { size: 11, border: false });
   ws.getRow(r).height = 20; r++;
   box(ws, r, 1, r, 13, formNo(doc, r0), { h: 'right', size: 8, border: false, color: 'FF595959' });
   return wb;

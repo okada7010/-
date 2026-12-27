@@ -1,6 +1,7 @@
 // 画面のアイコン（線の絵。24×24 のマスに、このツール用に描いたもの）。飾りなので、読み上げには出さない
 const P = {
   home: '<path d="M3.5 11.5 12 4.5l8.5 7"/><path d="M5.5 10.2v9.3h13v-9.3"/><path d="M10 19.5v-5h4v5"/>',
+  all: '<rect x="4" y="4.5" width="6.7" height="6.7" rx="1.4"/><rect x="13.3" y="4.5" width="6.7" height="6.7" rx="1.4"/><rect x="4" y="13.3" width="6.7" height="6.7" rx="1.4"/><rect x="13.3" y="13.3" width="6.7" height="6.7" rx="1.4"/>',
   info: '<path d="M12 20.5s-6.3-5.4-6.3-10.2a6.3 6.3 0 0 1 12.6 0c0 4.8-6.3 10.2-6.3 10.2z"/><circle cx="12" cy="10.3" r="2.3"/>',
   sched: '<path d="M4 6.5h8.5"/><path d="M8.5 12h11.5"/><path d="M5.5 17.5h8"/>',
   daily: '<rect x="5.5" y="5" width="13" height="15.5" rx="1.8"/><path d="M9.5 3.5h5v3h-5z"/><path d="M8.8 11.5h6.4"/><path d="M8.8 15.5h4.2"/>',
@@ -10,12 +11,15 @@ const P = {
   help: '<circle cx="12" cy="12" r="8.5"/><path d="M9.7 9.6a2.4 2.4 0 1 1 3.5 2.1c-.8.5-1.2 1-1.2 1.9"/><path d="M12 16.8h.01"/>',
   set: '<path d="M4 7.5h8.5"/><path d="M17.5 7.5H20"/><circle cx="15" cy="7.5" r="2.4"/><path d="M4 16.5h2.5"/><path d="M11.5 16.5H20"/><circle cx="9" cy="16.5" r="2.4"/>',
   camera: '<path d="M4 9a1.7 1.7 0 0 1 1.7-1.7h1.9l1.3-2h6.2l1.3 2h1.9A1.7 1.7 0 0 1 20 9v8.3a1.7 1.7 0 0 1-1.7 1.7H5.7A1.7 1.7 0 0 1 4 17.3z"/><circle cx="12" cy="13" r="3.2"/>',
+  album: '<path d="M4 9a1.7 1.7 0 0 1 1.7-1.7h1.9l1.3-2h6.2l1.3 2h1.9A1.7 1.7 0 0 1 20 9v8.3a1.7 1.7 0 0 1-1.7 1.7H5.7A1.7 1.7 0 0 1 4 17.3z"/><circle cx="12" cy="13" r="3.2"/>',
   mail: '<rect x="3.5" y="6" width="17" height="12" rx="1.7"/><path d="m4.2 7.3 7.8 6 7.8-6"/>',
   pen: '<path d="m4.3 19.7 1-4.2L16.5 4.3a1.6 1.6 0 0 1 2.3 0l.9.9a1.6 1.6 0 0 1 0 2.3L8.5 18.7z"/><path d="m14.6 6.2 3.2 3.2"/>',
   alert: '<path d="M12 4.5 20.5 19h-17z"/><path d="M12 10.2v4.3"/><path d="M12 16.8h.01"/>',
   check: '<circle cx="12" cy="12" r="8.5"/><path d="m8.2 12.3 2.6 2.6 5-5.4"/>',
   note: '<circle cx="12" cy="12" r="8.5"/><path d="M12 11v5.2"/><path d="M12 7.9h.01"/>',
   go: '<path d="m9.5 6 6 6-6 6"/>',
+  undo: '<path d="M8.5 5 4.5 9l4 4"/><path d="M5 9h9a5 5 0 0 1 0 10H9"/>',
+  redo: '<path d="m15.5 5 4 4-4 4"/><path d="M19 9h-9a5 5 0 0 0 0 10h5"/>',
   menu: '<path d="M4 7h16"/><path d="M4 12h16"/><path d="M4 17h16"/>',
   flag: '<path d="M6 20.5V4"/><path d="M6 5h11.5l-2.2 3.5 2.2 3.5H6"/>',
   clock: '<circle cx="12" cy="12" r="8.5"/><path d="M12 7.3V12l3.2 2"/>',

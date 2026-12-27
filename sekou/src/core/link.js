@@ -147,6 +147,14 @@ export function dailyAllProgress(site, d) {
   return out;
 }
 
+// 時間刻みの予定の見出し：工程表の名前に「時間刻み」が入っていなければ、足す
+export const planTitle = name => (/時間刻み/.test(name || '') ? name : `${name || '工程表'}（時間刻み）`);
+// 入場の予定の文：数のときだけ「人」「台」を付ける（「要確認」などの文字は、そのまま）
+export function planCrew(c) {
+  const v = (x, unit, label) => { const t = String(x ?? '').trim(); return !t ? '' : /^[\d.]+$/.test(t.normalize('NFKC')) ? t + unit : label + t; };
+  const cars = v(c?.cars, '台', '');
+  return [v(c?.people, '人', '人数 '), cars && `車両 ${cars}`, String(c?.memo || '').trim()].filter(Boolean).join('　');
+}
 // 時間刻みの工程表の、その日の予定：[{ s, rows: [{ t, time }], crew: { people, cars, memo } | null }]
 export function plannedOnDate(site, d) {
   const date = d?.date, out = [];

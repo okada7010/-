@@ -1,5 +1,5 @@
 // 現場情報：入力、取り込み（Excel・CSV・JSON）、出力
-import { h, formGrid, tableEdit, dialog, toast, pickFiles, preview } from './ui.js';
+import { h, once, formGrid, tableEdit, dialog, toast, pickFiles, preview } from './ui.js';
 import { readTableFile } from './importer.js';
 import { INFO_FIELDS, EQUIP_COLS, siteLabel, equipFromRows, equipFromJson } from '../core/model.js';
 import { labelPairs, parseDateCell } from '../core/table.js';
@@ -7,6 +7,7 @@ import { infoHtml } from '../core/report.js';
 import { infoXl, IMPORT_SHEET } from '../core/report_xlsx.js';
 import { reportWorkbook } from './html_xlsx.js';
 import { safeName } from '../core/util.js';
+import { siteFromTemplate, copyDocs } from '../core/copy_site.js';
 
 export function render(root, ctx) {
   const site = ctx.site, info = site.info;
@@ -14,14 +15,35 @@ export function render(root, ctx) {
   root.append(
     h('div', { class: 'bar' },
       h('button', { 'data-act': 'infoImport', onclick: () => importInfo(ctx) }, '取り込み（Excel・CSV・JSON）'),
+      h('button', { 'data-act': 'infoCopy', title: '工程の型・施工資料・自社の担当を引き継いで、新しい現場を作る', onclick: () => copyDlg(ctx) }, 'この現場をひな型にする'),
       h('div', { class: 'spacer' }),
-      h('button', { 'data-act': 'infoXlsx', onclick: async () => ctx.xlsx(`現場情報_${safeName(siteLabel(site))}.xlsx`, await reportWorkbook(infoXl(site))) }, 'Excel'),
+      h('button', { 'data-act': 'infoXlsx', onclick: once(async () => ctx.xlsx(`現場情報_${safeName(siteLabel(site))}.xlsx`, await reportWorkbook(infoXl(site)))) }, 'Excel'),
       h('button', { 'data-act': 'infoPrint', class: 'primary', onclick: () => preview('現場情報', infoHtml(site)) }, '印刷・PDF')),
     h('p', { class: 'cap' }, 'ここに入れた客先名・工事名・工期・担当は、工程表・日報・月報・施工資料の見出しに入ります。'));
   for (const g of [...new Set(INFO_FIELDS.map(f => f.group))]) {
     root.append(h('section', { class: 'card' }, h('h3', {}, g), formGrid(INFO_FIELDS.filter(f => f.group === g), info, onChange),
       g === '設備' ? [h('h4', {}, '設備概要（名称・数量・号機）'), tableEdit({ cols: EQUIP_COLS, rows: info.equip, onChange: () => ctx.save(), newRow: () => ({ name: '', qty: '', goki: '', memo: '' }), addLabel: '設備を追加', empty: '設備はまだありません。' })] : null));
   }
+}
+
+// この現場をひな型にして、新しい現場を作る
+function copyDlg(ctx) {
+  const site = ctx.site, docs = copyDocs(site), v = { kyaku: '', koji: site.info.koji, from: '', scheds: site.schedules.length > 0, docs: docs.length > 0 };
+  const check = (k, label, note, off) => h('label', { class: 'chk' }, h('input', { type: 'checkbox', checked: v[k], disabled: off, onchange: e => { v[k] = e.target.checked; } }), h('span', {}, label, h('small', {}, note)));
+  dialog({
+    title: 'この現場をひな型にする',
+    body: h('div', {},
+      h('p', { class: 'msg' }, '新しい現場を作ります。いまの現場は変わりません。'),
+      formGrid([{ k: 'kyaku', label: '客先名称' }, { k: 'koji', label: '工事名称' }, { k: 'from', label: '工期（開始）', type: 'date' }], v),
+      h('div', { class: 'chks' },
+        check('scheds', `工程表 ${site.schedules.length} 件`, '工期（開始）に合わせて、同じ間隔で日付をずらします。開始を入れないときは、日付は空になります。実績・進捗は消します。', !site.schedules.length),
+        check('docs', `施工資料 ${docs.length} 件`, docs.length ? `${docs.map(d => d.title || d.type).join('、')}。手で書いた手順などは残し、現場情報・工程の所は作り直します。` : '施工計画書・施工要領書・作業手順書があれば、引き継げます。', !docs.length)),
+      h('p', { class: 'cap' }, '現場責任者・当社担当・施工者・協力会社・メーカー・型式・工事概要も引き継ぎます。日報・TODO・図面・写真・発行の記録・客先の情報は、引き継ぎません。')),
+    buttons: [{ label: 'やめる' }, { label: '新しい現場を作る', primary: true, onClick: () => {
+      ctx.addSite(siteFromTemplate(site, v));
+      toast('新しい現場を作りました。元の現場の日付・客先の決まりが文の中に残っていないか、工程表と施工資料を確かめてください。');
+    } }]
+  });
 }
 
 // 「見出し｜値」が並ぶ表（現場カルテなど）や、このツールの JSON から、現場情報を取り込む

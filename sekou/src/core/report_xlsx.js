@@ -4,9 +4,10 @@
 //   施工管理工程表（1日刻み）・作業指示書・KYシート・作業報告書は、様式どおりの Excel が別にある（null を返す）
 import { DOC_GROUPS } from './model.js';
 import { TEMPLATES } from './templates.js';
-import { infoHtml, scheduleHtml, dailyHtml, monthlyHtml, todoHtml, ledgerHtml, docHtml } from './report.js';
+import { infoHtml, scheduleHtml, dailyHtml, monthlyHtml, todoHtml, ledgerHtml, issuesHtml, docHtml } from './report.js';
 import { infoWorkbook, scheduleWorkbook, dailyWorkbook, monthlyWorkbook, todoWorkbook, ledgerWorkbook } from './xlsx.js';
 import { docWorkbook } from './forms_xlsx.js';
+import { albumHtml, albumRanges } from './album.js';
 
 export const IMPORT_SHEET = '取り込み用';
 const OWN_FORM = ['shiji', 'ky', 'houkoku'];
@@ -20,9 +21,15 @@ export const dailyXl = (site, d, o = {}) => ({
   sheets: [{ name: '日報', html: dailyHtml(site, d, 'houkoku', { photos: o.urls }) }, { name: '現場用日報', html: dailyHtml(site, d, 'al') }],
   plain: () => dailyWorkbook(site, d, { photos: o.bytes })
 });
+// 工事写真台帳。o.urls：写真の data URL（黒板の欄を重ねるときは、重ねた絵）
+export const albumXl = (site, o = {}) => ({ sheets: albumRanges(site, 8).map((pages, k) => ({ name: `工事写真台帳${k ? `(${k + 1})` : ''}`, html: albumHtml(site, { urls: o.urls, pages }) })) });   // 8枚の紙ごとに、シートを分ける（長すぎると、絵にできない）
 export const monthlyXl = (site, ym) => ({ sheets: [{ name: '工事月報', html: monthlyHtml(site, ym) }], plain: () => monthlyWorkbook(site, ym) });
 export const todoXl = (site, todos) => ({ sheets: [{ name: '課題管理表', html: todoHtml(site, todos), landscape: true }], data: wb => todoWorkbook(site, todos, wb, IMPORT_SHEET), plain: () => todoWorkbook(site, todos) });
-export const ledgerXl = (site, group) => ({ sheets: [{ name: `${DOC_GROUPS[group]}台帳`, html: ledgerHtml(site, group), landscape: true }], plain: () => ledgerWorkbook(site, group) });
+// 台帳：発行の記録があれば、2枚目に付ける
+export function ledgerXl(site, group) {
+  const issued = issuesHtml(site, group);
+  return { sheets: [{ name: `${DOC_GROUPS[group]}台帳`, html: ledgerHtml(site, group), landscape: true }, ...(issued ? [{ name: '発行の記録', html: issued, landscape: true }] : [])], plain: () => ledgerWorkbook(site, group) };
+}
 export function docXl(site, doc, rev = null) {
   const tpl = TEMPLATES[doc.tpl];
   if (!tpl || OWN_FORM.includes(doc.tpl)) return null;

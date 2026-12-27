@@ -1,6 +1,6 @@
 // 単一HTML（sekou/index.html）を作る。実行： npm run build
 import { build } from 'esbuild';
-import { readFileSync, writeFileSync } from 'node:fs';
+import { readFileSync, writeFileSync, copyFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 
@@ -23,4 +23,7 @@ const html = readFileSync(join(here, 'src/ui/index.template.html'), 'utf8')
   .replace('/*__CSS__*/', () => css)
   .replace('/*__JS__*/', () => js);
 writeFileSync(join(here, 'index.html'), html);
+// 公開ページだけで使うファイル（アプリとして入れる・電波のない所で開く）。index.html だけでも動く
+writeFileSync(join(here, 'sw.js'), readFileSync(join(here, 'src/pwa/sw.js'), 'utf8').replaceAll('__VER__', VER));
+for (const f of ['manifest.webmanifest', 'icon-192.png', 'icon-512.png']) copyFileSync(join(here, 'src/pwa', f), join(here, f));
 console.log(`index.html ${(html.length / 1024).toFixed(0)} KB（Ver${VER}）`);
