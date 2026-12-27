@@ -30,6 +30,7 @@ export function renderDocs(root, ctx, group) {
       h('button', { class: 'primary', 'data-act': 'docImport', onclick: () => importFiles(ctx, group) }, 'ファイルを取り込む'),
       group === 'shiryo' ? h('button', { 'data-act': 'docTpl', onclick: () => createFromTemplate(ctx) }, '型から作る（計画書・要領書・手順書など）') : null,
       h('button', { 'data-act': 'docIssue', title: 'チェックを付けた文書を発行する（発行の記録と、図書発行通知書を作る）', onclick: () => issue(ctx, group, sel) }, '発行'),
+      group === 'shiryo' ? h('button', { 'data-act': 'outSet', title: '着工前の提出・完了の提出など、出す資料を選んで、1つの PDF か zip にする', onclick: () => ctx.out() }, 'まとめて出す') : null,
       h('div', { class: 'spacer' }),
       h('button', { 'data-act': 'docZip', title: 'チェックを付けた文書（なければ全部）のファイルを、種別ごとのフォルダに分けて取り出す', onclick: () => exportZip(ctx, group, sel) }, 'ファイルをまとめて取り出す'),
       h('button', { 'data-act': 'docLedgerXlsx', onclick: once(async () => ctx.xlsx(`${safeName(label)}台帳_${safeName(siteLabel(site))}.xlsx`, await reportWorkbook(ledgerXl(site, group)))) }, '台帳 Excel'),

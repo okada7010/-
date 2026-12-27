@@ -11,6 +11,7 @@ import { crewWithDaily, dailyAllProgress } from './link.js';
 import { FORMS_CSS, shijiHtml, kyHtml } from './forms.js';
 import { HOUKOKU_CSS, houkokuHtml, zenWidth } from './houkoku.js';
 import { SEAL_CSS, stampCells } from './seal.js';
+import { ALBUM_CSS } from './album.js';
 import { keepWhole } from './nobreak.js';
 
 export const PRINT_CSS = `
@@ -222,7 +223,7 @@ export const PRINT_CSS = `
 .rp .legend i::before { border-top-color: #999; }
 .rp .over { color: #c00; font-weight: 700; }
 .rp .right { text-align: right; }
-` + FORMS_CSS + HOUKOKU_CSS + SEAL_CSS;
+` + FORMS_CSS + HOUKOKU_CSS + SEAL_CSS + ALBUM_CSS;
 
 // 題・項目・押印欄（社内の作業指示書と同じ並び）。pairs：[名前, 値, 'wide'（1行を使う）]。right：会社名の左に出す文字（日付など）。co：会社名（施工者）。どちらも紙の右上に出す（工程表と同じ）
 const jl = k => (String(k).length <= 5 && !/[（(／/]/.test(k) ? ' j' : ''); // 短い名前は、欄の幅に均等に割り付ける

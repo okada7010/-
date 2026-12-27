@@ -1,6 +1,7 @@
 // 現場のデータの形と、項目の定義
 import { uid, today } from './util.js';
 import { norm } from './table.js';
+import { normalizeAlbum } from './album.js';
 
 // 現場情報の項目。alias は、取り込みのときに同じ項目とみなす見出し
 export const INFO_FIELDS = [
@@ -138,6 +139,7 @@ export function normalizeSite(o) {
     if (!Array.isArray(x.items)) x.items = [];
     for (const it of x.items) it.rev = revInt(it.rev);
   }
+  s.album = normalizeAlbum(s.album);
   s.created = s.created || today();
   return s;
 }

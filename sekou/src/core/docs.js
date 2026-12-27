@@ -77,13 +77,13 @@ export function revFiles(rev) {
   return out;
 }
 
-// その現場の、ファイルへの参照を全部（文書のいまの版と過去の版のファイル、作業報告書・日報の写真）。返すのは現場の中の { id, name, … } そのもの（id を書き換えられる）。
+// その現場の、ファイルへの参照を全部（文書のいまの版と過去の版のファイル、作業報告書・日報・写真台帳の写真）。返すのは現場の中の { id, name, … } そのもの（id を書き換えられる）。
 // ファイルを持つ欄を増やしたら、ここに足す（保存・読み込み・削除は、みなここを見る）
 export function fileRefs(site) {
   const photos = x => (Array.isArray(x?.photos) ? x.photos : []);
   return [
     ...(site.docs || []).flatMap(d => allRevs(d).flatMap(r => [r?.file, ...photos(r?.body)])),
-    ...(site.daily || []).flatMap(photos)
+    ...(site.daily || []).flatMap(photos), ...(site.album?.items || [])
   ].filter(f => f?.id);
 }
 // その現場が使っているファイルの id（同じものは1つ）

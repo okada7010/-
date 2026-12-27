@@ -9,6 +9,8 @@ import assert from 'node:assert/strict';
 import { readWorkbook } from '../src/core/xlsx.js';
 import { unpackSite, unpackAny } from '../src/core/archive.js';
 import { crewWithDaily } from '../src/core/link.js';
+import JSZip from 'jszip';
+import ExcelJS from 'exceljs';
 import { fixtureSite } from './fixture_site.mjs';
 
 // PDF の中の描画命令（圧縮を解いたもの）。絵（JPEG など）の中身は除く
@@ -1813,7 +1815,7 @@ if (part(4)) {
   const hs = () => h.evaluate(() => JSON.parse(JSON.stringify(window.__sekou.ctx.site)));
   const onTab = () => h.locator('#tabs button.on').getAttribute('data-tab');
   const go = k => h.click(`#tabs [data-tab="${k}"]`);
-  assert.deepEqual(await h.locator('#tabs [data-tab]').evaluateAll(els => els.map(e => e.dataset.tab)), ['home', 'sched', 'daily', 'shiryo', 'zumen', 'todo', 'info', 'help', 'set']);
+  assert.deepEqual(await h.locator('#tabs [data-tab]').evaluateAll(els => els.map(e => e.dataset.tab)), ['home', 'sched', 'daily', 'shiryo', 'album', 'zumen', 'todo', 'info', 'help', 'set']);
   assert.ok(await h.locator('.welcome').isVisible());                       // 現場が無いあいだは、はじめの案内
   await h.click('#side [data-act="sample"]');
   assert.equal(await onTab(), 'home');                                      // サンプルは、ホームで開く
@@ -2029,7 +2031,7 @@ if (part(3)) {
     assert.ok(range, '背景に、絵が入っている');
     const first = await g.evaluate(measure); assert.deepEqual(first.bad, [], `はじめの画面 ${colorScheme} ${width}`);
     await g.evaluate(() => document.querySelector('#side [data-act="sample"]').click());
-    for (const k of ['home', 'sched', 'daily', 'shiryo', 'zumen', 'todo', 'info', 'help', 'set']) {
+    for (const k of ['home', 'sched', 'daily', 'shiryo', 'album', 'zumen', 'todo', 'info', 'help', 'set']) {
       await g.click(`#tabs [data-tab="${k}"]`);
       const r = await g.evaluate(measure);
       assert.ok(r.count > 20, `${k}：文字を ${r.count} か所しか調べていない`);
@@ -2145,7 +2147,7 @@ if (part(2)) {
   // いちばん大きい文字でも、画面が横にはみ出さない
   for (const width of [1366, 1100, 390, 360]) {
     await g.setViewportSize({ width, height: 860 });
-    for (const k of ['home', 'sched', 'daily', 'shiryo', 'zumen', 'todo', 'info', 'help', 'set']) {
+    for (const k of ['home', 'sched', 'daily', 'shiryo', 'album', 'zumen', 'todo', 'info', 'help', 'set']) {
       await goTab(k);
       const o = await g.evaluate(() => [document.documentElement.scrollWidth - innerWidth, view.scrollWidth - view.clientWidth, document.getElementById('side').getBoundingClientRect().right - document.getElementById('view').getBoundingClientRect().left]);
       assert.ok(o[0] <= 1 && o[1] <= 1 && (width < 1001 || o[2] <= 0), `${k} ${width}：はみ出し ${o}`);
@@ -2269,6 +2271,50 @@ if (part(3)) {
   assert.ok(await st(() => { const s = window.__sekou.ctx.store; return s.sites.every(x => s.backup[x.id].at && !s.backup[x.id].since && !('backup' in x)); }));
   await c.close();
   ok('改善提案：日程をまとめてずらす・現場のひな型・全現場・日報の天気と候補・バックアップの知らせ');
+}
+
+// Ver1.45：工事写真台帳・まとめて出す
+if (part(4)) {
+  const c = await browser.newContext({ viewport: { width: 1366, height: 860 }, reducedMotion: 'reduce', acceptDownloads: true, locale: 'ja-JP', timezoneId: 'Asia/Tokyo' });
+  const g = await c.newPage(); g.setDefaultTimeout(9000); g.on('pageerror', e => errors.push('pageerror: ' + e.message));
+  await g.goto(url); await g.waitForFunction(() => window.__sekou);
+  const st = (f, a) => g.evaluate(f, a), goTab = k => g.click(`#tabs [data-tab="${k}"]`), foot = t => g.locator('.modal .foot button', { hasText: t }).click();
+  await g.evaluate(s => window.__sekou.addSite(s, 'home'), FIX);
+  // 撮影日（Exif）の入った JPEG と、入っていない JPEG
+  const [bare, dated] = await st(async () => {
+    const v = document.createElement('canvas'); v.width = 800; v.height = 600; const x = v.getContext('2d'); x.fillStyle = '#89a'; x.fillRect(0, 0, 800, 600);
+    const j = new Uint8Array(await (await new Promise(r => v.toBlob(r, 'image/jpeg'))).arrayBuffer());
+    const t = [0x49, 0x49, 42, 0, 8, 0, 0, 0, 1, 0, 0x69, 0x87, 4, 0, 1, 0, 0, 0, 26, 0, 0, 0, 0, 0, 0, 0, 1, 0, 3, 0x90, 2, 0, 20, 0, 0, 0, 44, 0, 0, 0, 0, 0, 0, 0, ...[...'2026:12:27 10:15:00\0'].map(ch => ch.charCodeAt(0))];
+    const b = [0x45, 0x78, 0x69, 0x66, 0, 0, ...t], n = b.length + 2;
+    return [[...j], [...j.slice(0, 2), 0xff, 0xe1, n >> 8, n & 255, ...b, ...j.slice(2)]];
+  });
+  const file = (name, b) => ({ name, mimeType: 'image/jpeg', buffer: Buffer.from(b) });
+  await goTab('daily'); await g.locator('#dailyPhotos input[type=file]').setInputFiles([file('n1.jpg', bare)]); await g.waitForSelector('#dailyPhotos figure img');
+  await goTab('album'); await g.click('[data-act="albumPick"]'); await g.waitForSelector('.pickcell img'); await foot('台帳に入れる'); await g.waitForSelector('#albumList figure img');
+  await g.locator('input[aria-label="台帳に入れる写真を選ぶ"]').setInputFiles([file('d.jpg', dated), file('x.heic', [1, 2, 3])]); await g.waitForSelector('.toast.err >> text=1 枚は、画像として読めません');
+  assert.deepEqual(await st(() => window.__sekou.ctx.site.album.items.map(x => [x.date, x.w])), [[FIX.daily[0].date, 800], ['2026-12-27', 800]].sort((a, b) => a[0].localeCompare(b[0])));
+  await g.locator('[aria-label="写真1 の場所"]').fill('1番レーン'); await g.locator('[aria-label="写真1 の説明"]').fill('据付 完了');
+  // 日報から外しても、台帳の写真は残る
+  await goTab('daily'); await g.click('[data-act="photoDel"]'); await g.waitForTimeout(700); await goTab('album'); await g.waitForFunction(() => document.querySelectorAll('#albumList figure img').length === 2);
+  // 黒板の欄：出す絵にだけ重なる
+  const pix = () => st(async () => { const i = document.querySelector('.modal .paper td.pic img'); await i.decode(); const v = document.createElement('canvas'); v.width = i.naturalWidth; v.height = i.naturalHeight; const x = v.getContext('2d'); x.drawImage(i, 0, 0); return [...x.getImageData(16, v.height - 16, 1, 1).data].slice(0, 3); });
+  await g.click('[data-act="albumPrint"]'); await g.waitForSelector('.modal .paper td.pic img'); const p0 = await pix(); assert.match(await g.locator('.modal .paper').innerText(), /1番レーン/); await foot('閉じる');
+  await g.locator('[aria-label="黒板の欄を重ねる"]').check(); await g.click('[data-act="albumPrint"]'); await g.waitForSelector('.modal .paper td.pic img'); const p1 = await pix(); await foot('閉じる');
+  assert.ok(Math.abs(p0[0] - 0x88) < 12 && p1[0] < 80 && p1[1] > p1[0], `${p0} → ${p1}`);
+  // Excel：台帳の絵が入る
+  const [xd] = await Promise.all([g.waitForEvent('download', { timeout: 30000 }), g.click('[data-act="albumXlsx"]')]); const xp = join(tmp, 'album.xlsx'); await xd.saveAs(xp);
+  const wb = new ExcelJS.Workbook(); await wb.xlsx.readFile(xp); assert.equal(wb.worksheets[0].getImages().length, 2); assert.equal(wb.worksheets[0].name, '工事写真台帳');
+  // まとめて出す：1つの PDF（A4 縦と A3 横が混ざってもよい）と、zip
+  await goTab('shiryo'); await g.click('[data-act="outSet"]'); await g.locator('[aria-label="資料の組"]').selectOption('after');
+  assert.ok(await g.locator('#outList input:checked').count() >= 3); await st(() => { for (const b of document.querySelectorAll('#outList input:checked')) if (!/工事写真|月報/.test(b.value)) b.click(); });
+  const [pd] = await Promise.all([g.waitForEvent('download', { timeout: 60000 }), foot('出す')]); assert.match(pd.suggestedFilename(), /^完了の提出_.*\.pdf$/); const pp = join(tmp, 'out.pdf'); await pd.saveAs(pp);
+  const raw = readFileSync(pp).toString('latin1'); assert.ok(raw.startsWith('%PDF') && (raw.match(/\/Type \/Page /g) || []).length >= 2);
+  await g.waitForFunction(() => !document.querySelector('.modal')); await g.click('[data-act="outSet"]'); await g.locator('[aria-label="資料の組"]').selectOption('after'); await g.locator('[aria-label="出し方"]').selectOption('zip');
+  await st(() => { for (const b of document.querySelectorAll('#outList input:checked')) if (!/工事写真/.test(b.value)) b.click(); });
+  const [zd] = await Promise.all([g.waitForEvent('download', { timeout: 60000 }), foot('出す')]); const zp = join(tmp, 'out.zip'); await zd.saveAs(zp);
+  assert.deepEqual(Object.values((await JSZip.loadAsync(readFileSync(zp))).files).filter(f => !f.dir).map(f => f.name).sort(), ['09_工事写真/工事写真台帳.pdf', '09_工事写真/工事写真台帳.xlsx']);
+  await c.close();
+  ok('工事写真台帳：日報の写真と追加の写真・撮影日・黒板の欄・Excel。まとめて出す：1つの PDF・zip');
 }
 
 assert.deepEqual(errors, []);

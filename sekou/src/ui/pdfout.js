@@ -101,7 +101,17 @@ export function hostPicture(host, lw, total) {
   };
 }
 
-export async function htmlToPdf(html, { landscape = false, paper = 'A4', fit = false, title = '' } = {}) {
+// 帳票（HTML。何枚かずつに分けた配列でもよい）→ PDF
+export async function htmlToPdf(html, opt = {}) { return imagesToPdf(await htmlToPages(html, opt), { title: opt.title || '' }); }
+
+// 帳票 → PDF のページ（core/pdf.js の imagesToPdf に渡す形）。ほかの帳票のページとつなげて、1つの PDF にできる
+export async function htmlToPages(html, opt = {}) {
+  if (!Array.isArray(html)) return pagesOf(html, opt);
+  const out = [];
+  for (const x of html) out.push(...await pagesOf(x, opt));
+  return out;
+}
+async function pagesOf(html, { landscape = false, paper = 'A4', fit = false } = {}) {
   const a3 = paper === 'A3', margin = a3 ? 14 : 10;
   const [sw, sh] = SIZE[a3 ? 'A3' : 'A4'], pw = landscape ? sh : sw, ph = landscape ? sw : sh;   // 紙（mm）
   const k0 = a3 ? 1.414 : 1;                                                                    // A3 は、A4 の版面をそのまま大きくする（印刷と同じ）
@@ -176,6 +186,6 @@ export async function htmlToPdf(html, { landscape = false, paper = 'A4', fit = f
       }
       pages.push(p);
     }
-    return imagesToPdf(pages, { title });
+    return pages;
   } finally { host.remove(); }
 }

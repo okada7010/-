@@ -374,6 +374,13 @@ textarea.hkmemo { width: 100%; font-family: ui-monospace, "SFMono-Regular", Menl
 .opt input:focus-visible + span { outline: 2px solid var(--accent); outline-offset: 2px; }
 
 /* 狭い画面（スマホ・タブレットの縦）：メニューは上へ。現場の作成・現場ファイルは「メニュー」でたたむ */
+/* 工事写真・まとめて出す */
+.photos.album { grid-template-columns: repeat(auto-fill, minmax(262px, 1fr)); } .album figcaption input[type=date] { font-size: 12.5px; padding-left: 6px; padding-right: 4px; } .album figcaption { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 8px; padding: 8px; } .album figcaption > b { grid-column: 1; align-self: center; font-size: 13px; }
+.album figcaption .fld:nth-of-type(n+4), .album figcaption .bar { grid-column: 1 / -1; } .album figcaption .bar { margin: 0; } .album figcaption textarea { width: 100%; min-height: 48px; }
+.pickgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; } .pickcell { position: relative; display: block; border: 1px solid var(--line); border-radius: var(--r-s); overflow: hidden; background: var(--panel); }
+.pickcell img, .pickcell .nofile { display: block; width: 100%; height: 110px; object-fit: cover; background: #fff; } .pickcell .nofile { color: #595959; font-size: 12px; padding: 44px 0 0; text-align: center; } .pickcell .cap { display: block; margin: 0; padding: 5px 8px; font-size: 12px; }
+.pickcell input { position: absolute; top: 6px; left: 6px; width: 22px; height: 22px; margin: 0; } .pickcell:has(input:checked) { box-shadow: 0 0 0 2px var(--accent); }
+#outList { columns: 2 320px; column-gap: 24px; } #outList fieldset { border: none; margin: 0 0 12px; padding: 0; break-inside: avoid; } #outList legend { padding: 0; font-weight: 700; font-size: 13px; } #outList .chk { margin: 6px 0; }
 /* Ver1.44：天気の候補・日程をずらす・ひな型・全現場・バックアップの知らせ */
 .chips { display: flex; flex-wrap: wrap; gap: 6px; }
 .chips button { min-height: 34px; padding: 3px 14px; }

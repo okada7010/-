@@ -15,6 +15,8 @@ import { navMarks } from '../core/home.js';
 import { noteChange, noteSaved, backupState } from '../core/backup.js';
 import * as tabHome from './tab_home.js';
 import * as tabAll from './tab_all.js';
+import * as tabAlbum from './tab_album.js';
+import { outDlg } from './out.js';
 import { icon } from './icons.js';
 import * as tabInfo from './tab_info.js';
 import * as tabSched from './tab_sched.js';
@@ -32,6 +34,7 @@ const TABS = [
   ['sched', '工程表', (r, c) => tabSched.render(r, c)],
   ['daily', '日報・月報', (r, c) => tabDaily.render(r, c)],
   ['shiryo', '施工資料', (r, c) => renderDocs(r, c, 'shiryo')],
+  ['album', '工事写真', (r, c) => tabAlbum.render(r, c)],
   ['zumen', '図面・仕様書', (r, c) => renderDocs(r, c, 'zumen')],
   ['todo', 'TODO', (r, c) => tabTodo.render(r, c)],
   ['info', '現場情報', (r, c) => tabInfo.render(r, c)],
@@ -75,6 +78,7 @@ const ctx = {
   openSite(id, k, ui) { saveNow(); store.cur = id; tab = k; ctx.ui = { ...ui }; ctx.saveApp(); renderAll(); view().scrollTop = 0; },
   addSite(s) { pushSite(s); },
   report() { reportDlg(); },
+  out() { outDlg(ctx, saveLock); },
   refreshTop() { renderTop(); },
   async xlsx(name, wb) { download(name, await toBuffer(wb), XLSX_MIME); },
   files: {
