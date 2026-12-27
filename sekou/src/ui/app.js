@@ -20,6 +20,8 @@ import * as tabDaily from './tab_daily.js';
 import * as tabTodo from './tab_todo.js';
 import { renderDocs } from './tab_docs.js';
 import { renderHelp } from './help.js';
+import * as tabSet from './tab_set.js';
+import { prefs, setPrefs, watchPrefs } from './theme.js';
 import { buildDocs } from './bundle.js';
 
 const TABS = [
@@ -30,7 +32,8 @@ const TABS = [
   ['zumen', '図面・仕様書', (r, c) => renderDocs(r, c, 'zumen')],
   ['todo', 'TODO', (r, c) => tabTodo.render(r, c)],
   ['info', '現場情報', (r, c) => tabInfo.render(r, c)],
-  ['help', '使い方', (r, c) => renderHelp(r, c)]
+  ['help', '使い方', (r, c) => renderHelp(r, c)],
+  ['set', '設定', (r, c) => tabSet.render(r, c)]
 ];
 
 const XLSX_MIME = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
@@ -152,7 +155,7 @@ function setFold(v) {
 function renderTab() {
   const root = clear(view());
   const t = TABS.find(x => x[0] === tab);
-  if (!ctx.site && tab !== 'help') {
+  if (!ctx.site && tab !== 'help' && tab !== 'set') {
     root.append(h('div', { class: 'welcome' },
       h('h2', {}, 'はじめに'),
       h('p', {}, '現場を1つ作ると、その現場の現場情報・工程表・日報・月報・TODO・図面仕様書・施工資料を、ここでまとめて扱えます。'),
@@ -372,7 +375,7 @@ async function saveSite() {
     else if (missing.length) toast(`現場ファイルを書き出しましたが、${missing.length} 件のファイルがこのブラウザに残っておらず、入っていません：${missing.slice(0, 5).join('、')}${missing.length > 5 ? ' ほか' : ''}`, 'err');
     else toast(`現場ファイルを書き出しました（現場のデータと、資料の Excel・PDF ${made.docs.length} 件）。`);
   } catch (e) { toast(`保存できませんでした：${e.message}`, 'err'); return; }
-  senderDlg(); // 保存のあと：送信者を入れて、報告メールの本文を作れる
+  if (prefs().ask === 'on') senderDlg(); // 保存のあと：送信者を入れて、報告メールの本文を作れる
 }
 
 async function openSite() {
@@ -433,6 +436,8 @@ async function openSite() {
 
 async function boot() {
   installPrintCss();
+  tab = prefs().start;
+  watchPrefs(() => { if (tab === 'set') renderTab(); });
   try {
     const s = await db.loadStore();
     db.keep(); // ブラウザに「このページのデータは勝手に消さない」ように頼む（断られても、そのまま使える）
@@ -450,6 +455,6 @@ async function boot() {
   });
   // 別のタブ・別のアプリに切り替えたとき（スマホでは、そのまま閉じられることがある）も、待たずに保存する
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden' && saveTimer) flush(); });
-  window.__sekou = { ctx, flush, addSite: pushSite }; // 画面の確認（test/e2e.mjs）用
+  window.__sekou = { ctx, flush, addSite: pushSite, setPrefs }; // 画面の確認（test/e2e.mjs）用
 }
 boot();

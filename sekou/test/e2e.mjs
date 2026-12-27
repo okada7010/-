@@ -1813,7 +1813,7 @@ if (part(4)) {
   const hs = () => h.evaluate(() => JSON.parse(JSON.stringify(window.__sekou.ctx.site)));
   const onTab = () => h.locator('#tabs button.on').getAttribute('data-tab');
   const go = k => h.click(`#tabs [data-tab="${k}"]`);
-  assert.deepEqual(await h.locator('#tabs [data-tab]').evaluateAll(els => els.map(e => e.dataset.tab)), ['home', 'sched', 'daily', 'shiryo', 'zumen', 'todo', 'info', 'help']);
+  assert.deepEqual(await h.locator('#tabs [data-tab]').evaluateAll(els => els.map(e => e.dataset.tab)), ['home', 'sched', 'daily', 'shiryo', 'zumen', 'todo', 'info', 'help', 'set']);
   assert.ok(await h.locator('.welcome').isVisible());                       // 現場が無いあいだは、はじめの案内
   await h.click('#side [data-act="sample"]');
   assert.equal(await onTab(), 'home');                                      // サンプルは、ホームで開く
@@ -2029,7 +2029,7 @@ if (part(3)) {
     assert.ok(range, '背景に、絵が入っている');
     const first = await g.evaluate(measure); assert.deepEqual(first.bad, [], `はじめの画面 ${colorScheme} ${width}`);
     await g.evaluate(() => document.querySelector('#side [data-act="sample"]').click());
-    for (const k of ['home', 'sched', 'daily', 'shiryo', 'zumen', 'todo', 'info', 'help']) {
+    for (const k of ['home', 'sched', 'daily', 'shiryo', 'zumen', 'todo', 'info', 'help', 'set']) {
       await g.click(`#tabs [data-tab="${k}"]`);
       const r = await g.evaluate(measure);
       assert.ok(r.count > 20, `${k}：文字を ${r.count} か所しか調べていない`);
@@ -2042,6 +2042,19 @@ if (part(3)) {
       await g.click('#tabs [data-tab="sched"]');
       const td = await g.evaluate(() => getComputedStyle(document.querySelector('.gcard td.stick')).backgroundColor);
       assert.match(td, /^rgb\(/, '左に固定する列は、下の棒が透けない');
+    }
+    // 設定の「色合い」「背景」を、どれに替えても読める（色合いは、絵の明るさを変えずに、色だけを替える）
+    for (const tone of ['blue', 'green', 'purple', 'brown', 'gray', 'teal']) for (const bg of ['pic', 'plain']) {
+      await g.evaluate(([tone, bg, lohi]) => {
+        window.__sekou.setPrefs({ tone, bg });
+        const cs = getComputedStyle(document.documentElement), x = document.createElement('canvas').getContext('2d');
+        const paint = c => { x.globalCompositeOperation = 'source-over'; x.fillStyle = Array.isArray(c) ? `rgb(${c})` : c; x.fillRect(0, 0, 1, 1); x.globalCompositeOperation = 'color'; x.fillStyle = cs.getPropertyValue('--tint'); x.fillRect(0, 0, 1, 1); return [...x.getImageData(0, 0, 1, 1).data].slice(0, 3); };
+        window.__bg = (bg === 'pic' ? lohi : [getComputedStyle(document.body).backgroundColor]).map(paint);
+      }, [tone, bg, range]);
+      for (const k of ['home', 'sched', 'daily', 'todo', 'set']) {
+        await g.evaluate(k => document.querySelector(`#tabs [data-tab="${k}"]`).click(), k);
+        assert.deepEqual((await g.evaluate(measure)).bad, [], `${k} ${colorScheme} ${width} ${tone} ${bg}：読みにくい文字`);
+      }
     }
     await c.close();
   }));
@@ -2089,6 +2102,70 @@ if (part(3)) {
   assert.equal(b.n, 0, '「視覚効果を減らす」設定では、動かない'); assert.deepEqual(b.kpi, last);
   await q.context().close();
   ok('画面の動き：切り替えたときだけ、枠・数字・棒が順に出て、2秒以内に終わる。入力の描き直しや「視覚効果を減らす」設定では動かない');
+}
+
+// Ver1.42：設定。明るさ・色合い・背景・文字の大きさ・動き・はじめの画面・報告メール
+if (part(2)) {
+  const c = await browser.newContext({ viewport: { width: 1366, height: 860 }, colorScheme: 'light', reducedMotion: 'no-preference', acceptDownloads: true, locale: 'ja-JP', timezoneId: 'Asia/Tokyo' });
+  const g = await c.newPage(); g.setDefaultTimeout(6000); g.on('pageerror', e => errors.push('pageerror: ' + e.message));
+  const root = () => g.evaluate(() => { const d = document.documentElement; return { ...d.dataset }; });
+  const pick = (k, v) => g.locator(`#view input[name="${k}"][value="${v}"]`).check({ force: true });
+  const css = (q, p) => g.evaluate(([q, p]) => getComputedStyle(document.querySelector(q)).getPropertyValue(p), [q, p]);
+  const goTab = k => g.click(`#tabs [data-tab="${k}"]`);
+  await g.goto(url); await g.waitForFunction(() => window.__sekou);
+  assert.deepEqual(await g.locator('#tabs button').evaluateAll(bs => bs.slice(-2).map(b => b.dataset.tab)), ['help', 'set'], '「使い方」の下に「設定」');
+  await goTab('set');                                                             // 現場が無くても開ける
+  assert.equal(await g.locator('#pageName').textContent(), '設定');
+  // 明るさ：自動は PC に合わせる（開いたままでも追いかける）。選んだら、そちらが優先
+  assert.equal((await root()).theme, 'light');
+  await g.emulateMedia({ colorScheme: 'dark' }); await g.waitForFunction(() => document.documentElement.dataset.theme === 'dark');
+  const darkInk = await css('body', 'color');
+  await pick('theme', 'light'); assert.equal((await root()).theme, 'light'); assert.notEqual(await css('body', 'color'), darkInk);
+  await g.emulateMedia({ colorScheme: 'light' });
+  await pick('theme', 'dark'); assert.equal(await css('body', 'color'), darkInk);
+  // 色合い・背景
+  const acc = await css('html', '--accent'); await pick('tone', 'green'); assert.notEqual(await css('html', '--accent'), acc);
+  assert.match(await css('body', 'background-image'), /image\/webp/); await pick('bg', 'plain'); assert.doesNotMatch(await css('body', 'background-image'), /image\/webp/);
+  // 文字の大きさ
+  const wide = () => g.evaluate(() => document.querySelector('#top h1').getBoundingClientRect().height);
+  const h0 = await wide(); await pick('size', 'xl'); assert.ok(await wide() > h0 * 1.2, '文字が大きくなる');
+  // 動き
+  await g.waitForTimeout(700); await pick('motion', 'off');
+  await goTab('help'); assert.equal(await g.evaluate(() => document.getAnimations().length), 0, '「なし」なら動かない'); await goTab('set');
+  // はじめに開く画面、報告メール
+  await pick('start', 'sched'); await pick('ask', 'off');
+  await g.locator('#view [aria-label="送信者"]').fill('検査 三郎');
+  await g.locator('#view [aria-label="本文が長いとき"]').selectOption('paste');
+  await g.evaluate(s => window.__sekou.addSite(s), FIX);
+  await g.waitForFunction(() => /保存済み/.test(document.getElementById('status').textContent));
+  await g.reload(); await g.waitForFunction(() => window.__sekou);
+  assert.deepEqual(await root(), { theme: 'dark', tone: 'green', bg: 'plain', motion: 'off' }, '次に開いても、同じ設定');
+  assert.equal(await g.locator('#pageName').textContent(), '工程表');
+  assert.deepEqual(await g.evaluate(() => [window.__sekou.ctx.store.sender, window.__sekou.ctx.store.mailLong]), ['検査 三郎', 'paste']);
+  // いちばん大きい文字でも、画面が横にはみ出さない
+  for (const width of [1366, 1100, 390, 360]) {
+    await g.setViewportSize({ width, height: 860 });
+    for (const k of ['home', 'sched', 'daily', 'shiryo', 'zumen', 'todo', 'info', 'help', 'set']) {
+      await goTab(k);
+      const o = await g.evaluate(() => [document.documentElement.scrollWidth - innerWidth, view.scrollWidth - view.clientWidth, document.getElementById('side').getBoundingClientRect().right - document.getElementById('view').getBoundingClientRect().left]);
+      assert.ok(o[0] <= 1 && o[1] <= 1 && (width < 1001 || o[2] <= 0), `${k} ${width}：はみ出し ${o}`);
+    }
+  }
+  await g.setViewportSize({ width: 1366, height: 860 });
+  // 帳票には、画面の設定が及ばない（文字の色・大きさ・地の色）
+  const paper = () => g.evaluate(() => { window.print = () => {}; document.querySelector('.foot button.primary').click(); const a = document.getElementById('printArea'); a.style.display = 'block'; const t = a.querySelector('table'), cs = getComputedStyle(t.querySelector('td')); const r = [t.getBoundingClientRect().width, t.getBoundingClientRect().height, cs.color, cs.backgroundColor, cs.fontSize]; a.style.display = ''; return r; });
+  const openInfo = async () => { await goTab('info'); await g.locator('#view button', { hasText: '印刷・PDF' }).first().click(); await g.waitForSelector('.dlg .paper'); };
+  await openInfo(); const p1 = await paper(); await g.keyboard.press('Escape');
+  // 「保存」のあとに、送信者の画面を出さない
+  const [dl] = await Promise.all([g.waitForEvent('download', { timeout: 40000 }), g.click('[data-act="save"]')]); assert.match(dl.suggestedFilename(), /\.zip$/);
+  await g.waitForSelector('.toast >> text=書き出しました'); assert.equal(await g.locator('.dlg').count(), 0);
+  // 標準に戻す（送信者の名前は残す）
+  await goTab('set'); await g.click('[data-act="prefsReset"]');
+  assert.deepEqual(await root(), { theme: 'light', tone: 'teal', bg: 'pic', motion: 'on' }); assert.equal(await g.locator('input[name="size"][value="m"]').isChecked(), true);
+  assert.equal(await g.locator('#view [aria-label="送信者"]').inputValue(), '検査 三郎');
+  await openInfo(); assert.deepEqual(await paper(), p1, '帳票は、設定を替えても同じ');
+  await c.close();
+  ok('設定：明るさ・色合い・背景・文字の大きさ・動き・はじめの画面・報告メールを替えられ、次に開いても残る。帳票は変わらない');
 }
 
 assert.deepEqual(errors, []);
