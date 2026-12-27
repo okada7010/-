@@ -35,6 +35,9 @@ export async function usage() {
   try { const e = await navigator.storage.estimate(); return { used: e.usage ?? null, quota: e.quota ?? null, kept: await navigator.storage.persisted?.() ?? null }; }
   catch { return { used: null, quota: null, kept: null }; }
 }
+// 小さな覚え書き（保存先のフォルダなど）
+export async function getKv(k) { return tx('kv', 'readonly', s => s ? s.get(k) : { result: mem.kv.get(k) }); }
+export async function putKv(k, v) { return tx('kv', 'readwrite', s => s ? s.put(v, k) : (mem.kv.set(k, v), null)); }
 export async function loadStore() { return tx('kv', 'readonly', s => s ? s.get('store') : { result: mem.kv.get('store') }); }
 export async function saveStore(store) {
   const data = JSON.parse(JSON.stringify(store));

@@ -17,6 +17,9 @@ import * as tabHome from './tab_home.js';
 import * as tabAll from './tab_all.js';
 import * as tabAlbum from './tab_album.js';
 import { outDlg } from './out.js';
+import { createUndo, splitDrops } from '../core/undo.js';
+import { readyDir, writeTo } from './savedir.js';
+import { startPwa } from './pwa.js';
 import { icon } from './icons.js';
 import * as tabInfo from './tab_info.js';
 import * as tabSched from './tab_sched.js';
@@ -50,6 +53,7 @@ const FOLD_KEY = 'sekou.fold';
 let folded = false;   // 左メニューを、絵だけの細い帯にたたんでいるか（表を広く使うため）
 try { folded = localStorage.getItem(FOLD_KEY) === '1'; } catch { /* 使えない設定のブラウザ */ }
 let saveTimer = null;
+const undo = createUndo();   // 元に戻す（このページを開いている間だけ）
 // ブラウザへの自動保存（1つずつ順に行う。ほかのタブが先に保存していたら、上書きしない）
 const saver = createSaver({
   db, getStore: () => store, onStatus: t => setStatus(t),
@@ -96,16 +100,36 @@ const ctx = {
 // いまの内容を、すぐブラウザに保存する（入力のたびの保存は、400 ミリ秒まとめてから、ここに来る）。保存できたら true
 function flush() {
   clearTimeout(saveTimer); saveTimer = null;
+  if (ctx.site) undo.note(ctx.site);
   drawMarks();
   return saver.flush();
 }
 // 要らなくなったファイルは、現場の一覧を保存できてから消す
 // （ほかのタブの変更・保存の失敗で一覧を保存できなかったのに、ファイルだけが消えてしまうのを防ぐ）。保存できたら true
+// 「元に戻す」で使うかもしれないファイルは、すぐには消さず、待ちに入れる（store.wait。1日を過ぎたら、次に開いたときに消す）
 async function saveThenDrop(ids) {
+  if (ctx.site) undo.note(ctx.site);
+  const used = new Set(store.sites.flatMap(fileIdsOf)), held = undo.fileIds(), gone = ids.filter(id => !used.has(id));
+  store.wait = { ...store.wait };
+  for (const id of gone) if (held.has(id)) store.wait[id] = Date.now();
   const saved = await flush();
-  if (saved) { const used = new Set(store.sites.flatMap(fileIdsOf)); for (const id of ids) if (!used.has(id)) await db.delFile(id).catch(() => {}); }
+  if (saved) for (const id of gone) if (!held.has(id)) await db.delFile(id).catch(() => {});
   return saved;
 }
+// 元に戻す（dir: 'undo'）・やり直す（'redo'）。1回押すごとに、いまの現場の変更を1つ
+const UNDO_NAMES = { info: '現場情報', schedules: '工程表', daily: '日報', monthly: '月報', todos: 'TODO', docs: '資料', issues: '発行の記録', album: '工事写真' };
+async function step(dir) {
+  if (!ctx.site || document.querySelector('.modal')) return;
+  if (saveTimer) flush();
+  const old = ctx.site, r = undo[dir](old), word = dir === 'undo' ? '元に戻しました' : 'やり直しました';
+  if (!r) { toast(dir === 'undo' ? '元に戻せる変更はありません（このページを開いてからの変更を、戻せます）。' : 'やり直せる変更はありません。'); return; }
+  const s = tidy(normalizeSite(r.site)), top = view().scrollTop;
+  store.sites[store.sites.indexOf(old)] = s; undo.rebase(s);
+  ctx.save(); renderAll(); view().scrollTop = top;
+  toast(`${UNDO_NAMES[r.key] ? `${UNDO_NAMES[r.key]} の変更を、` : '変更を1つ、'}${word}。`, undefined, dir === 'undo' ? { label: 'やり直す', onClick: () => step('redo') } : { label: '元に戻す', onClick: () => step('undo') });
+  await saveThenDrop(fileIdsOf(old));
+}
+const undoBtn = (dir, label, key) => h('button', { id: `${dir}Btn`, class: 'icb', 'aria-label': label, title: `${label}（${key}）`, disabled: true, onclick: () => step(dir) }, icon(dir));
 const NOT_SAVED = 'このブラウザに保存できませんでした（右上の表示を確かめてください）。残したい内容は「保存」「全現場を保存」でファイルにしてください。';
 const saveNow = () => { if (saveTimer) flush(); };   // 画面・現場を替えるとき：待っている保存があれば、待たずに保存する
 let statusText = ''; // 保存の表示（画面を作り直しても消えないように、持っておく）
@@ -144,11 +168,12 @@ function renderTop() {
     h('h1', { id: 'pageName' }, TABS.find(x => x[0] === tab)[1]),
     h('button', { id: 'bkBadge', hidden: true, onclick: () => (store.sites.length > 1 ? saveAll() : saveSite()) }),
     h('span', { id: 'status', class: 'cap', role: 'status' }, statusText),
+    undoBtn('undo', '元に戻す', 'Ctrl+Z'), undoBtn('redo', 'やり直す', 'Ctrl+Y'),
     h('button', { 'data-act': 'report', disabled: !site, title: 'この現場の報告メールの文（件名・本文）を、日報と工程表から作って出す（送信はしません）', onclick: reportDlg }, '報告'),
     h('button', { 'data-act': 'save', class: 'primary', disabled: !site, title: 'この現場を、取り込んだファイルごと1つの zip に書き出す', onclick: saveSite }, '保存'),
     // 狭い画面だけ：現場の切り替え・現場ファイルのボタンを出し入れする
     h('button', { id: 'menuBtn', 'aria-expanded': menuOpen ? 'true' : 'false', 'aria-controls': 'side', onclick: () => { menuOpen = !menuOpen; renderTop(); document.getElementById('menuBtn').focus(); } }, icon('menu'), h('span', {}, 'メニュー')));
-  drawBackup();
+  drawMarks();
 }
 // 右上の知らせ：ファイルに保存していない変更が、設定の日数を過ぎている現場があるとき。押すと、保存する
 function drawBackup() {
@@ -163,6 +188,7 @@ function drawBackup() {
 // 項目の横の印（まだの日報・遅れ・期限切れ・件数）。入力のたびの保存のあとにも、書き直す
 function drawMarks() {
   drawBackup();
+  for (const [k, on] of [['undo', undo.canUndo(store.cur)], ['redo', undo.canRedo(store.cur)]]) { const b = document.getElementById(`${k}Btn`); if (b) b.disabled = !on; }
   let marks = {};
   try { marks = navMarks(ctx.site); } catch (e) { console.warn(e); }   // 印が出せなくても、画面は使える
   for (const b of document.querySelectorAll('#tabs [data-tab]')) {
@@ -190,7 +216,7 @@ function renderTab() {
   try { t[2](root, ctx); }
   catch (e) { console.error(e); root.append(h('div', { class: 'empty' }, `画面を表示できませんでした：${e.message}`)); }
 }
-function renderAll() { if (tab === 'all' && store.sites.length < 2) tab = 'home'; renderTop(); renderTab(); enter(view()); }
+function renderAll() { if (tab === 'all' && store.sites.length < 2) tab = 'home'; if (ctx.site) undo.open(ctx.site); renderTop(); renderTab(); enter(view()); }
 
 // 現場を1つ足して、開く
 function pushSite(s, to = 'info') {
@@ -311,6 +337,7 @@ async function removeSite() {
   if (!s) return;
   if (!await confirmDlg(`現場「${siteLabel(s)}」を削除します。取り込んだファイルも、このブラウザから消えます。\n残したい場合は、先に「保存」でファイルにしてください。`, '削除する', true)) return;
   const drop = fileIdsOf(s);
+  undo.forget(s.id);
   store.sites = store.sites.filter(x => x.id !== s.id);
   store.cur = store.sites[0]?.id || null; ctx.ui = {};
   renderAll();
@@ -338,17 +365,28 @@ const saveLock = fn => async () => {
   try { await fn(); } finally { saving = false; }
 };
 
+// できたファイルを、設定で決めたフォルダに書く。フォルダが無い・書けないときは、いつものダウンロード。返す値：書いたフォルダの呼び名（ダウンロードなら ''）
+async function saveOut(dir, name, buf) {
+  if (dir) {
+    try { await writeTo(dir, name, buf); return `「${dir.name}」フォルダ`; }
+    catch (e) { console.warn(e); toast(`「${dir.name}」フォルダに書けなかったので、ダウンロードに出します。`, 'err'); }
+  }
+  download(name, buf, 'application/zip');
+  return '';
+}
+
 // 全部の現場を、1つのファイルに書き出す（ブラウザのデータを消した・PC を替えるときの備え）
 const saveAll = saveLock(async () => {
   if (!store.sites.length) return;
+  const dir = await readyDir();
   try {
     const items = [], missing = [];
     for (const s of store.sites) { const r = await filesOf(s); items.push({ site: s, files: r.files }); missing.push(...r.missing); }
-    download(`施工管理資料_全現場_${today().replace(/-/g, '')}.zip`, await packAll(items), 'application/zip');
+    const at = await saveOut(dir, `施工管理資料_全現場_${today().replace(/-/g, '')}.zip`, await packAll(items));
     for (const s of store.sites) noteSaved(store, s.id);
     ctx.saveApp(); drawBackup();
     if (missing.length) toast(`全部の現場（${items.length} 現場）を書き出しましたが、${missing.length} 件のファイルがこのブラウザに残っておらず、入っていません：${missing.slice(0, 5).join('、')}${missing.length > 5 ? ' ほか' : ''}`, 'err');
-    else toast(`全部の現場（${items.length} 現場）を、1つのファイルに書き出しました。会社の所定の場所に置いてください。`);
+    else toast(`全部の現場（${items.length} 現場）を、1つのファイルに${at ? `して、${at}に保存しました。` : '書き出しました。会社の所定の場所に置いてください。'}`);
   } catch (e) { toast(`保存できませんでした：${e.message}`, 'err'); }
 });
 
@@ -385,6 +423,8 @@ async function openAll(items, failed = []) {
 const saveSite = saveLock(async () => {
   const s = ctx.site;
   if (!s) return;
+  const dir = await readyDir();   // 許可の確認は、押した直後でないと出せない
+  let at = '';
   try {
     const { files, missing } = await filesOf(s);
     // これまでに作った資料を、Excel と PDF にして「資料」フォルダに入れる（できなかったものは、あとで知らせる）
@@ -397,11 +437,11 @@ const saveSite = saveLock(async () => {
       catch { made.failed.push('資料（Excel・PDF）'); }
       buf = await packSite(s, files, made.docs);
     } finally { dlg.close(); }
-    download(`${safeName(siteLabel(s))}_${today().replace(/-/g, '')}.zip`, buf, 'application/zip');
+    at = await saveOut(dir, `${safeName(siteLabel(s))}_${today().replace(/-/g, '')}.zip`, buf);
     noteSaved(store, s.id); ctx.saveApp(); drawBackup();
     if (made.failed.length) toast(`現場ファイルを書き出しましたが、${made.failed.length} 件の資料を作れませんでした（各タブの「印刷・PDF」「Excel」から出してください）：${made.failed.slice(0, 4).join('、')}${made.failed.length > 4 ? ' ほか' : ''}`, 'err');
     else if (missing.length) toast(`現場ファイルを書き出しましたが、${missing.length} 件のファイルがこのブラウザに残っておらず、入っていません：${missing.slice(0, 5).join('、')}${missing.length > 5 ? ' ほか' : ''}`, 'err');
-    else toast(`現場ファイルを書き出しました（現場のデータと、資料の Excel・PDF ${made.docs.length} 件）。`);
+    else toast(`現場ファイルを${at ? `、${at}に保存しました` : '書き出しました'}（現場のデータと、資料の Excel・PDF ${made.docs.length} 件）。`);
   } catch (e) { toast(`保存できませんでした：${e.message}`, 'err'); return; }
   if (prefs().ask === 'on') senderDlg(); // 保存のあと：送信者を入れて、報告メールの本文を作れる
 });
@@ -469,8 +509,13 @@ async function boot() {
     const s = await db.loadStore();
     db.keep(); // ブラウザに「このページのデータは勝手に消さない」ように頼む（断られても、そのまま使える）
     if (s && Array.isArray(s.sites)) { store = s; saver.setBase(s.rev); store.sites = store.sites.map(x => tidy(normalizeSite(x))); if (!store.sites.some(x => x.id === store.cur)) store.cur = store.sites[0]?.id || null; }
+    // 待ちのファイル（「元に戻す」のために残していたもの）のうち、1日を過ぎて、使っていないものを消す
+    const w = splitDrops(store.wait, new Set(store.sites.flatMap(fileIdsOf)));
+    store.wait = w.keep;
+    for (const id of w.del) db.delFile(id).catch(() => {});
   } catch (e) { console.error(e); }
   renderAll();
+  startPwa();
   if (!db.persistent) toast('このブラウザには保存できない設定です。作ったものは「保存」でファイルにしてください。', 'err');
   // 閉じる・再読み込みの直前：まだ保存していない変更（入力から 400 ミリ秒以内・保存の途中）があれば、すぐ保存しにいき、
   // 保存が終わる前にページが消えないように、ブラウザの「このページを離れますか」を出す（保存が済んでいれば、何も出さない）。
@@ -482,6 +527,12 @@ async function boot() {
   });
   // 別のタブ・別のアプリに切り替えたとき（スマホでは、そのまま閉じられることがある）も、待たずに保存する
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden' && saveTimer) flush(); });
+  // Ctrl+Z・Ctrl+Y（入力欄の中では、ブラウザの「元に戻す」に任せる）
+  document.addEventListener('keydown', e => {
+    const k = e.key.toLowerCase(), dir = !(e.ctrlKey || e.metaKey) || e.altKey ? '' : k === 'z' ? (e.shiftKey ? 'redo' : 'undo') : k === 'y' ? 'redo' : '';
+    if (!dir || e.target.closest?.('textarea, [contenteditable], input:not([type=checkbox], [type=radio], [type=file], [type=range], [type=color])') || document.querySelector('.modal')) return;
+    e.preventDefault(); step(dir);
+  });
   window.__sekou = { ctx, flush, addSite: pushSite, setPrefs }; // 画面の確認（test/e2e.mjs）用
 }
 boot();

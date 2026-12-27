@@ -5,6 +5,7 @@ import { dirname, join } from 'node:path';
 import { readFileSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { inflateSync } from 'node:zlib';
+import { createServer } from 'node:http';
 import assert from 'node:assert/strict';
 import { readWorkbook } from '../src/core/xlsx.js';
 import { unpackSite, unpackAny } from '../src/core/archive.js';
@@ -28,6 +29,10 @@ const { chromium } = createRequire(import.meta.url)('playwright');
 const here = dirname(fileURLToPath(import.meta.url));
 const out = process.argv[2] || null;
 const url = 'file://' + join(here, '..', 'index.html');
+// 条件が成り立つまで待つ（waitForFunction は、async の関数の答えを待たずに「成り立った」とみなすので、ブラウザの保存場所を調べるときは、こちらを使う）
+const until = async (f, ms = 9000) => { for (const t = Date.now(); !await f();) { if (Date.now() - t > ms) throw new Error(`待っても成り立たない：${f}`); await new Promise(r => setTimeout(r, 100)); } };
+// 要らなくなったファイルが、どの現場からも使われておらず、消えているか、消すのを待つ一覧に入っているか
+const DROPPED = async ids => { const { ctx } = window.__sekou, all = JSON.stringify(ctx.store.sites); for (const id of ids) if (all.includes(id) || (await ctx.files.blob(id) && !ctx.store.wait?.[id])) return false; return true; };
 const tmp = mkdtempSync(join(tmpdir(), 'sekou-e2e-'));
 
 const browser = await chromium.launch();
@@ -1109,12 +1114,12 @@ if (part(3)) {
   await v.waitForFunction(() => /写真は 4 枚までです。1 枚は入れていません/.test(document.querySelector('#toasts')?.textContent || ''));
   assert.equal((await vs()).daily[0].photos.length, 4);
   assert.ok(await v.locator('#dailyPhotos [data-act="photoAdd"]').isDisabled());
-  // 外す：一覧から消え、ブラウザの中のファイルも消える
+  // 外す：一覧から消え、ブラウザの中のファイルも消える（「元に戻す」で使うものは、1日の待ちに入る）
   const gone = (await vs()).daily[0].photos[3].id;
   await v.locator('#dailyPhotos [data-act="photoDel"]').nth(3).click();
   await v.locator('#dailyPhotos [data-act="photoDel"]').nth(2).click();
   await v.waitForFunction(() => window.__sekou.ctx.site.daily[0].photos.length === 2);
-  await v.waitForFunction(async id => !(await window.__sekou.ctx.files.blob(id)), gone);
+  await until(() => v.evaluate(DROPPED, [gone]));
   if (out) await v.screenshot({ path: join(out, 'v115_photos.png'), fullPage: true });
   // 日報（印刷・PDF）：最後に2枚ならぶ。説明も出る
   await v.click('#view [data-act="dailyPrint"]');
@@ -1422,7 +1427,7 @@ if (part(4)) {
   const oldId = (await ws()).docs.at(-1).cur.body.photos[1].id;
   await wd().locator('#hkPhotos [data-act="hkRot"]').nth(1).click();
   await w.waitForFunction(() => { const p = window.__sekou.ctx.site.docs.at(-1).cur.body.photos[1]; return p.w === 1600 && p.h === 1200; });
-  await w.waitForFunction(async id => !(await window.__sekou.ctx.files.blob(id)), oldId);                           // 回す前の絵は消える
+  await until(() => w.evaluate(DROPPED, [oldId]));                           // 回す前の絵は消える
   await w.waitForFunction(() => !/縦横比/.test(document.querySelector('#hkCheck')?.textContent || ''));
   for (const [n, cap] of [[1, '作業前'], [2, '新旧バッテリー'], [3, '作業後']]) await wd().locator(`#hkPhotos [aria-label="写真${n} の説明"]`).fill(cap);
   assert.match(await wd().locator('#hkPhotos').innerText(), /3 ／ 8 枚/);
@@ -1541,7 +1546,7 @@ if (part(4)) {
   // 文書を削除すると、写真のファイルも消える
   await rowW.locator('button[aria-label="削除"]').click();
   await wd().locator('.foot button', { hasText: '削除する' }).click();
-  await w.waitForFunction(async ids => { for (const id of ids) if (await window.__sekou.ctx.files.blob(id)) return false; return true; }, pids);
+  await until(() => w.evaluate(DROPPED, pids));
   ok('作業報告書：型から作る → 書く（渡す前の確認・ファイル名）→ 写真（回す・説明）→ 統一フォーマットの1ページ（印刷・PDF・Excel・保存）。2日なら 2回ver');
   await cW.close();
 }
@@ -2315,6 +2320,43 @@ if (part(4)) {
   assert.deepEqual(Object.values((await JSZip.loadAsync(readFileSync(zp))).files).filter(f => !f.dir).map(f => f.name).sort(), ['09_工事写真/工事写真台帳.pdf', '09_工事写真/工事写真台帳.xlsx']);
   await c.close();
   ok('工事写真台帳：日報の写真と追加の写真・撮影日・黒板の欄・Excel。まとめて出す：1つの PDF・zip');
+}
+
+// Ver1.46：元に戻す・保存先のフォルダ・アプリとして使う（電波のない所）
+if (part(3)) {
+  const root = join(here, '..'), types = { html: 'text/html; charset=utf-8', js: 'text/javascript', png: 'image/png', webmanifest: 'application/manifest+json' };
+  const srv = createServer((q, r) => { const f = new URL(q.url, 'http://x').pathname.replace(/^\/$/, '/index.html').slice(1); if (!/^(index\.html|sw\.js|manifest\.webmanifest|icon-\d+\.png)$/.test(f)) { r.writeHead(404).end(); return; } r.writeHead(200, { 'content-type': types[f.split('.').pop()] }).end(readFileSync(join(root, f))); });
+  await new Promise(r => srv.listen(0, '127.0.0.1', r)); const base = `http://127.0.0.1:${srv.address().port}/`;
+  const c = await browser.newContext({ viewport: { width: 1366, height: 860 }, reducedMotion: 'reduce', acceptDownloads: true, locale: 'ja-JP', timezoneId: 'Asia/Tokyo' });
+  const g = await c.newPage(); g.setDefaultTimeout(9000); g.on('pageerror', e => errors.push('pageerror: ' + e.message));
+  await g.addInitScript(() => { window.showDirectoryPicker = async () => (await navigator.storage.getDirectory()).getDirectoryHandle('保存先', { create: true }); });
+  await g.goto(base); await g.waitForFunction(() => window.__sekou);
+  const st = (f, a) => g.evaluate(f, a), goTab = k => g.click(`#tabs [data-tab="${k}"]`), saved = () => st(() => window.__sekou.flush());
+  await st(s => window.__sekou.addSite(s, 'daily'), FIX); await saved();
+  // 日報を消しても、写真ごと元に戻せる。やり直しもできる
+  const jpg = await st(async () => { const v = document.createElement('canvas'); v.width = v.height = 60; v.getContext('2d').fillRect(0, 0, 60, 60); return [...new Uint8Array(await (await new Promise(r => v.toBlob(r, 'image/jpeg'))).arrayBuffer())]; });
+  await g.locator('#dailyPhotos input[type=file]').setInputFiles([{ name: 'p.jpg', mimeType: 'image/jpeg', buffer: Buffer.from(jpg) }]); await g.waitForSelector('#dailyPhotos figure img'); await saved();
+  const nd = () => st(() => window.__sekou.ctx.site.daily.length), n0 = await nd(), pid = await st(() => window.__sekou.ctx.site.daily.flatMap(d => d.photos)[0].id), has = () => st(async id => !!await window.__sekou.ctx.files.blob(id), pid);
+  await g.click('[data-act="dailyDel"]'); await g.locator('.modal .foot button', { hasText: '削除する' }).click(); await g.waitForFunction(n => window.__sekou.ctx.site.daily.length === n - 1, n0); await saved();
+  assert.equal(await has(), true); await g.locator('#pageName').click(); await g.keyboard.press('Control+z'); await g.waitForSelector('.toast >> text=日報 の変更を、元に戻しました'); assert.equal(await nd(), n0); await g.waitForSelector('#dailyPhotos figure img');
+  await g.locator('.toast button', { hasText: 'やり直す' }).last().click(); assert.equal(await nd(), n0 - 1); await g.click('#undoBtn'); assert.equal(await nd(), n0); assert.equal(await g.locator('#redoBtn').isEnabled(), true);
+  // 入力欄の中では、ブラウザの「元に戻す」に任せる
+  await goTab('info'); const f = g.locator('#view input[type=text]').first(); await f.fill('あいう'); await saved(); await f.press('Control+z'); assert.equal(await nd(), n0); assert.notEqual(await f.inputValue(), 'あいう');
+  // 読み直しても残っている。待ちのファイルは、1日を過ぎると消える（使っているものは、消さない）
+  await saved(); assert.equal(await has(), true);
+  await st(async () => { const k = window.__sekou.ctx; const m = await k.files.add(new File(['x'], 'old.txt')); window.__old = m.id; k.store.wait = { [m.id]: Date.now() - 2 * 864e5, [k.site.daily.flatMap(d => d.photos)[0].id]: 1 }; await window.__sekou.flush(); localStorage.setItem('t', m.id); });
+  await g.reload(); await g.waitForFunction(() => window.__sekou); await until(() => st(async () => !await window.__sekou.ctx.files.blob(localStorage.getItem('t')))); assert.equal(await has(), true); assert.equal(await g.locator('#undoBtn').isDisabled(), true);
+  // 保存先のフォルダ：「保存」で、決めたフォルダに直接書く。やめると、ダウンロードに戻る
+  await goTab('set'); await g.click('[data-act="dirPick"]'); await g.waitForSelector('#saveDir >> text=保存先'); await st(() => window.__sekou.setPrefs({ ask: 'off' }));
+  const list = () => st(async () => { const d = await (await navigator.storage.getDirectory()).getDirectoryHandle('保存先'), o = []; for await (const [k, v] of d.entries()) o.push([k, (await v.getFile()).size]); return o; });
+  await g.reload(); await g.waitForFunction(() => window.__sekou); await g.click('[data-act="save"]'); await g.waitForSelector('.toast >> text=「保存先」フォルダ', { timeout: 60000 }); await g.click('[data-act="saveAll"]'); await g.waitForSelector('.toast >> text=全部の現場');
+  const fs = await list(); assert.equal(fs.length, 2); assert.ok(fs.every(x => /\.zip$/.test(x[0]) && x[1] > 1000), JSON.stringify(fs));
+  await goTab('set'); await g.click('[data-act="dirClear"]'); await Promise.all([g.waitForEvent('download'), g.click('[data-act="saveAll"]')]);
+  // アプリとして使う：電波のない所でも開ける
+  assert.equal(await g.locator('link[rel=manifest]').count(), 1); await st(() => navigator.serviceWorker.ready); const man = await (await c.request.get(base + 'manifest.webmanifest')).json(); assert.equal(man.display, 'standalone'); assert.equal(man.icons.length, 2);
+  await g.reload(); await c.setOffline(true); srv.closeAllConnections(); await new Promise(r => srv.close(r)); await g.goto(base + '?a=1'); await g.waitForFunction(() => window.__sekou); assert.equal(await nd(), n0);
+  await c.close();
+  ok('元に戻す・やり直す（写真も戻る）、保存先のフォルダへの保存、電波のない所で開く');
 }
 
 assert.deepEqual(errors, []);

@@ -1,4 +1,6 @@
 // 設定：画面の見た目、はじめに開く画面、報告メール。選ぶと、すぐ替わる
+import { canPick, savedDir, pickDir, clearDir } from './savedir.js';
+import { canPwa, onInstall, install } from './pwa.js';
 import { h, field, toast } from './ui.js';
 import { PREFS, stdOf } from '../core/prefs.js';
 import { prefs, setPrefs } from './theme.js';
@@ -30,6 +32,30 @@ function storageCard() {
   return box;
 }
 
+// 保存先のフォルダ：決めておくと、「保存」「全現場を保存」のファイルを、そこに直接書く
+function dirCard() {
+  const box = h('div', { id: 'saveDir' });
+  const draw = async () => {
+    if (!canPick()) { box.replaceChildren(h('p', { class: 'cap' }, 'このブラウザでは、フォルダを決められません（PC の Chrome・Edge で使えます）。「保存」のファイルは、ダウンロードに出ます。')); return; }
+    const d = await savedDir();
+    box.replaceChildren(
+      h('div', { class: 'bar' }, h('span', {}, d ? h('b', {}, `「${d.name}」フォルダに保存します`) : 'まだ決めていません（ダウンロードに出ます）'),
+        h('button', { 'data-act': 'dirPick', onclick: async () => { try { if (await pickDir()) { await draw(); toast('保存先のフォルダを決めました。'); } } catch (e) { toast(`フォルダを使えませんでした：${e.message}`, 'err'); } } }, d ? '別のフォルダにする' : 'フォルダを選ぶ'),
+        d ? h('button', { 'data-act': 'dirClear', onclick: async () => { await clearDir(); await draw(); toast('ダウンロードに出すように戻しました。'); } }, 'やめる') : null),
+      h('p', { class: 'cap' }, 'ファイルの名前には日付が入ります。同じ日にもう一度保存すると、その日のファイルを新しい内容に置き換えます。前の日までのファイルは残ります。'));
+  };
+  draw();
+  return box;
+}
+// アプリとして使う：公開ページのときだけ、入れるボタンを出す
+function appCard() {
+  if (!canPwa()) return h('p', { class: 'cap' }, 'ファイルを直接開いているので、いまのままで、電波のない所でも使えます。公開ページで開くと、PC・スマホにアプリとして入れられます。');
+  const b = h('button', { 'data-act': 'install', hidden: true, onclick: install }, 'この端末に入れる');
+  onInstall(v => { b.hidden = !v; });
+  return h('div', {}, h('div', { class: 'bar' }, b), h('p', {}, '一度開いた端末では、電波のない所でも、このページが開きます。'),
+    h('p', { class: 'cap' }, 'ホーム画面に置くには：Chrome・Edge はアドレス欄の右の「インストール」か上のボタン、iPhone の Safari は「共有」→「ホーム画面に追加」。iPhone では、ホーム画面から開いたときのデータが、Safari で開いたときのデータと別になることがあります。先に「保存」でファイルにして、「開く」で移してください。'));
+}
+
 export function render(root, ctx) {
   const mail = { sender: ctx.store.sender || '', long: ctx.store.mailLong === 'paste' ? 'paste' : 'eml' };
   root.append(h('div', { class: 'set' },
@@ -42,7 +68,9 @@ export function render(root, ctx) {
       row('ask')),
     card('バックアップ', row('backup'),
       ctx.store.sites.length ? h('ul', { class: 'bklist' }, ctx.store.sites.map(s => { const b = backupState(ctx.store, s.id); return h('li', {}, h('span', {}, siteLabel(s)), h('span', { class: 'cap' }, b.at ? `最後に保存した日 ${fmtDate(ymd(new Date(b.at)))}${b.since ? '（そのあと変更あり）' : ''}` : b.since ? 'まだファイルに保存していません' : '変更はありません')); })) : null,
+      h('h4', {}, '保存先のフォルダ'), dirCard(),
       h('h4', {}, 'ブラウザの保存場所'), storageCard()),
+    card('アプリとして使う', appCard()),
     card('設定の保存', h('div', { class: 'bar' },
       h('button', { 'data-act': 'prefsReset', onclick: () => { change(Object.fromEntries(PREFS.map(d => [d.k, stdOf(d)]))); ctx.render(); toast('設定を標準に戻しました（報告メールの送信者と「本文が長いとき」は、そのままです）。'); } }, '標準に戻す'),
       h('span', { class: 'cap' }, '設定は、このブラウザだけに覚えます。印刷・PDF・Excel の見た目は、変わりません。')))));

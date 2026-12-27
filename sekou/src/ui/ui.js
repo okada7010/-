@@ -185,13 +185,14 @@ export function confirmDlg(message, okLabel = 'OK', danger = false) {
   });
 }
 
-export function toast(msg, kind) {
+// action：{ label, onClick }（知らせの中に出すボタン）
+export function toast(msg, kind, action) {
   let box = document.getElementById('toasts');
   if (!box) { box = h('div', { id: 'toasts', 'aria-live': 'polite' }); document.body.append(box); }
-  const t = h('div', { class: 'toast' + (kind === 'err' ? ' err' : '') }, msg);
+  const t = h('div', { class: 'toast' + (kind === 'err' ? ' err' : '') }, msg, action ? h('button', { onclick: () => { t.remove(); action.onClick(); } }, action.label) : null);
   box.append(t);
   while (box.children.length > 3) box.firstChild.remove();
-  setTimeout(() => leave(t), kind === 'err' ? 8000 : 3500);
+  setTimeout(() => leave(t), kind === 'err' || action ? 8000 : 3500);
 }
 
 export function download(name, data, mime = 'application/octet-stream') {
