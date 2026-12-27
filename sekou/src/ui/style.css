@@ -259,8 +259,42 @@ table.edit td.calc.warn { color: var(--warn); font-weight: 700; }
 .mail .grp.grow { flex: 1 1 260px; }
 .mail .grp.grow input { flex: 1 1 auto; min-width: 0; }
 
-/* 日報の「工程表の作業」：完了した作業は緑の字 */
+/* 日報の「工程表の作業」：完了した作業は緑の字。進捗率はバーと数値の両方で入れられる */
 table.edit.view tr.done td { color: var(--done); }
+#dailyLink td.prog-cell { min-width: 230px; }
+.prog-ctrl { display: flex; align-items: center; gap: 8px; }
+.prog-ctrl input[type=range].prog-bar {
+  -webkit-appearance: none; appearance: none;
+  flex: 1 1 130px; min-width: 110px; width: auto; height: 26px; padding: 0; border: none; background: transparent; cursor: pointer;
+  --p: 0%; --bar-c: var(--accent);
+}
+.prog-ctrl input[type=range].prog-bar:hover, .prog-ctrl input[type=range].prog-bar:focus { background: transparent; border: none; opacity: 1; }
+.prog-ctrl input[type=range].prog-bar.full { --bar-c: var(--ok); }
+.prog-ctrl input[type=range].prog-bar.unset { opacity: .48; }
+.prog-ctrl input[type=range].prog-bar::-webkit-slider-runnable-track {
+  height: 8px; border-radius: 999px; border: 1px solid var(--line);
+  background: linear-gradient(90deg, var(--bar-c) 0 var(--p), var(--field) var(--p) 100%);
+}
+.prog-ctrl input[type=range].prog-bar::-webkit-slider-thumb {
+  -webkit-appearance: none; appearance: none;
+  width: 18px; height: 18px; margin-top: -6px; border-radius: 50%;
+  background: var(--bar-c); border: 2px solid var(--panel); box-shadow: 0 1px 4px rgba(0, 0, 0, .28);
+}
+.prog-ctrl input[type=range].prog-bar::-moz-range-track {
+  height: 8px; border-radius: 999px; border: 1px solid var(--line); background: var(--field);
+}
+.prog-ctrl input[type=range].prog-bar::-moz-range-progress {
+  height: 8px; border-radius: 999px; background: var(--bar-c);
+}
+.prog-ctrl input[type=range].prog-bar::-moz-range-thumb {
+  width: 18px; height: 18px; border-radius: 50%;
+  background: var(--bar-c); border: 2px solid var(--panel); box-shadow: 0 1px 4px rgba(0, 0, 0, .28);
+}
+.prog-ctrl input[type=number].prog-num {
+  flex: none; width: 64px; text-align: right;
+  background: var(--field); border: 1px solid var(--line); border-radius: 8px; padding: 3px 6px;
+}
+.prog-ctrl .prog-unit { flex: none; font-size: 12px; color: var(--sub); }
 
 /* 日報の写真 */
 .photos { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 12px; margin: 8px 0; }
@@ -450,6 +484,8 @@ textarea.hkmemo { width: 100%; font-family: ui-monospace, "SFMono-Regular", Menl
   input[type=text], input[type=search], input[type=number], input[type=date], input[type=time], input[type=month], select, textarea { min-height: 38px; }
   table.edit td.ops button { min-height: 34px; }
   .fld .cap.act button { min-height: 28px; }
+  .prog-ctrl input[type=range].prog-bar::-webkit-slider-thumb { width: 22px; height: 22px; margin-top: -8px; }
+  .prog-ctrl input[type=range].prog-bar::-moz-range-thumb { width: 22px; height: 22px; }
 }
 
 :where([data-theme=dark]) .toast { outline: 1px solid rgba(255, 255, 255, .25); } :where([data-theme=dark]) #top button.primary { background: #f3f7f9; border-color: #f3f7f9; color: var(--navy); }

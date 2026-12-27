@@ -570,10 +570,12 @@ const linkRows = page.locator('#dailyLink tbody tr');
 assert.deepEqual(await linkRows.evaluateAll(rs => rs.map(r => r.children[1].textContent)), ['資材の手配・搬入準備']); // 12/24 に予定がかかる作業だけ
 const linkRow = linkRows.filter({ hasText: '資材の手配・搬入準備' });
 assert.match(await linkRow.innerText(), /12\/21〜12\/24[\s\S]*12\/23〜[\s\S]*50%[\s\S]*遅延/);
-await linkRow.locator('input').fill('80'); await linkRow.locator('input').dispatchEvent('change');
+await linkRow.locator('input[type=range]').evaluate(el => { el.value = '80'; el.dispatchEvent(new Event('input', { bubbles: true })); el.dispatchEvent(new Event('change', { bubbles: true })); });
+assert.equal(await linkRow.locator('input[type=number]').inputValue(), '80');
 assert.match(await linkRow.innerText(), /80%[\s\S]*進行中/);
 assert.deepEqual([(await gTask('資材の手配・搬入準備')).prog, (await gTask('資材の手配・搬入準備')).asd, (await gTask('資材の手配・搬入準備')).aed], [80, '2026-12-23', '']);
-await linkRow.locator('input').fill('100'); await linkRow.locator('input').dispatchEvent('change');
+await linkRow.locator('input[type=number]').fill('100'); await linkRow.locator('input[type=number]').dispatchEvent('change');
+assert.equal(await linkRow.locator('input[type=range]').inputValue(), '100');
 assert.match(await linkRow.innerText(), /12\/23〜12\/24[\s\S]*100%[\s\S]*完了/);
 await shot('daily_link');
 await tab('sched');
