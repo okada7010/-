@@ -4,7 +4,7 @@ import { h, clear, dialog, confirmDlg, toast, download, pickFiles, installPrintC
 import * as db from './db.js';
 import { newStore, newSite, normalizeSite, siteLabel } from '../core/model.js';
 import { uid, today, safeName, clone } from '../core/util.js';
-import { fileIdsOf, allRevs, revFiles } from '../core/docs.js';
+import { fileIdsOf, fileRefs } from '../core/docs.js';
 import { packSite, unpackAny, packAll } from '../core/archive.js';
 import { createSaver } from '../core/saver.js';
 import { adoptDailyMarks, pruneDailyProgress } from '../core/link.js';
@@ -61,13 +61,13 @@ const ctx = {
   save() {
     const s = ctx.site;
     if (s) s.updated = today();
-    clearTimeout(saveTimer);
-    setStatus('保存中…');
-    saveTimer = setTimeout(flush, 400);
+    ctx.saveApp();
   },
+  // 現場の中身ではないもの（選んでいる現場・報告メールの設定）を保存する。現場の更新日は変えない
+  saveApp() { clearTimeout(saveTimer); setStatus('保存中…'); saveTimer = setTimeout(flush, 400); },
   render() { renderTab(); },
   // タブを替える。ui：そのタブの画面の状態（選ぶ日報など）
-  go(k, ui) { tab = k; Object.assign(ctx.ui, ui || {}); renderAll(); view().scrollTop = 0; },
+  go(k, ui) { saveNow(); tab = k; Object.assign(ctx.ui, ui || {}); renderAll(); view().scrollTop = 0; },
   report() { reportDlg(); },
   refreshTop() { renderTop(); },
   async xlsx(name, wb) { download(name, await toBuffer(wb), XLSX_MIME); },
@@ -97,6 +97,7 @@ async function saveThenDrop(ids) {
   return saved;
 }
 const NOT_SAVED = 'このブラウザに保存できませんでした（右上の表示を確かめてください）。残したい内容は「保存」「全現場を保存」でファイルにしてください。';
+const saveNow = () => { if (saveTimer) flush(); };   // 画面・現場を替えるとき：待っている保存があれば、待たずに保存する
 let statusText = ''; // 保存の表示（画面を作り直しても消えないように、持っておく）
 function setStatus(t) { statusText = t; const el = document.getElementById('status'); if (el) el.textContent = t; }
 
@@ -115,11 +116,11 @@ function renderTop() {
       h('div', { class: 'pick' },
         // 見た目はボタン。中の選択欄（透明）が、上に重なっている
         h('label', { class: 'swap' }, h('span', {}, '現場を切り替える'),
-          h('select', { id: 'siteSel', 'aria-label': '現場を選ぶ', disabled: !store.sites.length, onchange: e => { store.cur = e.target.value; ctx.ui = {}; ctx.save(); renderAll(); } },
+          h('select', { id: 'siteSel', 'aria-label': '現場を選ぶ', disabled: !store.sites.length, onchange: e => { saveNow(); store.cur = e.target.value; ctx.ui = {}; ctx.saveApp(); renderAll(); } },
             store.sites.length ? store.sites.map(s => h('option', { value: s.id, selected: s.id === store.cur }, siteLabel(s))) : h('option', { value: '' }, '（現場がありません）'))),
         h('button', { 'data-act': 'newSite', title: '新しい現場を作る', onclick: addSite }, '新しい現場'))));
   const tabs = clear(document.getElementById('tabs'));
-  tabs.append(...TABS.map(([k, label]) => h('button', { role: 'tab', 'aria-selected': k === tab ? 'true' : 'false', class: k === tab ? 'on' : '', 'data-tab': k, title: folded ? label : null, onclick: () => { const from = document.querySelector('#tabs .on')?.getBoundingClientRect(); tab = k; renderAll(); slidePill(from, document.querySelector('#tabs .on')); } },
+  tabs.append(...TABS.map(([k, label]) => h('button', { role: 'tab', 'aria-selected': k === tab ? 'true' : 'false', class: k === tab ? 'on' : '', 'data-tab': k, title: folded ? label : null, onclick: () => { const from = document.querySelector('#tabs .on')?.getBoundingClientRect(); saveNow(); tab = k; renderAll(); slidePill(from, document.querySelector('#tabs .on')); } },
     icon(k), h('span', { class: 'tl' }, label), h('span', { class: 'mark', hidden: true }))));
   drawMarks();
   tabs.querySelector('.on')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
@@ -197,7 +198,7 @@ async function copyText(t) {
 
 // 送信者（報告メールのあいさつと署名に出す名前）。このブラウザに覚えておく（現場ファイルには入れない。現場情報の当社担当は変えない）
 const senderOf = site => String(store.sender || '').trim() || String(site?.info?.tanto || '').trim();
-function setSender(name) { store.sender = String(name || '').trim(); ctx.save(); }
+function setSender(name) { store.sender = String(name || '').trim(); ctx.saveApp(); }
 
 // 「保存」のあと：送信者を入れて、報告メールの本文を作る（作らないときは、閉じる）
 function senderDlg() {
@@ -237,11 +238,11 @@ function reportDlg() {
   };
   draw();
   // 報告メールを作った時刻を、その日の日報に残す（ホームの「今日の流れ」の印）。送信したかどうかは、このツールでは分からない
-  const mark = () => { const d = site.daily.find(x => x.date === v.date); if (d) { d.mailed = new Date().toISOString(); ctx.save(); if (tab === 'home') ctx.render(); } };
+  const mark = () => { const ds = site.daily.filter(x => x.date === v.date); if (ds.length) { for (const d of ds) d.mailed = new Date().toISOString(); ctx.save(); if (tab === 'home') ctx.render(); } };
   const copy = async (el, name) => { toast(await copyText(el.value) ? `${name}をコピーしました。メールに貼り付けてください。` : `${name}をコピーできませんでした。欄の中を選んで、コピーしてください。`, undefined); return false; };
   // 既定のメールアプリ（Outlook など）で、新しいメールを開く。送るのは、メールアプリの「送信」
   // 本文が長いと、リンク（mailto:）では渡せない。そのときは、下書きファイル（.eml）にして渡す（開くと、宛先・件名・本文の入ったメールが開く）
-  const longIn = h('select', { 'aria-label': '本文が長いときの開き方', onchange: e => { store.mailLong = e.target.value; ctx.save(); } },
+  const longIn = h('select', { 'aria-label': '本文が長いときの開き方', onchange: e => { store.mailLong = e.target.value; ctx.saveApp(); } },
     h('option', { value: 'eml' }, '下書きファイルで開く（本文も入る）'), h('option', { value: 'paste' }, '宛先と件名だけ開く（本文は貼り付け）'));
   longIn.value = store.mailLong === 'paste' ? 'paste' : 'eml';
   const openMail = async () => {
@@ -296,25 +297,26 @@ async function removeSite() {
 // 現場に取り込んだファイルを、ブラウザの保存場所から集める。missing：ブラウザに残っていなかったファイルの名前
 async function filesOf(s) {
   const files = [], missing = [], seen = new Set(); // 同じファイルは1回だけ（id で見分ける。名前が同じ別のファイルは、別に数える）
-  for (const d of s.docs) for (const r of allRevs(d)) for (const f of revFiles(r)) { // 取り込んだファイルと、作業報告書の写真
+  for (const f of fileRefs(s)) {
     if (seen.has(f.id)) continue;
     seen.add(f.id);
-    const blob = await db.getFile(f.id);
-    if (blob) files.push({ id: f.id, name: f.name, data: new Uint8Array(await blob.arrayBuffer()) });
-    else missing.push(f.name);
-  }
-  for (const d of s.daily || []) for (const p of d.photos || []) { // 日報の写真
-    if (!p?.id || seen.has(p.id)) continue;
-    seen.add(p.id);
-    const blob = await db.getFile(p.id);
-    if (blob) files.push({ id: p.id, name: p.name || '写真.jpg', data: new Uint8Array(await blob.arrayBuffer()) });
-    else missing.push(p.name || '写真');
+    const blob = await db.getFile(f.id), name = f.name || '写真.jpg';
+    if (blob) files.push({ id: f.id, name, data: new Uint8Array(await blob.arrayBuffer()) });
+    else missing.push(name);
   }
   return { files, missing };
 }
 
+// 書き出しは、1つずつ（途中でもう一度押されても、重ねて始めない）
+let saving = false;
+const saveLock = fn => async () => {
+  if (saving) { toast('いま書き出しています。終わるまで、お待ちください。'); return; }
+  saving = true;
+  try { await fn(); } finally { saving = false; }
+};
+
 // 全部の現場を、1つのファイルに書き出す（ブラウザのデータを消した・PC を替えるときの備え）
-async function saveAll() {
+const saveAll = saveLock(async () => {
   if (!store.sites.length) return;
   try {
     const items = [], missing = [];
@@ -323,7 +325,7 @@ async function saveAll() {
     if (missing.length) toast(`全部の現場（${items.length} 現場）を書き出しましたが、${missing.length} 件のファイルがこのブラウザに残っておらず、入っていません：${missing.slice(0, 5).join('、')}${missing.length > 5 ? ' ほか' : ''}`, 'err');
     else toast(`全部の現場（${items.length} 現場）を、1つのファイルに書き出しました。会社の所定の場所に置いてください。`);
   } catch (e) { toast(`保存できませんでした：${e.message}`, 'err'); }
-}
+});
 
 // 全部の現場のファイルを開く：同じ現場は、ファイルの内容で置き換える。ファイルに無い現場は、そのまま残す
 async function openAll(items, failed = []) {
@@ -355,14 +357,14 @@ async function openAll(items, failed = []) {
   else if (n === items.length) toast(failed.length ? `${n} 現場を読み込みました（${failed.length} 現場は、壊れていて読めませんでした）。` : `${n} 現場を読み込みました。`, failed.length ? 'err' : undefined);
 }
 
-async function saveSite() {
+const saveSite = saveLock(async () => {
   const s = ctx.site;
   if (!s) return;
   try {
     const { files, missing } = await filesOf(s);
     // これまでに作った資料を、Excel と PDF にして「資料」フォルダに入れる（できなかったものは、あとで知らせる）
     const prog = h('p', { id: 'saveProg', class: 'msg' }, '資料（Excel・PDF）を作っています…');
-    const dlg = dialog({ title: '保存', body: h('div', {}, prog, h('p', { class: 'cap' }, '現場のデータ（JSON）と取り込んだファイルに加えて、これまでに作った資料を Excel と PDF にして、同じファイル（zip）の「資料」フォルダに入れます。')), buttons: [] });
+    const dlg = dialog({ title: '保存', body: h('div', {}, prog, h('p', { class: 'cap' }, '現場のデータ（JSON）と取り込んだファイルに加えて、これまでに作った資料を Excel と PDF にして、同じファイル（zip）の「資料」フォルダに入れます。')), buttons: [], closable: false });
     let made = { docs: [], failed: [], total: 0 };
     let buf;
     try {
@@ -376,7 +378,7 @@ async function saveSite() {
     else toast(`現場ファイルを書き出しました（現場のデータと、資料の Excel・PDF ${made.docs.length} 件）。`);
   } catch (e) { toast(`保存できませんでした：${e.message}`, 'err'); return; }
   if (prefs().ask === 'on') senderDlg(); // 保存のあと：送信者を入れて、報告メールの本文を作れる
-}
+});
 
 async function openSite() {
   const [file] = await pickFiles('.zip,.json');
@@ -402,15 +404,14 @@ async function openSite() {
       // （元の現場と同じファイルを指したままにすると、片方を削除したときに、もう片方のファイルも消えてしまう）
       const map = new Map();
       site = clone(site); site.id = uid();
-      for (const d of site.docs) for (const r of allRevs(d)) {
-        if (!r.file?.id) continue;
-        if (!map.has(r.file.id)) {
-          const nid = uid(), src = inZip.get(r.file.id);
-          const blob = src ? new Blob([src.data]) : await db.getFile(r.file.id);
+      for (const f of fileRefs(site)) {
+        if (!map.has(f.id)) {
+          const nid = uid(), src = inZip.get(f.id);
+          const blob = src ? new Blob([src.data]) : await db.getFile(f.id);
           if (blob) await db.putFile(nid, blob);
-          map.set(r.file.id, nid);
+          map.set(f.id, nid);
         }
-        r.file.id = map.get(r.file.id);
+        f.id = map.get(f.id);
       }
     } else {
       // 置き換え：先に新しいファイルを書き、一覧を保存できてから、要らなくなったものだけを消す

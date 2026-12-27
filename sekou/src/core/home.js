@@ -119,23 +119,23 @@ export function homeSummary(site, iso = today()) {
 //   items：{ kind, name, state: 'done'（できた）／'doing'（書きかけ）／'yet'（まだ）／'opt'（無くてもよい）, note, id（あれば、開く資料）, date }
 //   state（段）：'done'／'now'（つぎにする段）／'yet'。つぎにする段＝いちばん後のできた段より後ろの、最初の段（指示書や KYシートを使わない現場で、朝の段に止まらないように）
 export function dayFlow(site, iso = today()) {
-  const mine = (site.daily || []).find(d => d.date === iso);
+  const mine = (site.daily || []).filter(d => d.date === iso);   // 昼・夜で2件以上あるときは、合わせて見る
   const docOf = (tpl, date) => [...(site.docs || [])].reverse().find(d => d && d.tpl === tpl && d.status !== '廃止' && d.cur && d.cur.body && d.cur.body.date === date);
   const doc = (kind, tpl, name, date) => { const d = docOf(tpl, date); return { kind, name, state: d ? 'done' : 'yet', note: '', id: d ? d.id : '', date }; };
-  const photos = (mine && mine.photos || []).length, prog = Object.keys(mine && mine.prog || {}).length;
+  const photos = mine.reduce((n, d) => n + (d.photos || []).length, 0), prog = new Set(mine.flatMap(d => Object.keys(d.prog || {}))).size;
   // 進捗を入れる作業が無い日（1日刻みの工程表が無い、その日の作業が無い）は、進捗は無くてよい
   const hasProg = (site.schedules || []).some(s => s.unit === 'day' && tasksOnDate(s, iso).some(named));
   const nx = nextFromSchedule(site, iso);
-  const at = mine && mine.mailed ? new Date(mine.mailed) : null;
+  const mailed = mine.map(d => d.mailed || '').sort().pop(), at = mailed ? new Date(mailed) : null;
   const stages = [
     { name: '朝礼まで', items: [doc('shiji', 'shiji', '作業指示書', iso), doc('ky', 'ky', 'KYシート', iso)] },
     { name: '作業中', items: [{ kind: 'photo', name: '写真', state: photos ? 'done' : 'opt', note: `${photos}枚` }, { kind: 'progress', name: '作業の進捗', state: prog ? 'done' : hasProg ? 'yet' : 'opt', note: prog ? `${prog}件` : hasProg ? '' : '対象なし' }] },
-    { name: '作業が終わったら', items: [{ kind: 'daily', name: '日報', state: !mine ? 'yet' : String(mine.work || '').trim() ? 'done' : 'doing', note: '' }] },
+    { name: '作業が終わったら', items: [{ kind: 'daily', name: '日報', state: !mine.length ? 'yet' : mine.every(d => String(d.work || '').trim()) ? 'done' : 'doing', note: '' }] },
     { name: '帰る前に', items: [{ kind: 'report', name: '報告メール', state: at ? 'done' : 'yet', note: at && !Number.isNaN(+at) ? `${at.getHours()}:${String(at.getMinutes()).padStart(2, '0')}` : '' },
       ...(nx ? [doc('nextShiji', 'shiji', `${md(nx.date)}の作業指示書`, nx.date)] : [])] }
   ];
   const need = g => g.items.filter(i => i.state !== 'opt');
-  const active = !!mine || stages[0].items.some(i => i.id) || (site.schedules || []).some(s => tasksOnDate(s, iso).some(named));
+  const active = mine.length > 0 || stages[0].items.some(i => i.id) || (site.schedules || []).some(s => tasksOnDate(s, iso).some(named));
   let last = -1;
   stages.forEach((g, n) => { g.state = (need(g).length ? need(g) : g.items).every(i => i.state === 'done') ? 'done' : 'yet'; if (need(g).some(i => i.state !== 'yet')) last = n; });
   const from = last < 0 ? 0 : stages[last].state === 'done' ? last + 1 : last;

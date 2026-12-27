@@ -1,13 +1,13 @@
 // 日報・月報：日報の入力と出力（日報・現場用日報）、月報（工事月報）
-import { h, clear, formGrid, tableEdit, confirmDlg, toast, preview } from './ui.js';
-import { addPhotos, photoUrls, photoBytes } from './photo.js';
+import { h, clear, once, formGrid, tableEdit, confirmDlg, toast, preview } from './ui.js';
+import { addPhotos, thumb, photoUrls, photoBytes } from './photo.js';
 import { WORKER_COLS, PHOTO_MAX, newDaily, newWorker, dailyTotals, draftFromSchedule, nextFromSchedule, addLines, monthlyReport, carryDaily, workerHours, isOvernight } from '../core/daily.js';
 import { dailyHtml, monthlyHtml } from '../core/report.js';
 import { dailyXl, monthlyXl } from '../core/report_xlsx.js';
 import { reportWorkbook } from './html_xlsx.js';
-import { siteLabel } from '../core/model.js';
+import { siteLabel, sekoshaOf } from '../core/model.js';
 import { today, fmtDate, fmtMD, fmtYM, youbi, safeName } from '../core/util.js';
-import { linkedTasks, setDailyProgress, syncDaily, plannedOnDate, adoptDailyMarks } from '../core/link.js';
+import { linkedTasks, setDailyProgress, syncDaily, plannedOnDate, planTitle, planCrew, adoptDailyMarks } from '../core/link.js';
 import { taskStatus, baseDate, validDate } from '../core/schedule.js';
 
 const DAILY_FIELDS = [
@@ -74,8 +74,8 @@ function daily(root, ctx) {
   };
   const drawPlan = () => {
     plan.replaceChildren(...plannedOnDate(site, d).flatMap(({ s, rows, crew }) => [
-      h('h4', {}, `${s.name}（時間刻み）の、この日の予定`),
-      crew ? h('p', { class: 'msg' }, `入場の予定：${[crew.people !== '' && crew.people != null ? `${crew.people}人` : '', crew.cars !== '' && crew.cars != null ? `車両 ${crew.cars}台` : '', crew.memo || ''].filter(Boolean).join('　')}`) : null,
+      h('h4', {}, `${planTitle(s.name)}の、この日の予定`),
+      crew ? h('p', { class: 'msg' }, `入場の予定：${planCrew(crew)}`) : null,
       rows.length ? h('div', { class: 'scroll' }, h('table', { class: 'edit view' },
         h('thead', {}, h('tr', {}, ['時間', '区分', '作業内容', '担当'].map(x => h('th', {}, x)))),
         h('tbody', {}, rows.map(({ t, time }) => h('tr', {}, h('td', {}, time), h('td', {}, t.kubun || ''), h('td', {}, t.name), h('td', {}, t.tanto || '')))))) : null,
@@ -106,9 +106,9 @@ function daily(root, ctx) {
   // 写真：日報（印刷・PDF・Excel）の最後に、2枚ずつ横に並べて出す
   d.photos = Array.isArray(d.photos) ? d.photos : [];
   const photos = h('div', { id: 'dailyPhotos' });
-  const urls = new Map(); // 画面に出す小さい絵（id → URL）
+  const blobs = new Map(); // 写真の中身（id → Blob。無ければ null）
   const drawPhotos = async () => {
-    for (const p of d.photos) if (!urls.has(p.id)) { const b = await ctx.files.blob(p.id).catch(() => null); urls.set(p.id, b ? URL.createObjectURL(b) : ''); }
+    for (const p of d.photos) if (!blobs.has(p.id)) { blobs.set(p.id, await ctx.files.blob(p.id).catch(() => null)); }
     const pick = h('input', { type: 'file', accept: 'image/*', multiple: true, 'aria-label': '写真を選ぶ', style: { display: 'none' }, onchange: async e => {
       try {
         const { added, over } = await addPhotos(ctx, d, e.target.files);
@@ -121,7 +121,7 @@ function daily(root, ctx) {
     clear(photos).append(...[ // null を append すると「null」の字が出るので、除く
       h('p', { class: 'msg' }, `現場の写真を貼ると、日報（印刷・PDF・Excel）の最後に、2枚ずつ横に並べて出します。取り込むときに、長い辺を 1600 ピクセルに小さくします（元の写真は変わりません）。`),
       d.photos.length ? h('div', { class: 'photos' }, d.photos.map((p, n) => h('figure', {},
-        urls.get(p.id) ? h('img', { src: urls.get(p.id), alt: p.cap || p.name || `写真${n + 1}` }) : h('div', { class: 'noimg' }, '写真のファイルが見つかりません'),
+        blobs.get(p.id) ? thumb(blobs.get(p.id), p.cap || p.name || `写真${n + 1}`) : h('div', { class: 'noimg' }, '写真のファイルが見つかりません'),
         h('figcaption', {},
           h('input', { type: 'text', value: p.cap || '', placeholder: '写真の説明（例：レール据付 完了）', 'aria-label': `写真${n + 1} の説明`, oninput: e => { p.cap = e.target.value; ctx.save(); } }),
           h('div', { class: 'bar' },
@@ -141,9 +141,9 @@ function daily(root, ctx) {
       h('button', { 'data-act': 'dailyCopy', title: '設備名称と作業者を引き継いで、今日の日報を作る（時間外は 0 に戻します。内容・作業の文は引き継ぎません）', onclick: () => add(d) }, '作業者を引き継いで追加'),
       h('button', { class: 'danger', 'data-act': 'dailyDel', onclick: async () => { if (await confirmDlg(`${fmtDate(d.date) || '日付なし'} の日報を削除します。${Object.keys(d.prog || {}).length ? '\nこの日報で入れた進捗率は、工程表から取り消します（残りの日報の値に戻ります）。' : ''}`, '削除する', true)) { site.daily = site.daily.filter(x => x.id !== d.id); syncDaily(site, d); ctx.ui.dailyId = null; ctx.save(); ctx.render(); if ((d.photos || []).length) ctx.files.drop(d.photos.map(p => p.id)); } } }, '削除'),
       h('div', { class: 'spacer' }),
-      h('button', { 'data-act': 'dailyXlsx', onclick: async () => ctx.xlsx(`${name('日報')}.xlsx`, await reportWorkbook(dailyXl(site, d, { urls: await photoUrls(ctx, d), bytes: await photoBytes(ctx, d) }))) }, 'Excel'),
+      h('button', { 'data-act': 'dailyXlsx', onclick: once(async () => ctx.xlsx(`${name('日報')}.xlsx`, await reportWorkbook(dailyXl(site, d, { urls: await photoUrls(ctx, d), bytes: await photoBytes(ctx, d) })))) }, 'Excel'),
       h('button', { 'data-act': 'dailyAl', onclick: () => preview('現場用日報', dailyHtml(site, d, 'al')) }, '現場用日報'),
-      h('button', { class: 'primary', 'data-act': 'dailyPrint', onclick: async () => preview('日報', dailyHtml(site, d, 'houkoku', { photos: await photoUrls(ctx, d) })) }, '日報（印刷・PDF）')),
+      h('button', { class: 'primary', 'data-act': 'dailyPrint', onclick: once(async () => { preview('日報', dailyHtml(site, d, 'houkoku', { photos: await photoUrls(ctx, d) })); }) }, '日報（印刷・PDF）')),
     h('section', { class: 'card' }, h('h3', {}, '作業の内容'),
       h('div', { class: 'bar' }, h('button', { 'data-act': 'dailyDraft', title: '工程表の、この日の作業を「本日の作業内容」に、次に作業のある日の作業を「次回作業」に入れる（もう入っている行は足しません）', onclick: () => {
         if (!validDate(d.date)) { toast('先に、作業日を入れてください。', 'err'); return; }
@@ -163,7 +163,7 @@ function daily(root, ctx) {
     h('section', { class: 'card' }, h('h3', {}, '工程表の作業（この日）'), link, plan),
     h('section', { class: 'card' }, h('h3', {}, `写真（${PHOTO_MAX}枚まで）`), photos),
     h('section', { class: 'card' }, h('h3', {}, '作業者'),
-      tableEdit({ cols: WORKER_VIEW_COLS, rows: d.workers, onChange: () => { ctx.save(); drawSum(); }, newRow: () => { const last = d.workers[d.workers.length - 1]; return newWorker(last ? { company: last.company, from: last.from, to: last.to, rest: last.rest } : { company: '株式会社APT' }); }, addLabel: '作業者を追加', empty: '作業者はまだいません。' }),
+      tableEdit({ cols: WORKER_VIEW_COLS, rows: d.workers, onChange: () => { ctx.save(); drawSum(); }, newRow: () => { const last = d.workers[d.workers.length - 1]; return newWorker(last ? { company: last.company, from: last.from, to: last.to, rest: last.rest } : { company: sekoshaOf(site.info) }); }, addLabel: '作業者を追加', empty: '作業者はまだいません。' }),
       sum));
   drawSum(); drawLink(); drawPlan(); drawDup(); drawPhotos();
   // ホームの「今日の流れ」から来たとき：写真・進捗の所まで送る
@@ -187,7 +187,7 @@ function monthly(root, ctx) {
   const m = site.monthly[ym];
   root.append(
     h('div', { class: 'bar' }, pick, h('div', { class: 'spacer' }),
-      h('button', { 'data-act': 'monthlyXlsx', onclick: async () => ctx.xlsx(`工事月報_${safeName(siteLabel(site))}_${ym.replace('-', '')}.xlsx`, await reportWorkbook(monthlyXl(site, ym))) }, 'Excel'),
+      h('button', { 'data-act': 'monthlyXlsx', onclick: once(async () => ctx.xlsx(`工事月報_${safeName(siteLabel(site))}_${ym.replace('-', '')}.xlsx`, await reportWorkbook(monthlyXl(site, ym)))) }, 'Excel'),
       h('button', { class: 'primary', 'data-act': 'monthlyPrint', onclick: () => preview('工事月報', monthlyHtml(site, ym)) }, '印刷・PDF')),
     h('section', { class: 'card' }, h('h3', {}, `${fmtYM(ym)} の集計（日報から自動）`),
       h('div', { class: 'stats' },

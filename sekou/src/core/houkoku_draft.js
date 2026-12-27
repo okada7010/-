@@ -15,7 +15,12 @@ const hm = m => `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60)
 export function hkDraft(site, b, now = today()) {
   const i = site?.info || {}, out = {};
   const put = (k, v) => { if (S(v).trim()) out[k] = S(v).trim(); };
-  const dayOf = d => (isYmd(d) ? (site?.daily || []).find(x => x.date === d) : null) || null;
+  // その日の日報。昼・夜で2件以上あるときは、作った順に合わせて1つにする（設備・内容は、はじめに書いてあるもの）
+  const dayOf = d => {
+    const all = isYmd(d) ? (site?.daily || []).filter(x => x.date === d) : [];
+    const first = k => S(all.map(x => x[k]).find(v => S(v).trim()));
+    return all.length ? { setsubi: first('setsubi'), naiyo: first('naiyo'), work: all.map(x => S(x.work)).join('\n'), workers: all.flatMap(x => x.workers || []) } : null;
+  };
   const d1 = dayOf(b?.date1), d2 = dayOf(b?.date2), days = [d1, d2].filter(Boolean);
   const last = [b?.date1, b?.date2].filter(isYmd).sort().at(-1) || '';
   put('hakko', now < last ? last : now);                                         // 発行日は作成した日。作業日より前にしない
@@ -23,16 +28,16 @@ export function hkDraft(site, b, now = today()) {
   put('tanto', i.kyakuTanto);
   put('setsubi', (d1 && d1.setsubi) || [i.maker, i.kata].filter(Boolean).join('　'));
   put('naiyo', (d1 && d1.naiyo) || i.koji);
-  // 開始・終了：その日の作業者の、いちばん早い開始と、いちばん遅い終了
+  // 開始・終了：その日の作業者の、いちばん早い開始と、いちばん遅い終了（終了が開始より前なら、翌日の時刻として比べる）
   const span = (d, n) => {
-    const t = k => (d.workers || []).map(w => toMin(S(w?.[k]))).filter(x => !Number.isNaN(x));
-    const from = t('from'), to = t('to');
+    const t = d.workers.map(w => { const a = toMin(S(w?.from)), z = toMin(S(w?.to)); return [a, z < a ? z + 1440 : z]; });
+    const from = t.map(x => x[0]).filter(x => !Number.isNaN(x)), to = t.map(x => x[1]).filter(x => !Number.isNaN(x));
     if (from.length) put(`start${n}`, hm(Math.min(...from)));
-    if (to.length) put(`end${n}`, hm(Math.max(...to)));
+    if (to.length) put(`end${n}`, hm(Math.max(...to) % 1440));
   };
   if (d1) span(d1, 1);
   if (d2) { put('naiyo2', d2.naiyo); span(d2, 2); }
-  const ws = [...new Set(days.flatMap(d => (d.workers || []).map(w => S(w?.name).trim()).filter(Boolean)))];
+  const ws = [...new Set(days.flatMap(d => d.workers.map(w => S(w?.name).trim()).filter(Boolean)))];
   put('sagyosha', days.length ? ws.join('\n') : i.sekinin);
   put('sagyo', days.flatMap(d => bullets(d.work)).join('\n'));
   return out;

@@ -22,6 +22,13 @@ export async function shrinkImage(file) {
   return { blob, w, h };
 }
 
+// 画面に出す小さい絵。写真の置き場所（URL）は、絵を読み終えたら放す（放さないと、開くたびにメモリが増える）
+export function thumb(blob, alt) {
+  const img = document.createElement('img'), url = URL.createObjectURL(blob), free = () => URL.revokeObjectURL(url);
+  img.alt = alt; img.onload = free; img.onerror = free; img.src = url;
+  return img;
+}
+
 // 写真を足す（d：日報、または作業報告書の本文。max：枚数の上限）。足した枚数と、入りきらなかった枚数を返す
 export async function addPhotos(ctx, d, fileList, max = PHOTO_MAX) {
   d.photos = Array.isArray(d.photos) ? d.photos : [];

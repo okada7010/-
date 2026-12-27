@@ -246,7 +246,9 @@ table.edit th.tail, table.edit td.tail { padding: 0; width: 60%; } table.edit th
 #schedKpi .kpi > div { min-width: 96px; }
 #schedKpi .kpi > div.wide { min-width: 200px; }
 /* 一覧の短い列（番号・種別・版・日付）は折り返さない。表は横にスクロールする */
-table.edit td.nw { white-space: nowrap; } table.edit td.src { min-width: 9em; }
+/* 操作のボタンは2段に折り返す（幅 1280 の画面で、改訂・履歴・× まで横スクロールなしで見える） */
+table.docs td.ops { white-space: normal; min-width: 206px; } table.docs td.src { min-width: 7.5em; }
+table.edit td.nw { white-space: nowrap; } table.edit:not(.docs) td.src { min-width: 9em; }
 /* 表の中の、計算して見せるだけの欄（作業者の時間など） */
 table.edit td.calc { padding: 5px 8px; white-space: nowrap; color: var(--sub); text-align: right; }
 table.edit td.calc.warn { color: var(--warn); font-weight: 700; }

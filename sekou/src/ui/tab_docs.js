@@ -1,5 +1,5 @@
 // 図面・仕様書／施工資料：取り込み、型から作成、修正、改訂（版）、発行、台帳、取り出し
-import { h, clear, control, formGrid, tableEdit, dialog, confirmDlg, toast, download, pickFiles, preview } from './ui.js';
+import { h, clear, once, control, formGrid, tableEdit, dialog, confirmDlg, toast, download, pickFiles, preview } from './ui.js';
 import * as db from './db.js';
 import { DOC_GROUPS, DOC_TYPES, DOC_STATUS, ISSUE_PURPOSE, siteLabel } from '../core/model.js';
 import { newDoc, autoDocNo, revUp, allRevs, revLabel, revFiles, newIssue, issueGroup, docFolder, exportName } from '../core/docs.js';
@@ -9,7 +9,7 @@ import { docWorkbook } from '../core/forms_xlsx.js';
 import { sealPng } from './seal.js';
 import { hkChecks, hkLayout, hkFileName, hkParts, HK_PHOTO_MAX, HK_BESSHI_MIN } from '../core/houkoku.js';
 import { hkDraft, hkMemo, hkDraftRows, hkApplyDraft, HK_MEMO_FORMAT } from '../core/houkoku_draft.js';
-import { addPhotos, rotatePhoto, photoUrls, hkPhotoBytes } from './photo.js';
+import { addPhotos, thumb, rotatePhoto, photoUrls, hkPhotoBytes } from './photo.js';
 import { ledgerXl, docXl } from '../core/report_xlsx.js';
 import { reportWorkbook } from './html_xlsx.js';
 import { zipFiles } from '../core/archive.js';
@@ -32,7 +32,7 @@ export function renderDocs(root, ctx, group) {
       h('button', { 'data-act': 'docIssue', title: 'チェックを付けた文書を発行する（発行の記録と、図書発行通知書を作る）', onclick: () => issue(ctx, group, sel) }, '発行'),
       h('div', { class: 'spacer' }),
       h('button', { 'data-act': 'docZip', title: 'チェックを付けた文書（なければ全部）のファイルを、種別ごとのフォルダに分けて取り出す', onclick: () => exportZip(ctx, group, sel) }, 'ファイルをまとめて取り出す'),
-      h('button', { 'data-act': 'docLedgerXlsx', onclick: async () => ctx.xlsx(`${safeName(label)}台帳_${safeName(siteLabel(site))}.xlsx`, await reportWorkbook(ledgerXl(site, group))) }, '台帳 Excel'),
+      h('button', { 'data-act': 'docLedgerXlsx', onclick: once(async () => ctx.xlsx(`${safeName(label)}台帳_${safeName(siteLabel(site))}.xlsx`, await reportWorkbook(ledgerXl(site, group)))) }, '台帳 Excel'),
       h('button', { 'data-act': 'docLedger', onclick: () => preview(`${label} 台帳`, ledgerHtml(site, group), { landscape: true }) }, '台帳 印刷・PDF')),
     h('p', { class: 'cap' }, group === 'zumen'
       ? '図面・仕様書のファイル（PDF・Excel・CAD など）を取り込み、番号と版を付けて管理します。直したファイルは「改訂」で入れ替えます（前の版も残ります）。図面そのものの編集は、CAD などで行ってください。'
@@ -50,8 +50,8 @@ export function renderDocs(root, ctx, group) {
           h('td', { class: 'cap src' }, d.tpl ? 'このツールで作成' : d.cur.file ? `${d.cur.file.name}（${kb(d.cur.file.size)}）` : 'ファイルなし'),
           h('td', { class: 'ops' },
             d.tpl ? h('button', { 'data-act': 'docEdit', onclick: () => editBody(ctx, d) }, '書く・直す') : h('button', { 'data-act': 'docGet', disabled: !d.cur.file, onclick: () => getFile(d, d.cur) }, '取り出す'),
-            d.tpl ? h('button', { 'data-act': 'docPrint', onclick: () => showDoc(ctx, d) }, '印刷') : null,
-            d.tpl ? h('button', { 'data-act': 'docXlsx', title: 'この資料を Excel にする', onclick: () => docXlsx(ctx, d) }, 'Excel') : null,
+            d.tpl ? h('button', { 'data-act': 'docPrint', onclick: once(() => showDoc(ctx, d)) }, '印刷') : null,
+            d.tpl ? h('button', { 'data-act': 'docXlsx', title: 'この資料を Excel にする', onclick: once(() => docXlsx(ctx, d)) }, 'Excel') : null,
             h('button', { 'data-act': 'docMeta', onclick: () => editMeta(ctx, d) }, '項目'),
             h('button', { 'data-act': 'docRev', onclick: () => revise(ctx, d) }, '改訂'),
             h('button', { 'data-act': 'docHist', onclick: () => history(ctx, d) }, '履歴'),
@@ -168,10 +168,10 @@ async function showDoc(ctx, d, r) {
 // 作業報告書：写真（詳細の下に、2枚1組で出る）
 function hkPhotoPart(ctx, b, onChange) {
   b.photos = Array.isArray(b.photos) ? b.photos : [];
-  const box = h('div', { id: 'hkPhotos' }), urls = new Map(); // 画面に出す小さい絵（id → URL）
+  const box = h('div', { id: 'hkPhotos' }), blobs = new Map(); // 写真の中身（id → Blob。無ければ null）
   const changed = () => { ctx.save(); onChange(); };
   const draw = async () => {
-    for (const p of b.photos) if (!urls.has(p.id)) { const blob = await ctx.files.blob(p.id).catch(() => null); urls.set(p.id, blob ? URL.createObjectURL(blob) : ''); }
+    for (const p of b.photos) if (!blobs.has(p.id)) { blobs.set(p.id, await ctx.files.blob(p.id).catch(() => null)); }
     const pick = h('input', { type: 'file', accept: 'image/*', multiple: true, 'aria-label': '写真を選ぶ', style: { display: 'none' }, onchange: async e => {
       try {
         const { added, over } = await addPhotos(ctx, b, e.target.files, HK_PHOTO_MAX);
@@ -185,7 +185,7 @@ function hkPhotoPart(ctx, b, onChange) {
     clear(box).append(...[
       h('p', { class: 'msg' }, '写真は、詳細の下に2枚1組で左右に並べ、上に「状況写真①　作業前」の形の見出しを付けます。並べた順（指定が無ければ、作業前 → 新旧部品 → 作業後）に番号が付き、大きさは全部同じになります（縦横比が少し違う写真は、引き伸ばさずに端を少し切ります）。'),
       b.photos.length ? h('div', { class: 'photos' }, b.photos.map((p, n) => h('figure', {},
-        urls.get(p.id) ? h('img', { src: urls.get(p.id), alt: p.cap || `写真${n + 1}` }) : h('div', { class: 'noimg' }, '写真のファイルが見つかりません'),
+        blobs.get(p.id) ? thumb(blobs.get(p.id), p.cap || `写真${n + 1}`) : h('div', { class: 'noimg' }, '写真のファイルが見つかりません'),
         h('figcaption', {},
           h('input', { type: 'text', value: p.cap || '', placeholder: '説明（例：作業前）', 'aria-label': `写真${n + 1} の説明`, oninput: e => { p.cap = e.target.value; changed(); } }),
           h('div', { class: 'bar' },
@@ -322,7 +322,7 @@ export function editBody(ctx, d) {
   if (check) parts.push(check.box);
   dlg = dialog({
     title: `${d.title || tpl.name}`, wide: true, body: h('div', { class: 'docedit' }, parts),
-    buttons: [{ label: '閉じる', onClick: () => { ctx.render(); } }, { label: 'Excel', onClick: () => { docXlsx(ctx, d); return false; } }, { label: '印刷・PDF', primary: true, onClick: () => { showDoc(ctx, d); return false; } }]
+    buttons: [{ label: '閉じる', onClick: () => { ctx.render(); } }, { label: 'Excel', onClick: async () => { await docXlsx(ctx, d); return false; } }, { label: '印刷・PDF', primary: true, onClick: async () => { await showDoc(ctx, d); return false; } }]
   });
 }
 

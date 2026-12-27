@@ -1,5 +1,5 @@
 // 現場情報：入力、取り込み（Excel・CSV・JSON）、出力
-import { h, formGrid, tableEdit, dialog, toast, pickFiles, preview } from './ui.js';
+import { h, once, formGrid, tableEdit, dialog, toast, pickFiles, preview } from './ui.js';
 import { readTableFile } from './importer.js';
 import { INFO_FIELDS, EQUIP_COLS, siteLabel, equipFromRows, equipFromJson } from '../core/model.js';
 import { labelPairs, parseDateCell } from '../core/table.js';
@@ -15,7 +15,7 @@ export function render(root, ctx) {
     h('div', { class: 'bar' },
       h('button', { 'data-act': 'infoImport', onclick: () => importInfo(ctx) }, '取り込み（Excel・CSV・JSON）'),
       h('div', { class: 'spacer' }),
-      h('button', { 'data-act': 'infoXlsx', onclick: async () => ctx.xlsx(`現場情報_${safeName(siteLabel(site))}.xlsx`, await reportWorkbook(infoXl(site))) }, 'Excel'),
+      h('button', { 'data-act': 'infoXlsx', onclick: once(async () => ctx.xlsx(`現場情報_${safeName(siteLabel(site))}.xlsx`, await reportWorkbook(infoXl(site)))) }, 'Excel'),
       h('button', { 'data-act': 'infoPrint', class: 'primary', onclick: () => preview('現場情報', infoHtml(site)) }, '印刷・PDF')),
     h('p', { class: 'cap' }, 'ここに入れた客先名・工事名・工期・担当は、工程表・日報・月報・施工資料の見出しに入ります。'));
   for (const g of [...new Set(INFO_FIELDS.map(f => f.group))]) {

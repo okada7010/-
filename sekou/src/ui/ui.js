@@ -24,6 +24,15 @@ function add(el, kids) {
     else el.append(k instanceof Node ? k : document.createTextNode(String(k)));
   }
 }
+// ボタンを押したときの、時間のかかる処理：終わるまで、もう一度押されても動かさない。失敗したら、画面に知らせる
+export function once(fn) {
+  let busy = false;
+  return async e => {
+    if (busy) return;
+    busy = true;
+    try { await fn(e); } catch (err) { toast(err?.message || String(err), 'err'); } finally { busy = false; }
+  };
+}
 export function clear(el) { el.replaceChildren(); return el; }
 
 // 入力欄を1つ作る。def: {type:'text'|'date'|'time'|'number'|'area'|'select'|'month', opts, ph}
@@ -122,14 +131,15 @@ export function tableEdit({ cols, rows, onChange, newRow, filter, rowClass, addL
 
 // ダイアログ。buttons: [{label, primary, danger, onClick}]　onClick が false を返すと閉じない
 const openDialogs = []; // 開いているダイアログ（最後が、いちばん手前）
-export function dialog({ title, body, buttons = [{ label: '閉じる' }], wide }) {
+// closable: false … 処理の途中の表示。×・Esc では閉じない（呼んだ側が close() で閉じる）
+export function dialog({ title, body, buttons = [{ label: '閉じる' }], wide, closable = true }) {
   const prev = document.activeElement;
   const close = () => {
     wrap.remove(); document.removeEventListener('keydown', onKey, true);
     const i = openDialogs.indexOf(wrap); if (i >= 0) openDialogs.splice(i, 1);
     prev?.focus?.();
   };
-  const onKey = e => { if (e.key === 'Escape' && openDialogs[openDialogs.length - 1] === wrap) { e.stopPropagation(); close(); } };
+  const onKey = e => { if (e.key === 'Escape' && openDialogs[openDialogs.length - 1] === wrap) { e.stopPropagation(); if (closable) close(); } };
   let busy = false; // 処理の途中でもう一度押されても、二重に実行しない
   const foot = h('div', { class: 'foot' }, buttons.map(b => h('button', {
     class: b.primary ? 'primary' : b.danger ? 'danger' : '',
@@ -142,7 +152,7 @@ export function dialog({ title, body, buttons = [{ label: '閉じる' }], wide }
     }
   }, b.label)));
   const dlg = h('div', { class: 'dlg' + (wide ? ' wide' : ''), role: 'dialog', 'aria-modal': 'true', 'aria-label': title },
-    h('div', { class: 'head' }, h('b', {}, title), h('button', { class: 'x', 'aria-label': '閉じる', onclick: close }, '×')),
+    h('div', { class: 'head' }, h('b', {}, title), closable ? h('button', { class: 'x', 'aria-label': '閉じる', onclick: close }, '×') : null),
     h('div', { class: 'body' }, body), foot);
   const wrap = h('div', { class: 'modal' }, dlg);
   document.body.append(wrap);

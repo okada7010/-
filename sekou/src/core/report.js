@@ -5,7 +5,7 @@ import { scheduleDays, scheduleSpan, slotsPerDay, barRange, kubunList, crewNote,
 import { dayDiff } from './util.js';
 import { dailyTotals, workerHours, monthlyReport } from './daily.js';
 import { isOverdue } from './todo.js';
-import { allRevs, revLabel } from './docs.js';
+import { allRevs, revLabel, issueGroup } from './docs.js';
 import { TEMPLATES } from './templates.js';
 import { crewWithDaily, dailyAllProgress } from './link.js';
 import { FORMS_CSS, shijiHtml, kyHtml } from './forms.js';
@@ -515,6 +515,16 @@ export function ledgerHtml(site, group) {
   const h = head(`${DOC_GROUPS[group]}台帳`, [...basic(i), ['担当', i.tanto]], { stamps: false, right: `${fmtDate(today())}現在`, co: sekoshaOf(i) })
     + list(LEDGER_PAPER.map(([label, w, cls]) => ({ label, cls, w: `${w}%` })),
       docs.map(d => [nobr(d.no), nobr(d.type), esc(d.title), esc(revLabel(d.cur.rev)), fmtDate(d.cur.date), nl2br(d.cur.note), nobr(d.status), fmtDate(d.cur.issued), esc(d.cur.file?.name || '')]), '該当なし');
+  return sheet(h);
+}
+
+// 発行の記録の一覧（台帳の Excel の2枚目。記録が無ければ空）
+export function issuesHtml(site, group) {
+  const i = site.info, rows = (site.issues || []).filter(x => issueGroup(site, x) === group).flatMap(x => (x.items || []).map(it => [x, it]));
+  if (!rows.length) return '';
+  const h = head('発行の記録', [...basic(i), ['担当', i.tanto]], { stamps: false, right: `${fmtDate(today())}現在`, co: sekoshaOf(i) })
+    + list([['発行番号', 8, 'c'], ['発行日', 12, 'c'], ['発行先', 17], ['目的', 8, 'c'], ['番号', 9, 'c'], ['名称', 24], ['版', 6, 'c'], ['備考', 16]].map(([label, w, cls]) => ({ label, cls, w: `${w}%` })),
+      rows.map(([x, it]) => [nobr(x.no), fmtDate(x.date), esc(x.to), esc(x.purpose), nobr(it.no), esc(it.title), esc(revLabel(it.rev)), nl2br(x.memo)]));
   return sheet(h);
 }
 

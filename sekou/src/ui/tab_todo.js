@@ -1,5 +1,5 @@
 // TODO（課題管理表）：入力、絞り込み、取り込み、出力
-import { h, tableEdit, toast, preview, download } from './ui.js';
+import { h, once, tableEdit, toast, preview, download } from './ui.js';
 import { importTable } from './importer.js';
 import { TODO_COLS, TODO_TARGETS, newTodo, isOverdue, matchTodo, filterTodos, todoStats, importTodos } from '../core/todo.js';
 import { TODO_STATUS, TODO_BUNRUI, siteLabel } from '../core/model.js';
@@ -66,7 +66,7 @@ export function render(root, ctx) {
       h('div', { class: 'spacer' }),
       h('button', { 'data-act': 'todoImport', onclick: () => importTable({ title: 'TODO の取り込み', targets: TODO_TARGETS, countOf: recs => importTodos({ todos: [] }, recs, 'replace'), onDone: (recs, mode) => { const n = importTodos(site, recs, mode); f.status = ''; ctx.save(); ctx.render(); toast(`${n} 件の TODO を取り込みました。`); } }) }, '取り込み（Excel・CSV）'),
       h('button', { 'data-act': 'todoCsv', onclick: () => download(name('csv'), toCSV([TODO_COLS.map(c => c.label), ...shown().map(t => TODO_COLS.map(c => t[c.k] ?? ''))]), 'text/csv') }, 'CSV'),
-      h('button', { 'data-act': 'todoXlsx', onclick: async () => ctx.xlsx(name('xlsx'), await reportWorkbook(todoXl(site, shown()))) }, 'Excel'),
+      h('button', { 'data-act': 'todoXlsx', onclick: once(async () => ctx.xlsx(name('xlsx'), await reportWorkbook(todoXl(site, shown())))) }, 'Excel'),
       h('button', { class: 'primary', 'data-act': 'todoPrint', onclick: () => preview('課題管理表（TODO）', todoHtml(site, shown()), { landscape: true }) }, '印刷・PDF')),
     h('p', { class: 'cap' }, '出力（CSV・Excel・印刷）は、いま表示している行だけを出します。期限切れは赤、完了は灰色で表示します。'),
     h('section', { class: 'card' }, table));

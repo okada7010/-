@@ -77,13 +77,17 @@ export function revFiles(rev) {
   return out;
 }
 
-// その現場が使っているファイルの id（文書のいまの版と過去の版、施工資料・日報の写真）
-export function fileIdsOf(site) {
-  const ids = new Set();
-  for (const d of site.docs || []) for (const r of allRevs(d)) for (const f of revFiles(r)) ids.add(f.id);
-  for (const d of site.daily || []) for (const p of d.photos || []) if (p?.id) ids.add(p.id); // 日報の写真
-  return [...ids];
+// その現場の、ファイルへの参照を全部（文書のいまの版と過去の版のファイル、作業報告書・日報の写真）。返すのは現場の中の { id, name, … } そのもの（id を書き換えられる）。
+// ファイルを持つ欄を増やしたら、ここに足す（保存・読み込み・削除は、みなここを見る）
+export function fileRefs(site) {
+  const photos = x => (Array.isArray(x?.photos) ? x.photos : []);
+  return [
+    ...(site.docs || []).flatMap(d => allRevs(d).flatMap(r => [r?.file, ...photos(r?.body)])),
+    ...(site.daily || []).flatMap(photos)
+  ].filter(f => f?.id);
 }
+// その現場が使っているファイルの id（同じものは1つ）
+export const fileIdsOf = site => [...new Set(fileRefs(site).map(f => f.id))];
 
 // 取り出すときのファイル名：番号_名称_第n版.拡張子
 export function exportName(doc, rev) {
