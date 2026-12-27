@@ -2,6 +2,10 @@
 import { h, field, toast } from './ui.js';
 import { PREFS, stdOf } from '../core/prefs.js';
 import { prefs, setPrefs } from './theme.js';
+import { usage } from './db.js';
+import { backupState } from '../core/backup.js';
+import { fmtDate, ymd } from '../core/util.js';
+import { siteLabel } from '../core/model.js';
 
 const change = part => { if (!setPrefs(part)) toast('画面に反映しましたが、このブラウザは設定を覚えられません（閉じると、元に戻ります）。', 'err'); };
 const row = k => {
@@ -14,6 +18,18 @@ const row = k => {
 };
 const card = (title, ...kids) => h('section', { class: 'card' }, h('h3', {}, title), kids);
 
+const mb = n => (n < 1024 * 1024 * 1024 ? `${(n / 1024 / 1024).toFixed(1)} MB` : `${(n / 1024 / 1024 / 1024).toFixed(1)} GB`);
+// ブラウザの保存場所：使っている量と、消されにくい設定か
+function storageCard() {
+  const box = h('div', { id: 'storage' }, h('p', { class: 'cap' }, '調べています…'));
+  usage().then(u => box.replaceChildren(...(u.used == null || !u.quota ? [h('p', { class: 'cap' }, 'このブラウザでは、使っている量を調べられません。')] : [
+    h('p', {}, h('b', {}, mb(u.used)), ` 使用中（使える量の目安 ${mb(u.quota)}）`),
+    h('div', { class: 'meter', role: 'img', 'aria-label': `使用量 ${(u.used / u.quota * 100).toFixed(1)}%` }, h('span', { style: { width: `${Math.min(100, Math.max(0.5, u.used / u.quota * 100))}%` } })),
+    u.used / u.quota > 0.8 ? h('p', { class: 'warnline' }, '⚠ 残りが少なくなっています。「全現場を保存」でファイルにしてから、終わった現場を削除してください。') : null,
+    h('p', { class: 'cap' }, u.kept ? 'PC の空きが少なくなっても、ブラウザが自動では消さない設定になっています。' : 'PC の空きが少なくなると、ブラウザが自動で消すことがあります。こまめに「保存」でファイルにしてください。')].filter(Boolean))));
+  return box;
+}
+
 export function render(root, ctx) {
   const mail = { sender: ctx.store.sender || '', long: ctx.store.mailLong === 'paste' ? 'paste' : 'eml' };
   root.append(h('div', { class: 'set' },
@@ -24,6 +40,9 @@ export function render(root, ctx) {
         field({ k: 'sender', label: '送信者', ph: '空なら、現場情報の当社担当' }, mail, () => { ctx.store.sender = mail.sender.trim(); ctx.saveApp(); }),
         field({ k: 'long', label: '本文が長いとき', type: 'select', opts: [['eml', '下書きファイルで開く（本文も入る）'], ['paste', '宛先と件名だけ開く（本文は貼り付け）']] }, mail, () => { ctx.store.mailLong = mail.long; ctx.saveApp(); })),
       row('ask')),
+    card('バックアップ', row('backup'),
+      ctx.store.sites.length ? h('ul', { class: 'bklist' }, ctx.store.sites.map(s => { const b = backupState(ctx.store, s.id); return h('li', {}, h('span', {}, siteLabel(s)), h('span', { class: 'cap' }, b.at ? `最後に保存した日 ${fmtDate(ymd(new Date(b.at)))}${b.since ? '（そのあと変更あり）' : ''}` : b.since ? 'まだファイルに保存していません' : '変更はありません')); })) : null,
+      h('h4', {}, 'ブラウザの保存場所'), storageCard()),
     card('設定の保存', h('div', { class: 'bar' },
       h('button', { 'data-act': 'prefsReset', onclick: () => { change(Object.fromEntries(PREFS.map(d => [d.k, stdOf(d)]))); ctx.render(); toast('設定を標準に戻しました（報告メールの送信者と「本文が長いとき」は、そのままです）。'); } }, '標準に戻す'),
       h('span', { class: 'cap' }, '設定は、このブラウザだけに覚えます。印刷・PDF・Excel の見た目は、変わりません。')))));

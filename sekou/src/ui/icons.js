@@ -1,6 +1,7 @@
 // 画面のアイコン（線の絵。24×24 のマスに、このツール用に描いたもの）。飾りなので、読み上げには出さない
 const P = {
   home: '<path d="M3.5 11.5 12 4.5l8.5 7"/><path d="M5.5 10.2v9.3h13v-9.3"/><path d="M10 19.5v-5h4v5"/>',
+  all: '<rect x="4" y="4.5" width="6.7" height="6.7" rx="1.4"/><rect x="13.3" y="4.5" width="6.7" height="6.7" rx="1.4"/><rect x="4" y="13.3" width="6.7" height="6.7" rx="1.4"/><rect x="13.3" y="13.3" width="6.7" height="6.7" rx="1.4"/>',
   info: '<path d="M12 20.5s-6.3-5.4-6.3-10.2a6.3 6.3 0 0 1 12.6 0c0 4.8-6.3 10.2-6.3 10.2z"/><circle cx="12" cy="10.3" r="2.3"/>',
   sched: '<path d="M4 6.5h8.5"/><path d="M8.5 12h11.5"/><path d="M5.5 17.5h8"/>',
   daily: '<rect x="5.5" y="5" width="13" height="15.5" rx="1.8"/><path d="M9.5 3.5h5v3h-5z"/><path d="M8.8 11.5h6.4"/><path d="M8.8 15.5h4.2"/>',

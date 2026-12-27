@@ -1,6 +1,6 @@
 // 日報の時間計算、工事の月報、工程表からの下書き
 import { uid, toMin, num, round2, fmtTime, fmtMD, youbi, addDays } from './util.js';
-import { siteLabel } from './model.js';
+import { sekoshaOf } from './model.js';
 import { tasksOnDate, validDate } from './schedule.js';
 
 export const WORKER_COLS = [
@@ -26,6 +26,21 @@ export const PHOTO_MAX = 4;
 // photos：[{ id（ファイル置き場の id）, name, cap（写真の説明）, w, h }]
 export function newDaily(date) {
   return { id: uid(), date: date || '', weather: '', setsubi: '', naiyo: '', work: '', next: '', issues: '', workers: [], prog: {}, photos: [] }; // prog：その日に入れた、工程表の作業の進捗率（作業の id → %）
+}
+
+// 天気：1回で選べる候補
+export const WEATHER = ['晴', '曇', '雨', '雪', '晴のち曇', '曇のち晴', '晴のち雨', '曇のち雨', '雨のち晴'];
+// 工程表の「天候」の欄（1日のマスがせまい）に出す字：「○のち○」なら、作業への影響が重いほうの1字。ほかは、そのまま
+export const skyMark = w => (/のち|時々|一時/.test(w || '') ? [...'雪雨曇晴'].find(c => w.includes(c)) || w : w || '');
+
+// 作業者の会社・氏名の候補（入力欄に出す）：これまでの日報に入れたもの、現場情報、工程表の担当。重なりは除く
+export function workerLists(site) {
+  const i = site.info || {}, ws = (site.daily || []).flatMap(d => d.workers || []);
+  const uniq = xs => [...new Set(xs.map(x => String(x || '').trim()).filter(Boolean))];
+  return {
+    company: uniq([...ws.map(w => w.company), sekoshaOf(i), ...String(i.kyoryoku || '').split(/\r?\n/), ...(site.schedules || []).flatMap(s => (s.tasks || []).map(t => t.tanto))]),
+    name: uniq([...ws.map(w => w.name), i.sekinin, i.tanto])
+  };
 }
 
 // 作業時間（h）＝ 終了 − 開始 − 休憩。終了が開始より前なら、日をまたぐ勤務（夜間工事）とみなす。読めない・マイナスは 0

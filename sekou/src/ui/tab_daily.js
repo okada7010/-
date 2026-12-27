@@ -1,7 +1,7 @@
 // 日報・月報：日報の入力と出力（日報・現場用日報）、月報（工事月報）
 import { h, clear, once, formGrid, tableEdit, confirmDlg, toast, preview } from './ui.js';
 import { addPhotos, thumb, photoUrls, photoBytes } from './photo.js';
-import { WORKER_COLS, PHOTO_MAX, newDaily, newWorker, dailyTotals, draftFromSchedule, nextFromSchedule, addLines, monthlyReport, carryDaily, workerHours, isOvernight } from '../core/daily.js';
+import { WORKER_COLS, PHOTO_MAX, WEATHER, workerLists, newDaily, newWorker, dailyTotals, draftFromSchedule, nextFromSchedule, addLines, monthlyReport, carryDaily, workerHours, isOvernight } from '../core/daily.js';
 import { dailyHtml, monthlyHtml } from '../core/report.js';
 import { dailyXl, monthlyXl } from '../core/report_xlsx.js';
 import { reportWorkbook } from './html_xlsx.js';
@@ -12,7 +12,7 @@ import { taskStatus, baseDate, validDate } from '../core/schedule.js';
 
 const DAILY_FIELDS = [
   { k: 'date', label: '作業日', type: 'date' },
-  { k: 'weather', label: '天気', type: 'select', opts: ['', '晴', '曇', '雨', '雪'] },
+  { k: 'weather', label: '天気', type: 'chips', opts: WEATHER },
   { k: 'setsubi', label: '設備名称', ph: '空なら、現場情報のメーカー・型式' },
   { k: 'naiyo', label: '内容', ph: '空なら、工事名称' },
   { k: 'work', label: '本日の作業内容', type: 'area', rows: 5 },
@@ -33,7 +33,7 @@ export function render(root, ctx) {
 
 // 作業者の表：休憩の右に、その行の作業時間（終了 − 開始 − 休憩）を見せる。終了が開始より前の行は「翌日まで」（夜間工事。打ち間違いにも気づける）
 const WORKER_VIEW_COLS = [
-  ...WORKER_COLS.slice(0, 5),
+  ...WORKER_COLS.slice(0, 5).map(c => (['company', 'name'].includes(c.k) ? { ...c, list: `dl-${c.k}` } : c)),   // 会社・氏名は、候補を出す
   { label: '時間(h)', w: 96, calc: w => (isOvernight(w) ? { text: `${workerHours(w)}（翌日まで）`, warn: true } : workerHours(w)) },
   ...WORKER_COLS.slice(5)
 ];
@@ -163,6 +163,7 @@ function daily(root, ctx) {
     h('section', { class: 'card' }, h('h3', {}, '工程表の作業（この日）'), link, plan),
     h('section', { class: 'card' }, h('h3', {}, `写真（${PHOTO_MAX}枚まで）`), photos),
     h('section', { class: 'card' }, h('h3', {}, '作業者'),
+      Object.entries(workerLists(site)).map(([k, xs]) => h('datalist', { id: `dl-${k}` }, xs.map(x => h('option', { value: x })))),
       tableEdit({ cols: WORKER_VIEW_COLS, rows: d.workers, onChange: () => { ctx.save(); drawSum(); }, newRow: () => { const last = d.workers[d.workers.length - 1]; return newWorker(last ? { company: last.company, from: last.from, to: last.to, rest: last.rest } : { company: sekoshaOf(site.info) }); }, addLabel: '作業者を追加', empty: '作業者はまだいません。' }),
       sum));
   drawSum(); drawLink(); drawPlan(); drawDup(); drawPhotos();

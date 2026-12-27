@@ -12,7 +12,9 @@ import { toBuffer } from '../core/xlsx.js';
 import { sampleSite } from '../core/sample.js';
 import { reportMail, reportDates, mailtoUrl, mailEml } from '../core/mail.js';
 import { navMarks } from '../core/home.js';
+import { noteChange, noteSaved, backupState } from '../core/backup.js';
 import * as tabHome from './tab_home.js';
+import * as tabAll from './tab_all.js';
 import { icon } from './icons.js';
 import * as tabInfo from './tab_info.js';
 import * as tabSched from './tab_sched.js';
@@ -26,6 +28,7 @@ import { buildDocs } from './bundle.js';
 
 const TABS = [
   ['home', 'ホーム', (r, c) => tabHome.render(r, c)],
+  ['all', '全現場', (r, c) => tabAll.render(r, c)],   // 現場が2つ以上あるときだけ、メニューに出す
   ['sched', '工程表', (r, c) => tabSched.render(r, c)],
   ['daily', '日報・月報', (r, c) => tabDaily.render(r, c)],
   ['shiryo', '施工資料', (r, c) => renderDocs(r, c, 'shiryo')],
@@ -60,7 +63,7 @@ const ctx = {
   ui: {}, // タブごとの、画面の状態（選んでいる工程表・日報など）
   save() {
     const s = ctx.site;
-    if (s) s.updated = today();
+    if (s) { s.updated = today(); noteChange(store, s.id); }
     ctx.saveApp();
   },
   // 現場の中身ではないもの（選んでいる現場・報告メールの設定）を保存する。現場の更新日は変えない
@@ -68,6 +71,9 @@ const ctx = {
   render() { renderTab(); },
   // タブを替える。ui：そのタブの画面の状態（選ぶ日報など）
   go(k, ui) { saveNow(); tab = k; Object.assign(ctx.ui, ui || {}); renderAll(); view().scrollTop = 0; },
+  // 別の現場を開いて、その画面を出す
+  openSite(id, k, ui) { saveNow(); store.cur = id; tab = k; ctx.ui = { ...ui }; ctx.saveApp(); renderAll(); view().scrollTop = 0; },
+  addSite(s) { pushSite(s); },
   report() { reportDlg(); },
   refreshTop() { renderTop(); },
   async xlsx(name, wb) { download(name, await toBuffer(wb), XLSX_MIME); },
@@ -120,7 +126,7 @@ function renderTop() {
             store.sites.length ? store.sites.map(s => h('option', { value: s.id, selected: s.id === store.cur }, siteLabel(s))) : h('option', { value: '' }, '（現場がありません）'))),
         h('button', { 'data-act': 'newSite', title: '新しい現場を作る', onclick: addSite }, '新しい現場'))));
   const tabs = clear(document.getElementById('tabs'));
-  tabs.append(...TABS.map(([k, label]) => h('button', { role: 'tab', 'aria-selected': k === tab ? 'true' : 'false', class: k === tab ? 'on' : '', 'data-tab': k, title: folded ? label : null, onclick: () => { const from = document.querySelector('#tabs .on')?.getBoundingClientRect(); saveNow(); tab = k; renderAll(); slidePill(from, document.querySelector('#tabs .on')); } },
+  tabs.append(...TABS.filter(([k]) => k !== 'all' || store.sites.length > 1).map(([k, label]) => h('button', { role: 'tab', 'aria-selected': k === tab ? 'true' : 'false', class: k === tab ? 'on' : '', 'data-tab': k, title: folded ? label : null, onclick: () => { const from = document.querySelector('#tabs .on')?.getBoundingClientRect(); saveNow(); tab = k; renderAll(); slidePill(from, document.querySelector('#tabs .on')); } },
     icon(k), h('span', { class: 'tl' }, label), h('span', { class: 'mark', hidden: true }))));
   drawMarks();
   tabs.querySelector('.on')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
@@ -132,14 +138,27 @@ function renderTop() {
     h('button', { 'data-act': 'delSite', class: 'danger', disabled: !site, onclick: removeSite }, '現場を削除'));
   clear(document.getElementById('top')).append(
     h('h1', { id: 'pageName' }, TABS.find(x => x[0] === tab)[1]),
+    h('button', { id: 'bkBadge', hidden: true, onclick: () => (store.sites.length > 1 ? saveAll() : saveSite()) }),
     h('span', { id: 'status', class: 'cap', role: 'status' }, statusText),
     h('button', { 'data-act': 'report', disabled: !site, title: 'この現場の報告メールの文（件名・本文）を、日報と工程表から作って出す（送信はしません）', onclick: reportDlg }, '報告'),
     h('button', { 'data-act': 'save', class: 'primary', disabled: !site, title: 'この現場を、取り込んだファイルごと1つの zip に書き出す', onclick: saveSite }, '保存'),
     // 狭い画面だけ：現場の切り替え・現場ファイルのボタンを出し入れする
     h('button', { id: 'menuBtn', 'aria-expanded': menuOpen ? 'true' : 'false', 'aria-controls': 'side', onclick: () => { menuOpen = !menuOpen; renderTop(); document.getElementById('menuBtn').focus(); } }, icon('menu'), h('span', {}, 'メニュー')));
+  drawBackup();
+}
+// 右上の知らせ：ファイルに保存していない変更が、設定の日数を過ぎている現場があるとき。押すと、保存する
+function drawBackup() {
+  const el = document.getElementById('bkBadge');
+  if (!el) return;
+  const late = store.sites.map(s => backupState(store, s.id, new Date(), +prefs().backup)).filter(b => b.alert), days = Math.max(0, ...late.map(b => b.days));
+  el.hidden = !late.length;
+  clear(el).append(h('span', { class: 'lw' }, `未バックアップ ${days}日`), h('span', { class: 'ln', 'aria-hidden': 'true' }, '要保存'));   // 狭い画面では短く
+  el.title = `ファイルに保存していない変更が、${days}日前からあります${store.sites.length > 1 ? `（${late.length} 現場）。押すと、全現場を1つのファイルに保存します` : '。押すと、この現場をファイルに保存します'}`;
+  document.body.classList.toggle('bklate', !!late.length);
 }
 // 項目の横の印（まだの日報・遅れ・期限切れ・件数）。入力のたびの保存のあとにも、書き直す
 function drawMarks() {
+  drawBackup();
   let marks = {};
   try { marks = navMarks(ctx.site); } catch (e) { console.warn(e); }   // 印が出せなくても、画面は使える
   for (const b of document.querySelectorAll('#tabs [data-tab]')) {
@@ -167,7 +186,7 @@ function renderTab() {
   try { t[2](root, ctx); }
   catch (e) { console.error(e); root.append(h('div', { class: 'empty' }, `画面を表示できませんでした：${e.message}`)); }
 }
-function renderAll() { renderTop(); renderTab(); enter(view()); }
+function renderAll() { if (tab === 'all' && store.sites.length < 2) tab = 'home'; renderTop(); renderTab(); enter(view()); }
 
 // 現場を1つ足して、開く
 function pushSite(s, to = 'info') {
@@ -322,6 +341,8 @@ const saveAll = saveLock(async () => {
     const items = [], missing = [];
     for (const s of store.sites) { const r = await filesOf(s); items.push({ site: s, files: r.files }); missing.push(...r.missing); }
     download(`施工管理資料_全現場_${today().replace(/-/g, '')}.zip`, await packAll(items), 'application/zip');
+    for (const s of store.sites) noteSaved(store, s.id);
+    ctx.saveApp(); drawBackup();
     if (missing.length) toast(`全部の現場（${items.length} 現場）を書き出しましたが、${missing.length} 件のファイルがこのブラウザに残っておらず、入っていません：${missing.slice(0, 5).join('、')}${missing.length > 5 ? ' ほか' : ''}`, 'err');
     else toast(`全部の現場（${items.length} 現場）を、1つのファイルに書き出しました。会社の所定の場所に置いてください。`);
   } catch (e) { toast(`保存できませんでした：${e.message}`, 'err'); }
@@ -373,6 +394,7 @@ const saveSite = saveLock(async () => {
       buf = await packSite(s, files, made.docs);
     } finally { dlg.close(); }
     download(`${safeName(siteLabel(s))}_${today().replace(/-/g, '')}.zip`, buf, 'application/zip');
+    noteSaved(store, s.id); ctx.saveApp(); drawBackup();
     if (made.failed.length) toast(`現場ファイルを書き出しましたが、${made.failed.length} 件の資料を作れませんでした（各タブの「印刷・PDF」「Excel」から出してください）：${made.failed.slice(0, 4).join('、')}${made.failed.length > 4 ? ' ほか' : ''}`, 'err');
     else if (missing.length) toast(`現場ファイルを書き出しましたが、${missing.length} 件のファイルがこのブラウザに残っておらず、入っていません：${missing.slice(0, 5).join('、')}${missing.length > 5 ? ' ほか' : ''}`, 'err');
     else toast(`現場ファイルを書き出しました（現場のデータと、資料の Excel・PDF ${made.docs.length} 件）。`);

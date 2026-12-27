@@ -374,6 +374,24 @@ textarea.hkmemo { width: 100%; font-family: ui-monospace, "SFMono-Regular", Menl
 .opt input:focus-visible + span { outline: 2px solid var(--accent); outline-offset: 2px; }
 
 /* 狭い画面（スマホ・タブレットの縦）：メニューは上へ。現場の作成・現場ファイルは「メニュー」でたたむ */
+/* Ver1.44：天気の候補・日程をずらす・ひな型・全現場・バックアップの知らせ */
+.chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.chips button { min-height: 34px; padding: 3px 14px; }
+.chips button[aria-pressed=true] { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); font-weight: 700; }
+.chk { display: flex; align-items: flex-start; gap: 8px; margin: 10px 0; } .chk input { flex: none; width: 18px; height: 18px; margin: 2px 0 0; }
+.chk small { display: block; color: var(--sub); font-size: 12px; } .chks { margin-top: 12px; }
+.hcard { position: relative; } .hcard .h3sub { position: absolute; top: 12px; right: 18px; } .hcard .h3sub button { min-height: 28px; padding: 1px 12px; font-size: 12px; }
+#slideList .scroll { max-height: 46vh; overflow: auto; } #slideList td { padding: 6px 8px; } #slideList td.nw { white-space: nowrap; } #slideList td small { color: var(--sub); }
+#slideList td input { width: 18px; height: 18px; }
+#top #bkBadge { min-height: 30px; padding: 2px 12px; font-size: 12.5px; font-weight: 700; background: var(--signal); color: var(--signal-ink); border-color: transparent; white-space: nowrap; } #bkBadge .ln { display: none; }
+.boards { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 14px; align-items: start; } .boards .card { margin: 0; }
+.boardsum { margin: 0 0 12px; padding: 10px 16px; border-radius: var(--r-s); background: var(--glass); color: var(--ink); }
+.board.cur { box-shadow: 0 0 0 2px var(--accent), var(--lift); }
+.board .bname { display: block; width: 100%; text-align: left; white-space: normal; border: none; background: transparent; padding: 0; min-height: 44px; } .board .bname b { display: block; font-size: 15px; line-height: 1.45; overflow-wrap: anywhere; } .board .bname .cap { margin: 0; }
+.board .bperiod { margin: 6px 0 8px; font-size: 13px; color: var(--sub); } .board .bperiod.p-during { color: var(--ink); font-weight: 700; }
+.board .rowbtn b { flex: none; font-size: 13px; } .board .rowbtn.l-bad b { color: var(--danger); } .board .rowbtn.l-now b { color: var(--warn); } .board .bk { margin: 8px 0 0; color: var(--warn); }
+.bklist { list-style: none; margin: 10px 0 14px; padding: 0; } .bklist li { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 2px 12px; padding: 7px 0; border-top: 1px solid var(--line); } .bklist .cap { margin: 0; }
+.meter { height: 8px; border-radius: 4px; background: var(--head); overflow: hidden; margin: 6px 0; } .meter span { display: block; height: 100%; background: var(--accent); }
 @media (max-width: 1000px) {
   body { grid-template: "top" auto "side" auto "view" minmax(0, 1fr) / minmax(0, 1fr); padding: 0; column-gap: 0; }
   #top { background: var(--smoke); border: none; border-radius: 0; box-shadow: none; margin: 0; color: #fff; padding: 8px 12px; }
@@ -411,6 +429,8 @@ textarea.hkmemo { width: 100%; font-family: ui-monospace, "SFMono-Regular", Menl
   .home .flow > li::before { top: 4px; bottom: -4px; left: 8px; right: auto; width: 3px; height: auto; } .home .flow > li:last-child::before { display: none; }
   .home .flow > li::after { top: 1px; }
   .home .home-grid { grid-template-columns: minmax(0, 1fr); }
+  #bkBadge .lw { display: none; } #bkBadge .ln { display: inline; } .bklate #status { display: none; }
+  #slideList td.nw { white-space: normal; min-width: 5.6em; } #slideList :is(td, th) { padding: 6px 5px; }
   #homeDocs .rowbtn { flex-wrap: wrap; row-gap: 0; }
   #homeDocs .rowbtn > .cap { order: 5; flex: 1 1 100%; padding-left: 28px; }   /* 版・日付は、名前の下の行へ */
 }

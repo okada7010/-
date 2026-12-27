@@ -4,6 +4,7 @@ import { today, addDays, dayDiff, fmtMD, fmtTime, youbi } from './util.js';
 import { validDate, tasksOnDate, scheduleKpi, taskStatus, planDays } from './schedule.js';
 import { nextFromSchedule } from './daily.js';
 import { isOverdue } from './todo.js';
+import { siteLabel } from './model.js';
 
 export const HOME_SOON_DAYS = 3;   // TODO：「もうすぐ期限」とみなす日数
 export const HOME_BACK_DAYS = 7;   // 日報の無い作業日を、さかのぼって探す日数（近い検査・立会を知らせる日数も同じ）
@@ -142,6 +143,20 @@ export function dayFlow(site, iso = today()) {
   const now = active ? stages.find((g, n) => n >= from && g.state !== 'done' && need(g).length) : null;
   if (now) now.state = 'now';
   return { active, stages };
+}
+
+// 全現場の一覧（1現場1件）：工期中 → 着工前 → 工期なし → 完工後 の順。同じ中では、完工の近い順
+//   daily：今日の日報が 'done'（ある）／'due'（工程表に今日の作業があるのに、まだ）／''（作業が無い）。draft：作りかけ（発行していない）の資料の数
+export function boardRows(sites, iso = today()) {
+  const ORDER = ['during', 'before', 'none', 'after'];
+  return sites.map(site => {
+    const h = homeSummary(site, iso);
+    return {
+      id: site.id, label: siteLabel(site), genba: String(site.info?.genba || ''), period: h.period, progress: h.progress, late: h.progress?.late || 0,
+      overdue: h.todo.overdue, open: h.todo.open, daily: h.daily.has ? 'done' : h.tasks.some(t => t.kind === 'daily') ? 'due' : '', missing: h.daily.missing.length,
+      draft: (site.docs || []).filter(d => ['作成中', '改訂中'].includes(d.status)).length
+    };
+  }).sort((a, b) => ORDER.indexOf(a.period.state) - ORDER.indexOf(b.period.state) || String(a.period.to).localeCompare(String(b.period.to)));
 }
 
 // 左メニューの、項目の横に出す印：{ 画面の名前: { text, level, title } }。level：'bad'（赤）／'now'（黄）／''（件数だけ）

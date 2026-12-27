@@ -5,7 +5,6 @@ import { fmtDate, fmtMD, fmtYM, fmtTime, youbi, today, toMin, num } from './util
 import { INFO_FIELDS, EQUIP_COLS, DOC_GROUPS } from './model.js';
 import { scheduleDays, scheduleSpan, slotsPerDay, barRange, kubunList } from './schedule.js';
 import { buildGanttSheets } from './gantt_xlsx.js';
-import { dayDiff } from './util.js';
 import { dailyTotals, workerHours, monthlyReport } from './daily.js';
 import { TODO_COLS } from './todo.js';
 import { dailyAllProgress } from './link.js';

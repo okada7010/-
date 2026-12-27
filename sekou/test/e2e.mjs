@@ -557,7 +557,7 @@ await tab('daily');
 await act('dailyNew').click();
 await page.fill('#view [aria-label="作業日"]', '2026-12-24');
 await page.locator('#view [aria-label="作業日"]').dispatchEvent('change');
-await page.selectOption('#view [aria-label="天気"]', '雪');
+await page.click('#view [aria-label="天気"] button:text-is("雪")');
 for (const w of ['一郎', '二郎', '三郎']) { await workersCard().locator('.bar button', { hasText: '作業者を追加' }).click(); await fillLast(workersCard(), '氏名', w); }
 const linkRows = page.locator('#dailyLink tbody tr');
 assert.deepEqual(await linkRows.evaluateAll(rs => rs.map(r => r.children[1].textContent)), ['資材の手配・搬入準備']); // 12/24 に予定がかかる作業だけ
@@ -2224,6 +2224,51 @@ if (part(4)) {
   assert.ok(wait < 350, `すぐ保存する（${Math.round(wait)}ms）`);
   await c.close();
   ok('レビューの指摘：写真つきの現場を別の現場として追加できる。出力の二重押し・保存の途中の操作・更新日・画面を替えたときの保存');
+}
+
+// Ver1.44：日程をまとめてずらす・ひな型・全現場・日報の候補・バックアップの知らせ
+if (part(3)) {
+  const c = await browser.newContext({ viewport: { width: 1366, height: 860 }, reducedMotion: 'reduce', acceptDownloads: true, locale: 'ja-JP', timezoneId: 'Asia/Tokyo' });
+  const g = await c.newPage(); g.setDefaultTimeout(8000); g.on('pageerror', e => errors.push('pageerror: ' + e.message));
+  await g.clock.setFixedTime(new Date('2026-12-26T09:00:00+09:00'));
+  await g.goto(url); await g.waitForFunction(() => window.__sekou);
+  const st = f => g.evaluate(f), goTab = k => g.click(`#tabs [data-tab="${k}"]`), foot = t => g.locator('.modal .foot button', { hasText: t }).click();
+  await g.evaluate(s => window.__sekou.addSite(s, 'home'), FIX);
+  assert.equal(await g.locator('#tabs [data-tab="all"]').count(), 0, '現場が1つなら「全現場」は出さない');
+  // 日程をずらす：選んだ作業だけ。取りやめれば変わらない
+  await goTab('sched'); const plan = () => st(() => { const { ctx } = window.__sekou, s = ctx.site.schedules.find(x => x.id === ctx.ui.sched) || ctx.site.schedules[0]; return s.tasks.map(t => [t.name, t.sd, t.ed]); });
+  const p0 = await plan(); await g.click('[data-act="schedSlide"]');
+  assert.ok(await g.locator('#slideList tbody tr').count() >= 2); await foot('やめる'); assert.deepEqual(await plan(), p0);
+  await g.click('[data-act="schedSlide"]'); if (await g.locator('[aria-label="休みを飛ばす"]').isChecked()) await g.locator('[aria-label="休みを飛ばす"]').uncheck();
+  await g.locator('[aria-label="ずらす日数"]').fill('3'); assert.match(await g.locator('#slideList .warnline').innerText(), /工期の終わり/);
+  const last = g.locator('#slideList tbody tr').last(), nm = await last.locator('td').nth(1).innerText(); await last.locator('input').uncheck(); const n = await g.locator('#slideList tbody input:checked').count();
+  await foot('ずらす'); await g.waitForSelector(`.toast >> text=${n} 件の作業`);
+  const p1 = await plan(), moved = p1.filter((x, k) => x[2] !== p0[k][2] || x[1] !== p0[k][1]); assert.equal(moved.length, n); assert.ok(!moved.some(x => x[0] === nm));
+  assert.equal(await g.locator('.gantt').first().isVisible().catch(() => true), true);
+  // 日報：天気は1回で選べて、もう一度押すと空に戻る。会社・氏名は候補が出る
+  await goTab('daily'); const w = () => st(() => { const { ctx } = window.__sekou; return (ctx.site.daily.find(d => d.id === ctx.ui.daily) || ctx.site.daily[0]).weather; });
+  const chip = t => g.locator('#view [aria-label="天気"] button', { hasText: new RegExp(`^${t}$`) });
+  await chip('晴のち雨').click(); assert.equal(await chip('晴のち雨').getAttribute('aria-pressed'), 'true'); assert.equal(await g.locator('#view [aria-label="天気"] [aria-pressed="true"]').count(), 1); assert.equal(await w(), '晴のち雨');
+  await chip('晴のち雨').click(); assert.equal(await w(), ''); await chip('曇').click();
+  assert.ok(await st(() => document.querySelectorAll('#dl-name option').length > 0 && document.querySelector('#view [aria-label="氏名"]').list?.id === 'dl-name'));
+  // ひな型：新しい現場ができて、元は変わらない
+  const o = await st(() => JSON.stringify(window.__sekou.ctx.site)); await goTab('info'); await g.click('[data-act="infoCopy"]');
+  await g.locator('.modal [aria-label="客先名称"], .modal .fld:has-text("客先名称") input').first().fill('株式会社見本'); await g.locator('.modal .fld:has-text("工期（開始）") input').fill('2027-02-01'); await foot('新しい現場を作る');
+  assert.deepEqual(await st(() => { const s = window.__sekou.ctx.site; return [window.__sekou.ctx.store.sites.length, s.info.kyaku, s.info.from, s.daily.length, s.todos.length]; }), [2, '株式会社見本', '2027-02-01', 0, 0]);
+  assert.equal(await st(() => JSON.stringify(window.__sekou.ctx.store.sites[0])), o);
+  // 全現場：2つ目から出る。押すと、その現場の画面が開く
+  await goTab('all'); assert.equal(await g.locator('.board').count(), 2);
+  await g.locator('.board').first().locator('[data-go="todo"]').click(); assert.equal(await g.locator('#pageName').textContent(), 'TODO'); assert.equal(await st(() => window.__sekou.ctx.site.info.koji), JSON.parse(o).info.koji);
+  await goTab('all'); assert.ok(await st(() => { const m = document.querySelector('#view'); return m.scrollWidth <= m.clientWidth + 1; }));
+  // バックアップの知らせ：変更から3日で出る。保存すると消える
+  assert.equal(await g.locator('#bkBadge').isVisible(), false);
+  await g.clock.setFixedTime(new Date('2026-12-29T09:00:00+09:00')); await goTab('home'); await g.waitForSelector('#bkBadge:visible'); assert.match(await g.locator('#bkBadge').innerText(), /3日/);
+  await goTab('set'); await g.locator('#view input[name="backup"][value="0"]').check({ force: true }); await goTab('home'); assert.equal(await g.locator('#bkBadge').isVisible(), false);
+  await goTab('set'); await g.waitForSelector('#storage .meter'); await g.locator('#view input[name="backup"][value="3"]').check({ force: true }); await goTab('home');
+  await Promise.all([g.waitForEvent('download', { timeout: 60000 }), g.click('#bkBadge')]); await g.waitForFunction(() => document.getElementById('bkBadge').hidden);
+  assert.ok(await st(() => { const s = window.__sekou.ctx.store; return s.sites.every(x => s.backup[x.id].at && !s.backup[x.id].since && !('backup' in x)); }));
+  await c.close();
+  ok('改善提案：日程をまとめてずらす・現場のひな型・全現場・日報の天気と候補・バックアップの知らせ');
 }
 
 assert.deepEqual(errors, []);

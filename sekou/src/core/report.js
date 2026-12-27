@@ -3,7 +3,7 @@ import { esc, nl2br, fmtDate, fmtMD, fmtYM, fmtTime, youbi, today, num } from '.
 import { INFO_FIELDS, EQUIP_COLS, DOC_GROUPS, siteLabel, sekoshaOf } from './model.js';
 import { scheduleDays, scheduleSpan, slotsPerDay, barRange, kubunList, crewNote, baseDate, isMilestone, planDays, taskStatus, actualRange, dayKind, dayName, planPeople, scheduleKpi, validDate } from './schedule.js';
 import { dayDiff } from './util.js';
-import { dailyTotals, workerHours, monthlyReport } from './daily.js';
+import { dailyTotals, workerHours, monthlyReport, skyMark } from './daily.js';
 import { isOverdue } from './todo.js';
 import { allRevs, revLabel, issueGroup } from './docs.js';
 import { TEMPLATES } from './templates.js';
@@ -334,7 +334,7 @@ function ganttDayTable(s, days, site = null) {
   const wcls = { 晴: 'in w-sun', 雨: 'in w-rain' };
   body += sum('予定人員（人）※工程から自動集計', d => planPeople(s, d) || '', () => 'pp', d => { const v = pp[days.indexOf(d)]; return v > 0 ? tint(v) : ''; })
     + sum('実績人員（人）※出面を入力', d => esc(crew.get(d)?.people ?? ''), () => 'in')
-    + sum('天候（晴・曇・雨・雪）', d => esc(crew.get(d)?.weather ?? ''), d => wcls[crew.get(d)?.weather] || 'in');
+    + sum('天候（晴・曇・雨・雪）', d => esc(skyMark(crew.get(d)?.weather)), d => wcls[skyMark(crew.get(d)?.weather)] || 'in');
   return `<table class="gantt gd${k < 1 ? ' dense' : ''}${far ? ` d110${days.length > 180 ? ' d180' : ''}` : days.length > 90 ? ' d90' : ''}">${cols}<thead>${head}</thead><tbody>${body}</tbody></table>`;
 }
 

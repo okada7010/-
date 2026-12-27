@@ -6,6 +6,7 @@
 import { MAX_DAYS, scheduleDays, scheduleKpi, baseDate, isMilestone, planDays, taskStatus, actualRange, planPeople, kubunList, crewNote, validDate } from './schedule.js';
 import { holidaysOfYear } from './holidays.js';
 import { addDays, dayDiff, youbi } from './util.js';
+import { skyMark } from './daily.js';
 import { crewWithDaily } from './link.js';
 import { sekoshaOf } from './model.js';
 import { stampImage } from './seal.js';
@@ -225,7 +226,7 @@ export function buildGanttSheets(wb, site, s, opt = {}) {
     set(rP, D0 + d, f(`SUMPRODUCT((${rng('F')}="予定")*(${rng1('L')}<>"◆")*(${rng('G')}<=${a}$10)*(${rng('H')}>=${a}$10),${rng('E')})`, planPeople(s, dayAt(d))),
       { ...dayCell, font: { size: 8, bold: true }, fmt: '0;-0;""' });
     set(rA, D0 + d, p === '' || p == null ? null : (Number.isFinite(+p) ? +p : String(p)), { ...dayCell, font: { size: 8, ...inFont } });
-    set(rW, D0 + d, c?.weather || null, { ...dayCell, font: { size: 8, ...inFont } });
+    set(rW, D0 + d, skyMark(c?.weather) || null, { ...dayCell, font: { size: 8, ...inFont } });
     ws.getCell(rW, D0 + d).dataValidation = { type: 'list', allowBlank: true, showErrorMessage: false, formulae: ['"晴,曇,雨,雪"'] };
   }
   for (const r of [rP, rA, rW]) ws.getRow(r).height = 16;

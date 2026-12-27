@@ -48,8 +48,18 @@ export function control(def, value, onInput) {
     if (v !== '' && !opts.some(o => o[0] === v)) opts.push([v, v]);
     el = h('select', {}, opts.map(o => h('option', { value: o[0] }, o[1])));
     el.value = v;
+  } else if (def.type === 'chips') {
+    // 1回押すだけで選べる候補。選んであるものをもう一度押すと、空に戻る。候補にない今の値も出す
+    const list = v !== '' && !def.opts.includes(v) ? [...def.opts, v] : def.opts;
+    el = h('div', { class: 'chips', role: 'group' }, list.map(o => h('button', { type: 'button', 'aria-pressed': o === v ? 'true' : 'false', onclick: e => {
+      const on = e.currentTarget.getAttribute('aria-pressed') !== 'true';
+      for (const b of el.children) b.setAttribute('aria-pressed', b === e.currentTarget && on ? 'true' : 'false');
+      onInput(on ? o : '');
+    } }, o)));
+    if (def.aria) el.setAttribute('aria-label', def.aria);
+    return el;
   } else {
-    el = h('input', { type: def.type === 'number' ? 'number' : def.type || 'text', placeholder: def.ph, step: def.type === 'number' ? 'any' : null });
+    el = h('input', { list: def.list, type: def.type === 'number' ? 'number' : def.type || 'text', placeholder: def.ph, step: def.type === 'number' ? 'any' : null });
     el.value = v;
   }
   if (def.aria) el.setAttribute('aria-label', def.aria);
@@ -62,6 +72,7 @@ export function control(def, value, onInput) {
 export function field(def, obj, onChange) {
   const put = v => { obj[def.k] = v; onChange && onChange(def.k, v); };
   const el = control({ ...def, aria: def.label }, obj[def.k], put);
+  if (def.type === 'chips') return h('div', { class: 'fld wide' }, h('span', { class: 'cap' }, def.label), el); // label にすると、項目名を押しただけで先頭のボタンが動く
   if (!def.act) return h('label', { class: 'fld' + (def.type === 'area' ? ' wide' : '') }, h('span', { class: 'cap' }, def.label), el);
   // ボタンを置くときは label にしない（label の中のボタンは、項目名を押しただけで動いてしまう）。入力欄の名前は aria-label で付いている
   const act = h('button', { type: 'button', 'data-act': def.act.id, 'data-k': def.k, title: def.act.title, 'aria-label': `${def.act.label}（${def.label}）`,
