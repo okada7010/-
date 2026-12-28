@@ -86,7 +86,7 @@ function daily(root, ctx) {
     const rows = linkedTasks(site, d);
     const range = (a, b) => (validDate(a) ? `${fmtMD(a)}${validDate(b) && b !== a ? `〜${fmtMD(b)}` : ''}` : '');
     link.replaceChildren(
-      h('p', { class: 'msg' }, 'この日の工程表の作業です（予定がこの日にかかる作業と、遅れている作業）。進捗率を入れると、工程表の「進捗率」「実績の開始・終了」に入ります。日報（印刷・PDF・Excel）には、工程表の全部の作業の進捗が出ます（完了は緑の字）。作業日を直す・日報を削除すると、工程表も直ります。作業者の人数と天気は、工程表の「実績人員・天候」に出ます。'),
+      h('p', { class: 'msg' }, 'この日の工程表の作業です（予定がこの日にかかる作業と、遅れている作業）。バーまたは数字で進捗率を入れると、工程表の「進捗率」「実績の開始・終了」に入ります。日報（印刷・PDF・Excel）には、工程表の全部の作業の進捗が出ます（完了は緑の字）。作業日を直す・日報を削除すると、工程表も直ります。作業者の人数と天気は、工程表の「実績人員・天候」に出ます。'),
       !site.schedules.some(x => x.unit === 'day') ? h('div', { class: 'empty' }, '1日刻みの工程表（ガントチャート）を作ると、ここにその日の作業が出ます。')
         : !validDate(d.date) ? h('div', { class: 'empty' }, '作業日を入れると、その日の作業が出ます。')
         : !rows.length ? h('div', { class: 'empty' }, '工程表に、この日の作業はありません。')
@@ -94,11 +94,52 @@ function daily(root, ctx) {
           h('thead', {}, h('tr', {}, [...(many ? ['工程表'] : []), '区分', '作業内容', '予定', '実績', '工程表の進捗率', '状態', 'この日の進捗率(%)'].map(x => h('th', {}, x)))),
           h('tbody', {}, rows.map(({ s, t }) => {
             const act = h('td', {}), now = h('td', {}), st = h('td', {});
-            let tr = null;
-            const show = () => { act.textContent = range(t.asd, t.aed) + (validDate(t.asd) && !validDate(t.aed) ? '〜' : ''); now.textContent = `${Math.round(+t.prog) || 0}%`; st.textContent = taskStatus(t, baseDate(s)); tr?.classList.toggle('done', st.textContent === '完了'); };
-            const inp = h('input', { type: 'number', min: 0, max: 100, step: 5, 'data-task': t.id, 'aria-label': `${t.name} の、この日の進捗率`, value: d.prog?.[t.id] ?? '', style: { width: '90px' },
-              onchange: e => { setDailyProgress(site, d, t.id, e.target.value); e.target.value = d.prog[t.id] ?? ''; s.updated = today(); ctx.save(); show(); } });
-            tr = h('tr', {}, ...(many ? [h('td', {}, s.name)] : []), h('td', {}, t.kubun || ''), h('td', {}, t.name), h('td', {}, range(t.sd, t.ed || t.sd)), act, now, st, h('td', {}, inp));
+            let tr = null, bar = null, inp = null, off = false;   // off：指で画面を送ったとき（バーの操作の取り消し）。値は変えない
+            const paintBar = (pct, has) => {
+              bar.step = pct % 5 === 0 ? '5' : '1';
+              bar.value = String(pct);
+              bar.style.setProperty('--p', `${pct}%`);
+              bar.classList.toggle('unset', !has);
+              bar.classList.toggle('full', pct >= 100);
+            };
+            const show = () => {
+              act.textContent = range(t.asd, t.aed) + (validDate(t.asd) && !validDate(t.aed) ? '〜' : '');
+              now.textContent = `${Math.round(+t.prog) || 0}%`;
+              st.textContent = taskStatus(t, baseDate(s));
+              tr?.classList.toggle('done', st.textContent === '完了');
+              const has = d.prog?.[t.id] != null;
+              paintBar(has ? d.prog[t.id] : (Math.round(+t.prog) || 0), has);
+              inp.value = has ? String(d.prog[t.id]) : '';
+            };
+            const commit = val => {
+              setDailyProgress(site, d, t.id, val);
+              s.updated = today();
+              ctx.save();
+              show();
+            };
+            bar = h('input', {
+              type: 'range', class: 'prog-bar', min: 0, max: 100, step: 5,
+              'data-task-bar': t.id, 'aria-label': `${t.name} の、この日の進捗率（バー）`,
+              onpointerdown: () => { off = false; bar.step = '5'; },
+              onpointercancel: () => { off = true; show(); },
+              onpointerup: e => { if (e.button === 0) setTimeout(() => { if (!off && bar.value !== String(d.prog?.[t.id] ?? '')) commit(bar.value); }); },   // いまの値と同じ所を押したとき（change が来ない）
+              onkeydown: e => { off = false; if (/^(Arrow|Page|Home|End)/.test(e.key)) bar.step = '5'; },
+              oninput: e => { inp.value = e.target.value; paintBar(+e.target.value, true); },
+              onchange: e => { if (off) { off = false; show(); } else commit(e.target.value); }
+            });
+            inp = h('input', {
+              type: 'number', class: 'prog-num', min: 0, max: 100, step: 5,
+              'data-task': t.id, 'aria-label': `${t.name} の、この日の進捗率`,
+              oninput: e => {
+                const v = e.target.value;
+                if (v === '') { paintBar(Math.round(+t.prog) || 0, false); return; }
+                const n = Number(v);
+                if (Number.isFinite(n)) paintBar(Math.min(100, Math.max(0, Math.round(n))), true);
+              },
+              onchange: e => commit(e.target.value)
+            });
+            const ctrl = h('div', { class: 'prog-ctrl' }, bar, inp, h('span', { class: 'prog-unit' }, '%'));
+            tr = h('tr', {}, ...(many ? [h('td', {}, s.name)] : []), h('td', {}, t.kubun || ''), h('td', {}, t.name), h('td', {}, range(t.sd, t.ed || t.sd)), act, now, st, h('td', { class: 'prog-cell' }, ctrl));
             show();
             return tr;
           })))));
@@ -170,7 +211,7 @@ function daily(root, ctx) {
   // ホームの「今日の流れ」から来たとき：写真・進捗の所まで送る
   const focus = ctx.ui.dailyFocus; ctx.ui.dailyFocus = '';
   if (focus === 'photos') requestAnimationFrame(() => { photos.closest('.card')?.scrollIntoView({ block: 'start' }); photos.querySelector('[data-act="photoAdd"]')?.focus({ preventScroll: true }); });
-  if (focus === 'progress') requestAnimationFrame(() => { link.closest('.card')?.scrollIntoView({ block: 'start' }); link.querySelector('input')?.focus({ preventScroll: true }); });
+  if (focus === 'progress') requestAnimationFrame(() => { link.closest('.card')?.scrollIntoView({ block: 'start' }); link.querySelector('input[type="number"]')?.focus({ preventScroll: true }); });
 }
 
 function monthPick(ctx, extra) {
