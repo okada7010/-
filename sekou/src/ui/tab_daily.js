@@ -8,6 +8,8 @@ import { reportWorkbook } from './html_xlsx.js';
 import { siteLabel, sekoshaOf } from '../core/model.js';
 import { today, fmtDate, fmtMD, fmtYM, youbi, safeName } from '../core/util.js';
 import { linkedTasks, setDailyProgress, syncDaily, plannedOnDate, planTitle, planCrew, adoptDailyMarks } from '../core/link.js';
+import { dailyPrompt, readDaily } from '../core/ask.js';
+import { askDlg, draftDlg } from './ask.js';
 import { taskStatus, baseDate, validDate } from '../core/schedule.js';
 
 const DAILY_FIELDS = [
@@ -198,6 +200,13 @@ function daily(root, ctx) {
         toast([a ? `本日の作業内容に ${a} 行` : '', b ? `次回作業に ${b} 件（${fmtMD(nx.date)}（${youbi(nx.date)}）の作業）` : ''].filter(Boolean).join('、') + 'を入れました。'
           + (!t ? '工程表に、この日の作業はありません。' : '') + (!nx ? '工程表に、この日より後の作業はありません。' : ''));
       } }, '工程表から下書き'),
+        h('button', { 'data-act': 'dailyAsk', title: '頼む文を作って、Claude に日報の文を書いてもらう', onclick: () => askDlg(ctx, {
+          title: 'Claude に日報を頼む', ph: '例：午前は搬入。午後から据付、7割まで。搬入口が狭くて30分遅れた。明日はクレーンが必要。',
+          lead: 'いまの日報と、この日の進捗率・工程表の予定から、頼む文を作ります。メモには、したこと・困ったことを、話し言葉のまま書いて構いません。',
+          prompt: memo => dailyPrompt(site, d, memo),
+          read: (text, close) => draftDlg(ctx, { fields: DAILY_FIELDS, target: d, values: readDaily(text), title: 'Claude の答えを確かめる', rewrite: true, done: () => { close(); ctx.render(); },
+            none: '読み取れる項目がありませんでした（「■ 本日の作業内容：」の形の答えを、全部貼り付けてください）。' })
+        }) }, 'Claude に頼む'),
         h('span', { class: 'cap' }, '「本日の作業内容」と「次回作業」に、工程表の作業を入れます。')),
       // 作業日を直しても画面は作り直さず、上の一覧の文字だけを直す（日付をキーで打つ途中で、入力が途切れないように）
       formGrid(DAILY_FIELDS, d, k => { if (k === 'date') syncDaily(site, d); ctx.save(); if (k === 'date') { const o = document.querySelector('#dailySel option:checked'); if (o) o.textContent = dayLabel(d); drawLink(); drawPlan(); drawDup(); } }), dup),

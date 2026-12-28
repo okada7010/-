@@ -24,6 +24,13 @@ export function newDoc({ group, type, title, no, file, body, tpl, by, date }) {
   };
 }
 
+// ファイル待ちの文書（台帳には載っているが、ファイルがまだ無いもの）のうち、このファイル名のもの。
+// 2回目のダウンロードで付く「 (1)」と、大文字・小文字、全角・半角の違いは、同じとみなす
+const fileKey = n => String(n || '').normalize('NFKC').toLowerCase().replace(/\s*\(\d+\)(?=\.[a-z0-9]+$)/, '').trim();
+export function waitingDoc(docs, group, fileName) {
+  return docs.find(d => d.group === group && !d.tpl && !d.cur.file && d.cur.want && fileKey(d.cur.want) === fileKey(fileName));
+}
+
 // 改訂：いまの版を履歴へ移し、版を 1 上げる。前の版のファイル・本文は残る
 export function revUp(doc, { date, note, by, file } = {}) {
   doc.history.push(clone(doc.cur));

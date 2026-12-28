@@ -2,7 +2,8 @@
 import { h, once, formGrid, tableEdit, dialog, toast, pickFiles, preview } from './ui.js';
 import { readTableFile } from './importer.js';
 import { INFO_FIELDS, EQUIP_COLS, KEIKA_COLS, siteLabel, newSite, equipFromRows, equipFromJson } from '../core/model.js';
-import { readInbox, inboxPrompt, inboxTasks, addKeika, addTodos } from '../core/inbox.js';
+import { readInbox, inboxPrompt, inboxTasks, addKeika, addTodos, addDocs } from '../core/inbox.js';
+import { copyPart } from './ask.js';
 import { labelPairs, parseDateCell } from '../core/table.js';
 import { infoHtml } from '../core/report.js';
 import { infoXl, IMPORT_SHEET } from '../core/report_xlsx.js';
@@ -106,35 +107,29 @@ async function importInfo(ctx) {
   });
 }
 
-// メール・Teams・Box などから集める：Claude に探してもらった答えか、コピーした文を貼って、読み取る
-function inboxDlg(ctx) {
-  const i = ctx.site.info, v = { words: [i.kyaku, i.genba, i.koji].map(x => String(x || '').trim()).filter(Boolean).join(' '), from: addDays(today(), -180) };
-  const see = h('textarea', { class: 'hkmemo', id: 'inboxPrompt', rows: 10, readonly: true, 'aria-label': 'Claude に頼む文' });
-  const draw = () => { see.value = inboxPrompt(v); };
-  draw();
-  const ta = h('textarea', { class: 'hkmemo', id: 'inboxText', rows: 9, 'aria-label': '貼り付ける文', placeholder: 'ここに、Claude の答え、またはメール・Teams・資料の文を貼り付けます。' });
+// メール・Teams・Box などから集める：Claude に探してもらった答えか、コピーした文を貼って、読み取る。
+// only が 'docs' のときは、図面・仕様書だけを探す文にする（図面・仕様書の画面から使う）
+export function inboxDlg(ctx, only) {
+  const docs = only === 'docs';
+  const i = ctx.site.info, v = { words: [i.kyaku, i.genba, i.koji].map(x => String(x || '').trim()).filter(Boolean).join(' '), from: addDays(today(), -180), only };
+  const part = copyPart(ctx, 'inbox', () => { if (!v.words.trim()) throw new Error('探す言葉を入れてください。'); return inboxPrompt(v); });
+  const ta = h('textarea', { class: 'hkmemo', id: 'inboxText', rows: 9, 'aria-label': '貼り付ける文', placeholder: docs ? 'ここに、Claude の答えを貼り付けます。' : 'ここに、Claude の答え、またはメール・Teams・資料の文を貼り付けます。' });
   const dlg = dialog({
-    title: 'メール・Teams・Box などから集める', wide: true,
+    title: docs ? '図面・仕様書をメール・Box などから探す' : 'メール・Teams・Box などから集める', wide: true,
     body: h('div', { class: 'inbox' },
       h('h4', {}, '1. Claude に探してもらう'),
-      h('p', { class: 'msg' }, '探す言葉を入れて、頼む文をコピーし、Claude に貼り付けて送ります。Claude が、メール・Teams・Box など、つながっている所を全部探して、工事の情報とこれまでの経過を、このツールで読める形で答えます。紙の資料は、写真や PDF を Claude に添えて送ると、一緒に読みます。'),
-      formGrid([{ k: 'words', label: '探す言葉（客先名・現場名・工事名など）' }, { k: 'from', label: 'メール・Teams を探す期間（この日から）', type: 'date' }], v, draw),
-      h('div', { class: 'bar' },
-        h('button', { 'data-act': 'inboxCopy', class: 'primary', onclick: async () => {
-          if (!v.words.trim()) { toast('探す言葉を入れてください。', 'err'); return; }
-          draw();
-          if (await ctx.copy(see.value)) toast('頼む文をコピーしました。Claude に貼り付けて送ってください。');
-          else { see.closest('details').open = true; see.focus(); see.select(); toast('コピーできませんでした。下の文を選んで、コピーしてください。', 'err'); }
-        } }, '頼む文をコピー'),
-        h('a', { class: 'btn', href: 'https://claude.ai/new', target: '_blank', rel: 'noopener noreferrer' }, 'Claude を開く')),
-      h('details', {}, h('summary', {}, '頼む文の中身を見る'), see),
+      h('p', { class: 'msg' }, docs ? '探す言葉を入れて、頼む文をコピーし、Claude に貼り付けて送ります。Claude が、つながっている所を全部探して、図面と仕様書の一覧（名称・図番・版・ファイル名・置いてある所）を書きます。'
+        : '探す言葉を入れて、頼む文をコピーし、Claude に貼り付けて送ります。Claude が、メール・Teams・Box など、つながっている所を全部探して、工事の情報とこれまでの経過、図面・仕様書の一覧をまとめます。写真や PDF、仕様書を Claude に添えて、一緒に読んでもらうこともできます。'),
+      formGrid([{ k: 'words', label: '探す言葉（客先名・現場名・工事名など）' }, { k: 'from', label: 'メール・Teams を探す期間（この日から）', type: 'date' }], v, () => { try { part.refresh(); } catch { /* 言葉が空のあいだは、前の文のまま */ } }),
+      part,
       h('p', { class: 'cap' }, '会社の Claude で、Microsoft 365（メール・Teams）や Box などをつないでおく必要があります（Claude の設定の「コネクタ」）。つないである所だけを探します。このツールから、メール・Box・Claude へ自動で送られるものはありません。'),
       h('h4', {}, '2. 答えを貼り付ける'),
-      h('p', { class: 'msg' }, 'Claude を使わないときは、メール・Teams・資料の文をコピーして、そのまま貼っても読めます。その場合は「工事名：○○」のように、項目名を付けて書いてある所だけを読みます。'),
+      h('p', { class: 'msg' }, docs ? '台帳には「ファイル待ち」で入ります。ファイルは、置いてある所からダウンロードして、「ファイルを取り込む」でまとめて選ぶと、同じ名前の文書に入ります。'
+        : 'Claude を使わないときは、メール・Teams・資料の文をコピーして、そのまま貼っても読めます。その場合は「工事名：○○」のように、項目名を付けて書いてある所だけを読みます（文の意味からは読み取りません）。'),
       ta),
     buttons: [{ label: 'やめる' }, { label: '読み取る', primary: true, onClick: () => {
       const r = readInbox(ta.value);
-      if (!Object.keys(r.found).length && ![r.equip, r.tasks, r.keika, r.todos].some(a => a.length)) {
+      if (!Object.keys(r.found).length && ![r.equip, r.tasks, r.keika, r.todos, r.docs].some(a => a.length)) {
         toast(ta.value.trim() ? '読み取れる項目がありませんでした。項目名の無い文は、Claude に頼んでまとめてもらってください。' : '答えかメールの文を、貼り付けてください。', 'err'); return false;
       }
       inboxPickDlg(ctx, r, () => dlg.close());
@@ -145,13 +140,14 @@ function inboxDlg(ctx) {
 
 // 読み取った内容を確かめて、いまの現場か、新しい現場に入れる
 function inboxPickDlg(ctx, r, done) {
-  const site = ctx.site, info = site.info, body = h('div', {});
+  const site = ctx.site, info = site.info, body = h('div', {}), zumen = site.docs.filter(d => d.group === 'zumen').length;
   const rows = [
     ...INFO_FIELDS.filter(f => f.k in r.found).map(f => ({ k: f.k, label: f.label, next: f.type === 'date' ? fmtDate(r.found[f.k]) : r.found[f.k], cur: f.type === 'date' ? fmtDate(info[f.k]) : info[f.k] })),
     r.equip.length && { k: 'equip', label: '設備概要', next: r.equip.map(e => [e.name, e.qty, e.goki, e.memo].filter(Boolean).join('　')).join('\n'), cur: info.equip.length ? `${info.equip.length} 行` : '' },
     r.tasks.length && { k: 'tasks', label: '工程', next: r.tasks.map(t => [t.name, [...new Set([t.sd, t.ed])].filter(Boolean).map(fmtDate).join('〜'), t.tanto].filter(Boolean).join('　')).join('\n'), cur: '' },
     r.keika.length && { k: 'keika', label: 'これまでの経過', add: true, next: r.keika.map(x => [fmtDate(x.date), x.text, x.src && `（${x.src}）`].filter(Boolean).join('　')).join('\n'), cur: info.keika.length ? `${info.keika.length} 件（残して、足します）` : '' },
-    r.todos.length && { k: 'todos', label: 'やること（TODO）', add: true, next: r.todos.map(t => [t.content, t.due && `期限 ${fmtDate(t.due)}`, t.memo, t.tanto].filter(Boolean).join('　')).join('\n'), cur: site.todos.length ? `${site.todos.length} 件（残して、足します）` : '' }
+    r.todos.length && { k: 'todos', label: 'やること（TODO）', add: true, next: r.todos.map(t => [t.content, t.due && `期限 ${fmtDate(t.due)}`, t.memo, t.tanto].filter(Boolean).join('　')).join('\n'), cur: site.todos.length ? `${site.todos.length} 件（残して、足します）` : '' },
+    r.docs.length && { k: 'docs', label: '図面・仕様書', add: true, next: r.docs.map(d => [d.type, d.no, d.title || d.file, d.rev, d.date && fmtDate(d.date)].filter(Boolean).join('　')).join('\n'), cur: zumen ? `${zumen} 件（残して足す）` : '' },
   ].filter(Boolean);
   let fresh = false, on;
   // いまの現場に入れるときは、まだ空の項目と、足すだけの項目に、はじめからチェックを付ける
@@ -168,7 +164,7 @@ function inboxPickDlg(ctx, r, done) {
           h('td', { class: 'ck' }, h('input', { type: 'checkbox', 'aria-label': `${x.label} を取り込む`, checked: on.has(x.k), onchange: e => { e.target.checked ? on.add(x.k) : on.delete(x.k); } })),
           h('td', { class: 'nm' }, x.label), h('td', {}, x.next), fresh ? null : h('td', { class: 'now' }, x.cur || '（空欄）'))))),
       ...list('確認すること', [...r.checks, ...r.notes]), ...list('出どころ', r.sources),
-      h('p', { class: 'cap' }, '工程は、新しい工程表として入ります（いまある工程表は変わりません）。取り込む前に、元のメール・Teams・資料と見比べてください。「確認すること」と「出どころ」は、保存されません。'));
+      h('p', { class: 'cap' }, `${r.tasks.length ? '工程は、新しい工程表として入ります（いまある工程表は変わりません）。' : ''}取り込む前に、元のメール・Teams・資料と見比べてください。「確認すること」と「出どころ」は、保存されません。`));
   }
   reset(); draw();
   dialog({
@@ -181,11 +177,12 @@ function inboxPickDlg(ctx, r, done) {
         else if (k === 'tasks') to.schedules.push(inboxTasks(r.tasks));
         else if (k === 'keika') addKeika(to, r.keika);
         else if (k === 'todos') addTodos(to, r.todos);
+        else if (k === 'docs') addDocs(to, r.docs, to.info.tanto);
         else to.info[k] = r.found[k];
       }
       done();
       if (fresh) ctx.addSite(to); else { ctx.save(); ctx.refreshTop(); ctx.render(); }
-      toast(`${on.size} 項目を取り込みました。${on.has('tasks') ? '工程は「工程表」に入っています。' : ''}${on.has('todos') ? 'やることは「TODO」に入っています。' : ''}`);
+      toast(`${on.size} 項目を取り込みました。${on.has('tasks') ? '工程は「工程表」に入っています。' : ''}${on.has('todos') ? 'やることは「TODO」に入っています。' : ''}${on.has('docs') ? '図面・仕様書は、台帳に「ファイル待ち」で入っています。' : ''}`);
     } }]
   });
 }

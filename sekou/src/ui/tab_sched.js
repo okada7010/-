@@ -1,7 +1,7 @@
 // 工程表：作業の表とガント、備考、入場人数、取り込み、出力
 import { h, clear, tableEdit, confirmDlg, dialog, toast, preview } from './ui.js';
 import { importTable } from './importer.js';
-import { newSchedule, newTask, taskStatus, actualRange, dayKind, dayName, isMilestone, validDate, scheduleDays, scheduleWarnings, scheduleFileName, importTasks, TASK_TARGETS, readGanttExtras, applyGanttExtras, baseDate } from '../core/schedule.js';
+import { newSchedule, newTask, taskStatus, actualRange, dayKind, dayName, isMilestone, validDate, scheduleDays, scheduleWarnings, scheduleFileName, importTasks, TASK_TARGETS, readGanttExtras, applyGanttExtras, baseDate, sortTasks, dragDates } from '../core/schedule.js';
 import { ganttTable, scheduleHtml, kpiHtml, ganttLegend } from '../core/report.js';
 import { scheduleWorkbook } from '../core/xlsx.js';
 import { scheduleXl } from '../core/report_xlsx.js';
@@ -24,8 +24,8 @@ const TASK_COLS = [
 // 1日刻み（予定・実績のガントチャート）の列。more：ふだんは隠しておく列（ボタンで出す）
 const GANTT_COLS = [
   { k: 'kubun', label: '区分', w: 84, ph: '準備工・据付工・検査・立会 など' },
-  { k: 'name', label: '作業内容', w: 168, stick: true },
-  { k: 'tanto', label: '協力会社・担当', w: 116 },
+  { k: 'name', label: '作業内容', w: 158, stick: true },
+  { k: 'tanto', label: '協力会社・担当', w: 110 },
   { k: 'nin', label: '人員(人/日)', type: 'number', w: 78, more: true },
   { k: 'sd', label: '開始日', type: 'date', w: 120 },
   { k: 'ed', label: '終了日', type: 'date', w: 120 },
@@ -39,11 +39,37 @@ const MORE_KEY = 'sekou.schedMore';
 const moreOn = () => { try { return localStorage.getItem(MORE_KEY) === '1'; } catch { return false; } };
 
 // 作業の表の右に付ける棒：上が予定、下が実績。日付のマスは背景の線で描く（作業×日数ぶんの欄を作ると、長い工程で入力が重くなるため）
-function barTail(s) {
+// moved(t, 日付)：予定の棒をマウスで動かしたとき（まん中＝全体、左右の端＝始まり・終わり）
+function barTail(s, moved) {
   let days = [], base = '', bg = '';
   const pos = (from, to) => {   // 日付の範囲 → 左端と幅（%）。表に出ていない日は切る
     const n = days.length, a = Math.max(0, dayDiff(days[0], from)), b = Math.min(n, dayDiff(days[0], to) + 1);
     return b > a ? { left: `${(a / n * 100).toFixed(3)}%`, width: `${((b - a) / n * 100).toFixed(3)}%` } : null;
+  };
+  // 指では動かさない（表を横に送るときに、日程が変わってしまうため）
+  const dragBar = (e, bar, box, t, mile) => {
+    if (e.button || e.pointerType === 'touch') return;
+    e.preventDefault();
+    const r = bar.getBoundingClientRect(), dayW = box.getBoundingClientRect().width / days.length, edge = Math.min(8, r.width / 4);
+    const mode = mile ? 'move' : e.clientX < r.left + edge ? 'from' : e.clientX > r.right - edge ? 'to' : 'move', x0 = e.clientX;
+    const tip = h('span', { class: 'tip' }), old = pos(t.sd, validDate(t.ed) ? t.ed : t.sd), ctl = new AbortController(), on = { signal: ctl.signal };
+    let next = null;
+    const show = p => { if (p) Object.assign(bar.style, p); };
+    const move = m => {
+      next = dragDates(t, mode, Math.round((m.clientX - x0) / dayW));
+      const to = next.ed || next.sd, p = pos(next.sd, to);
+      show(p); bar.style.visibility = p ? '' : 'hidden';
+      tip.textContent = `${fmtMD(next.sd)}（${youbi(next.sd)}）${to !== next.sd ? `〜${fmtMD(to)}（${youbi(to)}）` : ''}`;
+      Object.assign(tip.style, { left: `${Math.min(80, Math.max(0, parseFloat((p || old).left)))}%` });
+      if (!tip.isConnected) box.append(tip);
+    };
+    const end = ok => {
+      ctl.abort(); tip.remove(); bar.classList.remove('drag'); bar.style.visibility = ''; show(old);
+      if (ok && next && (next.sd !== t.sd || next.ed !== t.ed) && !(next.ed === next.sd && !t.ed)) moved(t, next);
+    };
+    bar.classList.add('drag'); bar.setPointerCapture(e.pointerId);
+    bar.addEventListener('pointermove', move, on); bar.addEventListener('pointerup', () => end(true), on); bar.addEventListener('pointercancel', () => end(false), on);
+    document.addEventListener('keydown', k => { if (k.key === 'Escape') { k.preventDefault(); k.stopPropagation(); end(false); } }, { ...on, capture: true });
   };
   const wrap = (cls, kids) => h('div', { class: cls, style: { minWidth: `${days.length * 26}px` } }, kids);
   return {
@@ -70,6 +96,12 @@ function barTail(s) {
         if (p) box.append(h('span', { class: `${cls}${mile ? ' mile' : ''}`, style: p, title: `${name} ${fmtMD(from)}${to > from ? `〜${fmtMD(to)}` : ''}` }, mile ? '◆' : null));
       };
       add('bp', t.sd, ed, '予定');
+      const bar = box.lastElementChild;
+      if (bar) {
+        bar.title += '\nつかんで横に動かすと、日程が変わります（左右の端は、始まり・終わりだけ）';
+        if (mile) bar.classList.add('isday');
+        bar.addEventListener('pointerdown', e => dragBar(e, bar, box, t, mile));
+      }
       const a = actualRange(t, base);
       if (a) add(`ba${late ? ' late' : ''}`, a.from, a.to, '実績');
       return box;
@@ -153,6 +185,11 @@ export function render(root, ctx) {
   const kpi = h('div', { class: 'rp', id: 'schedKpi' });
   const warn = h('div', { class: 'warns' });
   const slide = h('button', { 'data-act': 'schedSlide', title: '雨天順延・着工のずれなど、まだ終わっていない作業の日付を、まとめて前後に動かす', disabled: !s.tasks.length, onclick: () => slideDlg(site, s, () => { touch(); ctx.render(); }) }, '日程をまとめてずらす');
+  const sort = h('button', { 'data-act': 'schedSort', title: '開始日の早い順に、作業の行を並べ替える', onclick: () => {
+    ctx.step();
+    if (!sortTasks(s)) { toast('もう、日付の順に並んでいます。'); return; }
+    touch(); grid.redraw(); drawGantt(); toast('開始日の順に並べ替えました（日付の無い作業は最後）。元の並びには「元に戻す」で戻せます。');
+  } }, '日付順に並べる');
   let grid = null;   // 作業の表（右に棒が付く）
   const drawGantt = () => {
     grid?.redrawTail();
@@ -204,10 +241,10 @@ export function render(root, ctx) {
       h('button', { class: 'primary', 'data-act': 'schedPrint', onclick: () => preview('工程表', scheduleHtml(site, s), { landscape: true, papers: day ? ['A3', 'A4'] : undefined, fit: day, buttons: [{ label: 'Excel', onClick: toXlsx }] }) }, '印刷・PDF'))),
     day ? kpi : null,
     h('section', { class: `card ${day ? 'gcard' : 'hcard'}` }, h('h3', {}, '作業'), day ? h('div', { class: 'h3sub' }, h('span', { class: 'lg bp' }), '予定', h('span', { class: 'lg ba' }), '実績',
-      slide, h('button', { 'data-act': 'schedMore', 'aria-pressed': more ? 'true' : 'false', onclick: () => { try { localStorage.setItem(MORE_KEY, more ? '' : '1'); } catch { /* 覚えられなくても切り替える */ } ctx.ui.schedMore = !more; ctx.render(); } }, more ? '人員・実績・備考の列を隠す' : '人員・実績・備考の列も出す')) : h('div', { class: 'h3sub' }, slide),
+      sort, slide, h('button', { 'data-act': 'schedMore', 'aria-pressed': more ? 'true' : 'false', onclick: () => { try { localStorage.setItem(MORE_KEY, more ? '' : '1'); } catch { /* 覚えられなくても切り替える */ } ctx.ui.schedMore = !more; ctx.render(); } }, more ? '人員・実績・備考の列を隠す' : '人員・実績・備考の列も出す')) : h('div', { class: 'h3sub' }, sort, slide),
       grid = tableEdit({
         cols: day ? [...GANTT_COLS.filter(c => more || !c.more), { k: 'state', label: '状態', w: 62, calc: t => { const st = taskStatus(t, baseDate(s)); return st ? { text: st, tag: ST_TAG[st] } : ''; } }] : TASK_COLS,
-        tail: day ? barTail(s) : null, rows: s.tasks,
+        tail: day ? barTail(s, (t, d) => { ctx.step(); Object.assign(t, d); touch(); grid.redraw(); drawGantt(); }) : null, rows: s.tasks, drag: () => ctx.step(),
         onChange: kind => { if (kind === 'rows') pruneDailyProgress(site); touch(); drawGantt(); },
         newRow: () => { const last = s.tasks[s.tasks.length - 1]; return newTask({ kubun: last?.kubun || '', sd: last?.ed || last?.sd || site.info.from || '', st: last?.et || '', ed: last?.ed || last?.sd || site.info.from || '' }); },
         addLabel: '作業を追加', empty: '作業はまだありません。「作業を追加」か「取り込み」で入れてください。'

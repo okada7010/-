@@ -37,6 +37,8 @@ export function createUndo({ max = 30 } = {}) {
       if (!(path && path === r.path && at - r.at < GROUP && r.back.length)) { r.back.push({ json: r.now, key: keys.length === 1 ? keys[0] : '' }); if (r.back.length > max) r.back.shift(); }
       Object.assign(r, { now: json, fwd: [], path, at });
     },
+    // 次の変更は、同じ欄の続きでも、別の1回にする（棒を動かす・並べ替えるなど、1回ずつ戻したい操作の前に呼ぶ）
+    cut(id) { const r = all.get(id); if (r) r.path = ''; },
     // 戻した内容を整え直したとき：それを、いまの内容として覚え直す
     rebase(site) { const r = all.get(site.id); if (r) r.now = snap(site); },
     undo: site => move(site, 'back', 'fwd'),

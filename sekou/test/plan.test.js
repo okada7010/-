@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { newSite } from '../src/core/model.js';
-import { newSchedule, newTask } from '../src/core/schedule.js';
+import { newSchedule, newTask, sortTasks, dragDates } from '../src/core/schedule.js';
 import { newDaily, newWorker } from '../src/core/daily.js';
 import { newDoc } from '../src/core/docs.js';
 import { newBody } from '../src/core/templates.js';
@@ -95,4 +95,22 @@ test('日報の候補：会社は、施工者・協力会社・これまでの�
 test('天気：1回で選べる候補がある。工程表のせまい欄には、重いほうの1字を出す', () => {
   for (const w of ['晴', '曇', '雨', '雪', '晴のち雨']) assert.ok(WEATHER.includes(w));
   assert.deepEqual(['晴', '晴のち雨', '雨のち晴', '曇のち晴', '雨天中止', '', undefined].map(skyMark), ['晴', '雨', '雨', '曇', '雨天中止', '', '']);
+});
+
+test('工程表：日付順の並べ替え。開始日・開始時刻・終了日の順。日付の無い作業は最後。同じなら、もとの順のまま', () => {
+  const s = newSchedule('', 'hour'), mk = (name, sd, st = '', ed = '') => newTask({ name, sd, st, ed });
+  s.tasks = [mk('未定'), mk('C', '2027-01-13'), mk('B', '2027-01-12', '13:00'), mk('打ちかけ', '0002-01-01'), mk('A', '2027-01-12', '09:00'), mk('長い', '2027-01-14', '', '2027-01-20'), mk('短い', '2027-01-14', '', '2027-01-14'), mk('C2', '2027-01-13')];
+  const list = s.tasks; assert.equal(sortTasks(s), true);
+  assert.deepEqual(s.tasks.map(t => t.name), ['A', 'B', 'C', 'C2', '短い', '長い', '未定', '打ちかけ']);
+  assert.equal(s.tasks, list);                                                  // 画面の表が持っている並びを、そのまま直す
+  assert.equal(sortTasks(s), false);
+});
+
+test('工程表：棒を動かしたときの日付。全体・始まり・終わり。始まりと終わりは逆にならない', () => {
+  const t = newTask({ sd: '2026-12-30', ed: '2027-01-02' });
+  assert.deepEqual(dragDates(t, 'move', 3), { sd: '2027-01-02', ed: '2027-01-05' });
+  assert.deepEqual(dragDates(t, 'from', 2), { sd: '2027-01-01', ed: '2027-01-02' }); assert.deepEqual(dragDates(t, 'from', 9), { sd: '2027-01-02', ed: '2027-01-02' });
+  assert.deepEqual(dragDates(t, 'to', -1), { sd: '2026-12-30', ed: '2027-01-01' }); assert.deepEqual(dragDates(t, 'to', -9), { sd: '2026-12-30', ed: '2026-12-30' });
+  assert.deepEqual(dragDates(newTask({ sd: '2027-01-12' }), 'move', 1), { sd: '2027-01-13', ed: '' });   // 終了日が空（1日の作業）は、空のまま
+  assert.deepEqual(dragDates(newTask({ sd: '2027-01-12' }), 'to', 2), { sd: '2027-01-12', ed: '2027-01-14' });
 });

@@ -226,6 +226,15 @@ table.edit th.tail, table.edit td.tail { padding: 0; width: 60%; } table.edit th
 .gbars { position: relative; height: 41px; background: repeating-linear-gradient(90deg, transparent 0 calc(100% / var(--n) - 1px), var(--line) calc(100% / var(--n) - 1px) calc(100% / var(--n))), var(--off); }
 .gbars span { position: absolute; height: 9px; border-radius: 2px; }
 .gbars .bp { top: 10px; background: var(--bar-plan); } .gbars .ba { top: 23px; background: var(--bar-act); } .gbars .ba.late { background: #c0392b; }
+.gbars .bp { touch-action: auto; cursor: grab; } .gbars .bp::before, .gbars .bp::after { content: ""; position: absolute; top: -6px; bottom: -4px; width: min(8px, 25%); cursor: ew-resize; } .gbars .bp::before { left: 0; } .gbars .bp::after { right: 0; } .gbars .bp.isday::before, .gbars .bp.isday::after { display: none; }
+.gbars .bp.drag { cursor: grabbing; outline: 2px solid var(--accent); z-index: 3; transition: none; }
+.gbars span.tip { top: -9px; height: auto; padding: 1px 6px; border-radius: 5px; background: #17202e; color: #fff; font-size: 11px; line-height: 16px; white-space: nowrap; z-index: 4; pointer-events: none; }
+table.edit th.grip, table.edit td.grip { width: 16px; min-width: 16px; padding: 0; text-align: center; vertical-align: middle; }
+.grab { display: block; padding: 6px 0; color: var(--sub); cursor: grab; touch-action: none; user-select: none; -webkit-user-select: none; line-height: 1.4; } .grab:hover { color: var(--accent); }
+body.rowdrag, body.rowdrag * { cursor: grabbing !important; user-select: none; -webkit-user-select: none; } table.edit tr.dragging > td { opacity: .45; }
+table.edit tr.dropA > td { box-shadow: inset 0 3px 0 var(--accent); } table.edit tr.dropB > td { box-shadow: inset 0 -3px 0 var(--accent); }
+label[for=askMemo] { display: block; } #askMemo { width: 100%; }
+table.docs b.wait { color: var(--warn); }
 .gbars .mile { background: none; color: #7030a0; font-size: 14px; line-height: 9px; text-align: center; } .gbars .ba.mile { color: var(--bar-act); }
 .tag.g-done { color: var(--ok); border-color: var(--ok); } .tag.g-run { background: var(--signal); border-color: var(--signal); color: var(--signal-ink); } .tag.g-late { color: var(--danger); border-color: var(--danger); font-weight: 700; } .tag.g-yet { color: var(--sub); }
 :where([data-theme=dark]) .gbars .mile { color: #c79be6; } :where([data-theme=dark]) .gbars .ba.late { background: #e5695e; }
@@ -486,7 +495,7 @@ textarea.hkmemo { width: 100%; font-family: ui-monospace, "SFMono-Regular", Menl
 @media (pointer: coarse) {
   button { min-height: 40px; }
   input[type=text], input[type=search], input[type=number], input[type=date], input[type=time], input[type=month], select, textarea { min-height: 38px; }
-  table.edit td.ops button { min-height: 34px; }
+  table.edit td.ops button { min-height: 34px; } .grab { padding: 10px 5px; }
   .fld .cap.act button { min-height: 28px; }
   .prog-ctrl input[type=range].prog-bar::-webkit-slider-thumb { width: 22px; height: 22px; margin-top: -8px; }
   .prog-ctrl input[type=range].prog-bar::-moz-range-thumb { width: 22px; height: 22px; }

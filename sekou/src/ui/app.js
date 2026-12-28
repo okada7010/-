@@ -11,6 +11,8 @@ import { adoptDailyMarks, pruneDailyProgress } from '../core/link.js';
 import { toBuffer } from '../core/xlsx.js';
 import { sampleSite } from '../core/sample.js';
 import { reportMail, reportDates, mailtoUrl, mailEml } from '../core/mail.js';
+import { mailPrompt, readMail } from '../core/ask.js';
+import { askDlg } from './ask.js';
 import { navMarks } from '../core/home.js';
 import { noteChange, noteSaved, backupState } from '../core/backup.js';
 import * as tabHome from './tab_home.js';
@@ -75,6 +77,8 @@ const ctx = {
   },
   // 現場の中身ではないもの（選んでいる現場・報告メールの設定）を保存する。現場の更新日は変えない
   saveApp() { clearTimeout(saveTimer); setStatus('保存中…'); saveTimer = setTimeout(flush, 400); },
+  // 1回ずつ「元に戻す」で戻したい操作の前に呼ぶ（待っている保存を済ませて、区切る）
+  step() { saveNow(); undo.cut(store.cur); },
   render() { renderTab(); },
   // タブを替える。ui：そのタブの画面の状態（選ぶ日報など）
   go(k, ui) { saveNow(); tab = k; Object.assign(ctx.ui, ui || {}); renderAll(); view().scrollTop = 0; },
@@ -312,6 +316,19 @@ function reportDlg() {
       : copied ? 'メールアプリを開きました（宛先・件名）。本文は長いので、コピーしてあります。メールの本文に貼り付けてください（Ctrl+V）。'
         : 'メールアプリを開きました（宛先・件名）。本文は長いので入っていません。「本文をコピー」で貼り付けてください。');
   };
+  const ask = () => askDlg(ctx, {
+    title: 'Claude に報告メールを頼む', ph: '例：もっと短く。遅れの理由は、搬入口が狭かったこと。',
+    lead: 'いまの件名と本文から、頼む文を作ります。答えを読み取ると、件名と本文が入れ替わります（送信はしません）。',
+    prompt: memo => mailPrompt({ subject: subject.value, body: body.value, kind: v.kind }, memo),
+    read: text => {
+      const m = readMail(text);
+      if (!m) { toast('件名と本文を読み取れませんでした（「■ 件名：」「■ 本文：」の形の答えを、全部貼り付けてください）。', 'err'); return false; }
+      const old = [subject.value, body.value];
+      subject.value = m.subject || old[0]; body.value = m.body;
+      toast('件名と本文を入れ替えました。数字・名前が変わっていないか、送る前に確かめてください。', '', { label: '元に戻す', onClick: () => { [subject.value, body.value] = old; } });
+      return true;
+    }
+  });
   dialog({
     title: '報告メール', wide: true,
     body: h('div', { class: 'mail' },
@@ -327,6 +344,8 @@ function reportDlg() {
         h('span', { class: 'grp' }, h('span', { class: 'cap' }, '本文が長いとき'), longIn)),
       h('label', { class: 'cap' }, '件名'), subject,
       h('label', { class: 'cap' }, '本文'), body,
+      h('div', { class: 'bar' }, h('button', { 'data-act': 'mailAsk', title: '頼む文を作って、Claude にメールの文を直してもらう', onclick: ask }, 'Claude に頼む'),
+        h('span', { class: 'cap' }, 'この件名と本文を、Claude に読みやすく直してもらいます。')),
       hint,
       h('p', { class: 'cap' }, '「メールアプリで開く」を押すと、この PC の既定のメールアプリ（Outlook など）で、宛先・件名・本文の入った新しいメールが開きます。本文が長いときは、下書きファイル（.eml）を保存します。保存されたファイルを開くと、宛先・件名・本文の入ったメールが開きます（開いても下書きにならないメールアプリでは、「本文が長いとき」を「宛先と件名だけ開く」に変えてください）。このツールからは送信しません。送る前に、内容（特に客先向けの進捗・遅延の書き方）を確かめてください。')),
     buttons: [{ label: '閉じる' }, { label: '件名をコピー', onClick: () => copy(subject, '件名') }, { label: '本文をコピー', onClick: () => { mark(); return copy(body, '本文'); } }, { label: 'メールアプリで開く', primary: true, onClick: async () => { await openMail(); mark(); return false; } }]
