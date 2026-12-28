@@ -313,6 +313,10 @@ table.edit.view tr.done td { color: var(--done); }
 table.hkd td { padding: 5px 7px; vertical-align: top; white-space: pre-wrap; overflow-wrap: anywhere; }
 table.hkd td.ck { width: 1%; } table.hkd td.nm { white-space: nowrap; font-weight: 600; }
 table.hkd td.now { color: var(--sub); }
+#inboxList td.nm { white-space: normal; min-width: 5em; }
+.inbox .bar { margin-top: 10px; } .inbox details { margin: 8px 0; } .inbox summary { cursor: pointer; }
+.inbox a.btn { display: inline-flex; align-items: center; min-height: 34px; padding: 0 14px; border: 1px solid var(--line); border-radius: 10px; color: var(--ink); text-decoration: none; }
+.inbox a.btn:hover { border-color: var(--accent); background: var(--accent-soft); }
 textarea.hkmemo { width: 100%; font-family: ui-monospace, "SFMono-Regular", Menlo, Consolas, "ＭＳ ゴシック", monospace; font-size: 12.5px; line-height: 1.6; }
 .hkcheck { margin: 14px 0 4px; padding: 10px 12px; border: 1px solid var(--line); border-left: 4px solid var(--accent); border-radius: var(--r-s); }
 .hkcheck h4 { margin: 0 0 6px; }

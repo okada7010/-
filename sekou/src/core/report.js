@@ -1,6 +1,6 @@
 // 帳票（印刷・PDF 用の HTML）。利用者の文字はすべて esc / nl2br を通す
 import { esc, nl2br, fmtDate, fmtMD, fmtYM, fmtTime, youbi, today, num } from './util.js';
-import { INFO_FIELDS, EQUIP_COLS, DOC_GROUPS, siteLabel, sekoshaOf } from './model.js';
+import { INFO_FIELDS, EQUIP_COLS, KEIKA_COLS, DOC_GROUPS, siteLabel, sekoshaOf } from './model.js';
 import { scheduleDays, scheduleSpan, slotsPerDay, barRange, kubunList, crewNote, baseDate, isMilestone, planDays, taskStatus, actualRange, dayKind, dayName, planPeople, scheduleKpi, validDate } from './schedule.js';
 import { dayDiff } from './util.js';
 import { dailyTotals, workerHours, monthlyReport, skyMark } from './daily.js';
@@ -280,6 +280,7 @@ export function infoHtml(site) {
     b += sec(g, kv(INFO_FIELDS.filter(f => f.group === g).map(f => [f.label, f.type === 'date' ? fmtDate(i[f.k]) : f.k === 'sekosha' ? sekoshaOf(i) : i[f.k]])));
     if (g === '設備') b += sec('設備概要', table(EQUIP_COLS.map(c => ({ label: c.label, cls: c.k === 'qty' || c.k === 'goki' ? 'c' : '' })), (i.equip || []).map(e => EQUIP_COLS.map(c => nl2br(e[c.k])))));
   }
+  if (i.keika?.length) b += sec('これまでの経過', table(KEIKA_COLS.map(c => ({ label: c.label, cls: c.k === 'date' ? 'c' : '' })), i.keika.map(x => [esc(fmtDate(x.date)), nl2br(x.text), nl2br(x.src)])));
   return sheet(h + form(b));
 }
 
