@@ -2394,6 +2394,46 @@ if (part(3)) {
   ok('進捗率のバー：スマホで画面を縦に送っても値が変わらない。横に動かすと入る。73% のような値でも、キーを押しただけではずれない');
 }
 
+// Ver1.48：メール・Teams から、現場情報と工程を取り込む
+if (part(4)) {
+  const c = await browser.newContext({ viewport: { width: 1280, height: 860 }, locale: 'ja-JP', timezoneId: 'Asia/Tokyo' });
+  const g = await c.newPage(); g.setDefaultTimeout(9000); g.on('pageerror', e => errors.push('v148: ' + e.message));
+  const sent = []; g.on('request', r => { if (/^https?:/.test(r.url())) sent.push(r.url()); });
+  await g.goto(url); await g.waitForFunction(() => window.__sekou);
+  await g.evaluate(() => { document.querySelector('[data-act="sample"]').click(); document.querySelector('#tabs [data-tab="info"]').click(); Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async t => { window.__clip = t; } } }); });
+  const site = () => g.evaluate(() => { const { store, site } = window.__sekou.ctx; return { n: store.sites.length, info: site.info, sch: site.schedules.map(s => [s.name, s.tasks.length]) }; });
+  const press = name => g.locator('.modal').last().getByRole('button', { name, exact: true }).click();
+  const before = await site();
+  // 頼む文：いまの現場の名前が入り、コピーできる。外へは何も送らない
+  await g.click('[data-act="infoInbox"]'); await g.click('[data-act="inboxCopy"]');
+  const clip = await g.evaluate(() => window.__clip); assert.ok(clip.includes(before.info.kyaku) && clip.includes('■ 工程：'), clip);
+  assert.equal(await g.locator('.inbox a.btn').getAttribute('href'), 'https://claude.ai/new');
+  // 空・項目の無い文では、進まない
+  await press('読み取る'); await g.fill('#inboxText', 'お疲れさまです。明日は 9:00 集合です。'); await press('読み取る'); assert.equal(await g.locator('.modal').count(), 1);
+  const text = '■ 客先名称：株式会社見本\n■ 工事名称：<b>増設</b>工事\n■ 納入年月：2020年4月\n■ 工程：\n据付／2027/01/12／2027/01/13／サンプル電機\n試運転／2027/01/15\n■ 確認すること：\n・搬入の時間\n■ 出どころ：\n・2026/12/24　設備 次郎';
+  await g.fill('#inboxText', text); await press('読み取る');
+  // いまの現場：入っている項目には、チェックを付けない
+  const checks = () => g.$$eval('#inboxList tbody tr', a => Object.fromEntries(a.map(x => [x.dataset.k, x.querySelector('input').checked])));
+  const cur = await checks(); assert.deepEqual([cur.kyaku, cur.koji, cur.tasks], [false, false, true]); assert.equal(cur.nonyu, !before.info.nonyu);
+  assert.ok((await g.locator('.modal').last().innerText()).includes('搬入の時間'));
+  await g.screenshot({ path: `${process.env.SHOT || '/tmp'}/inbox_pick.png` });
+  await press('取り込む'); assert.equal(await g.locator('.modal').count(), 0);
+  let a = await site(); assert.deepEqual([a.n, a.info.kyaku, a.info.koji], [before.n, before.info.kyaku, before.info.koji]); assert.deepEqual(a.sch, [...before.sch, ['工程表（メール・Teams から）', 2]]);
+  // 1回の「元に戻す」で、取り込む前に戻る
+  await g.click('#undoBtn'); assert.deepEqual((await site()).sch, before.sch);
+  // 新しい現場：全部に付き、元の現場は変わらない。タグの形の文字も、文字のまま入る
+  await g.click('[data-act="infoInbox"]'); await g.fill('#inboxText', text); await g.screenshot({ path: `${process.env.SHOT || '/tmp'}/inbox.png` }); await press('読み取る');
+  await g.locator('input[name="inboxTo"]').nth(1).check(); assert.ok(Object.values(await checks()).every(Boolean)); await press('取り込む');
+  a = await site(); assert.deepEqual([a.n, a.info.kyaku, a.info.koji, a.info.nonyu], [before.n + 1, '株式会社見本', '<b>増設</b>工事', '2020年4月']); assert.deepEqual(a.sch, [['工程表（メール・Teams から）', 2]]);
+  assert.deepEqual(await g.evaluate(k => window.__sekou.ctx.store.sites.find(s => s.info.kyaku === k).schedules.length, before.info.kyaku), before.sch.length);
+  // スマホの幅でも、横にはみ出さない
+  await g.setViewportSize({ width: 390, height: 844 }); await g.click('[data-act="infoInbox"]'); await g.fill('#inboxText', text); await g.screenshot({ path: `${process.env.SHOT || '/tmp'}/inbox_sp.png` });
+  const over = () => g.locator('.modal .dlg').last().evaluate(e => { const b = e.querySelector('.body'); return b.scrollWidth - b.clientWidth; });
+  assert.ok(await over() <= 1); await press('読み取る'); assert.ok(await over() <= 1); await g.screenshot({ path: `${process.env.SHOT || '/tmp'}/inbox_pick_sp.png` });
+  assert.deepEqual(sent, []); await c.close();
+  ok('メール・Teams から：頼む文のコピー、読み取り、いまの現場・新しい現場への取り込み、元に戻す。外へは送らない');
+}
+
 assert.deepEqual(errors, []);
 ok('ブラウザのエラーなし');
 await browser.close();

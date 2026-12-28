@@ -81,6 +81,7 @@ const ctx = {
   // 別の現場を開いて、その画面を出す
   openSite(id, k, ui) { saveNow(); store.cur = id; tab = k; ctx.ui = { ...ui }; ctx.saveApp(); renderAll(); view().scrollTop = 0; },
   addSite(s) { pushSite(s); },
+  copy: t => copyText(t),
   report() { reportDlg(); },
   out() { outDlg(ctx, saveLock); },
   refreshTop() { renderTop(); },
