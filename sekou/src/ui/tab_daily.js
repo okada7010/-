@@ -94,7 +94,7 @@ function daily(root, ctx) {
           h('thead', {}, h('tr', {}, [...(many ? ['工程表'] : []), '区分', '作業内容', '予定', '実績', '工程表の進捗率', '状態', 'この日の進捗率(%)'].map(x => h('th', {}, x)))),
           h('tbody', {}, rows.map(({ s, t }) => {
             const act = h('td', {}), now = h('td', {}), st = h('td', {});
-            let tr = null, bar = null, inp = null;
+            let tr = null, bar = null, inp = null, off = false;   // off：指で画面を送ったとき（バーの操作の取り消し）。値は変えない
             const paintBar = (pct, has) => {
               bar.step = pct % 5 === 0 ? '5' : '1';
               bar.value = String(pct);
@@ -120,10 +120,12 @@ function daily(root, ctx) {
             bar = h('input', {
               type: 'range', class: 'prog-bar', min: 0, max: 100, step: 5,
               'data-task-bar': t.id, 'aria-label': `${t.name} の、この日の進捗率（バー）`,
-              onpointerdown: () => { bar.step = '5'; },
-              onkeydown: () => { bar.step = '5'; },
-              oninput: e => { setDailyProgress(site, d, t.id, e.target.value); show(); },
-              onchange: e => commit(e.target.value)
+              onpointerdown: () => { off = false; bar.step = '5'; },
+              onpointercancel: () => { off = true; show(); },
+              onpointerup: e => { if (e.button === 0) setTimeout(() => { if (!off && bar.value !== String(d.prog?.[t.id] ?? '')) commit(bar.value); }); },   // いまの値と同じ所を押したとき（change が来ない）
+              onkeydown: e => { off = false; if (/^(Arrow|Page|Home|End)/.test(e.key)) bar.step = '5'; },
+              oninput: e => { inp.value = e.target.value; paintBar(+e.target.value, true); },
+              onchange: e => { if (off) { off = false; show(); } else commit(e.target.value); }
             });
             inp = h('input', {
               type: 'number', class: 'prog-num', min: 0, max: 100, step: 5,

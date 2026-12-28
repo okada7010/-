@@ -2361,6 +2361,39 @@ if (part(3)) {
   ok('元に戻す・やり直す（写真も戻る）、保存先のフォルダへの保存、電波のない所で開く');
 }
 
+// Ver1.47：日報の進捗率のバー（スマホの指の操作・キーボード）
+if (part(3)) {
+  const c = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, locale: 'ja-JP', timezoneId: 'Asia/Tokyo' });
+  const g = await c.newPage(); g.setDefaultTimeout(9000); g.on('pageerror', e => errors.push('v147: ' + e.message));
+  await g.goto(url); await g.waitForFunction(() => window.__sekou);
+  await g.evaluate(() => { document.querySelector('[data-act="sample"]').click(); document.querySelector('#tabs [data-tab="daily"]').click(); });
+  const bar = g.locator('#dailyLink .prog-bar').first(), num = g.locator('#dailyLink .prog-num').first(); await bar.waitFor();
+  const id = await bar.getAttribute('data-task-bar');
+  const now = async () => [await bar.inputValue(), await num.inputValue(), ...await g.evaluate(id => { const t = window.__sekou.ctx.site.schedules.flatMap(s => s.tasks).find(t => t.id === id); return [t.prog, !!t.aed]; }, id)];
+  const cdp = await c.newCDPSession(g);
+  const swipe = async (dx, dy) => {
+    await bar.evaluate(e => e.scrollIntoView({ block: 'center', inline: 'center' })); await g.waitForTimeout(150);
+    const r = await bar.boundingBox(), x = r.x + r.width * .3, y = r.y + r.height / 2;
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] });
+    for (let i = 1; i <= 8; i++) { await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: x + dx * i, y: y + dy * i }] }); await g.waitForTimeout(16); }
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] }); await g.waitForTimeout(150);
+    return (await bar.boundingBox()).y - r.y;
+  };
+  assert.deepEqual(await now(), ['100', '100', 100, true]);
+  // バーの上から画面を縦に送っても、進捗率・実績の終了は変わらない。そのあと、横に動かせば入る
+  assert.ok(await swipe(0, -20) < -50, '画面が動いていない'); assert.deepEqual(await now(), ['100', '100', 100, true]);
+  await swipe(5, 0); const [b, n, prog, end] = await now(); assert.ok(prog > 30 && prog < 100 && prog % 5 === 0, String(prog)); assert.deepEqual([b, n, end], [String(prog), String(prog), false]);
+  // 5 の倍数でない値：Tab・Ctrl で通っても、バーはずれない。矢印では 5 刻みで動く
+  await num.fill('73'); await num.dispatchEvent('change'); await bar.focus(); await g.keyboard.press('Control'); await g.keyboard.press('Tab'); assert.deepEqual(await now(), ['73', '73', 73, false]);
+  await bar.focus(); await g.keyboard.press('ArrowRight'); assert.deepEqual(await now(), ['80', '80', 80, false]);
+  // いまの進捗率と同じ所を押したとき（未入力の日・73% の日の 75% の所）も、その値が入る
+  const tap = async v => { const r = await bar.boundingBox(); await g.touchscreen.tap(r.x + 11 + (r.width - 22) * v / 100, r.y + r.height / 2); await g.waitForTimeout(100); };
+  await num.fill(''); await num.dispatchEvent('change'); const z = +await bar.inputValue(); assert.equal(await num.inputValue(), ''); await tap(z); assert.deepEqual((await now()).slice(0, 3), [String(z), String(z), z]);
+  await num.fill('73'); await num.dispatchEvent('change'); await tap(75); assert.deepEqual(await now(), ['75', '75', 75, false]);
+  await c.close();
+  ok('進捗率のバー：スマホで画面を縦に送っても値が変わらない。横に動かすと入る。73% のような値でも、キーを押しただけではずれない');
+}
+
 assert.deepEqual(errors, []);
 ok('ブラウザのエラーなし');
 await browser.close();
