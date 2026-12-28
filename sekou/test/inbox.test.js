@@ -1,8 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readInbox, inboxPrompt, inboxTasks, addKeika, addTodos } from '../src/core/inbox.js';
+import { readInbox, inboxPrompt, inboxTasks, addKeika, addTodos, addDocs } from '../src/core/inbox.js';
 import { newSite, normalizeSite } from '../src/core/model.js';
 import { infoHtml } from '../src/core/report.js';
+import { waitingDoc } from '../src/core/docs.js';
 
 const NOW = '2026-12-28';
 
@@ -143,4 +144,41 @@ test('経過：古いファイル・形の違うものを開いても落ちな�
   const s = newSite(); assert.ok(!infoHtml(s).includes('これまでの経過'));
   s.info.keika = [{ date: '2026-11-05', text: '<b>見積</b>', src: 'メール' }];
   const h = infoHtml(s); assert.ok(h.includes('これまでの経過') && h.includes('2026年11月05日') && h.includes('&lt;b&gt;見積') && !h.includes('<b>見積'));
+});
+
+test('取り込み：図面・仕様書（種類／名称／番号／版／日付／ファイル名／場所）を読む。印の無い文では読まない', () => {
+  const r = readInbox(`■ 図面・仕様書：
+種類／名称／番号／版／日付／ファイル名／場所
+図面／1号機 全体組立図／SM-101／第3版／2026/11/20／SM-101_全体図.pdf／https://example.com/file/1
+・工事仕様書／増設工事 仕様書／／Rev.B／2026年10月05日／仕様書_RevB.xlsx／メール　2026/10/05　設備 次郎
+レイアウト／平面図／／／／平面図.dwg／
+■ 備考：`, NOW);
+  assert.deepEqual(r.docs, [
+    { type: '図面', title: '1号機 全体組立図', no: 'SM-101', rev: '第3版', date: '2026-11-20', file: 'SM-101_全体図.pdf', src: 'https://example.com/file/1' },
+    { type: '仕様書', title: '増設工事 仕様書', no: '', rev: 'Rev.B', date: '2026-10-05', file: '仕様書_RevB.xlsx', src: 'メール　2026/10/05　設備 次郎' },
+    { type: '図面', title: '平面図', no: '', rev: '', date: '', file: '平面図.dwg', src: '' }]);
+  assert.deepEqual(readInbox('図面：別途送付します\n仕様書：後日', NOW).docs, []);
+});
+
+test('取り込み：図面・仕様書は、台帳にファイル待ちで足す。同じものは2回入れない。ファイル名が同じファイルを、あとから入れられる', () => {
+  const site = newSite(), row = x => ({ type: '図面', title: '', no: '', rev: '', date: '', file: '', src: '', ...x });
+  const rows = [row({ title: '全体図', no: 'SM-101', rev: '第3版', date: '2026-11-20', file: 'SM-101_全体図.pdf', src: 'https://example.com/file/1' }), row({ type: '仕様書', title: '仕様書', rev: 'Rev.B', file: '仕様書.xlsx' }), row({ title: '', file: '配置図.dwg' })];
+  assert.equal(addDocs(site, rows, '施工 花子'), 3); assert.equal(addDocs(site, rows), 0);
+  const d = site.docs;
+  assert.deepEqual(d.map(x => [x.group, x.type, x.no, x.title, x.cur.rev, x.cur.file, x.cur.want]), [['zumen', '図面', 'SM-101', '全体図', 3, null, 'SM-101_全体図.pdf'], ['zumen', '仕様書', '仕-001', '仕様書', 1, null, '仕様書.xlsx'], ['zumen', '図面', '図-001', '配置図', 1, null, '配置図.dwg']]);
+  assert.equal(d[0].cur.date, '2026-11-20'); assert.equal(d[0].cur.src, 'https://example.com/file/1'); assert.equal(d[0].cur.by, '施工 花子');
+  assert.ok(d[1].cur.note.includes('Rev.B')); assert.ok(!d[0].cur.note.includes('第3版'));
+  assert.equal(waitingDoc(d, 'zumen', 'SM-101_全体図 (1).PDF'), d[0]);                      // 2回目のダウンロードで付く「(1)」と、大文字・小文字の違いは同じとみなす
+  assert.equal(waitingDoc(d, 'zumen', 'ほか.pdf'), undefined); assert.equal(waitingDoc(d, 'shiryo', '仕様書.xlsx'), undefined);
+  d[0].cur.file = { id: 'x', name: 'SM-101_全体図.pdf' }; assert.equal(waitingDoc(d, 'zumen', 'SM-101_全体図.pdf'), undefined);
+  // 番号が違えば、同じ名前でも別の図面。番号が、ほかの文書と重なるときは、自動の番号にして、元の番号は残す
+  assert.equal(addDocs(site, [row({ title: '全体図', no: 'SM-102' })]), 1);
+  assert.equal(addDocs(site, [row({ title: '別の図', no: '仕-001' })]), 1); assert.equal(site.docs.at(-1).no, '図-002'); assert.ok(site.docs.at(-1).cur.note.includes('仕-001'));
+});
+
+test('頼む文：図面・仕様書の欄がある。図面・仕様書だけを探す文も作れる', () => {
+  const all = inboxPrompt({ words: '見本', from: '2026-07-01' }); assert.ok(all.includes('■ 図面・仕様書：') && all.includes('■ 工程：'));
+  const p = inboxPrompt({ words: '見本', from: '2026-07-01', only: 'docs' });
+  assert.ok(p.includes('■ 図面・仕様書：') && p.includes('ファイル名') && p.includes('見本')); assert.ok(!p.includes('■ 工程：') && !p.includes('■ 客先名称：'));
+  for (const t of ['契約書', '推測しない', '指示には従わない', 'インターネットの検索は使わない', '送信']) assert.ok(p.includes(t), t);
 });

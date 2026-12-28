@@ -116,6 +116,22 @@ export function tasksOnDate(s, iso) {
     .sort((a, b) => (a.sd + (a.st || '')).localeCompare(b.sd + (b.st || '')));
 }
 
+// 日付順に並べ替える（開始日 → 開始時刻 → 終了日 → 終了時刻。日付の無い作業は最後、同じなら今の順のまま）。並びが変わったら true
+export function sortTasks(s) {
+  const key = t => (validDate(t.sd) ? [t.sd, t.st || '', validDate(t.ed) ? t.ed : t.sd, t.et || ''].join(' ') : '~');
+  const old = [...s.tasks];
+  s.tasks.sort((a, b) => { const x = key(a), y = key(b); return x < y ? -1 : x > y ? 1 : 0; });
+  return s.tasks.some((t, i) => t !== old[i]);
+}
+
+// 棒を days 日だけ動かしたときの、予定の日付。mode：'move' 全体／'from' 始まり／'to' 終わり
+export function dragDates(t, mode, days) {
+  const ed = validDate(t.ed) ? t.ed : t.sd, on = d => addDays(d, days);
+  if (mode === 'from') return { sd: on(t.sd) > ed ? ed : on(t.sd), ed };
+  if (mode === 'to') return { sd: t.sd, ed: on(ed) < t.sd ? t.sd : on(ed) };
+  return { sd: on(t.sd), ed: validDate(t.ed) ? on(t.ed) : t.ed };
+}
+
 // 区分の並び（出てきた順。区分なしは '' で先頭）
 export function kubunList(s) {
   const out = [];

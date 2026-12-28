@@ -2,13 +2,16 @@
 import { h, clear, once, control, formGrid, tableEdit, dialog, confirmDlg, toast, download, pickFiles, preview } from './ui.js';
 import * as db from './db.js';
 import { DOC_GROUPS, DOC_TYPES, DOC_STATUS, ISSUE_PURPOSE, siteLabel } from '../core/model.js';
-import { newDoc, autoDocNo, revUp, allRevs, revLabel, revFiles, newIssue, issueGroup, docFolder, exportName } from '../core/docs.js';
+import { newDoc, autoDocNo, revUp, allRevs, revLabel, revFiles, newIssue, issueGroup, docFolder, exportName, waitingDoc } from '../core/docs.js';
 import { TEMPLATES, newBody, migrateBody } from '../core/templates.js';
 import { ledgerHtml, issueHtml, docHtml } from '../core/report.js';
 import { docWorkbook } from '../core/forms_xlsx.js';
 import { sealPng } from './seal.js';
 import { hkChecks, hkLayout, hkFileName, hkParts, HK_PHOTO_MAX, HK_BESSHI_MIN } from '../core/houkoku.js';
-import { hkDraft, hkMemo, hkDraftRows, hkApplyDraft, HK_MEMO_FORMAT } from '../core/houkoku_draft.js';
+import { hkDraft, hkMemo, HK_MEMO_FORMAT } from '../core/houkoku_draft.js';
+import { hkPrompt, unfence } from '../core/ask.js';
+import { askDlg, draftDlg } from './ask.js';
+import { inboxDlg } from './tab_info.js';
 import { addPhotos, thumb, rotatePhoto, photoUrls, hkPhotoBytes } from './photo.js';
 import { ledgerXl, docXl } from '../core/report_xlsx.js';
 import { reportWorkbook } from './html_xlsx.js';
@@ -28,6 +31,7 @@ export function renderDocs(root, ctx, group) {
   root.append(
     h('div', { class: 'bar' },
       h('button', { class: 'primary', 'data-act': 'docImport', onclick: () => importFiles(ctx, group) }, 'ファイルを取り込む'),
+      group === 'zumen' ? h('button', { 'data-act': 'docInbox', title: 'メール・Teams・Box などにある図面と仕様書を Claude に探してもらい、台帳に入れる', onclick: () => inboxDlg(ctx, 'docs') }, 'メール・Box などから探す') : null,
       group === 'shiryo' ? h('button', { 'data-act': 'docTpl', onclick: () => createFromTemplate(ctx) }, '型から作る（計画書・要領書・手順書など）') : null,
       h('button', { 'data-act': 'docIssue', title: 'チェックを付けた文書を発行する（発行の記録と、図書発行通知書を作る）', onclick: () => issue(ctx, group, sel) }, '発行'),
       group === 'shiryo' ? h('button', { 'data-act': 'outSet', title: '着工前の提出・完了の提出など、出す資料を選んで、1つの PDF か zip にする', onclick: () => ctx.out() }, 'まとめて出す') : null,
@@ -48,9 +52,9 @@ export function renderDocs(root, ctx, group) {
           h('td', { class: 'nw' }, d.no), h('td', { class: 'nw' }, d.type), h('td', { class: 'ttl' }, d.title || '（名称なし）'),
           h('td', { class: 'nw' }, revLabel(d.cur.rev)), h('td', { class: 'nw' }, fmtDate(d.cur.date)),
           h('td', {}, h('span', { class: 'tag s' + DOC_STATUS.indexOf(d.status) }, d.status)), h('td', {}, fmtDate(d.cur.issued)),
-          h('td', { class: 'cap src' }, d.tpl ? 'このツールで作成' : d.cur.file ? `${d.cur.file.name}（${kb(d.cur.file.size)}）` : 'ファイルなし'),
+          h('td', { class: 'cap src' }, d.tpl ? 'このツールで作成' : d.cur.file ? `${d.cur.file.name}（${kb(d.cur.file.size)}）` : waitInfo(d.cur)),
           h('td', { class: 'ops' },
-            d.tpl ? h('button', { 'data-act': 'docEdit', onclick: () => editBody(ctx, d) }, '書く・直す') : h('button', { 'data-act': 'docGet', disabled: !d.cur.file, onclick: () => getFile(d, d.cur) }, '取り出す'),
+            !d.tpl && !d.cur.file ? h('button', { 'data-act': 'docPut', class: 'primary', title: 'この文書のファイルを選んで入れる', onclick: () => putFile(ctx, d) }, 'ファイルを入れる') : d.tpl ? h('button', { 'data-act': 'docEdit', onclick: () => editBody(ctx, d) }, '書く・直す') : h('button', { 'data-act': 'docGet', disabled: !d.cur.file, onclick: () => getFile(d, d.cur) }, '取り出す'),
             d.tpl ? h('button', { 'data-act': 'docPrint', onclick: once(() => showDoc(ctx, d)) }, '印刷') : null,
             d.tpl ? h('button', { 'data-act': 'docXlsx', title: 'この資料を Excel にする', onclick: once(() => docXlsx(ctx, d)) }, 'Excel') : null,
             h('button', { 'data-act': 'docMeta', onclick: () => editMeta(ctx, d) }, '項目'),
@@ -70,6 +74,20 @@ export function renderDocs(root, ctx, group) {
         : h('div', { class: 'empty' }, '発行の記録はまだありません。文書にチェックを付けて「発行」を押すと、記録と通知書ができます。')));
 }
 
+// ファイル待ち（台帳に名前だけ入っている）の文書：待っているファイルの名前と、置いてある所
+const isUrl = v => /^https?:\/\/[^\s]+$/i.test(v || '');
+function waitInfo(cur) {
+  if (!cur.want && !cur.src) return 'ファイルなし';
+  return [h('b', { class: 'wait' }, 'ファイル待ち'), cur.want ? ` ${cur.want}` : '',
+    cur.src ? h('div', {}, isUrl(cur.src) ? h('a', { href: cur.src, target: '_blank', rel: 'noopener noreferrer' }, '置いてある所を開く') : `場所：${cur.src}`) : null];
+}
+async function putFile(ctx, d, f) {
+  const file = f || (await pickFiles('', false))[0];
+  if (!file) return;
+  d.cur.file = await ctx.files.add(file);
+  if (!f) { ctx.save(); ctx.render(); toast(`「${d.title || d.no}」に、ファイルを入れました。`); }
+}
+
 async function getFile(doc, rev) {
   const blob = rev.file && await db.getFile(rev.file.id);
   if (!blob) { toast('ファイルが、このブラウザに残っていません。現場ファイル（zip）を開き直してください。', 'err'); return; }
@@ -87,20 +105,25 @@ async function importFiles(ctx, group) {
     if (group === 'zumen') return /仕様/.test(n) ? '仕様書' : /取説|取扱/.test(n) ? '取扱説明書' : /\.(dwg|dxf|jww|pdf)$/i.test(n) ? '図面' : 'その他';
     return /計画/.test(n) ? '施工計画書' : /要領/.test(n) ? '施工要領書' : /手順/.test(n) ? '作業手順書' : /指示/.test(n) ? '作業指示書' : /KY|危険予知/i.test(n) ? 'KYシート' : /工程/.test(n) ? '工程表' : /写真|\.(jpe?g|png|heic)$/i.test(n) ? '工事写真' : 'その他';
   };
-  const rows = files.map(f => ({ file: f, type: guess(f.name), title: f.name.replace(/\.[A-Za-z0-9]{1,8}$/, '') }));
+  const rows = files.map(f => ({ file: f, type: guess(f.name), title: f.name.replace(/\.[A-Za-z0-9]{1,8}$/, ''), to: waitingDoc(site.docs, group, f.name) }));
+  // 同じ文書に2つのファイルは入れない（2つ目からは、新しい文書にする）
+  rows.forEach((r, n) => { if (r.to && rows.slice(0, n).some(x => x.to === r.to)) r.to = undefined; });
+  const fit = rows.filter(r => r.to).length;
   dialog({
     title: `${DOC_GROUPS[group]}の取り込み`, wide: true,
     body: h('div', {},
-      h('p', { class: 'msg' }, `${files.length} 件のファイルを取り込みます。種別と名称を確かめてください（番号は、種別ごとに自動で付きます。あとで直せます）。`),
+      h('p', { class: 'msg' }, `${files.length} 件のファイルを取り込みます。種別と名称を確かめてください（番号は、種別ごとに自動で付きます。あとで直せます）。${fit ? `うち ${fit} 件は、台帳の「ファイル待ち」と同じ名前なので、その文書に入れます。` : ''}`),
       h('table', { class: 'edit map' },
         h('thead', {}, h('tr', {}, ['ファイル', '種別', '名称'].map(x => h('th', {}, x)))),
         h('tbody', {}, rows.map(r => h('tr', {},
           h('td', { class: 'cap' }, `${r.file.name}（${kb(r.file.size)}）`),
-          h('td', {}, control({ type: 'select', opts: DOC_TYPES[group], aria: '種別' }, r.type, v => { r.type = v; })),
-          h('td', {}, control({ type: 'text', aria: '名称' }, r.title, v => { r.title = v; }))))))),
+          ...(r.to ? [h('td', { class: 'nw' }, r.to.type), h('td', {}, `${r.to.no} ${r.to.title}（ファイル待ち）に入れる`)] : [
+            h('td', {}, control({ type: 'select', opts: DOC_TYPES[group], aria: '種別' }, r.type, v => { r.type = v; })),
+            h('td', {}, control({ type: 'text', aria: '名称' }, r.title, v => { r.title = v; }))])))))),
     buttons: [{ label: 'やめる' }, {
       label: '取り込む', primary: true, onClick: async () => {
         for (const r of rows) {
+          if (r.to) { await putFile(ctx, r.to, r.file); continue; }
           const file = await ctx.files.add(r.file);
           const d = newDoc({ group, type: r.type, title: r.title, file, by: site.info.tanto });
           d.no = autoDocNo(site.docs, d.type);
@@ -241,33 +264,20 @@ function hkDraftAct(ctx, b, k) {
   };
 }
 
-// 下書きの一覧（今の内容と並べて見せる）。チェックした項目にだけ入れる
-function hkDraftDlg(ctx, b, values, notes, title, reopen) {
-  const rows = hkDraftRows(TEMPLATES.houkoku.fields, b, values);
-  if (!rows.length) { toast(Object.keys(values).length ? '入れられる下書きは、今の内容と同じでした。' : HK_NO_DRAFT, Object.keys(values).length ? '' : 'err'); return; }
-  const on = new Set(rows.filter(r => r.on).map(r => r.k));
-  const show = r => v => (r.type === 'date' ? fmtDate(v) : v) || '（空欄）';
-  const all = h('input', { type: 'checkbox', 'aria-label': 'すべての項目', checked: on.size === rows.length, onchange: e => { rows.forEach(r => (e.target.checked ? on.add(r.k) : on.delete(r.k))); body.querySelectorAll('tbody input[type=checkbox]').forEach(c => { c.checked = e.target.checked; }); } });
-  const body = h('div', {},
-    h('p', { class: 'msg' }, '入れる項目に、チェックを付けてください。はじめは、まだ何も入っていない項目だけに付けてあります（入っている項目は、チェックを付けると置き換わります）。'),
-    notes.length ? h('ul', { class: 'msg' }, notes.map(n => h('li', {}, n))) : null,
-    h('table', { class: 'edit view hkd', id: 'hkDraftList' },
-      h('thead', {}, h('tr', {}, h('th', {}, all), h('th', {}, '項目'), h('th', {}, '今の内容'), h('th', {}, '下書き'))),
-      h('tbody', {}, rows.map(r => h('tr', { 'data-k': r.k },
-        h('td', { class: 'ck' }, h('input', { type: 'checkbox', 'aria-label': `${r.label} に下書きを入れる`, checked: on.has(r.k), onchange: e => { e.target.checked ? on.add(r.k) : on.delete(r.k); all.checked = on.size === rows.length; } })),
-        h('td', { class: 'nm' }, r.label), h('td', { class: 'now' }, show(r)(r.cur)), h('td', {}, show(r)(r.next)))))),
-    h('p', { class: 'cap' }, '書いていないこと（原因・型式・数量・時刻・試運転をしたか）は、下書きにも入れません。入れたあと、画面で確かめて直してください。'));
-  dialog({
-    title, wide: true, body,
-    buttons: [{ label: 'やめる' }, {
-      label: 'チェックした項目に入れる', primary: true, onClick: () => {
-        if (!on.size) { toast('入れる項目に、チェックを付けてください。', 'err'); return false; }
-        const n = hkApplyDraft(b, values, rows.map(r => r.k).filter(k => on.has(k)));
-        ctx.save(); toast(`${n} 項目に、下書きを入れました。`); reopen();
-      }
-    }]
-  });
-}
+// 一覧で選んで、作業報告書に入れる
+const hkDraftDlg = (ctx, b, values, notes, title, done, rewrite) => draftDlg(ctx, { fields: TEMPLATES.houkoku.fields, target: b, values, notes, title, none: HK_NO_DRAFT, rewrite, done });
+
+// Claude に、作業報告書の文を書いてもらう
+const hkAsk = (ctx, b, reopen) => askDlg(ctx, {
+  title: 'Claude に作業報告書を頼む', ph: '例：2号機のブレーキパッドを交換。交換後に3往復動かして、異音が無いことを確認した。',
+  lead: 'いま入っている内容と、作業日の日報から、頼む文を作ります。メモには、したこと・確かめたことを、話し言葉のまま書いて構いません。',
+  prompt: memo => hkPrompt(ctx.site, b, memo),
+  read: (text, close) => {
+    const { values, notes } = hkMemo(unfence(text));
+    if (!Object.keys(values).length) { toast('読み取れる項目がありませんでした（「■ 作業内容：」の形の答えを、全部貼り付けてください）。', 'err'); return; }
+    hkDraftDlg(ctx, b, values, notes, 'Claude の答えを確かめる', () => { close(); reopen(); }, true);
+  }
+});
 
 // メモ（入力フォーマット）を貼って、読み取る
 function hkMemoDlg(ctx, b, reopen) {
@@ -295,6 +305,7 @@ function hkDraftBar(ctx, b, reopen) {
   return h('div', { class: 'bar hkdraft', id: 'hkDraft' },
     h('button', { 'data-act': 'hkDraftAll', onclick: () => hkDraftDlg(ctx, b, hkDraft(ctx.site, b), [], '一括下書き（現場情報・日報から）', reopen) }, '一括下書き'),
     h('button', { 'data-act': 'hkDraftMemo', onclick: () => hkMemoDlg(ctx, b, reopen) }, 'メモから下書き'),
+    h('button', { 'data-act': 'hkAsk', title: '頼む文を作って、Claude に文を書いてもらう', onclick: () => hkAsk(ctx, b, reopen) }, 'Claude に頼む'),
     h('span', { class: 'cap' }, '一括下書き：現場情報と、作業日の日報に書いてあることを、まとめて入れます。1項目ずつ入れるときは、項目名の横の「下書き」を押します。メモから下書き：「■ 項目名：内容」の形のメモを貼って、読み取ります。'));
 }
 

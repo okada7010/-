@@ -84,12 +84,19 @@ export function formGrid(defs, obj, onChange) {
   return h('div', { class: 'form' }, defs.map(d => field(d, obj, onChange)));
 }
 
+// 縦に送られる、いちばん近い入れ物（無ければ、画面全体）
+function scrollBox(el) {
+  for (let p = el.parentElement; p; p = p.parentElement) if (/auto|scroll/.test(getComputedStyle(p).overflowY) && p.scrollHeight > p.clientHeight + 1) return p;
+  return document.scrollingElement;
+}
+
 // 編集できる表。cols: [{k,label,type,w,opts}]　rows は配列そのものを書き換える。
 // 列に calc: 行 => 文字 か {text, warn} を付けると、入力欄の代わりに、その行から計算した値を見せる（同じ行を直すたびに計算し直す）
 // tail：{ head(), cell(行) }。操作のボタンの右に、その行から描く欄（ガントチャートの棒など）を足す。root.redrawTail() で描き直す
 // 列に stick: true を付けると、横に送っても、その列は左に残る
 // onChange(kind)：kind は 'cell'（文字の変更）か 'rows'（行の追加・削除・並べ替え）
-export function tableEdit({ cols, rows, onChange, newRow, filter, rowClass, addLabel = '行を追加', actions, empty = '行がありません。', tail }) {
+// drag：行の左端の印をつかんで、行を並べ替えられるようにする。並べ替える直前に呼ぶ関数を渡す
+export function tableEdit({ cols, rows, onChange, newRow, filter, rowClass, addLabel = '行を追加', actions, empty = '行がありません。', tail, drag }) {
   const root = h('div', { class: 'tedit' });
   let allCalcs = [];
   let tails = [];   // 右に足した欄：[td, 行]（見出しは、行が null）
@@ -99,16 +106,51 @@ export function tableEdit({ cols, rows, onChange, newRow, filter, rowClass, addL
     clear(root);
     const shown = rows.map((r, i) => [r, i]).filter(([r]) => !filter || added.has(r) || filter(r));
     const swap = (a, b) => { [rows[a], rows[b]] = [rows[b], rows[a]]; draw(); fire('rows'); };
+    const trs = new Map();   // 行（データ）→ 画面の行
     let focusTr = null;
     tails = []; allCalcs = [];
     const tailCell = (tag, r) => { if (!tail) return null; const el = h(tag, { class: 'tail' }); tails.push([el, r]); return el; };
+    // 行をつかんで動かす：置く所に線を出し、離したところへ移す（Esc で取り消し）。画面の端まで来たら、送る
+    const dragRow = (e, r) => {
+      if (e.button || shown.length < 2) return;
+      e.preventDefault();
+      const me = trs.get(r), list = shown.map(([x]) => x), grab = e.currentTarget;
+      let y = e.clientY, at = null, raf = 0;
+      const mark = () => { for (const t of trs.values()) t.classList.remove('dropA', 'dropB'); };
+      const move = () => {
+        mark();
+        at = list.findIndex(x => { const b = trs.get(x).getBoundingClientRect(); return y < b.top + b.height / 2; });   // この行の前に置く。-1 は最後
+        if (at < 0) trs.get(list.at(-1)).classList.add('dropB'); else trs.get(list[at]).classList.add('dropA');
+      };
+      const tick = () => { const d = y < 90 ? -10 : y > innerHeight - 60 ? 10 : 0; if (d) { scrollBox(root).scrollBy(0, d); move(); } raf = requestAnimationFrame(tick); };
+      const end = ok => {
+        cancelAnimationFrame(raf); mark(); me.classList.remove('dragging'); document.body.classList.remove('rowdrag');
+        for (const [n, f] of on) grab.removeEventListener(n, f);
+        document.removeEventListener('keydown', esc, true);
+        if (!ok || at === null) return;
+        const before = at < 0 ? null : list[at], i = rows.indexOf(r);
+        if (before === r || list.indexOf(r) + 1 === (at < 0 ? list.length : at)) return;       // 動いていない
+        drag();
+        rows.splice(i, 1);
+        rows.splice(before ? rows.indexOf(before) : rows.indexOf(list.at(-1)) + 1, 0, r);
+        draw(); fire('rows');
+      };
+      const esc = k => { if (k.key === 'Escape') { k.stopPropagation(); k.preventDefault(); end(false); } };
+      const on = [['pointermove', m => { y = m.clientY; move(); }], ['pointerup', () => end(true)], ['pointercancel', () => end(false)]];
+      for (const [n, f] of on) grab.addEventListener(n, f);
+      document.addEventListener('keydown', esc, true);
+      grab.setPointerCapture(e.pointerId);
+      me.classList.add('dragging'); document.body.classList.add('rowdrag');
+      raf = requestAnimationFrame(tick);
+    };
     const table = h('table', { class: 'edit' },
-      h('thead', {}, h('tr', {}, cols.map(c => h('th', { class: c.stick ? 'stick' : '', style: c.w ? { minWidth: c.w + 'px' } : null }, c.head || c.label)), h('th', { class: 'ops' }, ''), tailCell('th', null))),
+      h('thead', {}, h('tr', {}, drag ? h('th', { class: 'grip', 'aria-label': '並べ替え' }) : null, cols.map(c => h('th', { class: c.stick ? 'stick' : '', style: c.w ? { minWidth: c.w + 'px' } : null }, c.head || c.label)), h('th', { class: 'ops' }, ''), tailCell('th', null))),
       h('tbody', {}, shown.map(([r, i], n) => {
         // 上下の入れ替えは、見えている前後の行と行う（絞り込み中に、隠れた行と入れ替わって動かないように見えるのを防ぐ）
         const prev = shown[n - 1]?.[1], next = shown[n + 1]?.[1];
         const calcs = [];
         const tr = h('tr', { class: rowClass ? rowClass(r) : '' },
+          drag ? h('td', { class: 'grip' }, h('span', { class: 'grab', title: 'つかんで上下に動かすと、並べ替え', 'aria-hidden': 'true', onpointerdown: e => dragRow(e, r) }, '⠿')) : null,
           cols.map(c => {
             if (c.calc) {
               const td = h('td', { class: 'calc' });
@@ -124,6 +166,7 @@ export function tableEdit({ cols, rows, onChange, newRow, filter, rowClass, addL
             h('button', { title: '下へ', 'aria-label': '下へ', disabled: next == null, onclick: () => swap(next, i) }, '↓'),
             h('button', { class: 'danger', title: 'この行を削除', 'aria-label': 'この行を削除', onclick: () => { rows.splice(i, 1); draw(); fire('rows'); } }, '×')),
           tailCell('td', r));
+        trs.set(r, tr);
         if (r === focusRow) focusTr = tr;
         return tr;
       })));

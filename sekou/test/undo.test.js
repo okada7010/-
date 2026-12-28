@@ -45,3 +45,9 @@ test('消すのを待つファイル：使っているものは外し、1日を�
   assert.deepEqual(r, { del: ['a'], keep: { b: now - 1000 } });
   assert.deepEqual(splitDrops(null, new Set(), now), { del: [], keep: {} });
 });
+
+test('区切ると、同じ欄の続きの変更でも、別の1回になる（棒を続けて動かしたとき）', () => {
+  const u = createUndo(), s = { id: 'a', x: 0 }; u.open(s);
+  s.x = 1; u.note(s, 1000); s.x = 2; u.note(s, 2000); u.cut('a'); s.x = 3; u.note(s, 3000);
+  assert.equal(u.undo(s).site.x, 2); assert.equal(u.undo(s).site.x, 0); u.cut('無い現場');
+});
