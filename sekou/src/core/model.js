@@ -38,6 +38,13 @@ export const EQUIP_COLS = [
   { k: 'memo', label: '備考', w: 260 }
 ];
 
+// これまでの経過（引き合い・打合せ・決まったこと）
+export const KEIKA_COLS = [
+  { k: 'date', label: '日付', type: 'date', w: 132 },
+  { k: 'text', label: '内容', type: 'area', w: 420 },
+  { k: 'src', label: '出どころ', w: 240 }
+];
+
 // 施工者（自社名）。現場情報で空なら、株式会社APT
 export const sekoshaOf = info => String(info?.sekosha || '').trim() || '株式会社APT';
 
@@ -110,6 +117,8 @@ export function normalizeSite(o) {
   s.info = s.info && typeof s.info === 'object' ? s.info : {};
   for (const f of INFO_FIELDS) if (typeof s.info[f.k] !== 'string') s.info[f.k] = s.info[f.k] == null ? '' : String(s.info[f.k]);
   if (!Array.isArray(s.info.equip)) s.info.equip = [];
+  s.info.keika = (Array.isArray(s.info.keika) ? s.info.keika : []).filter(x => x && typeof x === 'object');
+  for (const x of s.info.keika) for (const c of KEIKA_COLS) if (typeof x[c.k] !== 'string') x[c.k] = x[c.k] == null ? '' : String(x[c.k]);
   for (const k of ['schedules', 'daily', 'todos', 'docs', 'issues']) if (!Array.isArray(s[k])) s[k] = [];
   if (!s.monthly || typeof s.monthly !== 'object') s.monthly = {};
   for (const sc of s.schedules) {

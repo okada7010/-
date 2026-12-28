@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readInbox, inboxPrompt, inboxTasks } from '../src/core/inbox.js';
+import { readInbox, inboxPrompt, inboxTasks, addKeika, addTodos } from '../src/core/inbox.js';
+import { newSite, normalizeSite } from '../src/core/model.js';
+import { infoHtml } from '../src/core/report.js';
 
 const NOW = '2026-12-28';
 
@@ -98,7 +100,47 @@ test('取り込み：工程を、新しい工程表（1日刻み）にする', (
 test('Claude への頼み方：探す言葉・期間・決まりが入り、その形のまま読める', () => {
   const p = inboxPrompt({ words: 'サンプル物流 コンベヤ', from: '2026-12-01' });
   for (const w of ['サンプル物流 コンベヤ', '2026年12月01日', 'Outlook', 'Teams', '推測', '送信', 'パスワード', '■ 客先名称：', '■ 工程：', '■ 出どころ：']) assert.ok(p.includes(w), w);
+  for (const w of ['Box', '工事仕様書', '契約書', 'つながっていない', 'SharePoint', '予定表', 'Google ドライブ', '添付', 'インターネット', '■ 経過：', '■ やること：']) assert.ok(p.includes(w), w);
+  assert.match(p, /探す期間.*資料は期間で絞らない/);   // 資料は、古い仕様書・図面もあるので、期間で絞らない
   const r = readInbox(p, NOW);                         // 頼む文をそのまま貼っても、書き方の説明を値にしない
-  assert.deepEqual([r.found, r.equip, r.tasks], [{}, [], []]);
+  assert.deepEqual([r.found, r.equip, r.tasks, r.keika, r.todos], [{}, [], [], [], []]);
   assert.ok(!inboxPrompt({ words: 'x', from: '' }).includes('以降'));
+});
+
+test('取り込み：経過（日付／内容／出どころ）と、やること（内容／期限／担当）を読む', () => {
+  const r = readInbox(`■ 経過：
+日付／内容／出どころ
+2026/11/05／見積依頼を受けた。据付／試運転まで／メール　設備 次郎
+・2026/11/20／現地調査
+2026年10月ごろ／引き合い／Box　現場カルテ.xlsx
+■ やること：
+内容／期限／担当
+搬入経路の確認／1/8／施工 花子
+入場者名簿を出す／年内／
+■ 備考：`, NOW);
+  assert.deepEqual(r.keika, [
+    { date: '2026-11-05', text: '見積依頼を受けた。据付／試運転まで', src: 'メール　設備 次郎' },
+    { date: '2026-11-20', text: '現地調査', src: '' },
+    { date: '', text: '2026年10月ごろ　引き合い', src: 'Box　現場カルテ.xlsx' }]);
+  assert.deepEqual(r.todos, [{ content: '搬入経路の確認', due: '2027-01-08', tanto: '施工 花子', memo: '' }, { content: '入場者名簿を出す', due: '', tanto: '', memo: '期限：年内' }]);
+  // 印の無い文の「経過：」「やること：」は、読まない
+  const f = readInbox('経過：順調です\nやること：なし', NOW); assert.deepEqual([f.keika, f.todos], [[], []]);
+});
+
+test('取り込み：経過・やることは、いまあるものを残して足す。同じものは、2回入れない', () => {
+  const site = newSite();
+  const k = [{ date: '2026-11-20', text: '現地調査', src: 'メール' }, { date: '', text: '引き合い', src: '' }, { date: '2026-11-05', text: '見積依頼', src: '' }];
+  assert.equal(addKeika(site, k), 3); assert.deepEqual(site.info.keika.map(x => x.text), ['引き合い', '見積依頼', '現地調査']);
+  assert.equal(addKeika(site, [...k, { date: '2026-11-10', text: '打合せ', src: '' }]), 1); assert.deepEqual(site.info.keika.map(x => x.text), ['引き合い', '見積依頼', '打合せ', '現地調査']);
+  const t = [{ content: '搬入経路の確認', due: '2027-01-08', tanto: '施工 花子', memo: '' }];
+  assert.equal(addTodos(site, t), 1); assert.equal(addTodos(site, t), 0);
+  assert.deepEqual([site.todos.length, site.todos[0].no, site.todos[0].status, site.todos[0].due], [1, 1, '未着手', '2027-01-08']);
+});
+
+test('経過：古いファイル・形の違うものを開いても落ちない。印刷には、あるときだけ出る', () => {
+  assert.deepEqual(newSite().info.keika, []);
+  assert.deepEqual(normalizeSite({ info: { keika: [null, 'x', { date: '2026-11-05', text: 5 }] } }).info.keika, [{ date: '2026-11-05', text: '5', src: '' }]);
+  const s = newSite(); assert.ok(!infoHtml(s).includes('これまでの経過'));
+  s.info.keika = [{ date: '2026-11-05', text: '<b>見積</b>', src: 'メール' }];
+  const h = infoHtml(s); assert.ok(h.includes('これまでの経過') && h.includes('2026年11月05日') && h.includes('&lt;b&gt;見積') && !h.includes('<b>見積'));
 });
