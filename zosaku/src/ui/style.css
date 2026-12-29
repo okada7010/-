@@ -173,3 +173,6 @@ td:first-child, td.t { text-align: left; }
   #lib { width: 170px; }
   #side { width: 220px; }
 }
+#saveWarn { position: fixed; left: 50%; bottom: 84px; transform: translateX(-50%); background: #a61b1b; color: #fff; padding: 8px 16px; border-radius: 8px; z-index: 61; max-width: 80vw; }
+#saveWarn[hidden] { display: none; }
+@media print { #saveWarn { display: none; } }

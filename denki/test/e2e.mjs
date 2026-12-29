@@ -221,7 +221,7 @@ const dlP = page.waitForEvent('download');
 await page.click('[data-act=save]');
 const projPath = await (await dlP).path();
 const shapesBefore = await page.$$eval(`#paper [data-id="${mine.id}"]`, els => els.length);
-await st(() => localStorage.clear());
+await st(() => new Promise(res => { const rq = indexedDB.open('denki-cad'); rq.onsuccess = () => { const t = rq.result.transaction('kv', 'readwrite'); t.objectStore('kv').clear(); t.oncomplete = () => { rq.result.close(); res(); }; }; }));
 await page.reload();
 await page.waitForFunction(() => window.__denki);
 assert.equal(await st(() => Object.keys(window.__denki.S.lib.symbols).length), 0, 'ライブラリは空');
@@ -731,11 +731,11 @@ await page.click('#dlgFoot button:has-text("やめる")');
 ok('書き出し：JSON・DXF・DWG（DXF の zip ＋ 変換の手順）を選べる');
 
 // 自動保存に入りきらないとき（下絵で図面が大きくなったとき）は、1度だけ知らせる
-await st(() => { window.__setItem = Storage.prototype.setItem; Storage.prototype.setItem = function (k) { if (k.startsWith('denkicad.autosave')) throw new DOMException('quota', 'QuotaExceededError'); return window.__setItem.apply(this, arguments); }; });
+await st(() => { window.__put = IDBObjectStore.prototype.put; IDBObjectStore.prototype.put = function (v, k) { if (k === 'autosave') throw new DOMException('quota', 'QuotaExceededError'); return window.__put.apply(this, arguments); }; });
 await page.click('#pages [data-act=dupSheet]');
 await page.waitForFunction(() => /自動保存/.test(document.querySelector('#toast').textContent), null, { timeout: 5000 });
 assert.match(await page.textContent('#toast'), /「保存」/);
-await st(() => { Storage.prototype.setItem = window.__setItem; });
+await st(() => { IDBObjectStore.prototype.put = window.__put; });
 await page.keyboard.press('Control+z');
 ok('自動保存に入りきらないときは、「保存」でファイルにするよう知らせる');
 

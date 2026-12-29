@@ -18,10 +18,11 @@ import { renderPages, renderPalette, renderProps, esc } from './panels.js';
 import { initSymEditor } from './symedit.js';
 import { initOutput } from './output.js';
 import { buildSampleApt } from '../core/sample.js';
+import { createBox } from './db.js';
 
 const VERSION = '__VER__';
-const SAVE_KEY = 'denkicad.autosave.v1';
-const LIB_KEY = 'denkicad.library.v1';
+// 自動保存（図面一式）と、手元のライブラリの保存場所。右側は、Ver2.4 までの localStorage のキー（初回に写す）
+const box = createBox('denki-cad', { autosave: 'denkicad.autosave.v1', library: 'denkicad.library.v1' });
 const $ = s => document.querySelector(s);
 const pad2 = n => String(n).padStart(2, '0');
 const todayIso = () => { const d = new Date(); return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`; };
@@ -87,15 +88,25 @@ function refresh(save = true) {
 
 function autosave() {
   clearTimeout(autosave.t);
-  autosave.t = setTimeout(() => {
-    try { embedUsed(S.project, S.lib); localStorage.setItem(SAVE_KEY, serializeProject(S.project)); autosave.failed = false; } catch (e) {
-      // 保存できない環境でも動かす。図面が大きくて入りきらないときは、1度だけ知らせる
-      if (!autosave.failed) { autosave.failed = true; toast('図面が大きく、ブラウザの自動保存に入りきりません。「保存」でファイルに保存してください'); }
-    }
-  }, 500);
+  autosave.t = setTimeout(autosaveNow, 500);
 }
 
-function saveLib() { try { localStorage.setItem(LIB_KEY, JSON.stringify(S.lib)); } catch (e) { /* 同上 */ } }
+async function autosaveNow() {
+  clearTimeout(autosave.t);
+  autosave.t = 0;
+  try { embedUsed(S.project, S.lib); await box.save('autosave', serializeProject(S.project)); autosave.failed = false; } catch (e) {
+    // 保存できない環境でも動かす。保存場所に入りきらないときなどは、1度だけ知らせる
+    if (!autosave.failed) { autosave.failed = true; toast('ブラウザの自動保存ができませんでした（図面が大きく、入りきらない可能性があります）。「保存」でファイルに保存してください'); }
+  }
+}
+
+function saveLib() {
+  box.save('library', JSON.stringify(S.lib)).catch(() => toast('ライブラリをブラウザに保存できませんでした。「書き出す」でファイルに保存してください'));
+}
+
+// 消えない知らせ（自動保存が止まっているとき）
+function saveWarn(msg) { const el = $('#saveWarn'); el.textContent = msg; el.hidden = false; }
+const LOAD_NG = '前回の続きを読み込めませんでした。前のデータを消さないように、自動保存を止めています。ページを読み込み直してください。直らないときは、作ったものを「保存」でファイルにしてください';
 
 function loadLibText(text) {
   const parsed = parseLibrary(text);
@@ -644,18 +655,40 @@ function onKey(e) {
 }
 
 // ---------- 起動 ----------
-function init() {
+// 保存してある図面・ライブラリを読む。前の図面を開けたら restored
+async function restore() {
+  let data = {}, late = {}, restored = false;
+  try { ({ data, late } = await box.load()); } catch (e) { console.warn(e); saveWarn(LOAD_NG); }
+  // 読めない（壊れた）ものは使わないが、上書きで消えないように、別の名前で残す
+  const broken = async k => { if (await box.setAside(k, data[k])) toast('前回の自動保存に、読めないデータがありました（消さずに残してあります）'); else saveWarn(LOAD_NG); };
+  if (data.library) try { S.lib = parseLibrary(data.library).lib; } catch (e) { await broken('library'); }
+  if (data.autosave) {
+    try { const p = parseProject(data.autosave).project; if (p.sheets.length) { S.project = p; restored = true; } } catch (e) { /* 下で残す */ }
+    if (!restored) await broken('autosave');
+  }
+  if (!restored) S.project = buildSampleApt();
+  // 前の版のデータが、あとから見つかったとき（前回は空に見えていた）。ライブラリは合わせ、図面は選んでもらう
+  if (late.library) {
+    try { S.lib = mergeParsedLibrary(S.lib, parseLibrary(late.library)); saveLib(); } catch (e) { /* 元のデータは残っている */ }
+    await box.settle('library');
+  }
+  return { restored, late: late.autosave };
+}
+
+async function offerLate(text) {
+  let old = null;
+  try { old = parseProject(text).project; } catch (e) { /* 読めないものは出さない。元のデータは残っている */ }
+  if (old && old.sheets.length && confirm(`前の版で自動保存した図面「${old.info.name}」が見つかりました。開きますか？\n（いまの図面には「元に戻す」で戻れます。「キャンセル」を選ぶと、次からは聞きません）`)) {
+    commit(() => { S.project = old; S.sheetId = old.sheets[0].id; S.sel.clear(); });
+    view.fit();
+  }
+  await box.settle('autosave');
+}
+
+async function init() {
   view = new View($('#paperHost'));
   app.view = view;
-  try { const t = localStorage.getItem(LIB_KEY); if (t) S.lib = parseLibrary(t).lib; } catch (e) { /* 壊れていれば使わない */ }
-  let restored = false;
-  try {
-    const t = localStorage.getItem(SAVE_KEY);
-    if (t) { S.project = parseProject(t).project; restored = S.project.sheets.length > 0; }
-  } catch (e) { /* 壊れた自動保存は使わない */ }
-  if (!restored) {
-    S.project = buildSampleApt();
-  }
+  const { restored, late } = await restore();
   S.sheetId = S.project.sheets[0].id;
 
   const host = $('#paperHost');
@@ -666,6 +699,8 @@ function init() {
   host.addEventListener('dblclick', () => { if (S.tool === 'wire') finishWire(); });
   host.addEventListener('wheel', e => { e.preventDefault(); view.zoomAt(e.clientX, e.clientY, e.deltaY > 0 ? 1.15 : 1 / 1.15); }, { passive: false });
   window.addEventListener('keydown', onKey);
+  // 別のタブに替えた・閉じたとき：待っている自動保存があれば、すぐ保存する
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden' && autosave.t) autosaveNow(); });
 
   document.addEventListener('click', e => {
     const b = e.target.closest('#top [data-act], #top [data-tool], #top [data-color], #pages [data-act]');
@@ -717,6 +752,7 @@ function init() {
   refresh(false);
   if (restored) toast('前回の続きを開きました');
   window.__denki = { S, view, A, app, history, refresh, symedit: window.__denkiSymedit, core: { buildNets, buildXref, renderSheet, BUILTIN, runChecks, pageLabel }, dwgToDxf, startImport };
+  if (late) await offerLate(late);
 }
 
 init();
