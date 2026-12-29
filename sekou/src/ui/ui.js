@@ -81,7 +81,7 @@ export function field(def, obj, onChange) {
 }
 
 export function formGrid(defs, obj, onChange) {
-  return h('div', { class: 'form' }, defs.map(d => field(d, obj, onChange)));
+  return h('div', { class: 'form' }, defs.map(d => { const el = field(d, obj, onChange); if (d.cls) el.classList.add(d.cls); return el; }));
 }
 
 // 縦に送られる、いちばん近い入れ物（無ければ、画面全体）

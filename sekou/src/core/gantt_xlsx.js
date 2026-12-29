@@ -3,7 +3,7 @@
 //   A〜K 列＝項目、L〜N 列＝かくれた計算の列、O 列から右＝日付（1日1列）。作業は2行1組（上＝予定、下＝実績）。
 //   状態・日数・予定人員・進み具合の数字は数式、棒・休みの日・基準日の色は条件付き書式。Excel の上で直しても、表が動く。
 //   数式には、開いたときの値（このツールで計算した値）も入れておく（このツールで読み戻すため）。
-import { MAX_DAYS, scheduleDays, scheduleKpi, baseDate, isMilestone, planDays, taskStatus, actualRange, planPeople, kubunList, crewNote, validDate } from './schedule.js';
+import { MAX_DAYS, scheduleDays, scheduleKpi, baseDate, pickedBase, isMilestone, planDays, taskStatus, actualRange, planPeople, kubunList, crewNote, validDate } from './schedule.js';
 import { holidaysOfYear } from './holidays.js';
 import { addDays, dayDiff, youbi } from './util.js';
 import { skyMark } from './daily.js';
@@ -117,7 +117,7 @@ export function buildGanttSheets(wb, site, s, opt = {}) {
   });
   set(4, 3, span ? xl(from) : null, { ...dateVal, fmt: `${DATE_FMT}" ～"` });
   merge(4, 4, 4, 5, span ? xl(to) : null, dateVal);
-  merge(4, 8, 4, c3 - 1, validDate(s.base) ? xl(base) : f('TODAY()', xl(base)), dateVal);
+  merge(4, 8, 4, c3 - 1, pickedBase(s) ? xl(base) : f('TODAY()', xl(base)), dateVal);
   // 日付の列は、ふつうは工期の開始日（C4）から並ぶ。工期より前に実績・出面がある（または工期が空の）ときは、O10 にじかに入れた日から並ぶ
   ws.getCell(4, 3).note = span && start === from ? '工期の開始日。工程表の日付の列は、この日から並びます。'
     : '工期の開始日。この工程表は、工期より前の実績・出面（または工期が空）に合わせて、日付の列が O10 の日付から並んでいます。この日を直しても日付の列は動かないので、動かすときは O10 を直します。';

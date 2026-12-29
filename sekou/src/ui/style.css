@@ -122,6 +122,12 @@ h4 { font-size: 13px; margin: 14px 0 6px; color: var(--sub); }
 #view > .bar, #view > div > .bar:first-child { padding: 10px 14px; margin-bottom: 12px; }
 #view > p.cap { padding: 7px 14px; margin: 0 0 12px; }
 
+/* 高さの低い PC（1280×800 など）：いちばん下の「現場ファイル」まで見えるように詰める */
+@media (min-width: 1001px) and (max-height: 880px) {
+  .brand { padding: 9px 10px 6px 16px; } .site-now { padding: 4px 16px 10px; } #siteName { margin-bottom: 7px; }
+  #tabs { padding: 6px 10px; gap: 1px; } #side #tabs button { min-height: 35px; } #side #tabs button, #side #tabs button.on::before { border-radius: 12px; }
+  #sideFoot { padding: 7px 16px 10px; gap: 5px; }
+}
 /* たたんだとき：絵だけの細い帯 */
 @media (min-width: 1001px) {
   body.fold { grid-template-columns: calc(64px * var(--z)) minmax(0, 1fr); }
@@ -271,6 +277,8 @@ table.edit td.calc.warn { color: var(--warn); font-weight: 700; }
 /* 日報の「工程表の作業」：完了した作業は緑の字。進捗率はバーと数値の両方で入れられる */
 table.edit.view tr.done td { color: var(--done); }
 #dailyLink td.prog-cell { min-width: 230px; }
+#dailyLink .stick { min-width: 118px; max-width: 200px; } #dailyLink th.stick { background: var(--head); }
+table.edit td.co { min-width: 8.5em; overflow-wrap: anywhere; }
 .prog-ctrl { display: flex; align-items: center; gap: 8px; }
 .prog-ctrl input[type=range].prog-bar {
   -webkit-appearance: none; appearance: none;
@@ -460,6 +468,28 @@ dl.zac dt { color: var(--sub); } dl.zac dd { margin: 0; overflow-wrap: anywhere;
 .board .rowbtn b { flex: none; font-size: 13px; } .board .rowbtn.l-bad b { color: var(--danger); } .board .rowbtn.l-now b { color: var(--warn); } .board .bk { margin: 8px 0 0; color: var(--warn); }
 .bklist { list-style: none; margin: 10px 0 14px; padding: 0; } .bklist li { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 2px 12px; padding: 7px 0; border-top: 1px solid var(--line); } .bklist .cap { margin: 0; }
 .meter { height: 8px; border-radius: 4px; background: var(--head); overflow: hidden; margin: 6px 0; } .meter span { display: block; height: 100%; background: var(--accent); }
+/* 日報の入力（PC）：1画面に収まるように横へ並べる。入力欄は地を白くし、枠をはっきりさせる。スマホは縦に1つずつのまま */
+@media (min-width: 1001px) {
+  .dayform > .form { display: flex; flex-wrap: wrap; gap: 12px 14px; }
+  .dayform .f-date { flex: 0 0 160px; } .dayform .f-weather { flex: 0 1 auto; } .dayform .f-half { flex: 1 1 calc(50% - 7px); }
+  .dayform .f-work { flex: 1.4 1 34%; } .dayform .f-next { flex: 1.1 1 27%; } .dayform .f-issues { flex: 1 1 24%; }
+  .dayform .fld > .cap { font-size: 13px; font-weight: 700; color: var(--ink); }
+  #view .dayform input, #view .dayform textarea { font-size: 15px; background: var(--panel); border-color: var(--edge); }
+  .dayform textarea { flex: 1 0 auto; field-sizing: content; min-height: 128px; max-height: 60vh; }
+  .dayform .chips { gap: 5px; } .dayform .chips button { padding: 3px 11px; }
+  #dailyPhotos > .bar:last-child { margin-bottom: 0; }
+  /* 作業者：12列が、横に送らずに入る幅（狭い窓では、これまでどおり横に送る） */
+  #dailyWorkers table.edit { table-layout: fixed; min-width: 950px; } #dailyWorkers table.edit th { min-width: 0 !important; padding: 6px 5px; }
+  #dailyWorkers table.edit td { vertical-align: middle; } #dailyWorkers table.edit td input { padding: 4px 5px; font-size: 14px; } #dailyWorkers td.calc { padding: 4px 6px; white-space: normal; font-size: 14px; }
+  #dailyWorkers td input:not(:hover):not(:focus)::-webkit-calendar-picker-indicator { display: none !important; }   /* 候補・時計の印は、使うときだけ出す（文字が切れないように） */
+  #dailyWorkers th:nth-child(1) { width: 112px; } #dailyWorkers th:nth-child(2) { width: 88px; } #dailyWorkers th:nth-child(3), #dailyWorkers th:nth-child(4) { width: 90px; } #dailyWorkers th:nth-child(5), #dailyWorkers th:nth-child(6) { width: 57px; }
+  #dailyWorkers th:nth-child(7) { width: 66px; } #dailyWorkers th:nth-child(8) { width: 132px; } #dailyWorkers th:nth-child(9), #dailyWorkers th:nth-child(10) { width: 58px; } #dailyWorkers th:nth-child(11) { width: 64px; } #dailyWorkers th.ops { width: 94px; }
+}
+/* 広い画面：作業日〜内容を1段に、時間刻みの予定を進捗の表の右に */
+@media (min-width: 1660px) {
+  .dayform .f-half { flex: 1 1 240px; }
+  .daylink:has(> #dailyPlan:not(:empty)) { display: grid; grid-template-columns: minmax(0, 1.7fr) minmax(0, 1fr); gap: 0 22px; align-items: start; } .daylink > #dailyPlan > h4:first-child { margin-top: 0; }
+}
 @media (max-width: 1000px) {
   body { grid-template: "top" auto "side" auto "view" minmax(0, 1fr) / minmax(0, 1fr); padding: 0; column-gap: 0; }
   #top { background: var(--smoke); border: none; border-radius: 0; box-shadow: none; margin: 0; color: #fff; padding: 8px 12px; }
@@ -480,11 +510,17 @@ dl.zac dt { color: var(--sub); } dl.zac dd { margin: 0; overflow-wrap: anywhere;
   body.menu .site-now { flex-wrap: wrap; } body.menu #side [data-act=newSite] { display: inline-block; }
   body.menu #sideFoot { display: grid; order: 1; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); padding: 4px 12px 12px; border-top: none; } body.menu #tabs { order: 2; }
 }
-@media (max-width: 480px) { #menuBtn span:not(.ic) { display: none; } #top #status { max-width: 92px; font-size: 11px; white-space: normal; line-height: 1.3; } }
+/* スマホ：画面の名前の下に、保存の表示（横に並べると、どちらも切れる） */
+@media (max-width: 480px) {
+  #menuBtn span:not(.ic) { display: none; }
+  #top { display: grid; grid-auto-flow: column; grid-template-columns: minmax(0, 1fr); grid-auto-columns: auto; grid-template-rows: auto auto; gap: 0 6px; }
+  #top > * { grid-row: 1 / 3; align-self: center; } #top h1 { grid-area: 1 / 1; font-size: 16px; } #top #status { grid-area: 2 / 1; margin: 0; font-size: 11px; line-height: 1.3; }
+  .bklate #top h1 { grid-row: 1 / 3; } #top button { padding: 4px 10px; } #top #bkBadge { padding: 2px 8px; }
+}
 @media (max-width: 760px) {
   #view { padding: 12px 10px 72px; border-radius: 0; }
   .gcard .h3sub { position: static; margin: 0 0 10px; flex-wrap: wrap; } .gcard .h3sub button { margin-left: auto; }
-  .gcard table.edit .stick { min-width: 132px !important; }
+  .gcard table.edit .stick { min-width: 132px !important; } table.edit.docs td.src { min-width: 10em; }
   .card { padding: 12px 13px; }
   #view .bar button { white-space: normal; }
   .home .hero { padding: 15px 14px 14px; border-radius: 20px; }

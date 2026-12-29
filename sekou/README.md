@@ -45,12 +45,12 @@ sekou/
                        report 帳票（印刷用の HTML）／xlsx Excel の読み書き／archive 現場ファイル（zip）／link 工程表と日報のつながり／slide 日程をまとめてずらす／copy_site 現場のひな型／backup バックアップの知らせ／album 工事写真台帳／exif 撮影日の読み取り／undo 元に戻す／mail 報告メールの文／
                        saver 自動保存（順番に保存・ほかのタブとの取り違え防止）／sample／home ホームに出すもの（工期・進捗・今日やること）と左メニューの印／forms 作業指示書・KYシート（様式の並びの帳票）／
                        forms_xlsx 型から作った資料の Excel／houkoku・houkoku_xlsx 作業報告書（統一フォーマットの割り付け・帳票・Excel・別紙の部品使用明細）／houkoku_draft 作業報告書の下書き（現場情報・日報・メモから）／ask Claude に頼む文と答えの読み取り（作業報告書・日報・報告メール）／inbox メール・Teams の文の読み取りと、Claude に頼む文／bundle 「保存」で出す資料の一覧／pdf 画像を並べた PDF の書き出し／seal 作成者の印／nobreak 折り返しで切らないまとまり／
-                       report_xlsx 帳票と同じ形の Excel（どの帳票をどのシートにするか）／grid_xlsx 帳票の HTML を Excel のマスに写す／gantt_xlsx 工程表の Excel／holidays 祝日／prefs 「設定」の中身
+                       report_xlsx 帳票と同じ形の Excel（どの帳票をどのシートにするか）／grid_xlsx 帳票の HTML を Excel のマスに写す／gantt_xlsx 工程表の Excel／holidays 祝日／prefs 「設定」の中身／appset 「全現場を保存」に入れる設定／zac ZAC の案件との紐づけ／zac_page ZAC の画面の読み取り
   src/ui/           ← 画面：app（左メニュー・現場の切り替え・保存）／ui（部品）／db（ブラウザの保存場所）／importer（表の取り込み）／
                        tab_home（ホーム）・tab_all（全現場）・tab_album（工事写真）・out（まとめて出す）・savedir（保存先のフォルダ）・pwa（アプリとして使う）・tab_info・tab_sched・tab_daily・tab_todo・tab_docs・tab_set（設定）／icons（アイコン）／photo（日報・作業報告書の写真）／pdfout（帳票を PDF にする）／bundle（資料の Excel・PDF を作る）／
                        html_xlsx（帳票を画面の外に並べて測り、Excel にする）／seal（印の画像）／theme（色合い・明るさ）／early（画面が出る前に設定を当てる）／motion（画面の動き）／
-                       help／style.css／index.template.html
-  test/             ← core.test.js・plan.test.js・album.test.js・undo.test.js・inbox.test.js・ask.test.js（計算の確認）／e2e.mjs（画面を実際に操作する確認）
+                       ask（Claude に頼む画面）／zac（ZAC の案件の画面）／help／style.css／index.template.html
+  test/             ← core.test.js・plan.test.js・album.test.js・undo.test.js・inbox.test.js・ask.test.js・zac.test.js など（計算の確認）／e2e.mjs（画面を実際に操作する確認）
 ```
 
 ```
@@ -133,6 +133,9 @@ NODE_PATH=$(npm root -g) node test/e2e.mjs   # 画面の操作の確認（Playwr
 | Ver1.55 | 2026年12月29日 | 「全現場を保存」に、全部の現場の資料（Excel・PDF。「資料」フォルダに現場ごと）と、設定（送信者・メールの開き方・ZAC の URL・画面の設定）も入れる。「開く」で、設定は、その PC でまだ決めていないものだけ入る |
 | Ver1.56 | 2026年12月29日 | PC とスマホの同期（Google でログイン）の準備。画面には出していない。Ver1.57 で取りやめ |
 | Ver1.57 | 2026年12月29日 | Google との連携を取りやめ、Ver1.56 で足したものを外した。中身は Ver1.55 と同じ |
+| Ver1.58 | 2026年12月29日 | レビューの指摘を直した：全角の JOBNo. でもリンクが張れる／はじめて読んだ案件の表示／「全現場を保存」のファイルで置き換えたあと、元に戻すと前の変更と混ざることがあったのを直し、置き換えも1回で戻せるようにした／日報の写真を外したことを、未バックアップとして数える／写真台帳の黒板が、長い工事名で写真を隠さない／画面を替えたら上から見せる／「倉庫・デポ・ビル・棟」の現場名も分ける／工程表の数が、いつの時点かを出す／低い画面の PC でメニューが下まで見える／スマホの見出しと表。続けて消した行・写真を、1つずつ戻せるようにした |
+| Ver1.59 | 2026年12月29日 | 工程表の基準日を、いつも今日にした（前の版で入れた日付も使わない）。別の日の時点で見る・印刷するときだけ選べて、画面を開き直すと今日に戻る。開いたまま日が変わったときも、今日の時点で描き直す。日報の画面の「状態」は、帳票と同じく、日報の日の時点で出す |
+| Ver1.60 | 2026年12月29日 | 日報の入力を、PC で見やすくした。作業日と天気を1段に、本日の作業内容・次回作業・課題等を横に3つ並べ、はじめの画面に収めた。入力欄は白地・はっきりした枠・大きめの字にし、長い文は欄が伸びて全部見える。作業者の表は、幅 1280 の画面でも右端まで入る。広い画面では、時間刻みの予定を進捗の表の右に並べる。説明文を短くした。スマホの並びと、印刷・Excel は変わらない |
 
 ## 同梱している部品
 

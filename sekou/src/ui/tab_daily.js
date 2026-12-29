@@ -10,16 +10,17 @@ import { today, fmtDate, fmtMD, fmtYM, youbi, safeName } from '../core/util.js';
 import { linkedTasks, setDailyProgress, syncDaily, plannedOnDate, planTitle, planCrew, adoptDailyMarks } from '../core/link.js';
 import { dailyPrompt, readDaily } from '../core/ask.js';
 import { askDlg, draftDlg } from './ask.js';
-import { taskStatus, baseDate, validDate } from '../core/schedule.js';
+import { taskStatus, validDate } from '../core/schedule.js';
 
+// cls：PC での並べ方（style.css の .dayform）
 const DAILY_FIELDS = [
-  { k: 'date', label: '作業日', type: 'date' },
-  { k: 'weather', label: '天気', type: 'chips', opts: WEATHER },
-  { k: 'setsubi', label: '設備名称', ph: '空なら、現場情報のメーカー・型式' },
-  { k: 'naiyo', label: '内容', ph: '空なら、工事名称' },
-  { k: 'work', label: '本日の作業内容', type: 'area', rows: 5 },
-  { k: 'next', label: '次回作業', type: 'area', rows: 3 },
-  { k: 'issues', label: '課題等', type: 'area', rows: 3 }
+  { k: 'date', label: '作業日', cls: 'f-date', type: 'date' },
+  { k: 'weather', label: '天気', cls: 'f-weather', type: 'chips', opts: WEATHER },
+  { k: 'setsubi', label: '設備名称', cls: 'f-half', ph: '空なら、現場情報のメーカー・型式' },
+  { k: 'naiyo', label: '内容', cls: 'f-half', ph: '空なら、工事名称' },
+  { k: 'work', label: '本日の作業内容', cls: 'f-work', type: 'area', rows: 5 },
+  { k: 'next', label: '次回作業', cls: 'f-next', type: 'area', rows: 3 },
+  { k: 'issues', label: '課題等', cls: 'f-issues', type: 'area', rows: 3 }
 ];
 
 export function render(root, ctx) {
@@ -80,7 +81,7 @@ function daily(root, ctx) {
       crew ? h('p', { class: 'msg' }, `入場の予定：${planCrew(crew)}`) : null,
       rows.length ? h('div', { class: 'scroll' }, h('table', { class: 'edit view' },
         h('thead', {}, h('tr', {}, ['時間', '区分', '作業内容', '担当'].map(x => h('th', {}, x)))),
-        h('tbody', {}, rows.map(({ t, time }) => h('tr', {}, h('td', {}, time), h('td', {}, t.kubun || ''), h('td', {}, t.name), h('td', {}, t.tanto || '')))))) : null,
+        h('tbody', {}, rows.map(({ t, time }) => h('tr', {}, h('td', {}, time), h('td', { class: 'nw' }, t.kubun || ''), h('td', {}, t.name), h('td', {}, t.tanto || '')))))) : null,
     ]).filter(Boolean));
   };
   const drawLink = () => {
@@ -88,14 +89,14 @@ function daily(root, ctx) {
     const rows = linkedTasks(site, d);
     const range = (a, b) => (validDate(a) ? `${fmtMD(a)}${validDate(b) && b !== a ? `〜${fmtMD(b)}` : ''}` : '');
     link.replaceChildren(
-      h('p', { class: 'msg' }, 'この日の工程表の作業です（予定がこの日にかかる作業と、遅れている作業）。バーまたは数字で進捗率を入れると、工程表の「進捗率」「実績の開始・終了」に入ります。日報（印刷・PDF・Excel）には、工程表の全部の作業の進捗が出ます（完了は緑の字）。作業日を直す・日報を削除すると、工程表も直ります。作業者の人数と天気は、工程表の「実績人員・天候」に出ます。'),
+      h('p', { class: 'msg' }, '進捗率を入れると、工程表の「進捗率」「実績」に入ります。出ているのは、この日に予定がかかる作業と、遅れている作業です。'),
       !site.schedules.some(x => x.unit === 'day') ? h('div', { class: 'empty' }, '1日刻みの工程表（ガントチャート）を作ると、ここにその日の作業が出ます。')
         : !validDate(d.date) ? h('div', { class: 'empty' }, '作業日を入れると、その日の作業が出ます。')
         : !rows.length ? h('div', { class: 'empty' }, '工程表に、この日の作業はありません。')
         : h('div', { class: 'scroll' }, h('table', { class: 'edit view' },
-          h('thead', {}, h('tr', {}, [...(many ? ['工程表'] : []), '区分', '作業内容', '予定', '実績', '工程表の進捗率', '状態', 'この日の進捗率(%)'].map(x => h('th', {}, x)))),
+          h('thead', {}, h('tr', {}, [...(many ? ['工程表'] : []), '区分', '作業内容', '予定', '実績', '工程表の進捗率', '状態', 'この日の進捗率(%)'].map(x => h('th', { class: x === '作業内容' ? 'stick' : '' }, x)))),
           h('tbody', {}, rows.map(({ s, t }) => {
-            const act = h('td', {}), now = h('td', {}), st = h('td', {});
+            const act = h('td', {}), now = h('td', {}), st = h('td', { class: 'nw' });
             let tr = null, bar = null, inp = null, off = false;   // off：指で画面を送ったとき（バーの操作の取り消し）。値は変えない
             const paintBar = (pct, has) => {
               bar.step = pct % 5 === 0 ? '5' : '1';
@@ -107,7 +108,7 @@ function daily(root, ctx) {
             const show = () => {
               act.textContent = range(t.asd, t.aed) + (validDate(t.asd) && !validDate(t.aed) ? '〜' : '');
               now.textContent = `${Math.round(+t.prog) || 0}%`;
-              st.textContent = taskStatus(t, baseDate(s));
+              st.textContent = taskStatus(t, d.date);   // 帳票と同じく、日報の日の時点
               tr?.classList.toggle('done', st.textContent === '完了');
               const has = d.prog?.[t.id] != null;
               paintBar(has ? d.prog[t.id] : (Math.round(+t.prog) || 0), has);
@@ -141,7 +142,7 @@ function daily(root, ctx) {
               onchange: e => commit(e.target.value)
             });
             const ctrl = h('div', { class: 'prog-ctrl' }, bar, inp, h('span', { class: 'prog-unit' }, '%'));
-            tr = h('tr', {}, ...(many ? [h('td', {}, s.name)] : []), h('td', {}, t.kubun || ''), h('td', {}, t.name), h('td', {}, range(t.sd, t.ed || t.sd)), act, now, st, h('td', { class: 'prog-cell' }, ctrl));
+            tr = h('tr', {}, ...(many ? [h('td', {}, s.name)] : []), h('td', { class: 'nw' }, t.kubun || ''), h('td', { class: 'stick' }, t.name), h('td', {}, range(t.sd, t.ed || t.sd)), act, now, st, h('td', { class: 'prog-cell' }, ctrl));
             show();
             return tr;
           })))));
@@ -162,7 +163,6 @@ function daily(root, ctx) {
       drawPhotos();
     } });
     clear(photos).append(...[ // null を append すると「null」の字が出るので、除く
-      h('p', { class: 'msg' }, `現場の写真を貼ると、日報（印刷・PDF・Excel）の最後に、2枚ずつ横に並べて出します。取り込むときに、長い辺を 1600 ピクセルに小さくします（元の写真は変わりません）。`),
       d.photos.length ? h('div', { class: 'photos' }, d.photos.map((p, n) => h('figure', {},
         blobs.get(p.id) ? thumb(blobs.get(p.id), p.cap || p.name || `写真${n + 1}`) : h('div', { class: 'noimg' }, '写真のファイルが見つかりません'),
         h('figcaption', {},
@@ -170,10 +170,11 @@ function daily(root, ctx) {
           h('div', { class: 'bar' },
             h('button', { title: '前へ', 'aria-label': `写真${n + 1} を前へ`, disabled: n === 0, onclick: () => { [d.photos[n - 1], d.photos[n]] = [d.photos[n], d.photos[n - 1]]; ctx.save(); drawPhotos(); } }, '←'),
             h('button', { title: '後ろへ', 'aria-label': `写真${n + 1} を後ろへ`, disabled: n === d.photos.length - 1, onclick: () => { [d.photos[n + 1], d.photos[n]] = [d.photos[n], d.photos[n + 1]]; ctx.save(); drawPhotos(); } }, '→'),
-            h('button', { class: 'danger', 'data-act': 'photoDel', onclick: async () => { d.photos.splice(n, 1); drawPhotos(); await ctx.files.drop([p.id]); } }, '外す')))))) : null,
+            h('button', { class: 'danger', 'data-act': 'photoDel', onclick: async () => { ctx.step(); d.photos.splice(n, 1); ctx.save(); drawPhotos(); await ctx.files.drop([p.id]); } }, '外す')))))) : null,
       h('div', { class: 'bar' }, pick,
         h('button', { 'data-act': 'photoAdd', disabled: d.photos.length >= PHOTO_MAX, onclick: () => pick.click() }, '写真を入れる'),
-        h('span', { class: 'cap' }, d.photos.length ? `${d.photos.length} ／ ${PHOTO_MAX} 枚` : 'まだ写真はありません。'))].filter(Boolean));
+        h('span', { class: 'cap' }, d.photos.length ? `${d.photos.length} ／ ${PHOTO_MAX} 枚` : 'まだ写真はありません。'),
+        h('span', { class: 'cap' }, '日報（印刷・PDF・Excel）の最後に、2枚ずつ横に並べて出ます。'))].filter(Boolean));
   };
   root.append(
     h('div', { class: 'bar' },
@@ -209,10 +210,10 @@ function daily(root, ctx) {
         }) }, 'Claude に頼む'),
         h('span', { class: 'cap' }, '「本日の作業内容」と「次回作業」に、工程表の作業を入れます。')),
       // 作業日を直しても画面は作り直さず、上の一覧の文字だけを直す（日付をキーで打つ途中で、入力が途切れないように）
-      formGrid(DAILY_FIELDS, d, k => { if (k === 'date') syncDaily(site, d); ctx.save(); if (k === 'date') { const o = document.querySelector('#dailySel option:checked'); if (o) o.textContent = dayLabel(d); drawLink(); drawPlan(); drawDup(); } }), dup),
-    h('section', { class: 'card' }, h('h3', {}, '工程表の作業（この日）'), link, plan),
+      h('div', { class: 'dayform' }, formGrid(DAILY_FIELDS, d, k => { if (k === 'date') syncDaily(site, d); ctx.save(); if (k === 'date') { const o = document.querySelector('#dailySel option:checked'); if (o) o.textContent = dayLabel(d); drawLink(); drawPlan(); drawDup(); } })), dup),
+    h('section', { class: 'card' }, h('h3', {}, '工程表の作業（この日）'), h('div', { class: 'daylink' }, link, plan)),
     h('section', { class: 'card' }, h('h3', {}, `写真（${PHOTO_MAX}枚まで）`), photos),
-    h('section', { class: 'card' }, h('h3', {}, '作業者'),
+    h('section', { class: 'card', id: 'dailyWorkers' }, h('h3', {}, '作業者'),
       Object.entries(workerLists(site)).map(([k, xs]) => h('datalist', { id: `dl-${k}` }, xs.map(x => h('option', { value: x })))),
       tableEdit({ cols: WORKER_VIEW_COLS, rows: d.workers, onChange: () => { ctx.save(); drawSum(); }, newRow: () => { const last = d.workers[d.workers.length - 1]; return newWorker(last ? { company: last.company, from: last.from, to: last.to, rest: last.rest } : { company: sekoshaOf(site.info) }); }, addLabel: '作業者を追加', empty: '作業者はまだいません。' }),
       sum));
@@ -246,7 +247,7 @@ function monthly(root, ctx) {
       r.rows.length ? null : h('div', { class: 'empty' }, 'この月の日報はありません。「日報」で入れると、ここに集計されます。'),
       r.byPerson.length ? h('div', { class: 'scroll' }, h('table', { class: 'edit view' },
         h('thead', {}, h('tr', {}, ['会社', '氏名', '日数', '時間(h)', '時間外(h)', '交通費'].map(x => h('th', {}, x)))),
-        h('tbody', {}, r.byPerson.map(p => h('tr', {}, [p.company, p.name, p.days, p.hours, p.overtime, p.fare].map(x => h('td', {}, x))))))) : null),
+        h('tbody', {}, r.byPerson.map(p => h('tr', {}, [p.company, p.name, p.days, p.hours, p.overtime, p.fare].map((x, n) => h('td', { class: ['co', 'nw'][n] || '' }, x))))))) : null),
     h('section', { class: 'card' }, h('h3', {}, '所見・翌月の予定（月報に載せる文）'),
       formGrid([{ k: 'shoken', label: '所見・進み具合', type: 'area', rows: 4 }, { k: 'yotei', label: '翌月の予定', type: 'area', rows: 3 }], m, () => ctx.save())));
 }

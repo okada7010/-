@@ -2,7 +2,7 @@
 import { PHOTO_MAX } from '../core/daily.js';
 import { hkLayout } from '../core/houkoku.js';
 import { exifDate } from '../core/exif.js';
-import { boardLines } from '../core/album.js';
+import { boardLines, boardLayout } from '../core/album.js';
 
 const LONG = 1600, QUALITY = 0.85;
 
@@ -102,12 +102,9 @@ export async function hkPhotoBytes(ctx, body) {
 
 // 写真の左下に、黒板の欄を重ねる（出力する絵だけ。取り込んだ写真のファイルは変えない）
 function drawBoard(g, W, H, lines) {
-  const f = Math.max(11, Math.round(Math.min(W, H) * 0.03)), lh = Math.round(f * 1.75), lab = Math.round(f * 4.6), pad = Math.round(f * 0.6), bw = Math.round(Math.min(W * 0.7, f * 26));
-  const font = `${f}px "Meiryo UI", "Meiryo", "Yu Gothic UI", "Hiragino Sans", "Noto Sans JP", sans-serif`;
-  g.font = font;
-  // 長い文は、欄の幅で折り返す
-  const rows = lines.map(([k, v]) => { const out = ['']; for (const ch of String(v)) { if (g.measureText(out.at(-1) + ch).width > bw - lab - pad * 2) out.push(''); out[out.length - 1] += ch; } return [k, out]; });
-  const hs = rows.map(r => lh + (r[1].length - 1) * Math.round(f * 1.3)), bh = hs.reduce((a, b) => a + b, 0), m = Math.round(f * 0.7), x = m, y = H - bh - m;
+  const font = f => `${f}px "Meiryo UI", "Meiryo", "Yu Gothic UI", "Hiragino Sans", "Noto Sans JP", sans-serif`;
+  const { f, lab, pad, lh, step, bw, rows, hs, bh, x, y } = boardLayout((n, t) => { g.font = font(n); return g.measureText(t).width; }, W, H, lines);
+  g.font = font(f);
   g.fillStyle = '#1f4d3a'; g.fillRect(x, y, bw, bh);
   g.strokeStyle = '#fff'; g.lineWidth = Math.max(1, f / 14); g.strokeRect(x, y, bw, bh);
   g.beginPath(); g.moveTo(x + lab, y); g.lineTo(x + lab, y + bh);
@@ -115,7 +112,7 @@ function drawBoard(g, W, H, lines) {
   hs.forEach((h, k) => { if (k) { g.moveTo(x, at); g.lineTo(x + bw, at); } at += h; });
   g.stroke();
   g.fillStyle = '#fff'; g.textBaseline = 'middle'; at = y;
-  rows.forEach(([k, vs], n) => { g.fillText(k, x + pad, at + hs[n] / 2); vs.forEach((v, j) => g.fillText(v, x + lab + pad, at + lh / 2 + j * Math.round(f * 1.3))); at += hs[n]; });
+  rows.forEach(([k, vs], n) => { g.fillText(k, x + pad, at + hs[n] / 2); vs.forEach((v, j) => g.fillText(v, x + lab + pad, at + lh / 2 + j * step)); at += hs[n]; });
 }
 // 写真台帳に入れる形：{ 写真の id: data URL }。貼る大きさに合わせて小さくし、設定があれば黒板の欄を重ねる
 export async function albumUrls(ctx, site) {

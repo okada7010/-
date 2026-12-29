@@ -36,6 +36,26 @@ export function addToAlbum(site, picks) {
 // 黒板の欄に出す行
 export const boardLines = (site, x) => [['工事名', S(site.info?.koji)], ['工種', x.koshu], ['場所', x.basho], ['撮影日', fmtDate(x.date)], ['施工者', sekoshaOf(site.info || {})]].filter(r => r[1]);
 
+// 黒板の欄の割り付け。measure(字の大きさ, 文) → 幅。長い文は欄の幅で折り返し、写真の高さの 45% を超えるなら、字を小さくする。まだ超えるなら、長い項目の終わりを「…」にする
+export function boardLayout(measure, W, H, lines) {
+  const f0 = Math.max(11, Math.round(Math.min(W, H) * 0.03)), bw = Math.round(Math.min(W * 0.7, f0 * 26)), max = H * 0.45;
+  const at = f => {
+    const lh = Math.round(f * 1.75), step = Math.round(f * 1.3), lab = Math.round(f * 4.6), pad = Math.round(f * 0.6), m = Math.round(f * 0.7), wide = bw - lab - pad * 2;
+    const rows = lines.map(([k, v]) => { const out = ['']; for (const ch of String(v)) { if (out.at(-1) && measure(f, out.at(-1) + ch) > wide) out.push(''); out[out.length - 1] += ch; } return [k, out]; });
+    const fit = () => { const hs = rows.map(r => lh + (r[1].length - 1) * step), bh = hs.reduce((a, b) => a + b, 0); return { f, lab, pad, lh, step, bw, m, rows, hs, bh, x: m, y: Math.max(0, H - bh - m) }; };
+    return { rows, fit, wide };
+  };
+  const min = Math.max(8, Math.round(f0 * 0.65));
+  let f = f0, r = at(f), b = r.fit();
+  while (b.bh > max && f > min) { f--; r = at(f); b = r.fit(); }
+  while (b.bh > max) {
+    const long = r.rows.reduce((a, x) => (x[1].length > a[1].length ? x : a)); if (long[1].length < 2) break;
+    long[1].pop(); let t = long[1].at(-1).replace(/…$/, ''); while (t && measure(f, `${t}…`) > r.wide) t = t.slice(0, -1);
+    long[1][long[1].length - 1] = `${t}…`; b = r.fit();
+  }
+  return b;
+}
+
 export const ALBUM_CSS = `
 .rp .al-t { display: flex; justify-content: space-between; align-items: flex-end; margin-bottom: 1.5mm; }
 .rp .al-t b { font-size: 14pt; letter-spacing: .06em; line-height: 1.2; } .rp .al-t span { font-size: 9pt; }

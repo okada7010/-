@@ -129,7 +129,7 @@ export function normalizeSite(o) {
     sc.hourFrom = Number.isFinite(+sc.hourFrom) ? +sc.hourFrom : 9;
     sc.hourTo = Number.isFinite(+sc.hourTo) ? +sc.hourTo : 18;
     for (const k of ['tasks', 'notes', 'crew', 'holidays']) if (!Array.isArray(sc[k])) sc[k] = [];
-    if (typeof sc.base !== 'string') sc.base = '';
+    delete sc.base;   // 前の版で入れた基準日（いまは、いつも今日）
     for (const k of ['rev', 'author']) if (typeof sc[k] !== 'string') sc[k] = '';
     for (const t of sc.tasks) for (const k of ['nin', 'asd', 'aed', 'prog']) if (t && t[k] == null) t[k] = '';
     for (const t of sc.tasks) if (t && t.byDaily != null && (typeof t.byDaily !== 'object' || Array.isArray(t.byDaily))) delete t.byDaily; // 日報から入れた値の印

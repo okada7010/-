@@ -5,7 +5,7 @@ import { INFO_FIELDS, EQUIP_COLS, KEIKA_COLS, siteLabel, newSite, equipFromRows,
 import { readInbox, inboxPrompt, inboxTasks, addKeika, addTodos, addDocs } from '../core/inbox.js';
 import { copyPart } from './ask.js';
 import { zacCard } from './zac.js';
-import { linkZac, addZac } from '../core/zac.js';
+import { linkZac, addZac, jobNo } from '../core/zac.js';
 import { labelPairs, parseDateCell } from '../core/table.js';
 import { infoHtml } from '../core/report.js';
 import { infoXl, IMPORT_SHEET } from '../core/report_xlsx.js';
@@ -154,7 +154,7 @@ export function inboxPickDlg(ctx, r, done) {
     r.docs.length && { k: 'docs', label: '図面・仕様書', add: true, next: r.docs.map(d => [d.type, d.no, d.title || d.file, d.rev, d.date && fmtDate(d.date)].filter(Boolean).join('　')).join('\n'), cur: zumen ? `${zumen} 件（残して足す）` : '' },
   ].filter(Boolean);
   // 入れる先：new 新しい現場／now いまの現場（ZAC の案件なら、主の案件にする）／add いまの現場に、案件を足す
-  const other = r.zac && !none && info.jobNo.trim() && info.jobNo.trim() !== r.zac.no;
+  const other = r.zac && !none && jobNo(info.jobNo) && jobNo(info.jobNo) !== r.zac.no;
   let to = none ? 'new' : other ? 'add' : 'now', on;
   const isNew = () => to === 'new';
   // いまの現場に入れるときは、まだ空の項目と、足すだけの項目に、はじめからチェックを付ける

@@ -201,3 +201,32 @@ test('ZAC の案件：「…工場 工事名」の案件名は、現場名と工
   assert.deepEqual(f('見本物流センター　コンベヤ 点検'), ['見本物流センター', 'コンベヤ 点検']);
   assert.deepEqual(f('自動倉庫 点検'), [undefined, '自動倉庫 点検']);
 });
+
+// Ver1.58：レビューの指摘
+test('ZAC の案件：全角の JOBNo. でも、リンクが張れる。前の版で全角のまま残った番号も、開いたときに直る', () => {
+  const s = newSite(); s.info.jobNo = '９０００００１';
+  assert.equal(setZacUrl(s, '９０００００１', 'https://zac.example.com/a?id=1'), true);
+  assert.equal(zacOf(s)?.url, 'https://zac.example.com/a?id=1');
+  const old = normalizeSite({ info: { jobNo: '９０００００１' }, zac: { no: '９０００００１', url: 'https://zac.example.com/a?id=1' } });
+  assert.equal(zacOf(old)?.url, 'https://zac.example.com/a?id=1');
+  assert.equal(normalizeSite({ info: {}, zac: { no: ' ' } }).zac, undefined);
+});
+
+test('ZAC の案件：はじめて読んだ案件は、変わった所ではなく、はじめて読んだと分かる', () => {
+  const s = newSite(); s.info.jobNo = '9000001';
+  const [r] = refreshZac([s], list(), '2026-12-29'); assert.deepEqual([r.diffs, r.first], [[], ['9000001']]);
+  assert.deepEqual(refreshZac([s], list(), '2026-12-30')[0].first, []);
+});
+
+test('ZAC の案件：倉庫・デポ・ビル・棟で終わる場所も、現場名に分ける。設備の「自動倉庫」は分けない', () => {
+  const f = name => { const x = zacFound({ no: '1', name }); return [x.genba, x.koji]; };
+  assert.deepEqual(f('見本第二倉庫 照明更新'), ['見本第二倉庫', '照明更新']);
+  assert.deepEqual(f('見本デポ コンベヤ点検'), ['見本デポ', 'コンベヤ点検']);
+  assert.deepEqual(f('見本ビル　昇降機 点検'), ['見本ビル', '昇降機 点検']);
+  assert.deepEqual(f('見本物流Ａ棟 レール交換'), ['見本物流Ａ棟', 'レール交換']);
+  assert.deepEqual(f('立体自動倉庫 点検'), [undefined, '立体自動倉庫 点検']); assert.deepEqual(f('立体倉庫 点検'), [undefined, '立体倉庫 点検']);
+});
+
+test('ZAC の画面：売上予定日が 2027-01-31・2027年1月31日 の形でも読む', () => {
+  for (const d of ['2027/01/31', '2027-01-31', '2027年1月31日']) assert.equal(zacPage([['受承'], ['9000001 見本の工事'], ['営業担当者 1234 営業 四郎'], [`売上予定日 ${d}`]]).list?.[0].uriageY, '2027-01-31', d);
+});

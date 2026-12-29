@@ -33,6 +33,7 @@ import { renderHelp } from './help.js';
 import * as tabSet from './tab_set.js';
 import { prefs, prefsSaved, setPrefs, watchPrefs } from './theme.js';
 import { appOf, fillApp } from '../core/appset.js';
+import { resetBase } from '../core/schedule.js';
 import { buildDocs } from './bundle.js';
 
 const TABS = [
@@ -81,11 +82,13 @@ const ctx = {
   saveApp() { clearTimeout(saveTimer); setStatus('保存中…'); saveTimer = setTimeout(flush, 400); },
   // 1回ずつ「元に戻す」で戻したい操作の前に呼ぶ（待っている保存を済ませて、区切る）
   step() { saveNow(); undo.cut(store.cur); },
+  // いま開いていない現場も含めて、まとめて変えたとき：現場ごとに、1回分の変更として覚える
+  mark(sites) { for (const s of sites) { undo.cut(s.id); undo.note(s); undo.cut(s.id); } },
   render() { renderTab(); },
   // タブを替える。ui：そのタブの画面の状態（選ぶ日報など）
-  go(k, ui) { saveNow(); tab = k; Object.assign(ctx.ui, ui || {}); renderAll(); view().scrollTop = 0; },
+  go(k, ui) { saveNow(); resetBase(); tab = k; Object.assign(ctx.ui, ui || {}); renderAll(); view().scrollTop = 0; },
   // 別の現場を開いて、その画面を出す
-  openSite(id, k, ui) { saveNow(); store.cur = id; tab = k; ctx.ui = { ...ui }; ctx.saveApp(); renderAll(); view().scrollTop = 0; },
+  openSite(id, k, ui) { saveNow(); resetBase(); store.cur = id; tab = k; ctx.ui = { ...ui }; ctx.saveApp(); renderAll(); view().scrollTop = 0; },
   addSite(s) { pushSite(s); },
   copy: t => copyText(t),
   report() { reportDlg(); },
@@ -124,7 +127,7 @@ async function saveThenDrop(ids) {
   return saved;
 }
 // 元に戻す（dir: 'undo'）・やり直す（'redo'）。1回押すごとに、いまの現場の変更を1つ
-const UNDO_NAMES = { info: '現場情報', schedules: '工程表', daily: '日報', monthly: '月報', todos: 'TODO', docs: '資料', issues: '発行の記録', album: '工事写真' };
+const UNDO_NAMES = { info: '現場情報', schedules: '工程表', daily: '日報', monthly: '月報', todos: 'TODO', docs: '資料', issues: '発行の記録', album: '工事写真', zac: 'ZAC の案件', zacMore: 'ZAC の案件' };
 async function step(dir) {
   if (!ctx.site || document.querySelector('.modal')) return;
   if (saveTimer) flush();
@@ -157,11 +160,11 @@ function renderTop() {
       h('div', { class: 'pick' },
         // 見た目はボタン。中の選択欄（透明）が、上に重なっている
         h('label', { class: 'swap' }, h('span', {}, '現場を切り替える'),
-          h('select', { id: 'siteSel', 'aria-label': '現場を選ぶ', disabled: !store.sites.length, onchange: e => { saveNow(); store.cur = e.target.value; ctx.ui = {}; ctx.saveApp(); renderAll(); } },
+          h('select', { id: 'siteSel', 'aria-label': '現場を選ぶ', disabled: !store.sites.length, onchange: e => { saveNow(); resetBase(); store.cur = e.target.value; ctx.ui = {}; ctx.saveApp(); renderAll(); view().scrollTop = 0; } },
             store.sites.length ? store.sites.map(s => h('option', { value: s.id, selected: s.id === store.cur }, siteLabel(s))) : h('option', { value: '' }, '（現場がありません）'))),
         h('button', { 'data-act': 'newSite', title: '新しい現場を作る', onclick: addSite }, '新しい現場'))));
   const tabs = clear(document.getElementById('tabs'));
-  tabs.append(...TABS.filter(([k]) => k !== 'all' || store.sites.length > 1).map(([k, label]) => h('button', { role: 'tab', 'aria-selected': k === tab ? 'true' : 'false', class: k === tab ? 'on' : '', 'data-tab': k, title: folded ? label : null, onclick: () => { const from = document.querySelector('#tabs .on')?.getBoundingClientRect(); saveNow(); tab = k; renderAll(); slidePill(from, document.querySelector('#tabs .on')); } },
+  tabs.append(...TABS.filter(([k]) => k !== 'all' || store.sites.length > 1).map(([k, label]) => h('button', { role: 'tab', 'aria-selected': k === tab ? 'true' : 'false', class: k === tab ? 'on' : '', 'data-tab': k, title: folded ? label : null, onclick: () => { const from = document.querySelector('#tabs .on')?.getBoundingClientRect(); saveNow(); resetBase(); tab = k; renderAll(); view().scrollTop = 0; slidePill(from, document.querySelector('#tabs .on')); } },
     icon(k), h('span', { class: 'tl' }, label), h('span', { class: 'mark', hidden: true }))));
   drawMarks();
   tabs.querySelector('.on')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
@@ -228,7 +231,7 @@ function renderAll() { if (tab === 'all' && store.sites.length < 2) tab = 'home'
 // 現場を1つ足して、開く
 function pushSite(s, to = 'info') {
   store.sites.push(s); store.cur = s.id; tab = to; ctx.ui = {};
-  ctx.save(); renderAll();
+  ctx.save(); renderAll(); view().scrollTop = 0;
 }
 function addSite() {
   pushSite(newSite());
@@ -458,7 +461,7 @@ async function openAll(items, failed = [], app = {}) {
       const k = store.sites.findIndex(x => x.id === site.id);
       if (k >= 0) {
         drop.push(...fileIdsOf(store.sites[k]));
-        store.sites[k] = site;
+        store.sites[k] = site; ctx.mark([site]);   // 置き換えも「元に戻す」で戻せる。あとの変更と混ざらない
       } else store.sites.push(site);
       n++;
     }
@@ -467,7 +470,7 @@ async function openAll(items, failed = [], app = {}) {
   if (app.prefs && !prefsSaved()) setPrefs(app.prefs);
   if (!store.sites.some(x => x.id === store.cur)) store.cur = store.sites[0]?.id || null;
   tab = 'home'; ctx.ui = {};
-  renderAll();
+  renderAll(); view().scrollTop = 0;
   if (!await saveThenDrop(drop)) toast(`${n} 現場を画面に読み込みましたが、${NOT_SAVED}`, 'err');
   else if (n === items.length) toast(failed.length ? `${n} 現場を読み込みました（${failed.length} 現場は、壊れていて読めませんでした）。` : `${n} 現場を読み込みました。`, failed.length ? 'err' : undefined);
 }
@@ -535,7 +538,8 @@ async function openSite() {
       store.sites = store.sites.filter(x => x.id !== site.id);
     }
     store.sites.push(site); store.cur = site.id; tab = 'home'; ctx.ui = {};
-    renderAll();
+    ctx.mark([site]);
+    renderAll(); view().scrollTop = 0;
     if (await saveThenDrop(drop)) toast(`現場「${siteLabel(site)}」を読み込みました。`);
     else toast(`現場「${siteLabel(site)}」を画面に読み込みましたが、${NOT_SAVED}`, 'err');
   };
@@ -575,6 +579,9 @@ async function boot() {
   });
   // 別のタブ・別のアプリに切り替えたとき（スマホでは、そのまま閉じられることがある）も、待たずに保存する
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden' && saveTimer) flush(); });
+  // 開いたまま日が変わったら、今日の時点（基準日・遅れ・今日の日報）で描き直す
+  let day = today();
+  window.addEventListener('focus', () => { if (day === today()) return; day = today(); saveNow(); resetBase(); renderAll(); });
   // Ctrl+Z・Ctrl+Y（入力欄の中では、ブラウザの「元に戻す」に任せる）
   document.addEventListener('keydown', e => {
     const k = e.key.toLowerCase(), dir = !(e.ctrlKey || e.metaKey) || e.altKey ? '' : k === 'z' ? (e.shiftKey ? 'redo' : 'undo') : k === 'y' ? 'redo' : '';

@@ -28,7 +28,7 @@ export function render(root, ctx) {
           h('button', { title: '前へ', 'aria-label': `写真${i + 1} を前へ`, disabled: i === 0, onclick: () => swap(i, i - 1) }, '←'),
           h('button', { title: '後ろへ', 'aria-label': `写真${i + 1} を後ろへ`, disabled: i === a.items.length - 1, onclick: () => swap(i, i + 1) }, '→'),
           h('button', { title: '右へ90度回す', 'aria-label': `写真${i + 1} を回す`, onclick: once(async () => { const old = await rotatePhoto(ctx, x); ctx.save(); await redraw(); await ctx.files.drop([old]); }) }, '回す'),
-          h('button', { class: 'danger', 'data-act': 'albumDel', 'aria-label': `写真${i + 1} を台帳から外す`, onclick: async () => { a.items.splice(i, 1); ctx.save(); redraw(); await ctx.files.drop([x.id]); } }, '外す'))))))
+          h('button', { class: 'danger', 'data-act': 'albumDel', 'aria-label': `写真${i + 1} を台帳から外す`, onclick: async () => { ctx.step(); a.items.splice(i, 1); ctx.save(); redraw(); await ctx.files.drop([x.id]); } }, '外す'))))))
       : h('div', { class: 'empty' }, '台帳に入れた写真は、まだありません。「日報・報告書の写真から選ぶ」か「写真を追加」で入れてください。'));
   };
   const pick = h('input', { type: 'file', accept: IMG_TYPES, multiple: true, 'aria-label': '台帳に入れる写真を選ぶ', style: { display: 'none' }, onchange: once(async e => {
