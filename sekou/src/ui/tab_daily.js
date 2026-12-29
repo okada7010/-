@@ -1,7 +1,7 @@
 // 日報・月報：日報の入力と出力（日報・現場用日報）、月報（工事月報）
 import { h, clear, once, formGrid, tableEdit, confirmDlg, toast, preview } from './ui.js';
-import { addPhotos, thumb, photoUrls, photoBytes } from './photo.js';
-import { WORKER_COLS, PHOTO_MAX, WEATHER, workerLists, newDaily, newWorker, dailyTotals, draftFromSchedule, nextFromSchedule, addLines, monthlyReport, carryDaily, workerHours, isOvernight } from '../core/daily.js';
+import { addPhotos, photoNote, thumb, photoUrls, photoBytes } from './photo.js';
+import { WORKER_COLS, PHOTO_MAX, WEATHER, workerLists, newDaily, newWorker, dailyTotals, draftFromSchedule, nextFromSchedule, freshNextHead, addLines, monthlyReport, carryDaily, workerHours, isOvernight } from '../core/daily.js';
 import { dailyHtml, monthlyHtml } from '../core/report.js';
 import { dailyXl, monthlyXl } from '../core/report_xlsx.js';
 import { reportWorkbook } from './html_xlsx.js';
@@ -155,10 +155,9 @@ function daily(root, ctx) {
     for (const p of d.photos) if (!blobs.has(p.id)) { blobs.set(p.id, await ctx.files.blob(p.id).catch(() => null)); }
     const pick = h('input', { type: 'file', accept: 'image/*', multiple: true, 'aria-label': '写真を選ぶ', style: { display: 'none' }, onchange: async e => {
       try {
-        const { added, over } = await addPhotos(ctx, d, e.target.files);
-        if (added) ctx.save();
-        if (over) toast(`写真は ${PHOTO_MAX} 枚までです。${over} 枚は入れていません。`, 'err');
-        else if (added) toast(`写真を ${added} 枚入れました。`);
+        const n = { added: 0, over: 0, bad: [] }, before = d.photos.length;
+        try { Object.assign(n, await addPhotos(ctx, d, e.target.files)); } finally { if (d.photos.length > before) ctx.save(); }   // 途中で止まっても、入った分は保存する
+        const note = photoNote(n, PHOTO_MAX); if (note) toast(...note);
       } catch (err) { toast(err.message || '写真を取り込めませんでした。', 'err'); }
       drawPhotos();
     } });
@@ -193,12 +192,12 @@ function daily(root, ctx) {
         if (!validDate(d.date)) { toast('先に、作業日を入れてください。', 'err'); return; }
         const t = draftFromSchedule(site, d.date), nx = nextFromSchedule(site, d.date);
         if (!t && !nx) { toast('工程表に、この日の作業も、次の作業もありません。', 'err'); return; }
-        // 次回作業：空なら、日付の行と作業を入れる。もう何か書いてあれば、まだ入っていない作業の行だけを足す（日付の行は足さない）
+        // 次回作業：空なら、日付の行と作業を入れる。もう何か書いてあれば、まだ入っていない作業の行だけを足す（日付の行は足さない。もう過ぎた日付の行だけは、次の作業日に直す）
         const blank = !String(d.next || '').trim();
-        const [work, a] = addLines(d.work, t), [more, b] = addLines(d.next, nx ? nx.names.map(n => `・${n}`).join('\n') : '');
-        if (!a && !b) { toast('工程表の作業は、もう入っています。'); return; }
+        const [work, a] = addLines(d.work, t), old = String(d.next || ''), head = freshNextHead(old, d.date, nx), [more, b] = addLines(head, nx ? nx.names.map(n => `・${n}`).join('\n') : '');
+        if (!a && !b && head === old) { toast('工程表の作業は、もう入っています。'); return; }
         d.work = work; d.next = b && blank ? nx.text : more; ctx.save(); ctx.render();
-        toast([a ? `本日の作業内容に ${a} 行` : '', b ? `次回作業に ${b} 件（${fmtMD(nx.date)}（${youbi(nx.date)}）の作業）` : ''].filter(Boolean).join('、') + 'を入れました。'
+        toast([a ? `本日の作業内容に ${a} 行` : '', b ? `次回作業に ${b} 件（${fmtMD(nx.date)}（${youbi(nx.date)}）の作業）` : '', head !== old ? `次回作業の日付（${fmtMD(nx.date)}（${youbi(nx.date)}））` : ''].filter(Boolean).join('、') + 'を入れました。'
           + (!t ? '工程表に、この日の作業はありません。' : '') + (!nx ? '工程表に、この日より後の作業はありません。' : ''));
       } }, '工程表から下書き'),
         h('button', { 'data-act': 'dailyAsk', title: '頼む文を作って、Claude に日報の文を書いてもらう', onclick: () => askDlg(ctx, {

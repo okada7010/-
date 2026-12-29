@@ -70,10 +70,11 @@ function syncTask(site, taskId, force) {
     const b = t.byDaily;
     if (!snaps.length) {                                             // 日報の値がなくなったら、日報で入れる前に戻す
       if (!b) continue;
-      if ((+t.prog || 0) === b.prog) t.prog = b.base;
+      const own = (+t.prog || 0) !== b.prog;                         // 工程表でじかに直した値：そのまま残し、印も残す（作業日を空にして入れ直しただけのときに、日報の値で上書きしないように）
+      if (!own) t.prog = b.base;
       if (b.asd && t.asd === b.asd) t.asd = '';
       if (b.aed && t.aed === b.aed) t.aed = '';
-      delete t.byDaily;
+      if (!own) delete t.byDaily;
       continue;
     }
     const m = b || (t.byDaily = { base: +t.prog || 0, prog: null, asd: '', aed: '' });

@@ -1,6 +1,6 @@
 // 工程表：日の並び、棒の位置、警告、取り込み
 import { uid, today, addDays, dayDiff, toMin, safeName, parseYmd } from './util.js';
-import { parseDateCell, parseDateNear, parseTimeCell } from './table.js';
+import { parseDateCell, parseDateNear, parseTimeCell, endNear } from './table.js';
 import { holidayName } from './holidays.js';
 import { sekoshaOf } from './model.js';
 
@@ -46,7 +46,7 @@ function allDates(s) {
   const ds = [];
   // 実績の日付は、1日刻み（ガントチャート）のときだけ日の並びに入れる
   for (const t of s.tasks) for (const k of s.unit === 'day' ? ['sd', 'ed', 'asd', 'aed'] : ['sd', 'ed']) if (validDate(t[k])) ds.push(t[k]);
-  for (const c of s.crew || []) if (validDate(c.date)) ds.push(c.date);
+  for (const c of s.crew || []) if (validDate(c.date) && ['people', 'cars', 'memo', 'weather'].some(k => c[k] || c[k] === 0)) ds.push(c.date);   // 日付だけの空の行は、数えない
   return ds.sort();
 }
 
@@ -111,6 +111,9 @@ export function scheduleWarnings(s) {
 }
 
 // その日にかかる作業（開始の早い順）
+// 登録した休工日で、前の日から続いているだけの作業（その日は動かない）
+export const restOn = (s, t, iso) => t.sd < iso && (s.holidays || []).some(h => h.date === iso);
+
 export function tasksOnDate(s, iso) {
   return s.tasks.filter(t => t.sd && t.sd <= iso && (t.ed || t.sd) >= iso)
     .sort((a, b) => (a.sd + (a.st || '')).localeCompare(b.sd + (b.st || '')));
@@ -176,19 +179,19 @@ export function importTasks(s, records, mode) {
     if (!name && /^(天候|凡例|入力(する欄)?[：:]|※)/.test(lead)) continue;
     // 実績の行（作業内容が空、または上の予定の行と同じ）は、上の作業の実績にする
     if (/^実/.test(String(r.yj ?? '').trim()) && (!name || (prev && name === prev.name))) {
-      if (prev) { prev.asd = parseDateNear(r.sd, prev.sd || ref); prev.aed = parseDateNear(r.ed, prev.asd || prev.sd || ref); }
+      if (prev) { prev.asd = parseDateNear(r.sd, prev.sd || ref); prev.aed = endNear(r.ed, prev.asd || prev.sd || ref); }
       prev = null;
       continue;
     }
     prev = null;
     const sd = parseDateNear(r.sd, ref);
-    let ed = parseDateNear(r.ed, sd || ref);
+    let ed = endNear(r.ed, sd || ref);
     if (sd) ref = sd;
     const st = parseTimeCell(r.st) || (sd ? parseTimeCell(dateTimeOnly(r.sd)) : parseTimeCell(r.sd));
     const et = parseTimeCell(r.et) || (ed ? parseTimeCell(dateTimeOnly(r.ed)) : parseTimeCell(r.ed));
     // 区分の見出し：作業内容だけの行、または1つのセルだけの行（見出しが別の列に入っている表）
     if (!name && !(planRow && sd)) { if (solo && !hasKubunCol && anyDate && !/^\d{4}-\d{2}-\d{2}|^[日月火水木金土]$|^\d+月$/.test(solo)) kubun = solo; continue; }
-    if (!sd && !hasKubunCol && anyDate && !planRow) { kubun = name; continue; }
+    if (!sd && !hasKubunCol && anyDate && !planRow && ['sd', 'ed', 'st', 'et', 'tanto', 'nin', 'prog', 'memo'].every(k => String(r[k] ?? '').trim() === '')) { kubun = name; continue; }
     if (!ed && sd) ed = sd;
     // 区分の列が縦に結合されている表は、2行め以降が空になるので、上の行の区分を引き継ぐ
     // （予定・実績の2段の表は、行ごとに区分を持つので引き継がない。空の区分を、上の「検査・立会」などに変えないため）
@@ -268,7 +271,7 @@ export function planPeople(s, d) {
     const ed = validDate(t.ed) ? t.ed : t.sd;
     if (t.sd <= d && d <= ed && Number.isFinite(+t.nin)) n += +t.nin;
   }
-  return n;
+  return Math.round(n * 100) / 100;
 }
 
 // 工期・経過日数・残日数・進捗・遅延工程・次の検査（工期は現場情報。無ければ工程の最初〜最後）

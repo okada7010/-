@@ -1,6 +1,7 @@
 // 現場ファイル（zip）：genba.json ＋ files/（取り込んだファイル・日報の写真）＋ 資料/（作った資料の Excel・PDF。見るためのもので、開くときは読まない）
 import JSZip from 'jszip';
-import { normalizeSite } from './model.js';
+import { normalizeSite, siteLabel } from './model.js';
+import { safeName } from './util.js';
 
 export const DOCS_DIR = '資料';
 const safe = s => String(s || 'file').replace(/[\\/:*?"<>|\r\n\t]/g, '_');
@@ -23,14 +24,30 @@ export async function unpackSite(buf) {
   let data;
   try { data = JSON.parse(await j.async('string')); }
   catch { throw new Error('現場ファイルの中身（genba.json）が壊れています。'); }
-  if (!data || typeof data.site !== 'object' || !data.site) throw new Error('現場ファイルの中身（genba.json）に現場のデータがありません。');
-  const files = [];
+  if (!data || typeof data.site !== 'object' || !data.site || Array.isArray(data.site)) throw new Error('現場ファイルの中身（genba.json）に現場のデータがありません。');
+  const files = [], lost = [];   // lost：壊れていて読めなかった添付の名前（1つ壊れていても、ほかは開く）
   for (const [path, entry] of Object.entries(zip.files)) {
     if (entry.dir || !path.startsWith('files/')) continue;
     const base = path.slice(6), k = base.indexOf('_');
-    files.push({ id: k > 0 ? base.slice(0, k) : base, name: k > 0 ? base.slice(k + 1) : base, data: await entry.async('uint8array') });
+    const name = k > 0 ? base.slice(k + 1) : base;
+    try { files.push({ id: k > 0 ? base.slice(0, k) : base, name, data: await entry.async('uint8array') }); } catch { lost.push(name); }
   }
-  return { site: normalizeSite(data.site), files };
+  return { site: normalizeSite(data.site), files, lost };
+}
+
+// JSON のファイル（genba.json など）→ 現場。現場のデータの形でなければ、わかる文で断る（空の現場を作らない）
+export function siteFromJson(text) {
+  let j;
+  try { j = JSON.parse(String(text).replace(/^\uFEFF/, '')); } catch { throw new Error('このファイル（JSON）は、壊れていて読めません。'); }
+  const s = j?.site ?? j, obj = v => !!v && typeof v === 'object' && !Array.isArray(v);
+  if (!obj(s) || !(obj(s.info) || ['schedules', 'daily', 'todos', 'docs'].some(k => Array.isArray(s[k])))) throw new Error('現場ファイルではありません（中に、現場のデータがありません）。');
+  return normalizeSite(s);
+}
+
+// 「保存」のファイル名。同じ名前の現場がほかにあるときは、現場ごとの印を付ける（保存先のフォルダで、別の現場のファイルを上書きしないように）
+export function zipNameOf(sites, site, iso) {
+  const name = safeName(siteLabel(site)), twin = sites.some(x => x.id !== site.id && safeName(siteLabel(x)) === name);
+  return `${name}${twin ? `_${String(site.id).slice(-4)}` : ''}_${iso.replace(/-/g, '')}.zip`;
 }
 
 // 取り込んだファイルを、種別ごとのフォルダに分けた zip にする。items: [{folder, name, data}]

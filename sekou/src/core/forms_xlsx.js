@@ -17,7 +17,6 @@ const BOX = { top: K, left: K, bottom: K, right: K };
 const GREY = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFE7E6E6' } };
 const dayW = d => (d ? `${fmtDate(d)}（${youbi(d)}）` : '');
 const filled = (x, keys) => x && keys.some(k => String(x[k] ?? '').trim());
-const lines = v => String(v ?? '').split('\n').length;
 const wrapped = (v, zen) => String(v ?? '').split('\n').reduce((n, l) => n + Math.max(1, Math.ceil(zenWidth(l) / zen)), 0); // 欄の幅で折り返したあとの行数（zen：1行に入る全角の数）
 const formNo = (doc, r) => [doc.no, revLabel(r.rev), fmtDate(r.date)].filter(Boolean).join('　');
 
@@ -69,21 +68,22 @@ export function shijiWorkbook(site, doc, rev, opt = {}) {
   // 枠の途中でページが分かれないように：様式と同じ 8 枠までは1ページに収め、それより多いときは、枠の境目に改ページを入れる
   const one = rows.length <= 8;
   if (one) ws.pageSetup.fitToHeight = 1;
+  const MAX_H = 405;                      // Excel の1行の高さの上限（409）より、少し小さく
   const PAGE = 430;                       // A4 横の1ページに入る高さ（pt）。余白と、幅を合わせる縮小のぶんを見て、少なめに取る
   let used = 150, last = 0;               // 1ページめは、題と現場名などの行のぶんが先に入る
   for (const x of rows) {
     const day = String(x.day ?? '').trim() ? 22 : 0;
-    const tall = Math.max(40, Math.max(wrapped(x.work, 20), wrapped(x.workers, 15), wrapped(x.safety, 20)) * 14 + 6);
+    const tall = Math.min(MAX_H * 2, Math.max(40, Math.max(wrapped(x.work, 20), wrapped(x.workers, 15), wrapped(x.safety, 20)) * 14 + 6));
     if (!one && last && used + day + tall > PAGE) { ws.getRow(last).addPageBreak(); used = 40; } // 次のページは、見出しの2行（毎ページに出る）から
     used += day + tall;
     if (day) { box(ws, r, 1, r, 8, x.day, { size: 11 }); ws.getRow(r).height = 22; r++; }
     box(ws, r, 1, r, 2, shijiTime(x.time));
     box(ws, r + 1, 1, r + 1, 1, x.leader); box(ws, r + 1, 2, r + 1, 2, `${x.nin ?? ''}　名`, { h: 'right' });
     box(ws, r, 3, r + 1, 4, x.work, { h: 'left', v: 'top' }); box(ws, r, 5, r + 1, 6, x.workers, { h: 'left', v: 'top' }); box(ws, r, 7, r + 1, 8, x.safety, { h: 'left', v: 'top' });
-    ws.getRow(r).height = 20; ws.getRow(r + 1).height = tall - 20;
+    const head = Math.max(20, tall - MAX_H); ws.getRow(r).height = head; ws.getRow(r + 1).height = tall - head;
     r += 2; last = r - 1;
   }
-  if (String(b.chui ?? '').trim()) { box(ws, r, 1, r, 8, b.chui, { h: 'left', border: false }); ws.getRow(r).height = Math.max(18, lines(b.chui) * 15); r++; }
+  if (String(b.chui ?? '').trim()) { box(ws, r, 1, r, 8, b.chui, { h: 'left', border: false }); ws.getRow(r).height = Math.max(18, wrapped(b.chui, 66) * 15); r++; }
   box(ws, r, 1, r, 8, formNo(doc, r0), { h: 'right', size: 8, border: false, color: 'FF595959' });
   return wb;
 }
@@ -120,8 +120,8 @@ export function kyWorkbook(site, doc, rev, opt = {}) {
   box(ws, r, 7, r, 13, `労災番号：${b.rousai ?? ''}`, { h: 'left', bold: true, size: 9, border: false }); r++;
   box(ws, r, 1, r + 4, 2, '本日の\n\n作業内容', L);
   work5.forEach((w, n) => box(ws, r + n, 3, r + n, 6, w, { fit: true }));
-  box(ws, r, 7, r, 9, 'ヒヤリハット確認'); box(ws, r, 10, r, 10, pick(b.hiyari, '有')); box(ws, r, 11, r, 11, pick(b.hiyari, '無')); box(ws, r, 12, r, 13, b.hiyariMemo, { h: 'left' });
-  box(ws, r + 1, 7, r + 1, 9, '昼礼実施'); box(ws, r + 1, 10, r + 1, 10, pick(b.chuurei, '有')); box(ws, r + 1, 11, r + 1, 11, pick(b.chuurei, '無')); box(ws, r + 1, 12, r + 1, 13, b.chuureiMemo, { h: 'left' });
+  box(ws, r, 7, r, 9, 'ヒヤリハット確認'); box(ws, r, 10, r, 10, pick(b.hiyari, '有')); box(ws, r, 11, r, 11, pick(b.hiyari, '無')); box(ws, r, 12, r, 13, b.hiyariMemo, { h: 'left', fit: true });
+  box(ws, r + 1, 7, r + 1, 9, '昼礼実施'); box(ws, r + 1, 10, r + 1, 10, pick(b.chuurei, '有')); box(ws, r + 1, 11, r + 1, 11, pick(b.chuurei, '無')); box(ws, r + 1, 12, r + 1, 13, b.chuureiMemo, { h: 'left', fit: true });
   box(ws, r + 2, 7, r + 2, 9, '監督→協力会社(作業者)', { bold: true });
   box(ws, r + 2, 10, r + 4, 13, b.kantoku, { h: 'left', v: 'top' }); box(ws, r + 3, 7, r + 4, 9, '');
   for (let k = 2; k <= r + 4; k++) ws.getRow(k).height = H;
@@ -139,7 +139,7 @@ export function kyWorkbook(site, doc, rev, opt = {}) {
   for (const x of rounds) {
     box(ws, r, 2, r, 2, x.mark, { size: 11 }); box(ws, r, 3, r, 6, x.danger, { h: 'left' });
     box(ws, r, 8, r, 8, x.juten, { size: 11 }); box(ws, r, 9, r, 13, x.taisaku, { h: 'left' });
-    ws.getRow(r).height = Math.max(H, Math.max(lines(x.danger), lines(x.taisaku)) * 15); r++;
+    ws.getRow(r).height = Math.max(H, Math.max(wrapped(x.danger, 27), wrapped(x.taisaku, 27)) * 15); r++;
   }
   box(ws, r, 1, r, 1, '２Ｒ', { bold: true, size: 11 });
   box(ws, r, 2, r, 6, '【これが危険のポイントだ】\n（１Ｒで重要な危険項目に○、更に絞り込んだ項目について◎印をつける）', { bold: true });
@@ -189,7 +189,7 @@ export function docWorkbook(site, doc, rev, opt = {}) {
   let r = 1;
   box(ws, r, 1, r, N, doc.title || tpl?.name || doc.type, { size: 16, bold: true, border: false });
   ws.getRow(r).height = 30; r++;
-  const pair = (k, v) => { box(ws, r, 1, r, 3, k, { fill: HEAD, bold: true }); box(ws, r, 4, r, N, v, { h: 'left' }); ws.getRow(r).height = Math.max(18, lines(v) * 15); r++; };
+  const pair = (k, v) => { box(ws, r, 1, r, 3, k, { fill: HEAD, bold: true }); box(ws, r, 4, r, N, v, { h: 'left' }); ws.getRow(r).height = Math.max(18, wrapped(v, 34) * 15); r++; };
   pair('文書番号', `${doc.no || ''}　${revLabel(r0.rev)}　${fmtDate(r0.date)}`);
   pair('客先名称', i.kyaku); pair('現場名', i.genba); pair('工事名称', i.koji); pair('工期', [fmtDate(i.from), fmtDate(i.to)].filter(Boolean).join(' 〜 ')); pair('施工', sekoshaOf(i));
   const head = label => { r++; box(ws, r, 1, r, N, label, { fill: HEAD, bold: true, h: 'left' }); r++; };
@@ -199,13 +199,13 @@ export function docWorkbook(site, doc, rev, opt = {}) {
     r++;
     for (const row of rows.length ? rows : [cols.map(() => '')]) {
       row.forEach((v, k) => box(ws, r, at(k)[0], r, at(k)[1], v, { h: 'left', v: 'top' }));
-      ws.getRow(r).height = Math.max(18, Math.max(...row.map(lines)) * 15); r++;
+      ws.getRow(r).height = Math.max(18, Math.max(...row.map(x => wrapped(x, Math.max(4, w * 3.9)))) * 15); r++;
     }
   };
   for (const f of tpl?.fields || []) {
     const v = b[f.k];
     if (f.type === 'table') { head(f.label); grid(f.cols.map(c => c.label), (Array.isArray(v) ? v : []).map(row => f.cols.map(c => row?.[c.k] ?? ''))); }
-    else if (f.type === 'area') { head(f.label); box(ws, r, 1, r, N, v, { h: 'left', v: 'top' }); ws.getRow(r).height = Math.max(36, Math.min(400, lines(v) * 15 + 6)); r++; }
+    else if (f.type === 'area') { head(f.label); box(ws, r, 1, r, N, v, { h: 'left', v: 'top' }); ws.getRow(r).height = Math.max(36, Math.min(400, wrapped(v, 46) * 15 + 6)); r++; }
     else pair(f.label, f.type === 'date' ? fmtDate(v) : v);
   }
   head('改訂履歴');

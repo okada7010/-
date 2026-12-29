@@ -5,12 +5,12 @@ import * as db from './db.js';
 import { newStore, newSite, normalizeSite, siteLabel } from '../core/model.js';
 import { uid, today, safeName, clone } from '../core/util.js';
 import { fileIdsOf, fileRefs } from '../core/docs.js';
-import { packSite, unpackAny, packAll } from '../core/archive.js';
+import { packSite, unpackAny, packAll, siteFromJson, zipNameOf } from '../core/archive.js';
 import { createSaver } from '../core/saver.js';
 import { adoptDailyMarks, pruneDailyProgress } from '../core/link.js';
 import { toBuffer } from '../core/xlsx.js';
 import { sampleSite } from '../core/sample.js';
-import { reportMail, reportDates, mailtoUrl, mailEml } from '../core/mail.js';
+import { swapLines, reportMail, reportDates, mailtoUrl, mailEml } from '../core/mail.js';
 import { mailPrompt, readMail } from '../core/ask.js';
 import { askDlg } from './ask.js';
 import { navMarks } from '../core/home.js';
@@ -136,6 +136,7 @@ async function step(dir) {
   const s = tidy(normalizeSite(r.site)), top = view().scrollTop;
   store.sites[store.sites.indexOf(old)] = s; undo.rebase(s);
   ctx.save(); renderAll(); view().scrollTop = top;
+  undo.rebase(s); drawMarks();   // 画面を描くときに整える分（日報の並び・月報の空の欄）を、新しい変更として数えない（続けて戻す・やり直すができるように）
   toast(`${UNDO_NAMES[r.key] ? `${UNDO_NAMES[r.key]} の変更を、` : '変更を1つ、'}${word}。`, undefined, dir === 'undo' ? { label: 'やり直す', onClick: () => step('redo') } : { label: '元に戻す', onClick: () => step('undo') });
   await saveThenDrop(fileIdsOf(old));
 }
@@ -283,16 +284,19 @@ function reportDlg() {
   const v = { date: reportDates(site)[0] || today(), kind: 'naibu', to: '', from: senderOf(site) };
   const subject = h('input', { type: 'text', 'aria-label': '報告の件名' });
   const body = h('textarea', { 'aria-label': '報告の本文', rows: 20, class: 'mailbody' });
-  const toIn = h('input', { type: 'text', 'aria-label': '報告の宛先', oninput: e => { v.to = e.target.value; draw(); } });
-  const fromIn = h('input', { type: 'text', 'aria-label': '報告の送信者', value: v.from, placeholder: '空なら、現場情報の当社担当', oninput: e => { v.from = e.target.value; setSender(v.from); draw(); } });
+  const toIn = h('input', { type: 'text', 'aria-label': '報告の宛先', oninput: e => { v.to = e.target.value; draw(true); } });
+  const fromIn = h('input', { type: 'text', 'aria-label': '報告の送信者', value: v.from, placeholder: '空なら、現場情報の当社担当', oninput: e => { v.from = e.target.value; setSender(v.from); draw(true); } });
   const addrIn = h('input', { type: 'text', inputmode: 'email', 'aria-label': '報告のメールアドレス', placeholder: '空でもよい（メールアプリで入れる）。複数は「,」で区切る' });
   const hint = h('p', { class: 'cap' });
-  const draw = () => {
+  let made = null;   // 最後に入れた、直す前の文
+  // keep：宛先・送信者を打っているとき。本文を直してあれば、直した所は残して、あいさつと署名の行だけを入れ替える
+  const draw = keep => {
     const m = reportMail(site, v);
-    subject.value = m.subject; body.value = m.body;
+    if (keep && made && (body.value !== made.body || subject.value !== made.subject)) { const t = swapLines(body.value, made.body, m.body); if (t !== null) { body.value = t; made = m; } }
+    else { subject.value = m.subject; body.value = m.body; made = m; }
     toIn.placeholder = v.kind === 'kyaku' ? `空なら、現場情報の客先担当（${site.info.kyakuTanto || 'ご担当者'}）` : '空なら「関係者各位」（例：○○部長）';
     hint.textContent = site.daily.some(d => d.date === v.date)
-      ? '件名と本文は、ここで直せます。対象日・向き・宛先を変えると、文を作り直します（直した内容は消えます）。'
+      ? '件名と本文は、ここで直せます。対象日・向きを変えると、文を作り直します（直した内容は消えます）。宛先・送信者を変えると、あいさつと署名だけが替わります。'
       : 'この日の日報がありません。先に「日報・月報」で日報を入れると、作業内容・次回の作業・課題が入ります。';
   };
   draw();
@@ -308,7 +312,7 @@ function reportDlg() {
     const mail = { to: addrIn.value, subject: subject.value, body: body.value };
     const m = mailtoUrl(mail);
     const copied = await copyText(body.value); // 本文はコピーもしておく（メールに入らなかったときに、貼り付けられる）
-    if (addrIn.value.trim() && !m.to.length) toast('メールアドレスの形でないので、宛先は入れていません。メールアプリで入れてください。', 'err');
+    if (m.bad.length) toast(`メールアドレスの形でないので、宛先に入れていません：${m.bad.join('、')}。メールアプリで入れてください。`, 'err');
     if (!m.body && longIn.value === 'eml') {
       const name = `${safeName(`作業報告_${v.date}`)}.eml`;
       download(name, mailEml(mail), 'message/rfc822');
@@ -443,6 +447,10 @@ const saveAll = saveLock(async () => {
   } catch (e) { toast(`保存できませんでした：${e.message}`, 'err'); }
 });
 
+// 置き換える前の内容を、「元に戻す」で戻せるように覚えておく（このページでまだ開いていない現場・保存を待っている入力も）
+const keepOld = s => { undo.open(s); undo.note(s); undo.cut(s.id); };
+const lostNote = a => (a.length ? `取り込んだファイルのうち ${a.length} 件は、壊れていて読めませんでした：${a.slice(0, 3).join('、')}` : '');
+
 // 全部の現場のファイルを開く：同じ現場は、ファイルの内容で置き換える。ファイルに無い現場は、そのまま残す
 async function openAll(items, failed = [], app = {}) {
   const same = items.filter(it => store.sites.some(x => x.id === it.site.id)).length;
@@ -460,7 +468,7 @@ async function openAll(items, failed = [], app = {}) {
       for (const f of files) await db.putFile(f.id, new Blob([f.data]));
       const k = store.sites.findIndex(x => x.id === site.id);
       if (k >= 0) {
-        drop.push(...fileIdsOf(store.sites[k]));
+        keepOld(store.sites[k]); drop.push(...fileIdsOf(store.sites[k]));
         store.sites[k] = site; ctx.mark([site]);   // 置き換えも「元に戻す」で戻せる。あとの変更と混ざらない
       } else store.sites.push(site);
       n++;
@@ -472,7 +480,7 @@ async function openAll(items, failed = [], app = {}) {
   tab = 'home'; ctx.ui = {};
   renderAll(); view().scrollTop = 0;
   if (!await saveThenDrop(drop)) toast(`${n} 現場を画面に読み込みましたが、${NOT_SAVED}`, 'err');
-  else if (n === items.length) toast(failed.length ? `${n} 現場を読み込みました（${failed.length} 現場は、壊れていて読めませんでした）。` : `${n} 現場を読み込みました。`, failed.length ? 'err' : undefined);
+  else if (n === items.length) { const lost = items.flatMap(x => x.lost || []); toast((failed.length ? `${n} 現場を読み込みました（${failed.length} 現場は、壊れていて読めませんでした）。` : `${n} 現場を読み込みました。`) + lostNote(lost), failed.length || lost.length ? 'err' : undefined); }
 }
 
 const saveSite = saveLock(async () => {
@@ -487,7 +495,7 @@ const saveSite = saveLock(async () => {
     let made, buf;
     try { made = await docsOf(s, prog); buf = await packSite(s, files, made.docs); }
     finally { prog.close(); }
-    at = await saveOut(dir, `${safeName(siteLabel(s))}_${today().replace(/-/g, '')}.zip`, buf);
+    at = await saveOut(dir, zipNameOf(store.sites, s, today()), buf);
     noteSaved(store, s.id); ctx.saveApp(); drawBackup();
     const bad = lacks(made.failed, missing);
     if (bad) toast(`現場ファイルを書き出しましたが、${bad}`, 'err');
@@ -499,15 +507,14 @@ const saveSite = saveLock(async () => {
 async function openSite() {
   const [file] = await pickFiles('.zip,.json');
   if (!file) return;
-  let site, files = [];
+  let site, files = [], lost = [];
   try {
     if (/\.json$/i.test(file.name)) {
-      const j = JSON.parse(await file.text());
-      site = normalizeSite(j.site || j);
+      site = siteFromJson(await file.text());
     } else {
       const r = await unpackAny(await file.arrayBuffer());
       if (r.kind === 'all') { await openAll(r.items, r.failed, r.app); return; } // 「全現場を保存」で作ったファイル
-      ({ site, files } = r.items[0]);
+      ({ site, files, lost } = r.items[0]);
     }
   } catch (e) { toast(e.message || 'ファイルを読めませんでした。', 'err'); return; }
   tidy(site);
@@ -534,13 +541,13 @@ async function openSite() {
       // （ファイルの入っていない JSON を開いたときに、ブラウザにあるファイルを消さない。途中で失敗しても、元の現場が残る）
       for (const f of files) await db.putFile(f.id, new Blob([f.data]));
       const old = store.sites.find(x => x.id === site.id);
-      if (old) drop.push(...fileIdsOf(old));
+      if (old) { keepOld(old); drop.push(...fileIdsOf(old)); }
       store.sites = store.sites.filter(x => x.id !== site.id);
     }
     store.sites.push(site); store.cur = site.id; tab = 'home'; ctx.ui = {};
     ctx.mark([site]);
     renderAll(); view().scrollTop = 0;
-    if (await saveThenDrop(drop)) toast(`現場「${siteLabel(site)}」を読み込みました。`);
+    if (await saveThenDrop(drop)) toast(`現場「${siteLabel(site)}」を読み込みました。${lostNote(lost)}`, lost.length ? 'err' : undefined);
     else toast(`現場「${siteLabel(site)}」を画面に読み込みましたが、${NOT_SAVED}`, 'err');
   };
   if (store.sites.some(x => x.id === site.id)) {

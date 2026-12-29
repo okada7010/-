@@ -90,7 +90,7 @@ export const HK_MEMO_FORMAT = `【作業報告書 入力フォーマット】
 
 // 項目名 → 読み取り先。社内の入力フォーマット（トラブル・作業報告書 共通）の項目名も読む
 const KEYS = [
-  [/^種別$/, 'kind'], [/^管理(no|番号)$/i, 'kanriNo'], [/^顧客/, 'kokyaku'], [/^担当者/, 'tanto'], [/^設備/, 'setsubi'], [/^内容$/, 'naiyo'],
+  [/^種別$/, 'kind'], [/^管理(no|番号)$/i, 'kanriNo'], [/^顧客(名|名称)?([・／/].*)?$/, 'kokyaku'], [/^担当者/, 'tanto'], [/^設備(名|名称)?([・／/].*)?$/, 'setsubi'], [/^内容$/, 'naiyo'],
   [/^作業日$/, 'date'], [/^作業時間$/, 'time'], [/^作業者$/, 'sagyosha'], [/^発行日$/, 'hakko'], [/^経緯$/, 'keii'],
   [/^(調査・)?作業内容$/, 'sagyo'], [/^処置$/, 'shochi'], [/^(作業)?結果(・要因)?$/, 'kekka'], [/^備考$/, 'biko'], [/^使用部品$/, 'buhin'], [/^写真$/, 'photo']
 ];
@@ -110,12 +110,12 @@ function datesIn(text, now) {
   }
   return out;
 }
-// 時刻を拾う（9:00・13時00分・13時）
+// 時刻を拾う（9:00・13時00分・13時）。24:00 は、欄に入る形の 0:00 にする（作業時間は、日をまたいで数える）
 function timesIn(text) {
   const out = [];
   for (const m of toHan(text).matchAll(/(\d{1,2})\s*[:：時]\s*(\d{2})?/g)) {
     const h = +m[1], mi = +(m[2] || 0);
-    if (h <= 24 && mi < 60) out.push(hm(h * 60 + mi));
+    if (h <= 24 && mi < 60) out.push(hm((h * 60 + mi) % 1440));
   }
   return out;
 }

@@ -22,6 +22,8 @@ export const PRINT_CSS = `
 @supports (word-break: auto-phrase) { .rp { word-break: auto-phrase; } }
 /* ひとまとまり（日付・時刻・数量・番号）：入りきらなければ、まとまりごと次の行へ。欄の幅より長いときだけ、中で折り返す */
 .rp nobr { display: inline-block; width: max-content; max-width: 100%; white-space: inherit; }
+/* 紙の幅からはみ出す表だけ（fitTables） */
+.rp table.w1 td { overflow-wrap: anywhere; word-break: normal; } .rp table.w2 nobr { display: inline; } .rp table.w3 { table-layout: fixed; } .rp table.w3 th { white-space: normal; overflow-wrap: anywhere; }
 .rp, .rp * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
 .rp .sheet { padding: .3mm .5mm; break-after: page; }
 .rp .sheet:last-child { break-after: auto; }
@@ -161,7 +163,8 @@ export const PRINT_CSS = `
 .rp .gantt.gd .st-run { color: #2e75b6; background: #ddebf7; }
 .rp .gantt.gd .st-yet { color: #7f7f7f; background: #ededed; }
 .rp .gf, .rp .gantt.gd, .rp .kpi, .rp .legend { font-family: "Meiryo UI", "Meiryo", "Yu Gothic UI", "Hiragino Sans", "Noto Sans JP", sans-serif; }
-.rp .iss { text-align: right; font-size: 8.5pt; line-height: 1.3; margin-bottom: 1mm; white-space: nowrap; }
+.rp .iss { text-align: right; font-size: 8.5pt; line-height: 1.3; margin-bottom: 1mm; overflow-wrap: anywhere; }
+.rp .iss span { display: inline-block; max-width: 100%; }   /* 入るかぎり、日付・会社名の途中では折らない */
 .rp .gf-top { display: flex; align-items: stretch; gap: 2mm; margin-bottom: 1.5mm; }
 .rp .gf-left { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 .rp .gf-title { background: #1f3864; color: #fff; font-weight: 700; font-size: 14pt; line-height: 1.3; padding: 1mm 2.5mm; }
@@ -338,6 +341,15 @@ function ganttDayTable(s, days, site = null) {
     + sum('実績人員（人）※出面を入力', d => esc(crew.get(d)?.people ?? ''), () => 'in')
     + sum('天候（晴・曇・雨・雪）', d => esc(skyMark(crew.get(d)?.weather)), d => wcls[skyMark(crew.get(d)?.weather)] || 'in');
   return `<table class="gantt gd${k < 1 ? ' dense' : ''}${far ? ` d110${days.length > 180 ? ' d180' : ''}` : days.length > 90 ? ' d90' : ''}">${cols}<thead>${head}</thead><tbody>${body}</tbody></table>`;
+}
+
+// 表を、紙の幅に収める：文節で切れない長い語が並ぶと、表が紙の幅より広がり、右の列が切れる（PDF・Excel）。
+//   はみ出している表だけ、語の途中でも折り返す（w1）→ ひとまとまり（日付・番号）も折り返す（w2）→ 列の幅を決め打ちにする（w3）の順に、収まるまで強める
+export function fitTables(root) {
+  for (const t of root.querySelectorAll('.rp table')) {
+    if (t.closest('.gf') || t.parentElement.closest('table')) continue;
+    for (const k of ['w1', 'w2', 'w3']) { if (t.offsetWidth <= t.parentElement.clientWidth + 1) break; t.classList.add(k); }
+  }
 }
 
 // 施工管理工程表の行の高さ：1ページに入るまで、1段ずつ低くする（over()：いま、はみ出しているか）

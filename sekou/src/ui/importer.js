@@ -8,8 +8,9 @@ import { IMPORT_SHEET } from '../core/report_xlsx.js';
 export async function readTableFile(file) {
   const buf = await file.arrayBuffer();
   if (/\.csv$|\.txt$/i.test(file.name)) {
-    let text;
-    try { text = new TextDecoder('utf-8', { fatal: true }).decode(buf); }
+    let text; const [a, b] = new Uint8Array(buf, 0, Math.min(2, buf.byteLength));   // 「Unicode テキスト」で保存したもの
+    if ((a === 0xFF && b === 0xFE) || (a === 0xFE && b === 0xFF)) text = new TextDecoder(a === 0xFF ? 'utf-16le' : 'utf-16be').decode(buf);
+    else try { text = new TextDecoder('utf-8', { fatal: true }).decode(buf); }
     catch { text = new TextDecoder('shift_jis').decode(buf); }
     return [{ name: file.name, rows: parseCSV(text) }];
   }

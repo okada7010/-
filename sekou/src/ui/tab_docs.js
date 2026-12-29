@@ -12,7 +12,7 @@ import { hkDraft, hkMemo, HK_MEMO_FORMAT } from '../core/houkoku_draft.js';
 import { hkPrompt, unfence } from '../core/ask.js';
 import { askDlg, draftDlg } from './ask.js';
 import { inboxDlg } from './tab_info.js';
-import { addPhotos, thumb, rotatePhoto, photoUrls, hkPhotoBytes } from './photo.js';
+import { addPhotos, photoNote, thumb, rotatePhoto, photoUrls, hkPhotoBytes } from './photo.js';
 import { ledgerXl, docXl } from '../core/report_xlsx.js';
 import { reportWorkbook } from './html_xlsx.js';
 import { zipFiles } from '../core/archive.js';
@@ -198,10 +198,9 @@ function hkPhotoPart(ctx, b, onChange) {
     for (const p of b.photos) if (!blobs.has(p.id)) { blobs.set(p.id, await ctx.files.blob(p.id).catch(() => null)); }
     const pick = h('input', { type: 'file', accept: 'image/*', multiple: true, 'aria-label': '写真を選ぶ', style: { display: 'none' }, onchange: async e => {
       try {
-        const { added, over } = await addPhotos(ctx, b, e.target.files, HK_PHOTO_MAX);
-        if (added) changed();
-        if (over) toast(`写真は ${HK_PHOTO_MAX} 枚までです。${over} 枚は入れていません。`, 'err');
-        else if (added) toast(`写真を ${added} 枚入れました。`);
+        const n = { added: 0, over: 0, bad: [] }, before = b.photos.length;
+        try { Object.assign(n, await addPhotos(ctx, b, e.target.files, HK_PHOTO_MAX)); } finally { if (b.photos.length > before) changed(); }   // 途中で止まっても、入った分は保存する
+        const note = photoNote(n, HK_PHOTO_MAX); if (note) toast(...note);
       } catch (err) { toast(err.message || '写真を取り込めませんでした。', 'err'); }
       draw();
     } });

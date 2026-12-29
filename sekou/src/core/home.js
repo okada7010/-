@@ -1,7 +1,7 @@
 // ホーム画面に出すもの：現場の様子（工期・進捗・今日の作業）と「今日やること」（日報・TODO・工程表の遅れ・近い検査）、最近の資料。
 //   ここは計算だけ（画面は ui/tab_home.js）。日付 iso は「今日」（試験のために、外から渡せる）
 import { today, addDays, dayDiff, fmtMD, fmtTime, youbi } from './util.js';
-import { validDate, tasksOnDate, scheduleKpi, taskStatus, planDays } from './schedule.js';
+import { validDate, tasksOnDate, restOn, scheduleKpi, taskStatus, planDays } from './schedule.js';
 import { nextFromSchedule } from './daily.js';
 import { isOverdue } from './todo.js';
 import { siteLabel } from './model.js';
@@ -73,7 +73,7 @@ export function homeSummary(site, iso = today()) {
   // 日報
   const dates = new Set((site.daily || []).map(d => d.date).filter(validDate));
   const mine = (site.daily || []).find(d => d.date === iso);
-  const hasWork = d => (site.schedules || []).some(s => tasksOnDate(s, d).some(named));
+  const hasWork = d => (site.schedules || []).some(s => tasksOnDate(s, d).some(t => named(t) && !restOn(s, t, d)));
   const missing = [];
   for (let n = HOME_BACK_DAYS; n >= 1; n--) {
     const d = addDays(iso, -n);

@@ -5,15 +5,15 @@ const p2 = n => String(n).padStart(2, '0');
 
 export function parseCSV(text) {
   const s = String(text ?? '').replace(/^\uFEFF/, '');
-  const rows = [];
+  const rows = [], line = /^[^\r\n]*/.exec(s)[0], sep = line.includes('\t') && !line.includes(',') ? '\t' : ',';   // 中身がタブ区切りの .csv もある
   let row = [], cell = '', q = false;
   for (let i = 0; i < s.length; i++) {
     const c = s[i];
     if (q) {
       if (c === '"') { if (s[i + 1] === '"') { cell += '"'; i++; } else q = false; }
       else cell += c;
-    } else if (c === '"') q = true;
-    else if (c === ',') { row.push(cell); cell = ''; }
+    } else if (c === '"') { q = true; if (cell === '=') cell = ''; }   // ="0001"：番号を文字として出した形
+    else if (c === sep) { row.push(cell); cell = ''; }
     else if (c === '\n' || c === '\r') {
       if (c === '\r' && s[i + 1] === '\n') i++;
       row.push(cell); rows.push(row); row = []; cell = '';
@@ -118,10 +118,10 @@ export function parseDateCell(v, baseYear) {
     return v >= 20000 && v < 110000 ? serialToParts(v).date : '';
   }
   const s = String(v).normalize('NFKC').trim();
-  // 和暦は、令和だけ読む（R8/12/26、令和8年12月26日）。ほかの元号は、月日と取り違えないように読まない
-  const w = /^(令和|R)\s*(\d{1,2})[\/\-.年](\d{1,2})[\/\-.月](\d{1,2})/i.exec(s);
-  if (w) return okDate(2018 + +w[2], +w[3], +w[4]);
-  if (/^(平成|昭和|大正|明治|[HSTM])\s*\d/i.test(s)) return '';
+  // 和暦は、令和だけ読む（R8/12/26、令和8年12月26日、令和元年5月1日）。ほかの元号は、月日と取り違えないように読まない
+  const w = /^(令和|R)\s*(\d{1,2}|元)[\/\-.年](\d{1,2})[\/\-.月](\d{1,2})/i.exec(s);
+  if (w) return okDate(2018 + (w[2] === '元' ? 1 : +w[2]), +w[3], +w[4]);
+  if (/^(平成|昭和|大正|明治|[HSTM])\s*[\d元]/i.test(s)) return '';
   let m = /(\d{4})[\/\-.年](\d{1,2})[\/\-.月](\d{1,2})/.exec(s);
   if (m) return okDate(+m[1], +m[2], +m[3]);
   m = /^(\d{4})(\d{2})(\d{2})$/.exec(s);
@@ -136,7 +136,7 @@ export function parseDateCell(v, baseYear) {
 export function isYearless(v) {
   if (typeof v !== 'string') return false;
   const s = v.normalize('NFKC').trim();
-  if (/^(令和|平成|昭和|大正|明治|[RHSTM])\s*\d/i.test(s)) return false;
+  if (/^(令和|平成|昭和|大正|明治|[RHSTM])\s*[\d元]/i.test(s)) return false;
   if (/(\d{4})[\/\-.年](\d{1,2})[\/\-.月](\d{1,2})/.test(s) || /^\d{4}\d{2}\d{2}$/.test(s) || /^\d{5}(\.\d+)?$/.test(s)) return false;
   return /(?:^|[^\d:])(\d{1,2})[\/月](\d{1,2})(?!\d|:)/.test(s);
 }
@@ -154,6 +154,12 @@ export function parseDateNear(v, refIso) {
     if (g < gap) { gap = g; best = d; }
   }
   return best;
+}
+
+// 終わりの日。年の無い日付で、始まりより1か月を超えて前になるときは、次の年とみなす（4/1〜12/20。少しだけ前のものは、打ち間違いとして知らせる）
+export function endNear(v, sd) {
+  const d = parseDateNear(v, sd), ago = d && sd ? (Date.parse(sd) - Date.parse(d)) / 86400000 : 0;
+  return ago > 30 && isYearless(v) ? parseDateCell(v, +d.slice(0, 4) + 1) || d : d;
 }
 
 // セルの値 → 'HH:mm'。読めなければ ''

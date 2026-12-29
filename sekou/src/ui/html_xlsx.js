@@ -7,7 +7,8 @@
 import { pageSlices, traceRects } from '../core/pdf.js';
 import { gridSheet } from '../core/grid_xlsx.js';
 import { book } from '../core/xlsx.js';
-import { cutPoints, hostPicture, markCurved, canvasBytes, CSS_LINES_ONLY, MM } from './pdfout.js';
+import { cutPoints, hostPicture, markCurved, canvasBytes, newHost, ruler, CSS_LINES_ONLY, MM } from './pdfout.js';
+import { fitTables } from '../core/report.js';
 
 const hex = n => '#' + (n >>> 0).toString(16).padStart(6, '0');
 // 'rgb(31, 56, 100)'・'rgba(0, 0, 0, 0)' → { c: '#1f3864', a: 1 }
@@ -30,7 +31,7 @@ const ownText = el => [...el.childNodes].some(n => n.nodeType === 3 && n.data.tr
 // 帳票の中の、文字の箱・地の色・絵を集める（位置は、帳票の左上からの px）
 //   cutsAt：改ページの位置（px）
 function measure(host, cutsAt = []) {
-  const root = host.querySelector('.rp') || host, R0 = host.getBoundingClientRect();
+  const root = host.querySelector('.rp') || host, R = ruler(host), R0 = R(host);
   const box = r => ({ x: r.left - R0.left, y: r.top - R0.top, w: r.width, h: r.height });
   const texts = [], fills = [], pics = [], range = document.createRange();
   const hit = (a, b) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
@@ -55,7 +56,7 @@ function measure(host, cutsAt = []) {
         const ch = String.fromCodePoint(t.codePointAt(i));
         range.setStart(n, i); range.setEnd(n, i + ch.length);
         i += ch.length;
-        const r = range.getClientRects()[0];
+        const q = range.getClientRects()[0], r = q && R(q);
         if (!r || (/\s/.test(ch) && r.width === 0)) { if (ch === '\n' && /^pre/.test(getComputedStyle(n.parentElement).whiteSpace)) br++; else if (cur && ch === ' ') cur.sp = true; continue; }   // まとめられた空白・改行
         if (!cur || r.top >= cur.bottom - 2) { cur = { hard: out.length ? br : 0, text: '', top: r.top, bottom: r.bottom, left: r.left, right: r.right, runs: [] }; out.push(cur); br = 0; }
         cur.text += ch; cur.top = Math.min(cur.top, r.top); cur.bottom = Math.max(cur.bottom, r.bottom);
@@ -116,14 +117,14 @@ function measure(host, cutsAt = []) {
       if (!p || p === root || p.classList.contains('sheet') || p.children.length !== 1 || ownText(p)) break;
       holder = p;
     }
-    const hs = getComputedStyle(holder), r = holder.getBoundingClientRect(), b = box(r);
+    const hs = getComputedStyle(holder), r = R(holder), b = box(r);
     let align = alignOf(getComputedStyle(el)), valign = vOf(holder, hs, r.height < 2.2 * (parseFloat(hs.fontSize) || 12.7));
     const p = holder.parentElement, ps = p && getComputedStyle(p);
     if (holder === el && !isCell(el) && ps && /flex/.test(ps.display) && !/column/.test(ps.flexDirection) && p.children.length > 1) {
       // 横に並べた箱（題と日付など）：高さは親にそろえる。幅は、次の箱の手前まで（最後の箱は、右に寄せる）
-      const pr = p.getBoundingClientRect(), nx = el.nextElementSibling;
+      const pr = R(p), nx = el.nextElementSibling;
       b.y = pr.top - R0.top; b.h = pr.height; valign = 'middle';
-      if (nx) b.w = Math.max(b.w, nx.getBoundingClientRect().left - r.left - 1);
+      if (nx) b.w = Math.max(b.w, R(nx).left - r.left - 1);
       else if (/between|end/.test(ps.justifyContent)) align = 'right';
     }
     addText(textNodes(el), b, align, valign);
@@ -131,7 +132,7 @@ function measure(host, cutsAt = []) {
   const walk = el => {
     const cs = getComputedStyle(el);
     if (cs.display === 'none') return;
-    const r = el.getBoundingClientRect();
+    const r = R(el);
     if (isPic(el)) { if (r.width > 1 && r.height > 1) pics.push({ el, ...box(r), fit: cs.objectFit }); return; }
     if (el.tagName === 'BR') return;
     const bg = colorOf(cs.backgroundColor);
@@ -144,7 +145,7 @@ function measure(host, cutsAt = []) {
     for (const n of el.childNodes) {
       if (n.nodeType !== 3 || !n.data.trim()) continue;
       range.selectNodeContents(n);
-      addText([n], box(range.getBoundingClientRect()), alignOf(cs), 'middle');
+      addText([n], box(R(range)), alignOf(cs), 'middle');
     }
     for (const c of el.children) walk(c);
   };
@@ -203,13 +204,10 @@ async function traceLines(host, lw, total) {
 // 帳票（HTML）→ 方眼に置く前の形（core/grid_xlsx.js の model）
 export async function htmlToGrid(html, { landscape = false, name = '帳票' } = {}) {
   const W = ((landscape ? 297 : 210) - 20) * MM, H = ((landscape ? 210 : 297) - 20) * MM;   // 版面（A4・余白 10mm。PDF と同じ）
-  const host = document.createElement('div');
-  host.className = 'host';
-  Object.assign(host.style, { position: 'fixed', left: '-99999px', top: '0', visibility: 'hidden', width: `${W}px` });
-  host.innerHTML = html;
-  document.body.append(host);
+  const host = newHost(html, W);
   try {
     await Promise.all([...host.querySelectorAll('img')].map(i => i.decode?.().catch(() => {})));
+    fitTables(host);
     const total = host.scrollHeight;
     const { cuts, fine, forced } = cutPoints(host);
     const breaks = pageSlices(total, H, cuts, forced, fine).slice(1).map(x => x[0]);

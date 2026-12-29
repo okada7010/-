@@ -1,7 +1,7 @@
 // 日報の時間計算、工事の月報、工程表からの下書き
 import { uid, toMin, num, round2, fmtTime, fmtMD, youbi, addDays } from './util.js';
 import { sekoshaOf } from './model.js';
-import { tasksOnDate, validDate } from './schedule.js';
+import { tasksOnDate, validDate, restOn } from './schedule.js';
 
 export const WORKER_COLS = [
   { k: 'company', label: '会社', w: 130 },
@@ -87,6 +87,7 @@ export function draftFromSchedule(site, date) {
   const lines = [];
   for (const s of site.schedules || []) {
     for (const t of tasksOnDate(s, date)) {
+      if (!String(t.name || '').trim()) continue;
       const time = s.unit === 'hour' && t.sd === date && t.st ? `${fmtTime(t.st)}〜${t.et && (t.ed || t.sd) === date ? fmtTime(t.et) : ''} ` : '';
       lines.push(`・${time}${t.name}`);
     }
@@ -104,14 +105,16 @@ export function nextFromSchedule(site, date) {
   for (const s of site.schedules || []) {
     for (const t of s.tasks || []) {
       if (!t || !validDate(t.sd) || !String(t.name || '').trim() || end(t) <= date) continue;
-      const c = t.sd > date ? t.sd : addDays(date, 1);
+      let c = t.sd > date ? t.sd : addDays(date, 1);
+      while (c <= end(t) && restOn(s, t, c)) c = addDays(c, 1);
+      if (c > end(t)) continue;
       if (!next || c < next) next = c;
     }
   }
   if (!next) return null;
   const names = [];
   for (const s of site.schedules || []) {
-    const on = (s.tasks || []).filter(t => t && validDate(t.sd) && t.sd <= next && end(t) >= next)
+    const on = (s.tasks || []).filter(t => t && validDate(t.sd) && t.sd <= next && end(t) >= next && !restOn(s, t, next))
       .sort((x, y) => (x.sd + (x.st || '')).localeCompare(y.sd + (y.st || '')));
     for (const t of on) {
       const n = String(t.name || '').trim();
@@ -123,6 +126,14 @@ export function nextFromSchedule(site, date) {
     }
   }
   return { date: next, names, text: [`${fmtMD(next)}（${youbi(next)}）`, ...names.map(n => `・${n}`)].join('\n') };
+}
+
+// 「次回作業」の先頭の「12/29（火）」の行が、日報の日付以前（＝もう次回ではない日）なら、次の作業日に直す。ほかの行はそのまま
+export function freshNextHead(text, date, nx) {
+  const s = String(text || ''), m = /^\s*(\d{1,2})\/(\d{1,2})（[日月火水木金土]）[ \t]*(?=\r?\n|$)/.exec(s);
+  if (!m || !nx || !validDate(date)) return s;
+  const [, mo, da] = date.split('-').map(Number), gap = ((+m[1] - mo) * 31 + (+m[2] - da) + 372) % 372;   // 年の行は無いので、半年より先なら前の年の日とみなす
+  return gap > 0 && gap < 186 ? s : `${fmtMD(nx.date)}（${youbi(nx.date)}）${s.slice(m[0].length)}`;
 }
 
 // 文に、まだ入っていない行だけを足す（同じボタンを2回押しても、同じ行が重ならない）。返す値：[足したあとの文, 足した行の数]

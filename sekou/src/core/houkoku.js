@@ -45,6 +45,13 @@ const BREAK = '、。，,　 ';                                                 
 const isWord = ch => /[0-9A-Za-z.\-/%]/.test(ch || '');
 
 // 1行を全角 max 文字までに分ける。切れ目（句読点・空白）が行の後ろ半分にあれば、そこで送る
+// 折り返さない欄（作業者・写真の説明。cls: 'fit'）：長い文は、字を小さくして収める（Excel の「縮小して全体を表示」と同じ）。
+//   fitZoom：字の大きさの割合。FIT_MIN より小さくはしない　fitMax：FIT_MIN まで縮めたときに入る、全角の文字数。cols：欄の列の数
+const FIT_MIN = 0.55, ZEN_PX = 11 * 96 / 72;                                     // 原紙の字は 11pt
+const zenRoom = cols => (cols * COL_PX - 8) / ZEN_PX;
+const fitMax = cols => Math.floor(zenRoom(cols) / FIT_MIN);
+const fitZoom = (text, cols) => Math.max(FIT_MIN, Math.min(1, Math.floor(zenRoom(cols) / (zenWidth(text) || 1) * 100) / 100));
+
 export function wrapZen(text, max = 45) {
   const out = [];
   let rest = [...S(text).trim()];
@@ -252,7 +259,7 @@ export function hkChecks(b, by = '') {
   else if (!/^[A-Z]\d{2}-\d+$/.test(no)) add('warn', `管理No「${no}」は、「E26-001」の形になっているか確かめてください。`);
   const w = names(b?.sagyosha), cap = LAY[ver].workers.length;
   if (w.length > cap) add('info', `作業者が ${w.length} 名です。欄は ${cap} 名までなので、${cap} つめを「他${w.length - (cap - 1)}名」にして出します。`);
-  for (const n of hkWorkers(b, ver)) if (zenWidth(n) > 7) add('warn', `作業者「${n}」は、欄からはみ出すおそれがあります（全角7文字まで）。`);
+  for (const n of hkWorkers(b, ver)) if (zenWidth(n) > fitMax(4)) add('warn', `作業者「${n}」は、字を小さくしても欄からはみ出します（全角${fitMax(4)}文字まで）。`);
   for (const [label, v, max] of [['顧客/担当者', k.text, 60], ['設備名称', b?.setsubi, 60], ['内容', b?.naiyo, 60], ...(ver === 2 ? [['内容（2日目）', b?.naiyo2, 60]] : [])]) if (zenWidth(S(v)) > max) add('warn', `${label}が長く、欄からはみ出すおそれがあります（全角${max}文字まで）。`);
   if (!S(by).trim()) add('warn', '作成者が入っていません（「項目」の「作成・改訂した人」か、現場情報の「当社担当（作成者）」に入れると、作成欄に印が入ります）。');
   const text = [b?.naiyo, b?.naiyo2, b?.sagyo, b?.kekka, b?.biko, ...(Array.isArray(b?.photos) ? b.photos.map(p => p?.cap) : [])].map(S).join('\n');
@@ -273,6 +280,7 @@ export function hkChecks(b, by = '') {
   }
   const caps = (Array.isArray(b?.photos) ? b.photos : []).filter(p => p && p.id).slice(0, HK_PHOTO_MAX);
   if (caps.some(p => !S(p.cap).trim())) add('warn', '説明の入っていない写真があります（「作業前」「新旧部品」「作業後」のように入れます）。');
+  caps.forEach((p, n) => { const max = fitMax(15) - 6; if (zenWidth(toHan(S(p.cap).trim())) > max) add('warn', `写真${n + 1} の説明が長く、字を小さくしても欄に入りきりません（全角${max}文字まで）。`); });   // 6：「状況写真①　」
   return out;
 }
 
@@ -290,7 +298,7 @@ function detail(cell, L, pi) {
   }
   const photos = (L.photo?.list || []).filter(x => x.p === pi);
   for (const p of photos) {
-    cell(p.row, p.col, p.row, p.col + 14, p.cap);
+    cell(p.row, p.col, p.row, p.col + 14, p.cap, { cls: 'fit' });
     cell(p.row + 1, p.col, p.row + Math.ceil((p.h + 6) / ROW_PX), p.col + 14, '', { cls: 'pc', photo: p }); // 写真がかかる行まで（6px 下げて置く）
   }
   return photos;
@@ -461,7 +469,8 @@ function gridHtml(sh, opt = {}) {
       const p = x.photo, url = opt.photos?.[p.id], box = `width:${mm(p.w, k)}mm;height:${mm(p.h, k)}mm;margin-top:${mm(6, k)}mm`;
       inner = url ? `<img src="${esc(url)}" alt="" style="${box}">` : `<div class="noimg" style="${box}">（写真のファイルが見つかりません）</div>`;
     }
-    return `<td${cls ? ` class="${cls}"` : ''}${x.r2 > x.r1 ? ` rowspan="${x.r2 - x.r1 + 1}"` : ''}${j2 > j1 ? ` colspan="${j2 - j1 + 1}"` : ''}>${inner}</td>`;
+    const z = /\bfit\b/.test(x.cls || '') ? fitZoom(x.v, x.c2 - x.c1 + 1) : 1;
+    return `<td${cls ? ` class="${cls}"` : ''}${z < 1 ? ` style="font-size:calc(7.7pt * var(--hk) * ${z})"` : ''}${x.r2 > x.r1 ? ` rowspan="${x.r2 - x.r1 + 1}"` : ''}${j2 > j1 ? ` colspan="${j2 - j1 + 1}"` : ''}>${inner}</td>`;
   };
   let rows = '';
   for (let r = 1; r <= sh.bottom; r++) {

@@ -1,12 +1,12 @@
 // 現場情報：入力、取り込み（Excel・CSV・JSON）、出力
 import { h, once, formGrid, tableEdit, dialog, toast, pickFiles, preview } from './ui.js';
 import { readTableFile } from './importer.js';
-import { INFO_FIELDS, EQUIP_COLS, KEIKA_COLS, siteLabel, newSite, equipFromRows, equipFromJson } from '../core/model.js';
+import { INFO_FIELDS, EQUIP_COLS, KEIKA_COLS, siteLabel, newSite, infoValue, equipFromRows, equipFromJson } from '../core/model.js';
 import { readInbox, inboxPrompt, inboxTasks, addKeika, addTodos, addDocs } from '../core/inbox.js';
 import { copyPart } from './ask.js';
 import { zacCard } from './zac.js';
 import { linkZac, addZac, jobNo } from '../core/zac.js';
-import { labelPairs, parseDateCell } from '../core/table.js';
+import { labelPairs } from '../core/table.js';
 import { infoHtml } from '../core/report.js';
 import { infoXl, IMPORT_SHEET } from '../core/report_xlsx.js';
 import { reportWorkbook } from './html_xlsx.js';
@@ -70,18 +70,14 @@ async function importInfo(ctx) {
     if (/\.json$/i.test(file.name)) {
       const j = JSON.parse(await file.text());
       const src = j.site?.info || j.info || j;
-      for (const f of INFO_FIELDS) if (src[f.k] != null && String(src[f.k]).trim() !== '') found[f.k] = String(src[f.k]);
+      for (const f of INFO_FIELDS) if (src[f.k] != null && String(src[f.k]).trim() !== '') found[f.k] = src[f.k];
       equip = equipFromJson(src.equip);
     } else {
       const all = await readTableFile(file);
       const sheets = all.some(s => s.name === IMPORT_SHEET) ? all.filter(s => s.name === IMPORT_SHEET) : all; // このツールで出した Excel は、取り込み用のシートを読む（1枚目は、印刷と同じ見た目の帳票）
       for (const s of sheets) { found = { ...labelPairs(s.rows, INFO_FIELDS), ...found }; if (!equip.length) equip = equipFromRows(s.rows); }
-      for (const f of INFO_FIELDS) {
-        if (!(f.k in found)) continue;
-        found[f.k] = f.type === 'date' ? parseDateCell(found[f.k]) : String(found[f.k]);
-        if (found[f.k] === '') delete found[f.k];
-      }
     }
+    for (const k of Object.keys(found)) { found[k] = infoValue(k, found[k]); if (found[k] === '') delete found[k]; }
   } catch (e) { toast(e.message || 'ファイルを読めませんでした。', 'err'); return; }
   const keys = INFO_FIELDS.filter(f => f.k in found);
   if (!keys.length && !equip.length) { toast('現場情報の見出し（客先名称・工事名称・住所など）が見つかりませんでした。', 'err'); return; }
@@ -177,7 +173,7 @@ export function inboxPickDlg(ctx, r, done) {
     ].filter(Boolean));
   }
   reset(); draw();
-  dialog({
+  return dialog({
     title: r.zac ? 'ZAC の案件と紐づける' : '読み取った内容を確かめる', wide: true, body,
     buttons: [{ label: '戻る' }, { label: r.zac ? '紐づける' : '取り込む', primary: true, onClick: () => {
       if (!on.size && !r.zac) { toast('入れる項目に、チェックを付けてください。', 'err'); return false; }

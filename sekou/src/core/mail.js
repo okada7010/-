@@ -13,16 +13,32 @@ const withSama = n => (/(様|殿|各位|御中|さん)\s*$/.test(n) ? n : `${n} 
 
 // 対象日の候補：日報のある日（新しい順）
 // メールアプリで開くための mailto: の URL。
-// to：メールアドレス（空白・カンマ・セミコロン区切りで複数。アドレスの形でないものは捨てる）
+// to：メールアドレス（空白・カンマ・セミコロン区切りで複数。「名前 <アドレス>」でもよい。使えなかったものは bad に入れて返す）
 // 長い URL は開けないメールアプリがあるので、max 文字を超えるときは本文を入れない（body: false。本文は呼ぶ側でコピーして貼り付けてもらう）
-const addrsOf = to => String(to).split(/[\s,;、，；]+/).filter(a => /^[A-Za-z0-9._+-]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+$/.test(a));
+function readAddrs(to) {
+  const good = [], bad = [];
+  for (const part of String(to ?? '').normalize('NFKC').split(/[,;、\r\n]+/).map(x => x.trim()).filter(Boolean)) {
+    const ws = part.split(/[\s<>"'()[\]]+/).filter(Boolean), ok = ws.filter(a => /^[A-Za-z0-9._+-]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+$/.test(a));
+    good.push(...ok); if (!ok.length) bad.push(part); else bad.push(...ws.filter(a => a.includes('@') && !ok.includes(a)));
+  }
+  return { good, bad };
+}
+const addrsOf = to => readAddrs(to).good;
+
+// 作り直した文（a → b）で変わった行だけを、直してある文（text）の中で入れ替える。行の数が変わるときは null
+export function swapLines(text, a, b) {
+  const x = a.split('\n'), y = b.split('\n'), out = text.split('\n');
+  if (x.length !== y.length) return null;
+  x.forEach((l, k) => { if (l === y[k]) return; const at = k < x.length / 2 ? out.indexOf(l) : out.lastIndexOf(l); if (at >= 0) out[at] = y[k]; });
+  return out.join('\n');
+}
 
 export function mailtoUrl({ to = '', subject = '', body = '' } = {}, max = 2000) {
-  const addrs = addrsOf(to);
+  const { good: addrs, bad } = readAddrs(to);
   const enc = encodeURIComponent;
   const head = `mailto:${addrs.join(',')}?subject=${enc(String(subject))}`;
   const full = `${head}&body=${enc(String(body).replace(/\r?\n/g, '\r\n'))}`;
-  return full.length <= max ? { url: full, body: true, to: addrs } : { url: head, body: false, to: addrs };
+  return full.length <= max ? { url: full, body: true, to: addrs, bad } : { url: head, body: false, to: addrs, bad };
 }
 
 // 下書きファイル（.eml）。開くと、宛先・件名・本文の入った「送る前のメール」として、メールアプリで開く（X-Unsent: 1）。

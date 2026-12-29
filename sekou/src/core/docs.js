@@ -38,6 +38,8 @@ export function revUp(doc, { date, note, by, file } = {}) {
     rev: doc.cur.rev + 1, date: date || today(), note: note || '', by: by || '',
     file: file || (doc.cur.file ? clone(doc.cur.file) : null), body: clone(doc.cur.body), issued: ''
   };
+  const old = doc.history.at(-1);
+  if (!doc.cur.file) for (const k of ['want', 'src']) if (old[k]) doc.cur[k] = old[k];   // ファイル待ちのまま改訂したら、待っているファイルの名前・置き場所も引き継ぐ
   doc.status = '改訂中';
   return doc;
 }

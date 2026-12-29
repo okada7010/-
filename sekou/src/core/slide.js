@@ -2,16 +2,16 @@
 import { addDays, dayDiff } from './util.js';
 import { validDate, dayKind, taskStatus, baseDate } from './schedule.js';
 
-const LIMIT = 800;   // 休みを飛ばして探す日数の上限（休工日が続いても止まるように）
+const LIMIT = 800;   // 休みが続く日数の上限（休工日ばかりでも止まるように）
 const isRest = (s, d) => !!dayKind(s, d);
 // d から n 日動かす。skip：休み（土日・祝日・休工日）は数えない
 function move(s, d, n, skip) {
   if (!skip) return addDays(d, n);
   const step = n < 0 ? -1 : 1;
-  for (let left = Math.abs(n), k = 0; left > 0 && k < LIMIT; k++) { d = addDays(d, step); if (!isRest(s, d)) left--; }
+  for (let left = Math.abs(n), k = 0; left > 0 && k < LIMIT; k++) { d = addDays(d, step); if (!isRest(s, d)) { left--; k = 0; } }
   return d;
 }
-function workdays(s, a, b) { let n = 0; for (let d = a, k = 0; d <= b && k < LIMIT; d = addDays(d, 1), k++) if (!isRest(s, d)) n++; return n; }
+function workdays(s, a, b) { let n = 0; for (let d = a; d <= b; d = addDays(d, 1)) if (!isRest(s, d)) n++; return n; }
 const endOf = t => (validDate(t.ed) && t.ed >= t.sd ? t.ed : t.sd);
 const progress = t => +t.prog || 0;
 // 動かす対象か：名前と開始日があり、終わっておらず、指定日より後にかかる

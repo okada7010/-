@@ -44,6 +44,10 @@ test('table：CSV', () => {
   const rows = parseCSV('\uFEFFa,b\r\n"x,1","改\n行"\r\n"q""q",\r\n');
   assert.deepEqual(rows, [['a', 'b'], ['x,1', '改\n行'], ['q"q', '']]);
   assert.deepEqual(parseCSV(toCSV(rows)), rows);
+  // 番号を文字として出した形（="0001"）と、タブ区切りの .csv も読む
+  assert.deepEqual(parseCSV('番号,名前\r\n="0001",="見""本"\r\n=1+2,a="b"\r\n'), [['番号', '名前'], ['0001', '見"本'], ['=1+2', 'a=b']]);
+  assert.deepEqual(parseCSV('番号\t名前\r\n0001\t"a,b\tc"\r\n'), [['番号', '名前'], ['0001', 'a,b\tc']]);
+  assert.deepEqual(parseCSV('a\tb,c\r\n1,2\r\n'), [['a\tb', 'c'], ['1', '2']]);
 });
 
 test('table：日付・時刻のセル', () => {
@@ -3196,4 +3200,42 @@ test('KYシート：字の誤りを直した（ヒヤリハット確認・資格
   const s = sampleSite(), d = newDoc({ group: 'shiryo', type: 'KYシート', title: 'KY', tpl: 'ky', body: newBody('ky', s, { date: '2026-12-28' }) });
   const html = R0.docHtml(s, d), xl = JSON.stringify(FX.docWorkbook(s, d).worksheets[0].getSheetValues());
   for (const t of [html, xl]) { assert.ok(t.includes('ヒヤリハット確認') && t.includes('資格証確認')); assert.ok(!/ヒアリハット|資格所/.test(t)); }
+});
+
+// Ver1.62：日報の日付を翌日に直してから、もう一度「工程表から下書き」を押したとき、「次回作業」の日付の行が前のまま残らない
+import { freshNextHead } from '../src/core/daily.js';
+test('次回作業の日付の行：日報の日付以前なら、次の作業日に直す。先の日付・日付の行がないときは、そのまま', () => {
+  const nx = { date: '2026-12-30', names: ['据付'], text: '' };
+  assert.equal(freshNextHead('12/29（火）\n・据付', '2026-12-29', nx), '12/30（水）\n・据付');
+  assert.equal(freshNextHead('12/28（月）\n・据付\n・清掃', '2026-12-29', nx), '12/30（水）\n・据付\n・清掃');
+  assert.equal(freshNextHead('12/31（木）\n・据付', '2026-12-29', nx), '12/31（木）\n・据付');
+  assert.equal(freshNextHead('・12/29（火）の残り', '2026-12-29', nx), '・12/29（火）の残り');
+  assert.equal(freshNextHead('12/29（火）\n・据付', '2026-12-29', null), '12/29（火）\n・据付');
+  assert.equal(freshNextHead('1/5（火）\n・据付', '2026-12-29', { date: '2027-01-04', names: [] }), '1/5（火）\n・据付');
+  assert.equal(freshNextHead('12/31（木）\n・据付', '2027-01-04', { date: '2027-01-05', names: [] }), '1/5（火）\n・据付');
+});
+
+// Ver1.63：作業報告書の写真の説明が長いとき、右が切れない（字を小さくして欄に収める。それでも入らない長さなら、確かめることに出す）
+test('作業報告書：長い写真の説明・作業者名は、字を小さくして欄に収め、入らない長さは知らせる', () => {
+  const long = '既設レールの切断と搬出を終え、取付穴の加工に入る前の床面の状態', over = long + long;
+  const photo = cap => ({ id: 'a', cap, w: 4, h: 3 });
+  const doc = cap => hkDoc({ photos: [photo(cap)], sagyosha: '現場 太郎、協力会社 見本次郎左衛門' });
+  const cellOf = (html, t) => new RegExp(`<td([^>]*)>${t}`).exec(html)[1];
+  const html = HK.houkokuHtml({ info: {}, docs: [] }, doc(long), null, {});
+  const z = +/font-size:calc\(7\.7pt \* var\(--hk\) \* ([\d.]+)\)/.exec(cellOf(html, '状況写真①'))[1];
+  assert.ok(z < 0.9 && z >= 0.55, `縮める割合 ${z}`);
+  assert.match(cellOf(html, '協力会社 見本次郎左衛門'), /font-size/);
+  assert.doesNotMatch(cellOf(html, '現場 太郎'), /font-size/);
+  assert.doesNotMatch(cellOf(HK.houkokuHtml({ info: {}, docs: [] }, doc('作業前'), null, {}), '状況写真①'), /font-size/);
+  const say = cap => HK.hkChecks(doc(cap).cur.body).filter(x => /写真.*説明が長/.test(x.text)).length;
+  assert.deepEqual([say('作業前'), say(long), say(over)], [0, 0, 1]);
+  const ws = houkokuWorkbook({ info: {} }, doc(long), null, {}).worksheets[0]; let fit = null;
+  ws.eachRow(r => r.eachCell(c => { if (c.master === c && /^状況写真/.test(String(c.value))) fit = c.alignment.shrinkToFit; }));
+  assert.equal(fit, true);
+});
+
+// Ver1.63：右上の「日付・会社名」の行。会社名が長くても、紙の右の外へ出ない（折り返す）
+test('帳票：右上の日付・会社名の行は、長いとき折り返せる（日付の途中では折らない）', () => {
+  const css = /\.rp \.iss \{([^}]*)\}/.exec(R0.PRINT_CSS)[1];
+  assert.doesNotMatch(css, /nowrap/); assert.match(css, /overflow-wrap: anywhere/);
 });
