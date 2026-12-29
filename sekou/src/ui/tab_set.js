@@ -8,6 +8,7 @@ import { usage } from './db.js';
 import { backupState } from '../core/backup.js';
 import { fmtDate, ymd } from '../core/util.js';
 import { siteLabel } from '../core/model.js';
+import { zacUrl } from '../core/zac.js';
 
 const change = part => { if (!setPrefs(part)) toast('画面に反映しましたが、このブラウザは設定を覚えられません（閉じると、元に戻ります）。', 'err'); };
 const row = k => {
@@ -56,6 +57,13 @@ function appCard() {
     h('p', { class: 'cap' }, 'ホーム画面に置くには：Chrome・Edge はアドレス欄の右の「インストール」か上のボタン、iPhone の Safari は「共有」→「ホーム画面に追加」。iPhone では、ホーム画面から開いたときのデータが、Safari で開いたときのデータと別になることがあります。先に「保存」でファイルにして、「開く」で移してください。'));
 }
 
+// ZAC の場所：会社ごとに違うので、このブラウザにだけ覚える
+function zacField(ctx) {
+  const v = { zacUrl: ctx.store.zacUrl || '' }, bad = h('p', { class: 'warnline', hidden: true }, '⚠ https:// で始まる URL を入れてください（いまの内容は、覚えていません）。');
+  return h('div', {}, h('div', { class: 'form' }, field({ k: 'zacUrl', label: 'ZAC の URL', ph: 'https://' }, v, () => { const t = v.zacUrl.trim(), u = zacUrl(t); bad.hidden = !t || !!u; ctx.store.zacUrl = u; ctx.saveApp(); })), bad,
+    h('p', { class: 'cap' }, '入れておくと、現場情報の「ZAC の案件」に「ZAC を開く」が出ます。ログインは ZAC の画面で行います（ID・パスワードは、ここに入れません）。'));
+}
+
 export function render(root, ctx) {
   const mail = { sender: ctx.store.sender || '', long: ctx.store.mailLong === 'paste' ? 'paste' : 'eml' };
   root.append(h('div', { class: 'set' },
@@ -66,6 +74,7 @@ export function render(root, ctx) {
         field({ k: 'sender', label: '送信者', ph: '空なら、現場情報の当社担当' }, mail, () => { ctx.store.sender = mail.sender.trim(); ctx.saveApp(); }),
         field({ k: 'long', label: '本文が長いとき', type: 'select', opts: [['eml', '下書きファイルで開く（本文も入る）'], ['paste', '宛先と件名だけ開く（本文は貼り付け）']] }, mail, () => { ctx.store.mailLong = mail.long; ctx.saveApp(); })),
       row('ask')),
+    card('ZAC', zacField(ctx)),
     card('バックアップ', row('backup'),
       ctx.store.sites.length ? h('ul', { class: 'bklist' }, ctx.store.sites.map(s => { const b = backupState(ctx.store, s.id); return h('li', {}, h('span', {}, siteLabel(s)), h('span', { class: 'cap' }, b.at ? `最後に保存した日 ${fmtDate(ymd(new Date(b.at)))}${b.since ? '（そのあと変更あり）' : ''}` : b.since ? 'まだファイルに保存していません' : '変更はありません')); })) : null,
       h('h4', {}, '保存先のフォルダ'), dirCard(),

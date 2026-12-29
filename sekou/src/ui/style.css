@@ -324,8 +324,8 @@ table.hkd td.ck { width: 1%; } table.hkd td.nm { white-space: nowrap; font-weigh
 table.hkd td.now { color: var(--sub); }
 #inboxList td.nm { white-space: normal; min-width: 5em; }
 .inbox .bar { margin-top: 10px; } .inbox details { margin: 8px 0; } .inbox summary { cursor: pointer; }
-.inbox a.btn { display: inline-flex; align-items: center; min-height: 34px; padding: 0 14px; border: 1px solid var(--line); border-radius: 10px; color: var(--ink); text-decoration: none; }
-.inbox a.btn:hover { border-color: var(--accent); background: var(--accent-soft); }
+.inbox a.btn, #infoZac a.btn { display: inline-flex; align-items: center; min-height: 34px; padding: 0 14px; border: 1px solid var(--line); border-radius: 10px; color: var(--ink); text-decoration: none; }
+.inbox a.btn:hover, #infoZac a.btn:hover { border-color: var(--accent); background: var(--accent-soft); }
 textarea.hkmemo { width: 100%; font-family: ui-monospace, "SFMono-Regular", Menlo, Consolas, "ＭＳ ゴシック", monospace; font-size: 12.5px; line-height: 1.6; }
 .hkcheck { margin: 14px 0 4px; padding: 10px 12px; border: 1px solid var(--line); border-left: 4px solid var(--accent); border-radius: var(--r-s); }
 .hkcheck h4 { margin: 0 0 6px; }
@@ -335,6 +335,16 @@ textarea.hkmemo { width: 100%; font-family: ui-monospace, "SFMono-Regular", Menl
 .hkcheck .mk { flex: none; min-width: 4.6em; text-align: center; font-size: 11px; font-weight: 700; border: 1px solid currentColor; padding: 0 6px; }
 .hkcheck li.err .mk { color: var(--danger); } .hkcheck li.warn .mk { color: var(--warn); } .hkcheck li.info .mk { color: var(--sub); }
 .hkcheck .fine { color: var(--ok); font-weight: 700; }
+
+/* ZAC の案件（現場情報） */
+#infoZac .bar { margin: 10px 0 0; }
+dl.zac { display: grid; grid-template-columns: max-content 1fr; gap: 4px 16px; margin: 0; }
+dl.zac dt { color: var(--sub); } dl.zac dd { margin: 0; overflow-wrap: anywhere; }
+@media (min-width: 900px) { dl.zac { grid-template-columns: max-content 1fr max-content 1fr; } }
+.zacpick #zacQ { width: 100%; }
+.zacpick .scroll { max-height: 46vh; overflow: auto; } #zacList td.nw { white-space: nowrap; } #zacList td small { display: block; color: var(--sub); }
+#zacList tr.on td { background: var(--accent-soft); }
+.zacmoved { margin: 0 0 12px; padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--r-s); } .zacmoved ul { margin: 4px 0 0; padding-left: 1.3em; }
 
 /* ── ホーム ──（どの指定も .home の中だけ。帳票のクラス名〔.hk・.kv・.tx など〕に当てないため） */
 .home { max-width: 1440px; margin: 0 auto; }
