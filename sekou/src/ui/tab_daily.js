@@ -80,7 +80,7 @@ function daily(root, ctx) {
       crew ? h('p', { class: 'msg' }, `入場の予定：${planCrew(crew)}`) : null,
       rows.length ? h('div', { class: 'scroll' }, h('table', { class: 'edit view' },
         h('thead', {}, h('tr', {}, ['時間', '区分', '作業内容', '担当'].map(x => h('th', {}, x)))),
-        h('tbody', {}, rows.map(({ t, time }) => h('tr', {}, h('td', {}, time), h('td', {}, t.kubun || ''), h('td', {}, t.name), h('td', {}, t.tanto || '')))))) : null,
+        h('tbody', {}, rows.map(({ t, time }) => h('tr', {}, h('td', {}, time), h('td', { class: 'nw' }, t.kubun || ''), h('td', {}, t.name), h('td', {}, t.tanto || '')))))) : null,
     ]).filter(Boolean));
   };
   const drawLink = () => {
@@ -93,9 +93,9 @@ function daily(root, ctx) {
         : !validDate(d.date) ? h('div', { class: 'empty' }, '作業日を入れると、その日の作業が出ます。')
         : !rows.length ? h('div', { class: 'empty' }, '工程表に、この日の作業はありません。')
         : h('div', { class: 'scroll' }, h('table', { class: 'edit view' },
-          h('thead', {}, h('tr', {}, [...(many ? ['工程表'] : []), '区分', '作業内容', '予定', '実績', '工程表の進捗率', '状態', 'この日の進捗率(%)'].map(x => h('th', {}, x)))),
+          h('thead', {}, h('tr', {}, [...(many ? ['工程表'] : []), '区分', '作業内容', '予定', '実績', '工程表の進捗率', '状態', 'この日の進捗率(%)'].map(x => h('th', { class: x === '作業内容' ? 'stick' : '' }, x)))),
           h('tbody', {}, rows.map(({ s, t }) => {
-            const act = h('td', {}), now = h('td', {}), st = h('td', {});
+            const act = h('td', {}), now = h('td', {}), st = h('td', { class: 'nw' });
             let tr = null, bar = null, inp = null, off = false;   // off：指で画面を送ったとき（バーの操作の取り消し）。値は変えない
             const paintBar = (pct, has) => {
               bar.step = pct % 5 === 0 ? '5' : '1';
@@ -141,7 +141,7 @@ function daily(root, ctx) {
               onchange: e => commit(e.target.value)
             });
             const ctrl = h('div', { class: 'prog-ctrl' }, bar, inp, h('span', { class: 'prog-unit' }, '%'));
-            tr = h('tr', {}, ...(many ? [h('td', {}, s.name)] : []), h('td', {}, t.kubun || ''), h('td', {}, t.name), h('td', {}, range(t.sd, t.ed || t.sd)), act, now, st, h('td', { class: 'prog-cell' }, ctrl));
+            tr = h('tr', {}, ...(many ? [h('td', {}, s.name)] : []), h('td', { class: 'nw' }, t.kubun || ''), h('td', { class: 'stick' }, t.name), h('td', {}, range(t.sd, t.ed || t.sd)), act, now, st, h('td', { class: 'prog-cell' }, ctrl));
             show();
             return tr;
           })))));
@@ -170,7 +170,7 @@ function daily(root, ctx) {
           h('div', { class: 'bar' },
             h('button', { title: '前へ', 'aria-label': `写真${n + 1} を前へ`, disabled: n === 0, onclick: () => { [d.photos[n - 1], d.photos[n]] = [d.photos[n], d.photos[n - 1]]; ctx.save(); drawPhotos(); } }, '←'),
             h('button', { title: '後ろへ', 'aria-label': `写真${n + 1} を後ろへ`, disabled: n === d.photos.length - 1, onclick: () => { [d.photos[n + 1], d.photos[n]] = [d.photos[n], d.photos[n + 1]]; ctx.save(); drawPhotos(); } }, '→'),
-            h('button', { class: 'danger', 'data-act': 'photoDel', onclick: async () => { d.photos.splice(n, 1); drawPhotos(); await ctx.files.drop([p.id]); } }, '外す')))))) : null,
+            h('button', { class: 'danger', 'data-act': 'photoDel', onclick: async () => { ctx.step(); d.photos.splice(n, 1); ctx.save(); drawPhotos(); await ctx.files.drop([p.id]); } }, '外す')))))) : null,
       h('div', { class: 'bar' }, pick,
         h('button', { 'data-act': 'photoAdd', disabled: d.photos.length >= PHOTO_MAX, onclick: () => pick.click() }, '写真を入れる'),
         h('span', { class: 'cap' }, d.photos.length ? `${d.photos.length} ／ ${PHOTO_MAX} 枚` : 'まだ写真はありません。'))].filter(Boolean));
@@ -246,7 +246,7 @@ function monthly(root, ctx) {
       r.rows.length ? null : h('div', { class: 'empty' }, 'この月の日報はありません。「日報」で入れると、ここに集計されます。'),
       r.byPerson.length ? h('div', { class: 'scroll' }, h('table', { class: 'edit view' },
         h('thead', {}, h('tr', {}, ['会社', '氏名', '日数', '時間(h)', '時間外(h)', '交通費'].map(x => h('th', {}, x)))),
-        h('tbody', {}, r.byPerson.map(p => h('tr', {}, [p.company, p.name, p.days, p.hours, p.overtime, p.fare].map(x => h('td', {}, x))))))) : null),
+        h('tbody', {}, r.byPerson.map(p => h('tr', {}, [p.company, p.name, p.days, p.hours, p.overtime, p.fare].map((x, n) => h('td', { class: ['co', 'nw'][n] || '' }, x))))))) : null),
     h('section', { class: 'card' }, h('h3', {}, '所見・翌月の予定（月報に載せる文）'),
       formGrid([{ k: 'shoken', label: '所見・進み具合', type: 'area', rows: 4 }, { k: 'yotei', label: '翌月の予定', type: 'area', rows: 3 }], m, () => ctx.save())));
 }

@@ -219,7 +219,7 @@ function hkPhotoPart(ctx, b, onChange) {
               try { const old = await rotatePhoto(ctx, p); changed(); await draw(); await ctx.files.drop([old]); toast(`写真${n + 1} を右へ 90 度回しました。`); }
               catch (err) { toast(err.message || '写真を回せませんでした。', 'err'); }
             } }, '回す'),
-            h('button', { class: 'danger', 'data-act': 'hkDel', onclick: async () => { b.photos.splice(n, 1); changed(); draw(); await ctx.files.drop([p.id]); } }, '外す')))))) : null,
+            h('button', { class: 'danger', 'data-act': 'hkDel', onclick: async () => { ctx.step(); b.photos.splice(n, 1); changed(); draw(); await ctx.files.drop([p.id]); } }, '外す')))))) : null,
       h('div', { class: 'bar' }, pick,
         h('button', { 'data-act': 'hkAdd', disabled: b.photos.length >= HK_PHOTO_MAX, onclick: () => pick.click() }, '写真を入れる'),
         h('span', { class: 'cap' }, b.photos.length ? `${b.photos.length} ／ ${HK_PHOTO_MAX} 枚` : 'まだ写真はありません。'))].filter(Boolean));

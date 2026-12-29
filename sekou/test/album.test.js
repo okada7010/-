@@ -68,3 +68,14 @@ test('まとめて出す：着工前・完了の組を選べる。写真台帳�
   assert.ok(by('after').includes('album') && by('after').includes('daily') && by('after').every(k => ['sched', 'daily', 'monthly', 'houkoku', 'kanryo', 'album'].includes(k)));
   assert.equal(by('all').length, jobs.length);
 });
+
+test('黒板の欄：長い文・縦長の写真でも、写真の半分より低い。短い文は、いままでの大きさ', () => {
+  const measure = (f, t) => [...t].length * f, ls = v => [['工事名', v], ['工種', '機械'], ['場所', v], ['撮影日', '2026年12月29日'], ['施工者', '株式会社APT']];
+  const a = A.boardLayout(measure, 1000, 750, ls('見本の工事')); assert.equal(a.f, 23); assert.equal(a.y + a.bh + a.m, 750);
+  for (const [w, h] of [[1000, 750], [750, 1000], [1000, 420], [320, 240]]) for (const n of [40, 120, 600]) {
+    const b = A.boardLayout(measure, w, h, ls('あ'.repeat(n)));
+    assert.ok(b.bh <= h * 0.5 && b.y >= 0, `${w}x${h} ${n}字 高さ ${b.bh}`); assert.ok(b.x + b.bw <= w);
+    assert.deepEqual(b.rows.map(r => r[0]), ['工事名', '工種', '場所', '撮影日', '施工者']);
+  }
+  assert.match(A.boardLayout(measure, 1000, 750, ls('あ'.repeat(600))).rows[0][1].at(-1), /…$/);
+});

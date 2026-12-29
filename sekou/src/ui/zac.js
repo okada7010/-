@@ -5,7 +5,7 @@ import { copyPart } from './ask.js';
 import { noteChange } from '../core/backup.js';
 import { siteLabel } from '../core/model.js';
 import { fmtDate } from '../core/util.js';
-import { readZac, zacText, zacFound, zacOf, zacMore, zacRows, unlinkZac, dropZac, setZacUrl, refreshZac, searchZac, stageName, STAGES, zacPrompt, zacUrl, cleanZac } from '../core/zac.js';
+import { readZac, zacText, zacFound, zacOf, zacMore, zacRows, unlinkZac, dropZac, setZacUrl, refreshZac, searchZac, stageName, STAGES, zacPrompt, zacUrl, cleanZac, jobNo } from '../core/zac.js';
 import { zacPage, textRows, domRows } from '../core/zac_page.js';
 
 const SHOW = 50;                                                                    // 一度に並べる案件の数
@@ -35,7 +35,7 @@ function homeDlg(ctx, done) {
 export function zacCard(ctx, pick) {
   const box = h('section', { class: 'card', id: 'infoZac' });
   box.redraw = () => {
-    const site = ctx.site, no = site.info.jobNo.trim(), z = zacOf(site), rows = zacRows(site), more = zacMore(site), top = zacUrl(ctx.store.zacUrl);
+    const site = ctx.site, no = jobNo(site.info.jobNo), z = zacOf(site), rows = zacRows(site), more = zacMore(site), top = zacUrl(ctx.store.zacUrl);
     const open = (label, primary) => h('button', { 'data-act': 'zacLink', class: primary ? 'primary' : '', onclick: () => zacDlg(ctx, pick, box.redraw) }, label);
     const hand = () => h('button', { 'data-act': 'zacHand', onclick: () => handDlg(ctx, pick) }, '案件を手で足す');
     const urlBtn = (n, has) => h('button', { 'data-act': 'zacUrl', 'data-no': n, 'aria-label': `JOBNo. ${n} の${has ? 'リンクを直す' : 'リンクを張る'}`, onclick: () => urlDlg(ctx, n, box.redraw) }, has ? 'リンクを直す' : 'リンクを張る');
@@ -143,14 +143,15 @@ function zacDlg(ctx, pick, redraw) {
 export function takeZac(ctx, pick, list, from, done = () => {}) {
   if (!list) { toast('JOBNo. と案件名の列が見つかりませんでした。ZAC の案件一覧か、確かめてください。', 'err'); return; }
   if (!list.length) { toast('見出しだけで、案件がありませんでした。', 'err'); return; }
+  ctx.step();
   const moved = refreshZac(ctx.store.sites, list);
-  if (moved.length) { for (const m of moved) noteChange(ctx.store, m.site.id); ctx.saveApp(); ctx.render(); }
+  if (moved.length) { for (const m of moved) noteChange(ctx.store, m.site.id); ctx.mark(moved.map(m => m.site)); ctx.saveApp(); ctx.render(); }
   if (list.length === 1 && !moved.length) choose(ctx, pick, list[0], done); else pickZac(ctx, pick, list, moved, from, done);
 }
 
 // 選んだ案件を、現場に入れる画面へ
 function choose(ctx, pick, p, done) {
-  const same = ctx.store.sites.filter(s => s !== ctx.site && [s.info.jobNo.trim(), ...zacMore(s).map(z => z.no)].includes(p.no)).map(siteLabel);
+  const same = ctx.store.sites.filter(s => s !== ctx.site && [jobNo(s.info.jobNo), ...zacMore(s).map(z => z.no)].includes(p.no)).map(siteLabel);
   pick(ctx, { found: zacFound(p), equip: [], tasks: [], keika: [], todos: [], docs: [], sources: [], notes: [], zac: p,
     checks: ['工期は、ZAC の売上日・完了日とは違うので、入れません。工期の欄に、手で入れてください。', ...(same.length ? [`この案件は、ほかの現場にも紐づいています：${same.join('、')}`] : [])] }, done);
 }
@@ -186,7 +187,7 @@ function pickZac(ctx, pick, list, moved, from, done) {
     body: h('div', { class: 'zacpick' },
       from ? h('p', { class: 'cap' }, `読んだファイル：${from}`) : null,
       moved.length ? h('div', { class: 'zacmoved', id: 'zacMoved' }, h('b', {}, `紐づいている ${moved.length} 現場の、案件の内容を新しくしました。`),
-        h('ul', {}, moved.map(m => h('li', {}, `${siteLabel(m.site)}：${m.diffs.map(d => `${d.label} ${d.from || '（空）'} → ${d.to || '（空）'}`).join('、') || '変わった所はありません'}`)))) : null,
+        h('ul', {}, moved.map(m => h('li', {}, `${siteLabel(m.site)}：${[...m.first.map(no => `JOBNo. ${no} の内容を、はじめて読みました`), ...m.diffs.map(d => `${d.label} ${d.from || '（空）'} → ${d.to || '（空）'}`)].join('、') || '変わった所はありません'}`)))) : null,
       q, count, h('div', { class: 'scroll' }, h('table', { class: 'edit view', id: 'zacList' },
         h('thead', {}, h('tr', {}, ['JOBNo.', '案件名', '進捗', '営業担当', '受注日', ''].map(t => h('th', {}, t)))), tb))),
     buttons: [{ label: '戻る' }, ...(moved.some(m => m.site === ctx.site) ? [{ label: '更新だけで終わる', primary: true, onClick: done }] : [])]

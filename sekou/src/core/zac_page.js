@@ -35,7 +35,7 @@ function readHead(rows) {
   const all = [...text.matchAll(/(?:^|\s)(?:(引未|引承|受承|請済|売確|売完|失完)\s+)?(\d{5,10})\s+(\S[^\n]*)\n(?:[^\n]*\n){0,2}?営業担当者?(?=([\s\S]{0,200}))/g)];
   if (!all.length || all.some(m => m[2] !== all[0][2])) return null;
   const [, stage, no, name, sub] = all[0], p = { no, name: one(name) };
-  const tanto = /^[\s:：]*(?:\d{3,6}[\s:：]+)?([^\n\d]*?)\s*(?:売上|受注|与信|\n|$)/.exec(sub)?.[1], day = /売上予定日[\s:：]*(\d{4}\/\d{1,2}\/\d{1,2})/.exec(sub)?.[1];
+  const tanto = /^[\s:：]*(?:\d{3,6}[\s:：]+)?([^\n\d]*?)\s*(?:売上|受注|与信|\n|$)/.exec(sub)?.[1], day = /売上予定日[\s:：]*(\d{4}[/年-]\d{1,2}[/月-]\d{1,2})/.exec(sub)?.[1];
   if (stage) p.stage = stage;
   if (tanto) p.tanto = one(tanto);
   if (day) p.uriageY = zacCell('uriageY', day);

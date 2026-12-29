@@ -15,6 +15,9 @@ export function changedPaths(a, b, at = '', out = []) {
   return out;
 }
 
+// その道の値
+const valueAt = (o, path) => path.split('.').reduce((v, k) => v?.[k], o);
+
 export function createUndo({ max = 30 } = {}) {
   const all = new Map();        // 現場の id → { now, back: [{ json, key }], fwd: [...], path, at }
   const move = (site, from, to) => {
@@ -32,8 +35,8 @@ export function createUndo({ max = 30 } = {}) {
       const r = all.get(site.id), json = snap(site);
       if (!r) { this.open(site); return; }
       if (json === r.now) return;
-      const ps = changedPaths(JSON.parse(r.now), JSON.parse(json)), path = ps.length === 1 ? ps[0] : '';
-      const keys = [...new Set(ps.map(p => p.split('.')[0]))];
+      const ps = changedPaths(JSON.parse(r.now), JSON.parse(json)), one = ps.length === 1 ? ps[0] : '', path = one && !isObj(valueAt(site, one)) ? one : '';   // 行・写真の数が変わったときは、続けて消しても、1つずつ戻せるようにする
+      const ks = [...new Set(ps.map(p => p.split('.')[0]))], keys = ks.some(k => /^zac/.test(k)) && ks.every(k => /^(info|zac|zacMore)$/.test(k)) ? ['zac'] : ks;   // 案件を読むと、JOBNo.（現場情報）も一緒に変わる
       if (!(path && path === r.path && at - r.at < GROUP && r.back.length)) { r.back.push({ json: r.now, key: keys.length === 1 ? keys[0] : '' }); if (r.back.length > max) r.back.shift(); }
       Object.assign(r, { now: json, fwd: [], path, at });
     },

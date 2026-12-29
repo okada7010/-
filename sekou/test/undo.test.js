@@ -51,3 +51,9 @@ test('区切ると、同じ欄の続きの変更でも、別の1回になる（�
   s.x = 1; u.note(s, 1000); s.x = 2; u.note(s, 2000); u.cut('a'); s.x = 3; u.note(s, 3000);
   assert.equal(u.undo(s).site.x, 2); assert.equal(u.undo(s).site.x, 0); u.cut('無い現場');
 });
+
+test('元に戻す：続けて消した行・写真は、1つずつ戻る（文字の続きだけをまとめる）', () => {
+  const u = createUndo(), s = site(); s.todos.push({ id: 'a' }, { id: 'b' }, { id: 'c' }); u.open(s);
+  s.todos.pop(); u.note(s, 0); s.todos.pop(); u.note(s, 1000);
+  assert.deepEqual(u.undo(s).site.todos.map(t => t.id), ['a', 'b']);
+});

@@ -2652,6 +2652,52 @@ if (part(4)) {
   ok('ZAC の画面を貼り付けて読む・Chrome のボタンから受け取る・リンクを張る・案件を足す。外へは送らない');
 }
 
+// Ver1.58：レビューの指摘（リンク・元に戻す・写真・画面の位置・スマホの見た目）
+if (part(3)) {
+  const c = await browser.newContext({ viewport: { width: 1280, height: 800 }, acceptDownloads: true, locale: 'ja-JP', timezoneId: 'Asia/Tokyo' }), g = await c.newPage(); g.setDefaultTimeout(8000);
+  g.on('pageerror', e => errors.push('v158 pageerror: ' + e.message));
+  await g.goto(url); await g.waitForFunction(() => window.__sekou); await g.click('#side [data-act="sample"]');
+  const tab = t => g.click(`#tabs [data-tab="${t}"]`), top = () => g.evaluate(() => document.getElementById('view').scrollTop), shot = n => (process.env.SHOT ? g.screenshot({ path: `${process.env.SHOT}/${n}.png` }) : null);
+  const koji = n => g.evaluate(n => window.__sekou.ctx.store.sites[n].info.koji, n), saved = () => g.waitForFunction(() => /^保存済み/.test(document.getElementById('status').textContent));
+  // 1280×800 で、いちばん下の「現場ファイル」まで見える
+  assert.deepEqual(await g.evaluate(() => { const s = document.getElementById('side'); return s.scrollHeight - s.clientHeight; }), 0);
+  // 画面を替えたら、上から見える
+  await tab('help'); await g.evaluate(() => { document.getElementById('view').scrollTop = 900; }); assert.ok(await top() > 500); await tab('info'); assert.equal(await top(), 0);
+  // 全角の JOBNo. にも、リンクが張れる
+  await g.locator('#view').getByLabel('JOBNo.（ZAC）').fill('９０００００１'); await g.click('#infoZac [data-act="zacUrl"]'); await g.getByLabel('案件の画面の URL').fill('https://zac.example.com/a?id=1'); await g.locator('.modal').last().getByRole('button', { name: 'リンクを張る', exact: true }).click();
+  assert.equal(await g.locator('#infoZac [data-act="zacCase"]').getAttribute('href'), 'https://zac.example.com/a?id=1');
+  // はじめて読んだ案件は、そう出る。読んだことも、元に戻せる
+  await g.evaluate(() => postMessage({ type: 'sekou-zac', id: '1', list: [{ no: '9000001', name: '見本の工事', stage: '受承' }] }, '*'));
+  assert.match(await g.locator('#zacMoved').innerText(), /JOBNo\. 9000001 の内容を、はじめて読みました/); await g.locator('.modal').last().getByRole('button', { name: '更新だけで終わる' }).click();
+  await g.click('#undoBtn'); await g.locator('.toast', { hasText: 'ZAC の案件 の変更を、元に戻しました' }).waitFor();
+  assert.deepEqual(await g.evaluate(() => { const z = window.__sekou.ctx.site.zac; return [z.name, z.url]; }), ['', 'https://zac.example.com/a?id=1']);
+  // 日報の写真を外す：バックアップの知らせの対象になり、1枚ずつ戻せる
+  const png = { name: 'a.png', mimeType: 'image/png', buffer: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64') };
+  await tab('daily'); await g.locator('#dailyPhotos input[type=file]').setInputFiles([png, png]); await g.waitForFunction(() => document.querySelectorAll('#dailyPhotos figure img').length === 2); await saved();
+  await g.evaluate(() => { const s = window.__sekou.ctx.store; s.backup[s.cur] = { at: '2026-01-01T00:00:00Z', since: '' }; });
+  await g.click('#dailyPhotos [data-act="photoDel"]'); await g.click('#dailyPhotos [data-act="photoDel"]'); assert.ok(await g.evaluate(() => { const s = window.__sekou.ctx.store; return s.backup[s.cur].since; }), '外したことを、未バックアップとして数える');
+  await saved(); await g.click('#undoBtn'); await g.waitForFunction(() => document.querySelectorAll('#dailyPhotos figure img').length === 1);
+  // 全現場のファイルで置き換える：元に戻すと、置き換える前の内容に戻る。別の現場の小さな変更を戻しても、置き換えまでは戻らない
+  await g.click('#side [data-act="sample"]'); await tab('info');
+  const [dl] = await Promise.all([g.waitForEvent('download', { timeout: 60000 }), g.click('#side [data-act="saveAll"]')]); const zip = await dl.path(); await g.waitForFunction(() => !document.getElementById('saveProg'));
+  const name = async v => { await g.locator('#view').getByLabel('工事名称').first().fill(v); await saved(); }, sw = async n => { await g.selectOption('#siteSel', { index: n }); await tab('info'); };
+  const was = await koji(0); await name('2つ目の変更'); await sw(0); await name('1つ目の変更'); await sw(1);
+  { const [fc] = await Promise.all([g.waitForEvent('filechooser'), g.click('#side [data-act="open"]')]); await fc.setFiles({ name: 'all.zip', mimeType: 'application/zip', buffer: readFileSync(zip) }); }
+  await g.locator('.modal .foot button', { hasText: '読み込む' }).click(); await g.locator('.toast', { hasText: '2 現場を読み込みました' }).waitFor(); assert.deepEqual([await koji(0), await koji(1)], [was, was]);
+  await sw(0); await name('あとの変更'); await g.click('#undoBtn'); assert.equal(await koji(0), was, 'あとの変更だけが戻る'); await g.click('#undoBtn'); assert.equal(await koji(0), '1つ目の変更', 'もう1回で、置き換える前に戻る');
+  // 基準日が今日と違うときは、枠の数がいつの時点かを出す
+  await tab('sched'); await g.fill('#schedBase', '2026-01-05'); await g.locator('#schedBase').blur(); assert.match(await g.locator('#schedBaseHint').innerText(), /この日の時点.*今日は/); await g.click('[data-act="schedBaseToday"]'); assert.doesNotMatch(await g.locator('#schedBaseHint').innerText(), /この日の時点/);
+  // スマホ：画面の名前が切れない。日報の作業の表は、作業内容が左に残る。月報の会社名・氏名が途中で折れない
+  await g.setViewportSize({ width: 390, height: 844 });
+  for (const t of ['daily', 'zumen', 'album', 'info']) { await tab(t); assert.ok(await g.evaluate(() => { const e = document.getElementById('pageName'); return e.scrollWidth <= e.clientWidth + 1; }), t); }
+  await tab('daily'); await g.fill('#view input[type=date]', '2026-12-26').catch(() => {});
+  const keep = await g.evaluate(() => { const b = document.querySelector('#dailyLink .scroll'), s = b?.querySelector('td.stick'); if (!s) return null; b.scrollLeft = 220; return [b.scrollLeft > 0, Math.abs(s.getBoundingClientRect().left - b.getBoundingClientRect().left) < 2]; });
+  assert.deepEqual(keep, [true, true]); await shot('v158_sp_daily');
+  await g.locator('#view button', { hasText: '月報' }).first().click(); assert.ok(await g.evaluate(() => [...document.querySelectorAll('#view td.co, #view td.nw')].every(e => e.getBoundingClientRect().height < 40)));
+  assert.ok(await g.evaluate(() => document.documentElement.scrollWidth - innerWidth) <= 1); await c.close();
+  ok('全角の JOBNo.・はじめて読んだ案件・置き換えを元に戻す・写真を外す・画面の上から見せる・スマホの見出しと表');
+}
+
 assert.deepEqual(errors, []);
 ok('ブラウザのエラーなし');
 await browser.close();

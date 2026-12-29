@@ -211,7 +211,7 @@ export function render(root, ctx) {
   const drawHint = () => {
     const now = today();
     clear(baseHint).append(...(!s.base ? [`（空欄＝今日 ${baseDate(s).slice(5).replace('-', '/')}）`]
-      : s.base < now ? [`今日は ${fmtMD(now)} `, h('button', { 'data-act': 'schedBaseToday', title: '基準日を空欄にして、いつも今日の時点で見る', onclick: () => { s.base = ''; touch(); ctx.render(); } }, '今日にする')] : []));
+      : s.base !== now ? [`${day ? '下の数は、この日の時点（メニューの「遅れ」は今日）。' : ''}今日は ${fmtMD(now)} `, h('button', { 'data-act': 'schedBaseToday', title: '基準日を空欄にして、いつも今日の時点で見る', onclick: () => { s.base = ''; touch(); ctx.render(); } }, '今日にする')] : []));
   };
   drawHint();
   // 1日刻みだけの部品は、時間刻みのとき null になる。append は null を「null」という文字にしてしまうので、除いてから足す

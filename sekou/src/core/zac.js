@@ -24,7 +24,7 @@ const MONEY = /[円¥￥]|金額|原価|粗利|見積|請求/;
 
 const S = v => String(v ?? '');
 const kana = v => S(v).replace(/[\uFF61-\uFF9F]+/g, t => t.normalize('NFKC'));   // 案件名は、字数の制限で半角カナが混じる
-const jobNo = v => S(v).normalize('NFKC').trim();
+export const jobNo = v => S(v).normalize('NFKC').trim();
 const stageKey = v => { const t = S(v).normalize('NFKC').replace(/\s/g, ''); return LONG.find(([re]) => re.test(t))?.[1] || S(v).trim(); };
 // 1つの項目の値を、決まった形にそろえる
 export const zacCell = (k, v) => { const t = COLS.find(c => c.k === k).date ? parseDateCell(v) : k === 'no' ? jobNo(v) : kana(v).trim(); return k === 'stage' ? stageKey(t) : k === 'naiyo' && MONEY.test(t) ? '' : t; };
@@ -55,15 +55,15 @@ export function zacText(text) {
 // 案件 → 現場情報に入れる項目。案件名は「エンドユーザー_現場_設備_作業」か「…工場　工事名」の形のときだけ、現場名と工事名称に分ける
 export function zacFound(p) {
   const w = p.name.split(/[_＿]/).map(x => x.trim()).filter(Boolean), cut = w.length >= 3;
-  const place = cut ? null : /^(\S+(?:工場|センター|事業所|営業所|支店|支社))[\s　]+(\S.*)$/.exec(p.name);   // 「…工場　工事名」の付け方
+  const place = cut ? null : /^(?!\S*(?:自動|立体)倉庫\s)(\S+(?:工場|センター|事業所|営業所|支店|支社|デポ|ビル|棟|倉庫))[\s　]+(\S.*)$/.exec(p.name);   // 「…工場　工事名」の付け方
   const f = { jobNo: p.no, kyaku: p.user || p.kyaku, genba: cut ? w[1] : place?.[1], koji: cut ? w.slice(2).join('　') : place?.[2] || p.name, gaiyo: p.naiyo };
   return Object.fromEntries(Object.entries(f).filter(([, v]) => v));
 }
 
 export function normalizeZac(z) {
-  if (!z || typeof z !== 'object' || !z.no) return undefined;
+  if (!z || typeof z !== 'object' || !jobNo(z.no)) return undefined;
   const o = Object.fromEntries([...KEYS, 'at'].map(k => [k, ['string', 'number'].includes(typeof z[k]) ? S(z[k]) : '']));
-  return { ...o, url: zacUrl(typeof z.url === 'string' ? z.url : '') };
+  return { ...o, no: jobNo(o.no), url: zacUrl(typeof z.url === 'string' ? z.url : '') };
 }
 export function normalizeMore(list) { const a = (Array.isArray(list) ? list : []).map(normalizeZac).filter(Boolean); return a.length ? a : undefined; }
 // Chrome のボタンから届いた内容：決まった項目だけを、決まった形で受け取る
@@ -103,6 +103,7 @@ export function unlinkZac(site) {
 // 案件の画面へのリンクを張る（空なら、はずす）。使えない URL なら false
 export function setZacUrl(site, no, v) {
   const url = zacUrl(v); if (S(v).trim() && !url) return false;
+  no = jobNo(no);
   const z = [zacOf(site), ...zacMore(site)].find(x => x?.no === no);
   if (z) z.url = url; else if (url) site.zac = normalizeZac({ no, url });
   return true;
@@ -118,11 +119,11 @@ const rowsOf = z => {
     z.juchu ? ['受注日', fmtDate(z.juchu)] : ['受注予定日', fmtDate(z.juchuY)], ['売上予定日', fmtDate(z.uriageY)], ['完了予定日', fmtDate(z.kanryoY)]].filter(([, v]) => v);
 };
 
-// 読み直した一覧で、紐づいた現場の案件の内容を新しくする（現場情報は変えない）。→ [{ site, diffs: [{label, from, to}] }]
+// 読み直した一覧で、紐づいた現場の案件の内容を新しくする（現場情報は変えない）。→ [{ site, diffs: [{label, from, to}], first: [はじめて読んだ番号] }]
 export function refreshZac(sites, list, at = today()) {
   const by = new Map(list.map(p => [p.no, p])), all = s => [jobNo(s.info.jobNo), ...zacMore(s).map(z => z.no)].filter(no => by.has(no));
   const read = (s, no) => [zacOf(s), ...zacMore(s)].find(z => z?.no === no);
-  return sites.filter(s => all(s).length).map(site => ({ site, diffs: all(site).flatMap(no => {
+  return sites.filter(s => all(s).length).map(site => ({ site, first: all(site).filter(no => !read(site, no)?.at), diffs: all(site).flatMap(no => {
     const was = read(site, no), old = was?.at ? new Map(rowsOf(was)) : null;
     addZac(site, by.get(no), at);
     const now = new Map(rowsOf(read(site, no))), labels = old ? [...new Set([...now.keys(), ...old.keys()])] : [], head = no === jobNo(site.info.jobNo) ? '' : `${no} の`;
