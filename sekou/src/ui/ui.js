@@ -1,6 +1,7 @@
 // 画面の部品：要素を作る、入力欄、編集できる表、ダイアログ、ファイルの出し入れ、印刷
 import { leave } from './motion.js';
 import { PRINT_CSS, fitRows, fitTables } from '../core/report.js';
+import { flat } from './pdfout.js';
 
 export function h(tag, attrs, ...kids) {
   const el = document.createElement(tag);
@@ -275,8 +276,9 @@ export function printHtml(html, landscape, paper = 'A4', fit = false, name = '')
   st.textContent = `@page { size: ${a3 ? 'A3' : 'A4'} ${landscape ? 'landscape' : 'portrait'}; margin: ${a3 ? 14 : 10}mm; }`;
   area.style.zoom = '';
   area.innerHTML = html;
-  const off = w => Object.assign(area.style, { display: 'block', position: 'absolute', left: '-99999px', top: '0', visibility: 'hidden', width: w });
-  const on = () => Object.assign(area.style, { display: '', position: '', left: '', top: '', visibility: '', width: '' });
+  const f = flat();   // 測るときは、画面の表示倍率を打ち消す（印刷は、いつも倍率 100% と同じ太さの罫線で組まれる）
+  const off = w => Object.assign(area.style, { display: 'block', position: 'absolute', left: '-99999px', top: '0', visibility: 'hidden', width: w, zoom: String(f) });
+  const on = () => Object.assign(area.style, { display: '', position: '', left: '', top: '', visibility: '', width: '', zoom: '' });
   off(`${landscape ? 277 : 190}mm`); fitTables(area); on();   // 右の列が切れたり、全体が縮んだりしないように、表を紙の幅に収める
   let k = 1;
   if (fit) {
@@ -299,8 +301,8 @@ export function printHtml(html, landscape, paper = 'A4', fit = false, name = '')
     const q = a3 ? 1.414 : 1, W = (landscape ? 277 : 190) * q, H = (landscape ? 190 : 277) * q - 1.5;
     off('');
     for (let n = 0; n < 12 && k > 0.3; n++) {
-      const z = zoomAt(k) || '1'; area.style.zoom = z; area.style.width = `${W / z}mm`;
-      if (area.getBoundingClientRect().height * 25.4 / 96 <= H) break;
+      const z = zoomAt(k) || '1'; area.style.zoom = String(z * f); area.style.width = `${W / z}mm`;
+      if (area.getBoundingClientRect().height / f * 25.4 / 96 <= H) break;
       k *= 0.99;
     }
     on();

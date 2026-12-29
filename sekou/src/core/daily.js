@@ -128,6 +128,14 @@ export function nextFromSchedule(site, date) {
   return { date: next, names, text: [`${fmtMD(next)}（${youbi(next)}）`, ...names.map(n => `・${n}`)].join('\n') };
 }
 
+// 「次回作業」の先頭の「12/29（火）」の行が、日報の日付以前（＝もう次回ではない日）なら、次の作業日に直す。ほかの行はそのまま
+export function freshNextHead(text, date, nx) {
+  const s = String(text || ''), m = /^\s*(\d{1,2})\/(\d{1,2})（[日月火水木金土]）[ \t]*(?=\r?\n|$)/.exec(s);
+  if (!m || !nx || !validDate(date)) return s;
+  const [, mo, da] = date.split('-').map(Number), gap = ((+m[1] - mo) * 31 + (+m[2] - da) + 372) % 372;   // 年の行は無いので、半年より先なら前の年の日とみなす
+  return gap > 0 && gap < 186 ? s : `${fmtMD(nx.date)}（${youbi(nx.date)}）${s.slice(m[0].length)}`;
+}
+
 // 文に、まだ入っていない行だけを足す（同じボタンを2回押しても、同じ行が重ならない）。返す値：[足したあとの文, 足した行の数]
 export function addLines(text, more) {
   const have = new Set(String(text || '').split(/\r?\n/).map(x => x.trim()).filter(Boolean));

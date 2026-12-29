@@ -3201,3 +3201,16 @@ test('KYシート：字の誤りを直した（ヒヤリハット確認・資格
   const html = R0.docHtml(s, d), xl = JSON.stringify(FX.docWorkbook(s, d).worksheets[0].getSheetValues());
   for (const t of [html, xl]) { assert.ok(t.includes('ヒヤリハット確認') && t.includes('資格証確認')); assert.ok(!/ヒアリハット|資格所/.test(t)); }
 });
+
+// Ver1.62：日報の日付を翌日に直してから、もう一度「工程表から下書き」を押したとき、「次回作業」の日付の行が前のまま残らない
+import { freshNextHead } from '../src/core/daily.js';
+test('次回作業の日付の行：日報の日付以前なら、次の作業日に直す。先の日付・日付の行がないときは、そのまま', () => {
+  const nx = { date: '2026-12-30', names: ['据付'], text: '' };
+  assert.equal(freshNextHead('12/29（火）\n・据付', '2026-12-29', nx), '12/30（水）\n・据付');
+  assert.equal(freshNextHead('12/28（月）\n・据付\n・清掃', '2026-12-29', nx), '12/30（水）\n・据付\n・清掃');
+  assert.equal(freshNextHead('12/31（木）\n・据付', '2026-12-29', nx), '12/31（木）\n・据付');
+  assert.equal(freshNextHead('・12/29（火）の残り', '2026-12-29', nx), '・12/29（火）の残り');
+  assert.equal(freshNextHead('12/29（火）\n・据付', '2026-12-29', null), '12/29（火）\n・据付');
+  assert.equal(freshNextHead('1/5（火）\n・据付', '2026-12-29', { date: '2027-01-04', names: [] }), '1/5（火）\n・据付');
+  assert.equal(freshNextHead('12/31（木）\n・据付', '2027-01-04', { date: '2027-01-05', names: [] }), '1/5（火）\n・据付');
+});

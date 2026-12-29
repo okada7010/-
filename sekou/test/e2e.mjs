@@ -25,6 +25,15 @@ const pdfOps = buf => {
   }
   return out.join('\n');
 };
+// アプリが作った PDF の、ページごとの描画命令（re を渡したときは、その数だけを数える）
+const pdfPages = (buf, re) => { const t = buf.toString('latin1'); return re ? (t.match(re) || []).length : [...t.matchAll(/\d+ 0 obj\n<<([^\n]*)>>\nstream\n/g)].filter(m => !/\/Subtype \/Image/.test(m[1])).map(m => { const at = m.index + m[0].length, raw = buf.subarray(at, at + +/\/Length (\d+)/.exec(m[1])[1]); return (/Flate/.test(m[1]) ? inflateSync(raw) : raw).toString('latin1'); }); };
+// 縦の罫線の端が、横の罫線にも、続きの罫線にもつながっていない所（＝枠が閉じていない所）
+const openEnds = ops => {
+  const r = [...ops.matchAll(/^([\d.-]+) ([\d.-]+) ([\d.-]+) ([\d.-]+) re f$/gm)].map(m => m.slice(1, 5).map(Number)), e = 0.6, bad = [];
+  const across = (q, v) => q !== v && q[0] <= v[0] + v[2] + e && q[0] + q[2] >= v[0] - e;
+  for (const v of r) if (v[2] <= 2.6 && v[3] > 3) for (const y of [v[1], v[1] + v[3]]) if (!r.some(q => across(q, v) && (q[3] <= 2.6 && q[2] > 3 ? q[1] <= y + e && q[1] + q[3] >= y - e : Math.abs((y === v[1] ? q[1] + q[3] : q[1]) - y) < e))) bad.push([Math.round(v[0]), Math.round(y)]);
+  return bad;
+};
 const { chromium } = createRequire(import.meta.url)('playwright');
 const here = dirname(fileURLToPath(import.meta.url));
 const out = process.argv[2] || null;
@@ -2795,6 +2804,33 @@ if (part(3)) {
     assert.equal(h.length, 2); assert.ok(Math.max(...h) <= 277, `${per}枚：${h}mm`); if (process.env.SHOT) await g.screenshot({ path: `${process.env.SHOT}/v161_al${per}.png` }); await g.locator('.modal .head .x').last().click();
   }
   await c.close(); ok('資料：長い語が並ぶ表・制御文字・長い写真の説明でも、切れずに出る');
+}
+
+// Ver1.62：パソコンの表示倍率（Windows の 125%・150% など）が違っても、PDF の罫線が閉じている・印刷が1ページに収まる
+//   倍率は、ブラウザの起動の指定で本当に変える（newContext の deviceScaleFactor では、罫線の太さの丸めが変わらず、ずれが出ない）
+if (part(4)) {
+  const s = JSON.parse(JSON.stringify(FIX)), d0 = s.daily[0]; s.daily = [];
+  for (let k = 0; k < 4; k++) s.daily.push({ ...JSON.parse(JSON.stringify(d0)), id: `z${k}`, date: `2026-12-2${3 + k}`, work: Array.from({ length: 6 + k * 13 }, (_, j) => `・作業その${j + 1}`).join('\n') });
+  for (let k = 0; k < 40; k++) s.todos.push({ ...s.todos[0], id: `y${k}`, no: k + 3, content: `確認すること その${k + 1}` });
+  const g0 = s.schedules[1].tasks[0]; s.schedules[1].tasks = Array.from({ length: 50 }, (_, k) => ({ ...g0, id: `k${k}`, name: `作業 ${k + 1}` }));
+  s.schedules.reverse(); const seen = [];
+  await Promise.all([1, 1.25, 1.5, 2].map(async z => {
+    const b = await chromium.launch({ args: [`--force-device-scale-factor=${z}`] });
+    try {
+      const c = await b.newContext({ viewport: null, acceptDownloads: true, reducedMotion: 'reduce', locale: 'ja-JP', timezoneId: 'Asia/Tokyo' }), g = await c.newPage(); g.setDefaultTimeout(20000);
+      g.on('pageerror', e => errors.push(`v162 ${z}: ` + e.message)); await g.goto(url); await g.waitForFunction(() => window.__sekou); await g.evaluate(x => { window.print = () => {}; window.__sekou.addSite(x, 'shiryo'); }, s);
+      assert.equal(await g.evaluate(() => devicePixelRatio), z);
+      await g.click('#tabs [data-tab="shiryo"]'); await g.click('[data-act="outSet"]'); await g.evaluate(() => { for (const x of document.querySelectorAll('#outList input')) if (!x.checked) x.click(); });
+      const [dl] = await Promise.all([g.waitForEvent('download', { timeout: 60000 }), g.locator('.modal').last().locator('.foot button', { hasText: '出す' }).first().click()]); const f = join(tmp, `v162_${z}.pdf`); await dl.saveAs(f);
+      const pages = pdfPages(readFileSync(f)), open = pages.map((ops, k) => [k + 1, openEnds(ops)]).filter(x => x[1].length);
+      assert.ok(pages.length > 8, `ページが少ない：${pages.length}`); assert.deepEqual(open, [], `倍率 ${z}：罫線が閉じていないページ`);
+      seen.push([z, pages.length]);
+      await g.click('#tabs [data-tab="sched"]'); await g.locator('#view [data-act="schedPrint"]').first().click(); await g.waitForSelector('.modal .paper .gf'); await g.locator('.modal').last().locator('.foot button', { hasText: '印刷・PDF' }).first().click();
+      assert.equal(pdfPages(await g.pdf({ preferCSSPageSize: true, printBackground: true }), /\/Type \/Page\b(?!s)/g), 1, `倍率 ${z}：工程表の印刷が1ページに収まらない`);
+    } finally { await b.close(); }
+  }));
+  assert.equal(new Set(seen.map(x => x[1])).size, 1, `倍率でページ数が違う：${JSON.stringify(seen)}`);
+  ok('PDF・印刷：表示倍率 100%・125%・150%・200% のどれでも、罫線が閉じていて、ページの分かれ方も同じ');
 }
 
 // Ver1.61：保存・元に戻す・メール・ダイアログ

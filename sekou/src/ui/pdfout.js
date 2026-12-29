@@ -24,15 +24,35 @@ const PT = 72 / 25.4;
 const SIZE = { A4: [210, 297], A3: [297, 420] };
 const BASE = '* { box-sizing: border-box; } .host { margin: 0; background: #fff; font-variant-numeric: tabular-nums; }'; // 画面の共通の指定のうち、帳票に効くもの
 
+// 帳票を、画面の外で組む入れ物。パソコンの表示倍率（Windows の 125%・150%、ブラウザの拡大）に左右されない大きさで組む。
+//   ブラウザは、罫線の太さを、画面の点の数に合わせて丸める（125% なら、1px の線は 0.8px になる）。一方、PDF に入れる絵は、いつも倍率 100% で組まれる。
+//   そのまま測ると、行が進むほど位置がずれて、ページの下の罫線が切れる。倍率を打ち消して組めば、どのパソコンでも、絵と同じ位置になる
+//   （iPhone などの Safari は、倍率がいつも整数でこのずれが出ず、縮めると文字に最小の大きさの制限がかかるので、何もしない）
+export const flat = () => { const d = window.devicePixelRatio || 1; return Number.isInteger(d) && !/Chrome\//.test(navigator.userAgent) ? 1 : 1 / d; };
+export function newHost(html, width) {
+  const host = document.createElement('div');
+  host.className = 'host';
+  Object.assign(host.style, { position: 'fixed', left: '-99999px', top: '0', visibility: 'hidden', width: `${width}px`, zoom: String(flat()) });
+  host.innerHTML = html;
+  document.body.append(host);
+  return host;
+}
+// 帳票の中の px で測る（getBoundingClientRect は、打ち消した分だけ縮んだ値を返す。返さない古いブラウザでは、そのまま）
+export function ruler(host) {
+  const k = host.getBoundingClientRect().width / parseFloat(host.style.width) || 1;
+  const fix = r => ({ left: r.left / k, top: r.top / k, right: r.right / k, bottom: r.bottom / k, width: r.width / k, height: r.height / k });
+  return el => fix(el.getBoundingClientRect ? el.getBoundingClientRect() : el);
+}
+
 // ページを分けてよい位置を集める（印刷と同じ考え方：ひとまとまりの途中では分けない）。
 //   cuts：まとまりの境目（1つの欄・作業指示書の1枠・一覧の表の1行・写真の段）
 //   fine：まとまりの中の境目（欄の中の表の行・文の行）。まとまりが1ページより長いときだけ使う。上のセルが下の行までまたがっている途中（rowspan）は入れない
 export function cutPoints(host) {
-  const top0 = host.getBoundingClientRect().top, y = el => el.getBoundingClientRect().top - top0;
+  const R = ruler(host), top0 = R(host).top, y = el => R(el).top - top0;
   const cuts = [], fine = [], forced = [];
   for (const el of host.querySelectorAll('.sec, .fm > *, .sheet > *, tbody.blk, .fs-note, .form-no')) cuts.push(y(el));
   for (const el of host.querySelectorAll('.sb > *, figure')) fine.push(y(el));
-  for (const el of host.querySelectorAll('.tx br')) fine.push(el.getBoundingClientRect().bottom - top0);
+  for (const el of host.querySelectorAll('.tx br')) fine.push(R(el).bottom - top0);
   for (const tb of host.querySelectorAll('table')) {
     const to = tb.closest('.sec') || tb.querySelector('tbody.blk') ? fine : cuts; // 欄の外にある表（一覧の帳票）は、1行がひとまとまり
     let hold = 0;
@@ -47,7 +67,7 @@ export function cutPoints(host) {
   for (const tb of host.querySelectorAll('table')) [...tb.rows].slice(1).forEach(tr => shared.add(Math.round(y(tr))));
   for (const el of host.querySelectorAll('.sec')) {
     const pv = el.previousElementSibling;
-    if (pv?.classList.contains('sec') && pv.getBoundingClientRect().bottom - el.getBoundingClientRect().top > 0.5) shared.add(Math.round(y(el)));
+    if (pv?.classList.contains('sec') && R(pv).bottom - R(el).top > 0.5) shared.add(Math.round(y(el)));
   }
   return { cuts, fine, forced, shared };
 }
@@ -105,6 +125,16 @@ export function hostPicture(host, lw, total) {
 // 帳票（HTML。何枚かずつに分けた配列でもよい）→ PDF
 export async function htmlToPdf(html, opt = {}) { return imagesToPdf(await htmlToPages(html, opt), { title: opt.title || '' }); }
 
+// 1つの欄が次のページへ続くとき、枠を閉じる：境目をまたぐ縦線の、左の端から右の端まで、両方のページに横線を引く
+function closeFrame(prev, next) {
+  const { sB } = next, tall = r => r[2] <= 2 * sB + 1 && r[3] > 4 * sB;
+  const down = prev.rects.filter(r => tall(r) && r[1] + r[3] >= prev.hpx - 2 * sB), up = next.rects.filter(r => tall(r) && r[1] <= 2 * sB);
+  const both = down.filter(a => up.some(b => Math.abs(a[0] - b[0]) <= 1));
+  if (both.length < 2) return;
+  const x0 = Math.min(...both.map(r => r[0])), x1 = Math.max(...both.map(r => r[0] + r[2])), L = both.find(r => r[0] === x0);
+  prev.rects.push([x0, prev.hpx - sB, x1 - x0, sB, L[4]]); next.rects.push([x0, 0, x1 - x0, sB, L[4]]);
+}
+
 // 帳票 → PDF のページ（core/pdf.js の imagesToPdf に渡す形）。ほかの帳票のページとつなげて、1つの PDF にできる
 export async function htmlToPages(html, opt = {}) {
   if (!Array.isArray(html)) return pagesOf(html, opt);
@@ -117,11 +147,7 @@ async function pagesOf(html, { landscape = false, paper = 'A4', fit = false } = 
   const [sw, sh] = SIZE[a3 ? 'A3' : 'A4'], pw = landscape ? sh : sw, ph = landscape ? sw : sh;   // 紙（mm）
   const k0 = a3 ? 1.414 : 1;                                                                    // A3 は、A4 の版面をそのまま大きくする（印刷と同じ）
   const W = (pw - margin * 2) / k0 * MM, H = (ph - margin * 2) / k0 * MM;                       // 版面（A4 相当の px）
-  const host = document.createElement('div');
-  host.className = 'host';
-  Object.assign(host.style, { position: 'fixed', left: '-99999px', top: '0', visibility: 'hidden', width: `${W}px` });
-  host.innerHTML = html;
-  document.body.append(host);
+  const host = newHost(html, W);
   try {
     await Promise.all([...host.querySelectorAll('img')].map(i => i.decode?.().catch(() => {})));
     fitTables(host);
@@ -174,7 +200,7 @@ async function pagesOf(html, { landscape = false, paper = 'A4', fit = false } = 
       lines = slices.map(([y0, y1]) => linesOf(only, y0, y1));
       if (lines.some(l => !l)) lines = null;
     } catch { lines = null; }
-    if (lines) slices.forEach(([y0], k) => { if (k && shared.has(Math.round(y0))) closeLines(lines[k - 1], lines[k]); });
+    if (lines) slices.forEach(([y0], k) => { if (k && shared.has(Math.round(y0))) closeLines(lines[k - 1], lines[k]); if (k) closeFrame(lines[k - 1], lines[k]); });
     const img = await picture(lines ? CSS_NO_LINES : '');           // 罫線を取り出せなかったときは、これまでどおり、罫線も絵の中に入れる
     const f = z * k0 / MM * PT, M = margin * PT;                    // 帳票の 1px → 紙の pt
     const pages = [];

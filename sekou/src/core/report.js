@@ -347,7 +347,7 @@ function ganttDayTable(s, days, site = null) {
 export function fitTables(root) {
   for (const t of root.querySelectorAll('.rp table')) {
     if (t.closest('.gf') || t.parentElement.closest('table')) continue;
-    for (const k of ['w1', 'w2', 'w3']) { if (t.getBoundingClientRect().width <= t.parentElement.clientWidth + 1) break; t.classList.add(k); }
+    for (const k of ['w1', 'w2', 'w3']) { if (t.offsetWidth <= t.parentElement.clientWidth + 1) break; t.classList.add(k); }
   }
 }
 
