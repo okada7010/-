@@ -2,7 +2,7 @@
 import { uid, today } from './util.js';
 import { norm } from './table.js';
 import { normalizeAlbum } from './album.js';
-import { normalizeZac } from './zac.js';
+import { normalizeZac, normalizeMore } from './zac.js';
 
 // 現場情報の項目。alias は、取り込みのときに同じ項目とみなす見出し
 export const INFO_FIELDS = [
@@ -152,6 +152,7 @@ export function normalizeSite(o) {
   }
   s.album = normalizeAlbum(s.album);
   s.zac = normalizeZac(s.zac); if (!s.zac) delete s.zac;
+  s.zacMore = normalizeMore(s.zacMore); if (!s.zacMore) delete s.zacMore;
   s.created = s.created || today();
   return s;
 }

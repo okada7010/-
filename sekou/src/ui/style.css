@@ -341,6 +341,7 @@ textarea.hkmemo { width: 100%; font-family: ui-monospace, "SFMono-Regular", Menl
 dl.zac { display: grid; grid-template-columns: max-content 1fr; gap: 4px 16px; margin: 0; }
 dl.zac dt { color: var(--sub); } dl.zac dd { margin: 0; overflow-wrap: anywhere; }
 @media (min-width: 900px) { dl.zac { grid-template-columns: max-content 1fr max-content 1fr; } }
+.zacmore { margin: 14px 0 0; overflow-x: auto; } #zacMore td .bar { margin: 0; flex-wrap: nowrap; } #zacMore .bar > * { white-space: nowrap; } #zacMore td:nth-child(2) { min-width: 12em; } #zacMore .nw { white-space: nowrap; }
 .zacpick #zacQ { width: 100%; }
 .zacpick .scroll { max-height: 46vh; overflow: auto; } #zacList td.nw { white-space: nowrap; } #zacList td small { display: block; color: var(--sub); }
 #zacList tr.on td { background: var(--accent-soft); }

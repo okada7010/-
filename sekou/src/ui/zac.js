@@ -1,86 +1,164 @@
-// ZAC の案件との紐づけ（現場情報の画面）：案件一覧を読んで選ぶ。ZAC へは、つながない・送らない
-import { h, dialog, toast, pickFiles } from './ui.js';
+// ZAC の案件との紐づけ（現場情報の画面）：案件を読んで選ぶ・手で足す・ZAC の画面へのリンク。ZAC へは、送らない・書き込まない
+import { h, dialog, toast, pickFiles, formGrid } from './ui.js';
 import { readTableFile } from './importer.js';
 import { copyPart } from './ask.js';
 import { noteChange } from '../core/backup.js';
 import { siteLabel } from '../core/model.js';
 import { fmtDate } from '../core/util.js';
-import { readZac, zacText, zacFound, zacOf, zacRows, unlinkZac, refreshZac, searchZac, stageName, zacPrompt, zacUrl } from '../core/zac.js';
+import { readZac, zacText, zacFound, zacOf, zacMore, zacRows, unlinkZac, dropZac, setZacUrl, refreshZac, searchZac, stageName, STAGES, zacPrompt, zacUrl, cleanZac } from '../core/zac.js';
+import { zacPage, textRows, domRows } from '../core/zac_page.js';
 
 const SHOW = 50;                                                                    // 一度に並べる案件の数
+const ZAC_KEYS = ['no', 'name', 'user', 'kyaku', 'tanto', 'stage', 'juchuY', 'juchu', 'uriageY', 'kanryoY', 'naiyo'];
+const link = (url, label, act) => h('a', { class: 'btn', 'data-act': act, href: url, target: '_blank', rel: 'noopener noreferrer' }, label);
 
 // 現場情報の「ZAC の案件」。pick(ctx, 読んだ内容, 閉じる)：入れる項目を選ぶ画面（tab_info）
 export function zacCard(ctx, pick) {
   const box = h('section', { class: 'card', id: 'infoZac' });
   box.redraw = () => {
-    const site = ctx.site, no = site.info.jobNo.trim(), z = zacOf(site), url = zacUrl(ctx.store.zacUrl);
+    const site = ctx.site, no = site.info.jobNo.trim(), z = zacOf(site), rows = zacRows(site), more = zacMore(site), top = zacUrl(ctx.store.zacUrl);
     const open = (label, primary) => h('button', { 'data-act': 'zacLink', class: primary ? 'primary' : '', onclick: () => zacDlg(ctx, pick) }, label);
+    const hand = () => h('button', { 'data-act': 'zacHand', onclick: () => handDlg(ctx, pick) }, '案件を手で足す');
+    const urlBtn = (n, has) => h('button', { 'data-act': 'zacUrl', 'data-no': n, 'aria-label': `JOBNo. ${n} の${has ? 'リンクを直す' : 'リンクを張る'}`, onclick: () => urlDlg(ctx, n, box.redraw) }, has ? 'リンクを直す' : 'リンクを張る');
+    const undoable = f => { ctx.step(); f(); ctx.save(); ctx.render(); };
     box.replaceChildren(h('h3', {}, 'ZAC の案件'), ...(!no ? [
-      h('p', { class: 'msg' }, 'ZAC の案件一覧から選ぶと、JOBNo.・客先名・現場名・工事名称が入り、進捗と受注日などを、ここで見られます。'),
-      h('div', { class: 'bar' }, open('ZAC の案件と紐づける', true))
+      h('p', { class: 'msg' }, 'ZAC の案件を読むと、JOBNo.・客先名・現場名・工事名称が入り、進捗と受注日などを、ここで見られます。ZAC の画面へのリンクも張れます。'),
+      h('div', { class: 'bar' }, open('ZAC の案件と紐づける', true), hand())
     ] : [
-      z ? h('dl', { class: 'zac' }, [['JOBNo.', z.no], ...zacRows(site)].map(([k, v]) => [h('dt', {}, k), h('dd', {}, v)]))
-        : h('p', { class: 'msg' }, `JOBNo. ${no} の内容は、まだ読んでいません。案件一覧を読むと、進捗と受注日などが出ます。`),
-      h('div', { class: 'bar' }, open('案件一覧を読む', !z),
-        h('button', { 'data-act': 'zacNo', onclick: async () => toast(await ctx.copy(no) ? `JOBNo. ${no} をコピーしました。${url ? '' : 'ZAC の「JOBNo./案件名」の欄に貼ると、案件が開けます。'}` : 'コピーできませんでした。', '') }, 'JOBNo. をコピー'),
-        url ? h('a', { class: 'btn', 'data-act': 'zacOpen', href: url, target: '_blank', rel: 'noopener noreferrer' }, 'ZAC を開く') : null,
-        h('button', { 'data-act': 'zacUnlink', onclick: () => { ctx.step(); unlinkZac(site); ctx.save(); ctx.render(); toast('紐づけをはずしました。客先名・工事名称などは、そのままです。'); } }, '紐づけをはずす')),
-      z ? h('p', { class: 'cap' }, `${fmtDate(z.at)} に読んだ内容です。ZAC で変わっても、自動では変わりません。`) : null
+      rows.length ? h('dl', { class: 'zac' }, [['JOBNo.', z.no], ...rows].map(([k, v]) => [h('dt', {}, k), h('dd', {}, v)]))
+        : h('p', { class: 'msg' }, `JOBNo. ${no} の内容は、まだ読んでいません。案件を読むと、進捗と受注日などが出ます。`),
+      h('div', { class: 'bar' },
+        z?.url ? link(z.url, 'ZAC でこの案件を開く', 'zacCase') : null, urlBtn(no, !!z?.url),
+        h('button', { 'data-act': 'zacNo', onclick: async () => toast(await ctx.copy(no) ? `JOBNo. ${no} をコピーしました。${top ? '' : 'ZAC の「JOBNo./案件名」の欄に貼ると、案件が開けます。'}` : 'コピーできませんでした。', '') }, 'JOBNo. をコピー'),
+        top ? link(top, 'ZAC を開く', 'zacOpen') : null,
+        h('button', { 'data-act': 'zacUnlink', onclick: () => undoable(() => { unlinkZac(site); toast(site.info.jobNo ? `はずしました。JOBNo. ${site.info.jobNo} が、主の案件になりました。` : '紐づけをはずしました。客先名・工事名称などは、そのままです。'); }) }, '紐づけをはずす')),
+      more.length ? h('div', { class: 'scroll zacmore' }, h('table', { class: 'edit view', id: 'zacMore' },
+        h('thead', {}, h('tr', {}, ['足した案件', '案件名', '進捗', '受注日', ''].map(t => h('th', {}, t)))),
+        h('tbody', {}, more.map(m => h('tr', { 'data-no': m.no }, h('td', { class: 'nw' }, m.no), h('td', {}, m.name), h('td', { class: 'nw' }, stageName(m.stage)), h('td', { class: 'nw' }, m.juchu ? fmtDate(m.juchu) : ''),
+          h('td', {}, h('div', { class: 'bar' }, m.url ? link(m.url, '開く', 'zacCase') : null, urlBtn(m.no, !!m.url),
+            h('button', { 'data-act': 'zacDrop', 'aria-label': `JOBNo. ${m.no} をはずす`, onclick: () => undoable(() => { dropZac(site, m.no); toast(`JOBNo. ${m.no} をはずしました。`); }) }, 'はずす')))))))) : null,
+      h('div', { class: 'bar' }, open('案件を読む・足す', !rows.length), hand()),
+      z?.at ? h('p', { class: 'cap' }, `${fmtDate(z.at)} に読んだ内容です。ZAC で変わっても、自動では変わりません。`) : null
     ].filter(Boolean)));
   };
   box.redraw();
   return box;
 }
 
-// 案件一覧を読む：ファイルか、貼り付け
+// ZAC の、その案件の画面へのリンク
+function urlDlg(ctx, no, done) {
+  const site = ctx.site, was = [zacOf(site), ...zacMore(site)].find(z => z?.no === no)?.url || '', v = { url: was };
+  dialog({
+    title: `ZAC へのリンク（JOBNo. ${no}）`,
+    body: h('div', {}, h('p', { class: 'msg' }, 'ZAC でこの案件の画面を開き、上のアドレス欄の https:// から始まる文字をコピーして、貼り付けます。'),
+      formGrid([{ k: 'url', label: '案件の画面の URL', ph: 'https://' }], v),
+      h('p', { class: 'cap' }, '現場ファイル（zip）にも入ります。客先への書類には出ません。空にすると、リンクをはずします。')),
+    buttons: [{ label: 'やめる' }, { label: 'リンクを張る', primary: true, onClick: () => {
+      if (v.url.trim() && !zacUrl(v.url)) { toast('https:// で始まる URL を貼り付けてください。', 'err'); return false; }
+      ctx.step(); setZacUrl(site, no, v.url); ctx.save(); done();
+      toast(v.url.trim() ? 'リンクを張りました。' : was ? 'リンクをはずしました。' : 'リンクは、張っていません。');
+    } }]
+  });
+}
+
+// 案件を手で足す（ZAC に登録するものではない）
+function handDlg(ctx, pick, done = () => {}) {
+  const v = Object.fromEntries([...ZAC_KEYS, 'url'].map(k => [k, '']));
+  const dlg = dialog({
+    title: '案件を手で足す', wide: true,
+    body: h('div', {}, h('p', { class: 'msg' }, 'このツールの現場に、案件を足します。ZAC には登録されません（ZAC への登録は、ZAC の画面で行います）。JOBNo. と案件名だけでも足せます。'),
+      formGrid([{ k: 'no', label: 'JOBNo.' }, { k: 'name', label: '案件名' }, { k: 'user', label: 'エンドユーザー' }, { k: 'kyaku', label: '契約先' }, { k: 'tanto', label: '営業担当' },
+        { k: 'stage', label: '進捗', type: 'select', opts: ['', ...STAGES] }, { k: 'juchu', label: '受注日', type: 'date' }, { k: 'uriageY', label: '売上予定日', type: 'date' }, { k: 'url', label: '案件の画面の URL（ZAC へのリンク）', ph: 'https://' }], v)),
+    buttons: [{ label: 'やめる' }, { label: '次へ', primary: true, onClick: () => {
+      if (!v.no.trim() || !v.name.trim()) { toast('JOBNo. と案件名を入れてください。', 'err'); return false; }
+      if (v.url.trim() && !zacUrl(v.url)) { toast('URL は、https:// で始まるものを貼り付けてください。', 'err'); return false; }
+      const [p] = cleanZac([Object.fromEntries(Object.entries(v).filter(([, x]) => x.trim()))]);   // 入れていない項目は、前に読んだ内容を残す
+      choose(ctx, pick, p, () => { dlg.close(); done(); });
+      return false;
+    } }]
+  });
+}
+
+// 案件を読む：画面の貼り付け、ファイル、手で、Claude に頼む
 function zacDlg(ctx, pick) {
   const i = ctx.site.info, v = { words: [i.jobNo, i.kyaku, i.koji].map(x => x.trim()).find(Boolean) || '' };
   const part = copyPart(ctx, 'zac', () => { if (!v.words.trim()) throw new Error('探す言葉を入れてください。'); return zacPrompt({ words: v.words, url: ctx.store.zacUrl }); });
-  const ta = h('textarea', { class: 'hkmemo', id: 'zacText', rows: 6, 'aria-label': '貼り付ける一覧', placeholder: 'JOBNo.,案件名,エンドユーザー名,…' });
-  const next = (list, from) => {
-    if (!list) { toast('JOBNo. と案件名の列が見つかりませんでした。ZAC の案件一覧か、確かめてください。', 'err'); return; }
-    if (!list.length) { toast('見出しだけで、案件がありませんでした。', 'err'); return; }
-    const moved = refreshZac(ctx.store.sites, list);                                // もう紐づいている現場は、内容を新しくする
-    if (moved.length) { for (const m of moved) noteChange(ctx.store, m.site.id); ctx.saveApp(); ctx.render(); }
-    pickZac(ctx, pick, list, moved, from, () => dlg.close());
+  const next = (list, from) => takeZac(ctx, pick, list, from, () => dlg.close());
+  const ta = h('textarea', { class: 'hkmemo', id: 'zacText', rows: 4, 'aria-label': '貼り付けた画面・一覧', placeholder: 'ここを押して、Ctrl + V で貼り付けます。', onpaste: e => {
+    // 画面のコピーには、表の形（HTML）が付いてくる。文字だけより、正しく読める
+    const html = e.clipboardData?.getData('text/html'); if (!html) return;
+    const { list } = zacPage(domRows(new DOMParser().parseFromString(html, 'text/html').body));
+    if (list) { e.preventDefault(); next(list, ''); }
+  } });
+  const read = () => {
+    if (!ta.value.trim()) { toast('ZAC の画面か、一覧を貼り付けてください。', 'err'); return; }
+    const l = readZac(zacText(ta.value)); if (l?.length) { next(l, ''); return; }
+    const r = zacPage(textRows(ta.value));
+    if (r.list || l) next(r.list || l, '');
+    else toast(`JOBNo. と案件名を読み取れませんでした。${r.labels.length ? `見つかった見出し：${r.labels.join('、')}。` : '案件の画面か、案件検索の一覧か、確かめてください。'}`, 'err');
   };
   const dlg = dialog({
-    title: 'ZAC の案件一覧を読む', wide: true,
+    title: 'ZAC の案件を読む・足す', wide: true,
     body: h('div', { class: 'inbox' },
+      h('h4', {}, 'ZAC の画面から'),
+      h('p', { class: 'msg' }, 'ZAC で案件の画面（または、案件検索の一覧）を開き、Ctrl + A、Ctrl + C と押して、下に貼り付けます。要る項目だけを読みます。Chrome に「ZAC案件取り込み」を入れてあれば、ZAC の画面のボタンからも入ります。'),
+      ta, h('div', { class: 'bar' }, h('button', { class: 'primary', 'data-act': 'zacRead', onclick: read }, '貼り付けた内容を読む')),
       h('h4', {}, 'ファイルから'),
       h('p', { class: 'msg' }, 'ZAC から出した案件の CSV か、Excel（.xlsx）を選びます。JOBNo. と案件名の列があれば読めます。'),
-      h('div', { class: 'bar' }, h('button', { class: 'primary', 'data-act': 'zacFile', onclick: async () => {
+      h('div', { class: 'bar' }, h('button', { 'data-act': 'zacFile', onclick: async () => {
         const [file] = await pickFiles('.csv,.xlsx'); if (!file) return;
         try { const sheets = (await readTableFile(file)).map(s => readZac(s.rows)); next(sheets.find(l => l?.length) || sheets.find(Boolean), file.name); }
         catch (e) { toast(e.message || 'ファイルを読めませんでした。', 'err'); }
-      } }, '案件一覧のファイルを選ぶ')),
-      h('h4', {}, 'CSV を出せないとき'),
-      h('p', { class: 'msg' }, 'Chrome を操作できる Claude に、ZAC の案件検索の画面を読んでもらい、答えを下に貼り付けます。ZAC へのログインは、自分で行います。'),
-      h('label', { class: 'fld' }, h('span', { class: 'cap' }, '探す言葉（JOBNo.・客先名・工事名など）'), h('input', { type: 'text', id: 'zacWords', value: v.words, oninput: e => { v.words = e.target.value; try { part.refresh(); } catch { /* 言葉が空のあいだは、前の文のまま */ } } })),
-      part, ta,
-      h('div', { class: 'bar' }, h('button', { 'data-act': 'zacRead', onclick: () => next(readZac(zacText(ta.value)), '') }, '貼り付けた一覧を読む')),
-      h('p', { class: 'cap' }, '金額（売上・原価・粗利）とメモの列は、読みません。選ばなかった案件は、どこにも残しません。このツールから、ZAC へ送るものはありません。')),
+      } }, '案件一覧のファイルを選ぶ'), h('button', { 'data-act': 'zacHand2', onclick: () => handDlg(ctx, pick, () => dlg.close()) }, '案件を手で足す')),
+      h('details', { id: 'zacAsk' }, h('summary', {}, 'Claude に、ZAC の画面を読んでもらう'),
+        h('p', { class: 'msg' }, 'Chrome を操作できる Claude に、ZAC の案件検索の画面を読んでもらい、答えを上の欄に貼り付けます。ZAC へのログインは、自分で行います。'),
+        h('label', { class: 'fld' }, h('span', { class: 'cap' }, '探す言葉（JOBNo.・客先名・工事名など）'), h('input', { type: 'text', id: 'zacWords', value: v.words, oninput: e => { v.words = e.target.value; try { part.refresh(); } catch { /* 言葉が空のあいだは、前の文のまま */ } } })),
+        part),
+      h('p', { class: 'cap' }, '金額（売上・原価・粗利）とメモは、読みません。選ばなかった案件は、どこにも残しません。このツールから、ZAC へ送るもの・書き込むものはありません。')),
     buttons: [{ label: 'やめる' }]
+  });
+}
+
+// 読んだ案件を受け取る：もう紐づいている現場は内容を新しくし、入れる案件を選んでもらう
+export function takeZac(ctx, pick, list, from, done = () => {}) {
+  if (!list) { toast('JOBNo. と案件名の列が見つかりませんでした。ZAC の案件一覧か、確かめてください。', 'err'); return; }
+  if (!list.length) { toast('見出しだけで、案件がありませんでした。', 'err'); return; }
+  const moved = refreshZac(ctx.store.sites, list);
+  if (moved.length) { for (const m of moved) noteChange(ctx.store, m.site.id); ctx.saveApp(); ctx.render(); }
+  if (list.length === 1 && !moved.length) choose(ctx, pick, list[0], done); else pickZac(ctx, pick, list, moved, from, done);
+}
+
+// 選んだ案件を、現場に入れる画面へ
+function choose(ctx, pick, p, done) {
+  const same = ctx.store.sites.filter(s => s !== ctx.site && [s.info.jobNo.trim(), ...zacMore(s).map(z => z.no)].includes(p.no)).map(siteLabel);
+  pick(ctx, { found: zacFound(p), equip: [], tasks: [], keika: [], todos: [], docs: [], sources: [], notes: [], zac: p,
+    checks: ['工期は、ZAC の売上日・完了日とは違うので、入れません。工期の欄に、手で入れてください。', ...(same.length ? [`この案件は、ほかの現場にも紐づいています：${same.join('、')}`] : [])] }, done);
+}
+
+// Chrome の「ZAC案件取り込み」のボタンから届いた案件を受け取る（同じページの中の知らせだけを聞く。受け取ったら、返事をする）
+export function listenZac(ctx, pick) {
+  addEventListener('message', e => {
+    if (e.source !== window || e.data?.type !== 'sekou-zac') return;
+    const list = cleanZac(e.data.list).filter(p => p.name);
+    postMessage({ type: 'sekou-zac-ok', id: String(e.data.id ?? '') }, '*');
+    if (!list.length) { toast('ZAC の案件を受け取れませんでした。', 'err'); return; }
+    if (ctx.site) ctx.go('info');
+    takeZac(ctx, pick, list, '');
   });
 }
 
 // 案件を選ぶ
 function pickZac(ctx, pick, list, moved, from, done) {
-  const i = ctx.site.info, first = [i.jobNo, i.kyaku].map(x => x.trim()).find(x => x && searchZac(list, x).length) || '';
+  const i = ctx.site?.info || { jobNo: '', kyaku: '' }, first = list.length <= SHOW ? '' : [i.jobNo, i.kyaku].map(x => x.trim()).find(x => x && searchZac(list, x).length) || '';
   const q = h('input', { type: 'text', id: 'zacQ', value: first, 'aria-label': '案件を探す', placeholder: 'JOBNo.・客先名・工事名・担当', oninput: () => draw() });
   const count = h('p', { class: 'cap' }), tb = h('tbody', {});
   const draw = () => {
     const hit = searchZac(list, q.value);
     count.textContent = `${list.length} 件のうち ${hit.length} 件${hit.length > SHOW ? `（番号の新しい ${SHOW} 件を出しています。言葉を足すと、しぼれます）` : ''}`;
-    tb.replaceChildren(...hit.slice(0, SHOW).map(p => h('tr', { 'data-no': p.no, class: p.no === zacOf(ctx.site)?.no ? 'on' : '' },
+    tb.replaceChildren(...hit.slice(0, SHOW).map(p => h('tr', { 'data-no': p.no, class: ctx.site && [zacOf(ctx.site), ...zacMore(ctx.site)].some(z => z?.no === p.no) ? 'on' : '' },
       h('td', { class: 'nw' }, p.no), h('td', {}, p.name, h('small', {}, [...new Set([p.user, p.kyaku])].filter(Boolean).join('／'))),
       h('td', { class: 'nw' }, stageName(p.stage)), h('td', { class: 'nw' }, p.tanto), h('td', { class: 'nw' }, p.juchu ? fmtDate(p.juchu) : ''),
-      h('td', {}, h('button', { 'aria-label': `JOBNo. ${p.no} を選ぶ`, onclick: () => choose(p) }, '選ぶ')))));
-  };
-  const choose = p => {
-    const same = ctx.store.sites.filter(s => s !== ctx.site && s.info.jobNo.trim() === p.no).map(siteLabel);
-    pick(ctx, { found: zacFound(p), equip: [], tasks: [], keika: [], todos: [], docs: [], sources: [], notes: [], zac: p,
-      checks: ['工期は、ZAC の売上日・完了日とは違うので、入れません。工期の欄に、手で入れてください。', ...(same.length ? [`この案件は、ほかの現場にも紐づいています：${same.join('、')}`] : [])] }, () => { dlg.close(); done(); });
+      h('td', {}, h('button', { 'aria-label': `JOBNo. ${p.no} を選ぶ`, onclick: () => choose(ctx, pick, p, () => { dlg.close(); done(); }) }, '選ぶ')))));
   };
   draw();
   const dlg = dialog({

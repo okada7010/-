@@ -24,6 +24,7 @@ import { readyDir, writeTo } from './savedir.js';
 import { startPwa } from './pwa.js';
 import { icon } from './icons.js';
 import * as tabInfo from './tab_info.js';
+import { listenZac } from './zac.js';
 import * as tabSched from './tab_sched.js';
 import * as tabDaily from './tab_daily.js';
 import * as tabTodo from './tab_todo.js';
@@ -536,6 +537,7 @@ async function boot() {
   } catch (e) { console.error(e); }
   renderAll();
   startPwa();
+  listenZac(ctx, tabInfo.inboxPickDlg);   // Chrome の拡張機能から届く ZAC の案件
   if (!db.persistent) toast('このブラウザには保存できない設定です。作ったものは「保存」でファイルにしてください。', 'err');
   // 閉じる・再読み込みの直前：まだ保存していない変更（入力から 400 ミリ秒以内・保存の途中）があれば、すぐ保存しにいき、
   // 保存が終わる前にページが消えないように、ブラウザの「このページを離れますか」を出す（保存が済んでいれば、何も出さない）。
