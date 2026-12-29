@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readZac, zacText, zacFound, zacOf, linkZac, unlinkZac, refreshZac, searchZac, zacPrompt, zacUrl, zacRows } from '../src/core/zac.js';
+import { readZac, zacText, zacFound, zacOf, linkZac, unlinkZac, refreshZac, searchZac, zacPrompt, zacUrl, zacRows, zacMore, addZac, dropZac, setZacUrl, cleanZac } from '../src/core/zac.js';
+import { zacPage, textRows } from '../src/core/zac_page.js';
 import { INFO_FIELDS, newSite, normalizeSite } from '../src/core/model.js';
 import { readInbox } from '../src/core/inbox.js';
 import { labelPairs, parseCSV } from '../src/core/table.js';
@@ -96,4 +97,107 @@ test('現場情報の JOBNo.：案件No（管理No）とは別の欄に入る。
   assert.deepEqual(labelPairs([['JOBNo.', '9000001'], ['管理No', 'E26-001']], INFO_FIELDS), { jobNo: '9000001', ankenNo: 'E26-001' });
   assert.deepEqual(readInbox('■ JOBNo.（ZAC）：9000001\n■ 案件No：E26-001').found, { jobNo: '9000001', ankenNo: 'E26-001' });
   const s = newSite(); linkZac(s, list()[0]); const n = siteFromTemplate(s, {}); assert.equal(n.info.jobNo, ''); assert.equal(n.zac, undefined);
+});
+
+// ── 画面から読む（Ver1.52）。画面の形は架空
+test('ZAC の画面：一覧の画面。並べ替えの印が付いた見出しと、一覧の外の表は、じゃまにならない', () => {
+  const r = zacPage([['案件検索'], ['JOBNo./案件名', ''], ['検索', 'クリア'], ['', 'JOBNo.▼', '案件名▲', 'エンドユーザー', '進捗', '売上金額'],
+    ['', '9000001', '見本_第二倉庫_ソータ_改造', '見本', '受注', '1,234,567'], ['', '9000002', '点検', '見本', '引合承認済', '1'], ['', '合計', '', '', '', '2'], ['1 / 3 ページ']]);
+  assert.deepEqual(r.list.map(p => [p.no, p.name, p.user, p.stage]), [['9000001', '見本_第二倉庫_ソータ_改造', '見本', '受承'], ['9000002', '点検', '見本', '引承']]);
+  assert.ok(!/1234567|1,234/.test(JSON.stringify(r)));
+});
+
+test('ZAC の画面：案件の画面。見出しの右・下・「見出し：値」のどれでも読む。空の欄に、となりの見出しを入れない', () => {
+  const want = { no: '9000001', name: 'サンプル物流_第一物流センター_自動倉庫_点検', user: 'サンプル物流', kyaku: 'サンプル商事', tanto: '営業 四郎', stage: '受承', juchuY: '2026-12-01', juchu: '', uriageY: '2027-01-29' };
+  const side = [['案件基本'], ['JOB No.', '9000001', '旧JOBNo.', '1234'], ['案件名 必須', 'ｻﾝﾌﾟﾙ物流_第一物流センター_自動倉庫_点検'], ['クライアント（エンドユーザー）', 'サンプル物流', '得意先（代理店）', 'サンプル商事'], ['請求先', '見本商事'],
+    ['営業担当者', '営業 四郎', '進捗', '受注承認済'], ['受注予定日', '2026/12/01', '受注日', '', '売上予定日', '2027/01/29(金)'], ['受注金額', '1,234,567']];
+  const pick = l => Object.fromEntries(Object.keys(want).map(k => [k, l[0][k]]));
+  assert.deepEqual(pick(zacPage(side).list), want);
+  assert.deepEqual(pick(zacPage(side.flat().map(x => [x])).list), want, '1つずつの行');
+  assert.deepEqual(pick(zacPage([['JOB No.：9000001'], ['案件名：サンプル物流_第一物流センター_自動倉庫_点検'], ['エンドユーザー: サンプル物流'], ['得意先：サンプル商事'], ['営業担当：営業 四郎'], ['進捗：受注'], ['受注予定日：2026/12/1'], ['受注日：'], ['売上予定日：2027/1/29']]).list), want);
+  assert.deepEqual(pick(zacPage([['JOBNo.', '案件名', '進捗'], ['9000001', want.name, '受承'], ['エンドユーザー', '得意先', '営業担当者'], ['サンプル物流', 'サンプル商事', '営業 四郎'], ['受注予定日', '受注日', '売上予定日'], ['2026/12/1', '', '2027/1/29']]).list), want, '見出しの下に値');
+  assert.ok(!/1,234|見本商事/.test(JSON.stringify(zacPage(side))));
+});
+
+test('ZAC の画面：読めないときは、見つかった見出しだけを知らせる（値は出さない）', () => {
+  assert.deepEqual(zacPage([['案件名', 'ひみつの工事'], ['進捗', '受注']]), { list: null, labels: ['案件名', '進捗'] });
+  assert.deepEqual(zacPage([['日報'], ['作業']]), { list: null, labels: [] });
+  assert.equal(zacPage([['JOBNo.', '案件名'], ['検索', '']]).list, null, '検索の欄だけの画面は、案件ではない');
+});
+
+test('ZAC の画面：文字だけの貼り付け（タブ・改行）', () => {
+  assert.equal(zacPage(textRows('案件基本\r\nJOBNo.\t9000001\r\n案件名\t見本の工事\r\n')).list[0].name, '見本の工事');
+});
+
+test('ZAC の案件：無い列は、前に読んだ内容を消さない。リンクは、読み直しても残る', () => {
+  const s = newSite(); linkZac(s, { ...list()[0], url: 'https://zac.example.com/a/1' }, '2026-12-01');
+  const [r] = refreshZac([s], readZac([['JOBNo.', '案件名', '進捗'], ['9000001', '新しい名前', '売確']]), '2026-12-29');
+  assert.deepEqual(r.diffs.map(d => d.label), ['案件名', '進捗']);
+  assert.deepEqual([zacOf(s).user, zacOf(s).url, zacOf(s).at], ['サンプル物流', 'https://zac.example.com/a/1', '2026-12-29']);
+  linkZac(s, list()[1]); assert.equal(zacOf(s).url, '', '別の案件に替えたら、リンクは引き継がない');
+});
+
+test('ZAC の案件：1つの現場に、案件を足せる。読み直しは足した案件にも効く。主の案件をはずすと、次の案件が主になる', () => {
+  const [a, b, c] = list(), s = newSite();
+  addZac(s, a, '2026-12-01'); assert.equal(s.info.jobNo, '9000001', '最初の1つは、主の案件になる');
+  addZac(s, b, '2026-12-01'); addZac(s, c, '2026-12-01'); addZac(s, { ...b, name: '直した名前' }, '2026-12-02'); addZac(s, a, '2026-12-02');
+  assert.deepEqual([s.info.jobNo, zacMore(s).map(z => [z.no, z.name])], ['9000001', [['9000002', '直した名前'], ['9000003', '見本_第二倉庫_ソータ改造']]]);
+  const back = normalizeSite(JSON.parse(JSON.stringify(s))); assert.deepEqual(zacMore(back).map(z => z.no), ['9000002', '9000003']);
+  const now = list(); now[1].stage = '受承'; now[1].name = '直した名前';
+  assert.deepEqual(refreshZac([s], now, '2026-12-29')[0].diffs, [{ label: '9000002 の進捗', from: '引合（承認済）', to: '受注' }]);
+  linkZac(s, c); assert.deepEqual([s.info.jobNo, zacMore(s).map(z => z.no)], ['9000003', ['9000002']], '足した案件を主にしたら、二重に持たない');
+  dropZac(s, '9000002'); assert.deepEqual(zacMore(s), []);
+  addZac(s, b); unlinkZac(s); assert.deepEqual([s.info.jobNo, zacOf(s).name, zacMore(s)], ['9000002', 'コンベヤ年間保守', []]);
+  unlinkZac(s); assert.deepEqual([s.info.jobNo, s.zac, s.zacMore], ['', undefined, undefined]);
+  assert.equal(normalizeSite({ zacMore: 'x' }).zacMore, undefined);
+  addZac(s, a); addZac(s, b); assert.equal(siteFromTemplate(s, {}).zacMore, undefined);
+});
+
+test('ZAC の案件：リンクを張る。https だけ。番号だけの現場にも張れる。空にすると外れる', () => {
+  const s = newSite(); s.info.jobNo = '9000001';
+  assert.equal(setZacUrl(s, '9000001', 'javascript:alert(1)'), false); assert.equal(s.zac, undefined);
+  assert.equal(setZacUrl(s, '9000001', ' https://zac.example.com/a?id=1 '), true);
+  assert.deepEqual([zacOf(s).url, zacRows(s), zacOf(s).at], ['https://zac.example.com/a?id=1', [], '']);
+  addZac(s, list()[1]); setZacUrl(s, '9000002', 'https://zac.example.com/b'); assert.equal(zacMore(s)[0].url, 'https://zac.example.com/b');
+  setZacUrl(s, '9000002', ''); assert.equal(zacMore(s)[0].url, '');
+  assert.equal(normalizeSite({ info: { jobNo: '1' }, zac: { no: '1', url: 'javascript:alert(1)' } }).zac.url, '');
+});
+
+test('ZAC の案件：ボタンから届いた内容は、決まった項目だけにする', () => {
+  assert.deepEqual(cleanZac([{ no: ' 9000001 ', name: '工事', stage: '受注', juchu: '2026/12/8', kin: '100', url: 'http://x.example.com', naiyo: '見積 100万円' }, { no: '' }, null, 'x', { no: { a: 1 } }]),
+    [{ no: '9000001', name: '工事', stage: '受承', juchu: '2026-12-08', url: '', naiyo: '' }]);
+  assert.deepEqual(cleanZac('x'), []);
+});
+
+// 案件の画面の上の見出し：「進捗の印」「番号 案件名」「営業担当者 社員番号 名前 売上予定日 …」。JOBNo. という見出しは無い
+const HEADING = ['受承', '9000001 サンプル物流第一工場 保全工事＋更新'], SUBLINE = '営業担当者 1007 営業 四郎 売上予定日 2027/01/31 売上金額 12,345,678 与信残高 9,876,543';
+test('ZAC の画面：案件の画面の、上の見出しから読む（どのタブでも。金額は読まない）', () => {
+  const rest = [['案件基本'], ['利益計画'], ['売上項目', '売上進捗', '売上予定日', '売上区分'], ['001 保全工事', '未計上', '2027/03/31', '001 その他'], ['2026年12月', '4,314,190']];
+  const want = { no: '9000001', name: 'サンプル物流第一工場 保全工事＋更新', stage: '受承', tanto: '営業 四郎', uriageY: '2027-01-31' };
+  const forms = {
+    '見出しが1つずつ': [[HEADING[0]], [HEADING[1]], ['営業担当者', '1007 営業 四郎', '売上予定日', '2027/01/31', '売上金額', '12,345,678']],
+    '番号と名前が別': [[HEADING[0], '9000001', 'サンプル物流第一工場 保全工事＋更新'], ['営業担当者', '1007 営業 四郎', '売上予定日', '2027/01/31']],
+    '文字だけ': [[HEADING[0]], [HEADING[1]], [SUBLINE]],
+    '全部1行': [[HEADING.join(' '), SUBLINE]]
+  };
+  for (const [k, rows] of Object.entries(forms)) assert.deepEqual(zacPage([['進捗'], ...rows, ...rest]).list, [want], k);
+  assert.ok(!/12,345|9,876|4,314/.test(JSON.stringify(zacPage([...forms['文字だけ'], ...rest]))));
+});
+
+test('ZAC の画面：案件基本のタブでは、上の見出しに、下の項目を足して読む', () => {
+  const [p] = zacPage([[HEADING[0]], [HEADING[1]], [SUBLINE], ['エンドユーザー', 'サンプル物流'], ['得意先', ''], ['受注予定日', '2026/12/01']]).list;
+  assert.deepEqual([p.no, p.user, p.juchuY, p.tanto, 'kyaku' in p], ['9000001', 'サンプル物流', '2026-12-01', '営業 四郎', false], '空の欄は持たない（前に読んだ内容を消さない）');
+});
+
+test('ZAC の画面：上の見出しに見えるものが2つある画面は、案件1つとして読まない', () => {
+  assert.equal(zacPage([['受承'], ['9000001 見本の工事'], ['営業担当者 1007 営業 四郎'], ['受承'], ['9000002 見本の点検'], ['営業担当者 1007 営業 四郎']]).list, null);
+  assert.equal(zacPage([['1234567 電話'], ['予定表']]).list, null, '営業担当者が無い');
+  assert.equal(zacPage([['番号／案件名', '営業担当者'], ['9000001 見本の工事', '営業 四郎', '受承'], ['9000002 見本の点検', '営業 五郎', '受承']]).list, null, '見出しの分からない一覧');
+});
+
+test('ZAC の案件：「…工場 工事名」の案件名は、現場名と工事名称に分ける', () => {
+  const f = name => { const x = zacFound({ no: '1', name }); return [x.genba, x.koji]; };
+  assert.deepEqual(f('サンプル物流第一工場 保全工事＋更新'), ['サンプル物流第一工場', '保全工事＋更新']);
+  assert.deepEqual(f('見本物流センター　コンベヤ 点検'), ['見本物流センター', 'コンベヤ 点検']);
+  assert.deepEqual(f('自動倉庫 点検'), [undefined, '自動倉庫 点検']);
 });

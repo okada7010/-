@@ -865,11 +865,19 @@ if (part(2)) {
   // 全部の現場をまとめて保存・元に戻す
   const nSites = await p.evaluate(() => window.__sekou.ctx.store.sites.length);
   assert.equal(nSites, 2);
-  const [dz] = await Promise.all([p.waitForEvent('download'), p.click('#side [data-act="saveAll"]')]);
+  await p.evaluate(() => { window.__sekou.ctx.store.sender = '施工 花子'; window.__sekou.setPrefs({ tone: 'green' }); });
+  const [dz] = await Promise.all([p.waitForEvent('download', { timeout: 60000 }), p.click('#side [data-act="saveAll"]')]);
   assert.match(dz.suggestedFilename(), /^施工管理資料_全現場_\d{8}\.zip$/);
   const zp = join(tmp, 'all9.zip'); await dz.saveAs(zp);
   const all = await unpackAny(readFileSync(zp));
   assert.deepEqual([all.kind, all.items.length], ['all', 2]);
+  // Ver1.55：資料の Excel・PDF と設定も入る。開いていない現場の分も。まっさらな PC で開くと、設定も戻る
+  const inZip = Object.values((await JSZip.loadAsync(readFileSync(zp))).files).filter(f => !f.dir), docIn = n => inZip.filter(f => f.name.startsWith(`資料/00${n}_`));
+  for (const n of [1, 2]) for (const x of ['.pdf', '.xlsx']) assert.ok(docIn(n).some(f => f.name.endsWith(x)), `${n} 番目の現場の ${x} が無い：${inZip.map(f => f.name)}`);
+  assert.equal(all.app.sender, '施工 花子'); assert.equal(all.app.prefs.tone, 'green');
+  { const cN = await browser.newContext({ locale: 'ja-JP', timezoneId: 'Asia/Tokyo' }), q = await cN.newPage(); await q.goto(url); await q.waitForFunction(() => window.__sekou);
+    const [fc] = await Promise.all([q.waitForEvent('filechooser'), q.click('#side [data-act="open"]')]); await fc.setFiles(zp); await q.locator('.modal .foot button', { hasText: '読み込む' }).click();
+    await q.waitForFunction(() => window.__sekou.ctx.store.sites.length === 2); assert.equal(await q.evaluate(() => window.__sekou.ctx.store.sender), '施工 花子'); assert.equal(await q.evaluate(() => document.documentElement.dataset.tone), 'green'); await cN.close(); }
   await p.click('#side [data-act="delSite"]'); await pdlg().locator('.foot button', { hasText: '削除する' }).click();
   await p.waitForFunction(() => window.__sekou.ctx.store.sites.length === 1);
   await p.evaluate(() => { window.__sekou.ctx.site.info.biko = '消える前の内容'; });
@@ -901,7 +909,7 @@ if (part(2)) {
   const A = await open();
   await A.click('#side [data-act="newSite"]');
   await addDoc(A, 'old.txt', 'OLD'); assert.match(await flushed(A), /保存済み/);
-  const [dAll] = await Promise.all([A.waitForEvent('download'), A.click('#side [data-act="saveAll"]')]);
+  const [dAll] = await Promise.all([A.waitForEvent('download', { timeout: 60000 }), A.click('#side [data-act="saveAll"]')]);
   const zOld = join(tmp, 'all9r.zip'); await dAll.saveAs(zOld);
   const fNew = await addDoc(A, 'new.txt', 'NEW'); assert.match(await flushed(A), /保存済み/);
   const B = await open();                                                                   // B は、new.txt まで知っている
@@ -2351,9 +2359,9 @@ if (part(3)) {
   // 保存先のフォルダ：「保存」で、決めたフォルダに直接書く。やめると、ダウンロードに戻る
   await goTab('set'); await g.click('[data-act="dirPick"]'); await g.waitForSelector('#saveDir >> text=保存先'); await st(() => window.__sekou.setPrefs({ ask: 'off' }));
   const list = () => st(async () => { const d = await (await navigator.storage.getDirectory()).getDirectoryHandle('保存先'), o = []; for await (const [k, v] of d.entries()) o.push([k, (await v.getFile()).size]); return o; });
-  await g.reload(); await g.waitForFunction(() => window.__sekou); await g.click('[data-act="save"]'); await g.waitForSelector('.toast >> text=「保存先」フォルダ', { timeout: 60000 }); await g.click('[data-act="saveAll"]'); await g.waitForSelector('.toast >> text=全部の現場');
+  await g.reload(); await g.waitForFunction(() => window.__sekou); await g.click('[data-act="save"]'); await g.waitForSelector('.toast >> text=「保存先」フォルダ', { timeout: 60000 }); await g.click('[data-act="saveAll"]'); await g.waitForSelector('.toast >> text=全部の現場', { timeout: 60000 });
   const fs = await list(); assert.equal(fs.length, 2); assert.ok(fs.every(x => /\.zip$/.test(x[0]) && x[1] > 1000), JSON.stringify(fs));
-  await goTab('set'); await g.click('[data-act="dirClear"]'); await Promise.all([g.waitForEvent('download'), g.click('[data-act="saveAll"]')]);
+  await goTab('set'); await g.click('[data-act="dirClear"]'); await Promise.all([g.waitForEvent('download', { timeout: 60000 }), g.click('[data-act="saveAll"]')]);
   // アプリとして使う：電波のない所でも開ける
   assert.equal(await g.locator('link[rel=manifest]').count(), 1); await st(() => navigator.serviceWorker.ready); const man = await (await c.request.get(base + 'manifest.webmanifest')).json(); assert.equal(man.display, 'standalone'); assert.equal(man.icons.length, 2);
   await g.reload(); await c.setOffline(true); srv.closeAllConnections(); await new Promise(r => srv.close(r)); await g.goto(base + '?a=1'); await g.waitForFunction(() => window.__sekou); assert.equal(await nd(), n0);
@@ -2553,7 +2561,7 @@ if (part(4)) {
   await g.click('#undoBtn'); assert.deepEqual(await state(), s0); await g.click('#redoBtn'); assert.equal((await state()).no, '9000001');
 
   // 新しい現場を作って入れる（貼り付けから）。もう紐づいている現場は、内容が新しくなる
-  await g.click('[data-act="zacLink"]'); await g.fill('#zacWords', '見本運輸'); await g.click('[data-act="zacCopy"]'); assert.ok((await clip()).includes('探す言葉：見本運輸'));
+  await g.click('[data-act="zacLink"]'); await g.click('#zacAsk summary'); await g.fill('#zacWords', '見本運輸'); await g.click('[data-act="zacCopy"]'); assert.ok((await clip()).includes('探す言葉：見本運輸'));
   await g.fill('#zacText', '見つかりました。\n```csv\n' + csv('受承') + '```'); await g.click('[data-act="zacRead"]');
   assert.match(await g.locator('#zacMoved').innerText(), /進捗 引合（承認済） → 受注/); await shot('zac_moved'); await g.fill('#zacQ', '9000001'); await g.click('#zacList tbody button');
   await g.locator('.modal').last().getByText('新しい現場を作って入れる').click(); await press('紐づける'); await gone();
@@ -2571,6 +2579,77 @@ if (part(4)) {
   await g.click('[data-act="zacUnlink"]'); assert.deepEqual(await state().then(x => [x.no, x.ky, x.st]), ['', '見本運輸', undefined]);
   assert.deepEqual(sent, []); await c.close();
   ok('ZAC の案件一覧を読み、JOBNo. で現場と紐づける（いまの現場・新しい現場・読み直し・はずす）。金額は読まない。外へは送らない');
+}
+
+// Ver1.52：ZAC の画面の貼り付け・Chrome のボタンからの受け取り・リンク・案件を足す
+if (part(4)) {
+  const c = await browser.newContext({ viewport: { width: 1360, height: 900 }, locale: 'ja-JP', timezoneId: 'Asia/Tokyo' });
+  const g = await c.newPage(); g.setDefaultTimeout(9000); g.on('pageerror', e => errors.push('v152: ' + e.message));
+  const sent = []; g.on('request', r => { if (/^https?:/.test(r.url())) sent.push(r.url()); });
+  await g.goto(url); await g.waitForFunction(() => window.__sekou);
+  const press = name => g.locator('.modal').last().getByRole('button', { name, exact: true }).last().click(), gone = () => g.waitForFunction(() => !document.querySelector('.modal'));
+  const shot = n => g.screenshot({ path: `${process.env.SHOT || '/tmp'}/${n}.png` });
+  const state = () => g.evaluate(() => { const { site, store } = window.__sekou.ctx; return { n: store.sites.length, no: site.info.jobNo, ky: site.info.kyaku, ge: site.info.genba, st: site.zac?.stage, url: site.zac?.url, more: (site.zacMore || []).map(z => z.no) }; });
+  const paste = (html, text) => g.evaluate(([a, b]) => { const d = new DataTransfer(); if (a) d.setData('text/html', a); d.setData('text/plain', b); const t = document.getElementById('zacText'); t.focus(); if (t.dispatchEvent(new ClipboardEvent('paste', { clipboardData: d, bubbles: true, cancelable: true }))) { t.value = b; t.dispatchEvent(new Event('input')); } }, [html, text || '（文字）']);
+  const send = list => g.evaluate(l => new Promise(ok => { addEventListener('message', function f(e) { if (e.data?.type === 'sekou-zac-ok') { removeEventListener('message', f); ok(e.data.id); } }); postMessage({ type: 'sekou-zac', id: '7', list: l }, '*'); }), list);
+
+  // 現場が1つも無いときに届いたら、新しい現場を作る。決まった項目のほか（金額）と、使えない URL は受け取らない
+  assert.equal(await send([{ no: '9000001', name: 'サンプル物流_第一物流センター_自動倉庫_点検', user: 'サンプル物流', stage: '受注承認済', url: 'https://zac.example.com/a?id=1', kin: '1234567' }]), '7');
+  await g.locator('#zacPicked').waitFor(); assert.equal(await g.locator('[name="inboxTo"]').count(), 0); await press('紐づける'); await gone();
+  assert.deepEqual(await state(), { n: 1, no: '9000001', ky: 'サンプル物流', ge: '第一物流センター', st: '受承', url: 'https://zac.example.com/a?id=1', more: [] });
+  assert.equal(await g.locator('[data-act="zacCase"]').getAttribute('href'), 'https://zac.example.com/a?id=1'); assert.ok(!(await g.evaluate(() => JSON.stringify(window.__sekou.ctx.store))).includes('1234567'));
+
+  // Ver1.54：読む画面から、ZAC へ飛べる。URL は、はじめの1回だけ貼り付ける
+  await g.context().route('https://zac.example.com/**', r => r.fulfill({ contentType: 'text/html', body: 'zac' }));
+  await g.click('[data-act="zacLink"]'); await g.locator('.modal [data-act="zacHome"]').click(); await g.getByLabel('ZAC の URL').fill('javascript:alert(1)'); await press('覚えて、ZAC を開く');
+  await g.locator('.toast', { hasText: 'https:// で始まる URL' }).waitFor(); await g.getByLabel('ZAC の URL').fill('https://zac.example.com/top'); await shot('zac4_url');
+  const [tab] = await Promise.all([g.context().waitForEvent('page'), press('覚えて、ZAC を開く')]); await tab.waitForURL('https://zac.example.com/top'); assert.equal(await tab.evaluate(() => window.opener), null); await tab.close();
+  assert.equal(await g.locator('.modal [data-act="zacOpen"]').getAttribute('href'), 'https://zac.example.com/top', '2回目からは、すぐ飛べる'); assert.equal(await g.locator('.modal [data-act="zacHome"]').count(), 0); await shot('zac4_dlg');
+  await press('やめる'); await gone(); assert.equal(await g.locator('#infoZac [data-act="zacOpen"]').getAttribute('href'), 'https://zac.example.com/top'); assert.equal(await g.evaluate(() => window.__sekou.ctx.store.zacUrl), 'https://zac.example.com/top');
+
+  // 案件の画面の貼り付け：割り付けの表・見出しと値の組・dl。はじめは「案件を足す」。いまの内容は変わらない
+  const page = `<div><h1>案件基本</h1><table><tr><td><table><tr><th>JOB No.</th><td><b>9000002</b></td><th>旧JOBNo.</th><td></td></tr><tr><th><span>案件名</span><span>必須</span></th><td colspan="3">見本運輸_第二倉庫_コンベヤ_ﾛｰﾗｰ交換</td></tr></table></td></tr></table>
+    <div class="r"><div>クライアント（エンドユーザー）</div><div>見本運輸</div></div><div><label>営業担当者</label><span>営業 四郎</span></div><dl><dt>進捗</dt><dd>引合承認済</dd><dt>受注日</dt><dd></dd><dt>受注予定日</dt><dd>2027/1/15</dd></dl><p>受注金額</p><p>7,654,321</p><script>x</script></div>`;
+  await g.click('[data-act="zacLink"]'); await shot('zac2_dlg'); await paste(page); await g.locator('#zacPicked').waitFor(); await shot('zac2_add'); assert.ok(!(await g.locator('.modal').last().innerText()).includes('null'));
+  assert.equal(await g.locator('[name="inboxTo"]:checked').getAttribute('value'), 'add'); await press('紐づける'); await gone();
+  assert.deepEqual(await state().then(s => [s.n, s.no, s.ky, s.more]), [1, '9000001', 'サンプル物流', ['9000002']]);
+  assert.deepEqual(await g.evaluate(() => { const z = window.__sekou.ctx.site.zacMore[0]; return [z.name, z.user, z.tanto, z.stage, z.juchu, z.juchuY]; }), ['見本運輸_第二倉庫_コンベヤ_ローラー交換', '見本運輸', '営業 四郎', '引承', '', '2027-01-15']);
+
+  // 一覧の貼り付け（role で組んだ表）。紐づいている案件は、足した案件も新しくなる
+  const row = (r, a) => `<div role="row">${a.map(x => `<div role="${r}"><div>${x}</div></div>`).join('')}</div>`;
+  await g.click('[data-act="zacLink"]'); await paste(`<div role="grid">${row('columnheader', ['', 'JOBNo.', '<button>案件名</button>', '進捗<button>並べ替え</button>'])}${row('gridcell', ['', '<a href="#">9000002</a>', '見本運輸_第二倉庫_コンベヤ_ローラー交換', '受注承認済'])}${row('gridcell', ['', '9000003', '見本の点検', '引合未承認'])}</div>`);
+  assert.match(await g.locator('#zacMoved').innerText(), /9000002 の進捗 引合（承認済） → 受注/); await press('更新だけで終わる'); await gone();
+  assert.match(await g.locator('#zacMore').innerText(), /9000002[\s\S]*受注/);
+
+  // 本物の案件の画面の形：JOBNo. の見出しは無く、上に「進捗の印・番号 案件名・営業担当者…」がある
+  await g.click('[data-act="zacLink"]'); await paste('<header><input placeholder="JOBNo. / 案件名 を入力"></header><nav><a>案件検索</a></nav><div class="h"><div><span>受承</span></div><div><h1>9000006 サンプル物流第一工場　保全工事＋更新</h1><ul><li><span>営業担当者</span> 1007 営業　四郎</li><li><span>売上予定日</span> 2027/01/31</li><li><span>売上金額</span> 12,345,678</li></ul></div></div><table><tr><th>売上項目</th><th>売上進捗</th><th>売上予定日</th></tr><tr><td>001 保全</td><td>未計上</td><td>2027/03/31</td></tr></table>');
+  await g.locator('#zacPicked').waitFor(); await press('紐づける'); await gone();
+  assert.deepEqual(await g.evaluate(() => { const z = window.__sekou.ctx.site.zacMore.find(x => x.no === '9000006'); return [z.name, z.tanto, z.stage, z.uriageY]; }), ['サンプル物流第一工場 保全工事＋更新', '営業 四郎', '受承', '2027-01-31']);
+  await g.evaluate(() => { const s = window.__sekou.ctx.site; s.zacMore = s.zacMore.filter(z => z.no !== '9000006'); });
+
+  // 読めない画面：見つかった見出しだけを知らせ、貼った文は残す。文字だけの貼り付けも読む
+  await g.click('[data-act="zacLink"]'); await paste('<p>案件名</p><p>ひみつの工事</p>', '案件名\nひみつの工事'); await g.click('[data-act="zacRead"]');
+  assert.match(await g.locator('.toast', { hasText: '読み取れませんでした' }).innerText(), /見つかった見出し：案件名/); assert.equal(await g.inputValue('#zacText'), '案件名\nひみつの工事');
+  await g.fill('#zacText', 'JOBNo.\t9000004\n案件名\t見本の改造'); await g.click('[data-act="zacRead"]'); assert.match(await g.locator('#zacPicked').innerText(), /9000004/); await press('戻る'); await press('やめる'); await gone();
+
+  // 手で足す → リンクを張る（https だけ）→ はずす
+  await g.click('[data-act="zacHand"]'); await press('次へ'); await g.locator('.toast', { hasText: 'JOBNo. と案件名を入れて' }).waitFor(); const d = g.locator('.modal').last();
+  await d.getByLabel('JOBNo.').fill('９０００００５'); await d.getByLabel('案件名').fill('追加工事'); await d.getByLabel('進捗').selectOption({ label: '受注' }); await shot('zac2_hand'); await press('次へ'); await press('紐づける'); await gone();
+  assert.deepEqual((await state()).more, ['9000002', '9000005']);
+  await g.click('[data-act="zacUrl"][data-no="9000005"]'); await g.getByLabel('案件の画面の URL').fill('javascript:alert(1)'); await press('リンクを張る'); await g.locator('.toast', { hasText: 'https:// で始まる URL' }).waitFor();
+  await g.getByLabel('案件の画面の URL').fill('https://zac.example.com/a?id=5'); await press('リンクを張る'); await gone();
+  assert.equal(await g.locator('#zacMore tr[data-no="9000005"] a').getAttribute('href'), 'https://zac.example.com/a?id=5'); await g.locator('#infoZac').scrollIntoViewIfNeeded(); await shot('zac2_card');
+  await g.setViewportSize({ width: 390, height: 844 }); await g.locator('#zacMore').scrollIntoViewIfNeeded(); await shot('zac2_sp'); assert.ok(await g.evaluate(() => document.documentElement.scrollWidth - innerWidth) <= 1); await g.setViewportSize({ width: 1360, height: 900 });
+  await g.click('[data-act="zacUnlink"]'); assert.deepEqual(await state().then(s => [s.no, s.more]), ['9000002', ['9000005']]);
+  await g.click('#undoBtn'); assert.deepEqual(await state().then(s => [s.no, s.more]), ['9000001', ['9000002', '9000005']]);
+  await g.click('#zacMore tr[data-no="9000002"] [data-act="zacDrop"]'); assert.deepEqual((await state()).more, ['9000005']);
+  // 入れ替え
+  await send([{ no: '9000006', name: '別の工事' }]); await g.locator('.modal').last().getByText('入れ替える').click(); await press('紐づける'); await gone(); assert.deepEqual(await state().then(s => [s.no, s.more, s.url]), ['9000006', ['9000005'], '']);
+  // 中身の無い知らせ・ほかの枠からの知らせは、何も変えない
+  await send([{ kin: '1' }]); await g.locator('.toast', { hasText: '受け取れませんでした' }).waitFor();
+  await g.evaluate(() => { const f = document.createElement('iframe'); f.srcdoc = '<script>parent.postMessage({type:"sekou-zac",list:[{no:"9000009",name:"x"}]},"*")<\/script>'; document.body.append(f); }); await g.waitForTimeout(400); assert.equal(await g.locator('.modal').count(), 0);
+  assert.deepEqual(sent, []); await c.close();
+  ok('ZAC の画面を貼り付けて読む・Chrome のボタンから受け取る・リンクを張る・案件を足す。外へは送らない');
 }
 
 assert.deepEqual(errors, []);

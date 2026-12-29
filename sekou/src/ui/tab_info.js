@@ -5,7 +5,7 @@ import { INFO_FIELDS, EQUIP_COLS, KEIKA_COLS, siteLabel, newSite, equipFromRows,
 import { readInbox, inboxPrompt, inboxTasks, addKeika, addTodos, addDocs } from '../core/inbox.js';
 import { copyPart } from './ask.js';
 import { zacCard } from './zac.js';
-import { linkZac } from '../core/zac.js';
+import { linkZac, addZac } from '../core/zac.js';
 import { labelPairs, parseDateCell } from '../core/table.js';
 import { infoHtml } from '../core/report.js';
 import { infoXl, IMPORT_SHEET } from '../core/report_xlsx.js';
@@ -143,8 +143,8 @@ export function inboxDlg(ctx, only) {
 }
 
 // 読み取った内容を確かめて、いまの現場か、新しい現場に入れる。r.zac があれば、その案件と紐づける
-function inboxPickDlg(ctx, r, done) {
-  const site = ctx.site, info = site.info, body = h('div', {}), zumen = site.docs.filter(d => d.group === 'zumen').length;
+export function inboxPickDlg(ctx, r, done) {
+  const none = !ctx.site, site = ctx.site || newSite(), info = site.info, body = h('div', {}), zumen = site.docs.filter(d => d.group === 'zumen').length;
   const rows = [
     ...INFO_FIELDS.filter(f => f.k in r.found && !(r.zac && f.k === 'jobNo')).map(f => ({ k: f.k, label: f.label, next: f.type === 'date' ? fmtDate(r.found[f.k]) : r.found[f.k], cur: f.type === 'date' ? fmtDate(info[f.k]) : info[f.k] })),
     r.equip.length && { k: 'equip', label: '設備概要', next: r.equip.map(e => [e.name, e.qty, e.goki, e.memo].filter(Boolean).join('　')).join('\n'), cur: info.equip.length ? `${info.equip.length} 行` : '' },
@@ -153,14 +153,18 @@ function inboxPickDlg(ctx, r, done) {
     r.todos.length && { k: 'todos', label: 'やること（TODO）', add: true, next: r.todos.map(t => [t.content, t.due && `期限 ${fmtDate(t.due)}`, t.memo, t.tanto].filter(Boolean).join('　')).join('\n'), cur: site.todos.length ? `${site.todos.length} 件（残して、足します）` : '' },
     r.docs.length && { k: 'docs', label: '図面・仕様書', add: true, next: r.docs.map(d => [d.type, d.no, d.title || d.file, d.rev, d.date && fmtDate(d.date)].filter(Boolean).join('　')).join('\n'), cur: zumen ? `${zumen} 件（残して足す）` : '' },
   ].filter(Boolean);
-  let fresh = false, on;
+  // 入れる先：new 新しい現場／now いまの現場（ZAC の案件なら、主の案件にする）／add いまの現場に、案件を足す
+  const other = r.zac && !none && info.jobNo.trim() && info.jobNo.trim() !== r.zac.no;
+  let to = none ? 'new' : other ? 'add' : 'now', on;
+  const isNew = () => to === 'new';
   // いまの現場に入れるときは、まだ空の項目と、足すだけの項目に、はじめからチェックを付ける
-  const reset = () => { on = new Set(rows.filter(x => fresh || x.add || !x.cur).map(x => x.k)); };
+  const reset = () => { on = new Set(rows.filter(x => isNew() || x.add || !x.cur).map(x => x.k)); };
   const list = (title, items) => (items.length ? [h('h4', {}, title), h('ul', { class: 'msg' }, items.map(t => h('li', {}, t)))] : []);
-  const where = (label, val) => h('label', {}, h('input', { type: 'radio', name: 'inboxTo', checked: fresh === val, onchange: () => { fresh = val; reset(); draw(); } }), ' ' + label);
+  const where = (label, val) => h('label', {}, h('input', { type: 'radio', name: 'inboxTo', value: val, checked: to === val, onchange: () => { to = val; reset(); draw(); } }), ' ' + label);
   function draw() {
-    body.replaceChildren(
-      h('div', { class: 'radios' }, where(`いまの現場（${siteLabel(site)}）に入れる`, false), where('新しい現場を作って入れる', true)),
+    const fresh = isNew(), name = siteLabel(site);
+    body.replaceChildren(...[
+      none ? h('p', { class: 'msg' }, '新しい現場を作って入れます。') : h('div', { class: 'radios' }, ...(other ? [where(`いまの現場（${name}）に、案件を足す`, 'add'), where(`いまの現場の案件（${info.jobNo.trim()}）と入れ替える`, 'now')] : [where(`いまの現場（${name}）に入れる`, 'now')]), where('新しい現場を作って入れる', 'new')),
       r.zac ? h('p', { class: 'msg', id: 'zacPicked' }, '紐づける案件：', h('b', {}, `${r.zac.no}　${r.zac.name}`)) : null,
       h('p', { class: 'msg' }, fresh ? '入れる項目に、チェックを付けてください。いまの現場は変わりません。' : '入れる項目に、チェックを付けてください。はじめは、まだ空の項目と、足すだけの項目に付けてあります。もう入っている項目は、チェックを付けると置き換わります。'),
       h('table', { class: 'edit view hkd', id: 'inboxList' },
@@ -169,27 +173,28 @@ function inboxPickDlg(ctx, r, done) {
           h('td', { class: 'ck' }, h('input', { type: 'checkbox', 'aria-label': `${x.label} を取り込む`, checked: on.has(x.k), onchange: e => { e.target.checked ? on.add(x.k) : on.delete(x.k); } })),
           h('td', { class: 'nm' }, x.label), h('td', {}, x.next), fresh ? null : h('td', { class: 'now' }, x.cur || '（空欄）'))))),
       ...list('確認すること', [...r.checks, ...r.notes]), ...list('出どころ', r.sources),
-      r.zac ? null : h('p', { class: 'cap' }, `${r.tasks.length ? '工程は、新しい工程表として入ります（いまある工程表は変わりません）。' : ''}取り込む前に、元のメール・Teams・資料と見比べてください。「確認すること」と「出どころ」は、保存されません。`));
+      r.zac ? null : h('p', { class: 'cap' }, `${r.tasks.length ? '工程は、新しい工程表として入ります（いまある工程表は変わりません）。' : ''}取り込む前に、元のメール・Teams・資料と見比べてください。「確認すること」と「出どころ」は、保存されません。`)
+    ].filter(Boolean));
   }
   reset(); draw();
   dialog({
     title: r.zac ? 'ZAC の案件と紐づける' : '読み取った内容を確かめる', wide: true, body,
     buttons: [{ label: '戻る' }, { label: r.zac ? '紐づける' : '取り込む', primary: true, onClick: () => {
       if (!on.size && !r.zac) { toast('入れる項目に、チェックを付けてください。', 'err'); return false; }
-      const to = fresh ? newSite() : site;
+      const fresh = isNew(), dst = fresh ? newSite() : site;
       if (!fresh) ctx.step();
-      if (r.zac) linkZac(to, r.zac);
+      if (r.zac) (to === 'add' ? addZac : linkZac)(dst, r.zac);
       for (const k of on) {
-        if (k === 'equip') to.info.equip = r.equip;
-        else if (k === 'tasks') to.schedules.push(inboxTasks(r.tasks));
-        else if (k === 'keika') addKeika(to, r.keika);
-        else if (k === 'todos') addTodos(to, r.todos);
-        else if (k === 'docs') addDocs(to, r.docs, to.info.tanto);
-        else to.info[k] = r.found[k];
+        if (k === 'equip') dst.info.equip = r.equip;
+        else if (k === 'tasks') dst.schedules.push(inboxTasks(r.tasks));
+        else if (k === 'keika') addKeika(dst, r.keika);
+        else if (k === 'todos') addTodos(dst, r.todos);
+        else if (k === 'docs') addDocs(dst, r.docs, dst.info.tanto);
+        else dst.info[k] = r.found[k];
       }
       done();
-      if (fresh) ctx.addSite(to); else { ctx.save(); ctx.refreshTop(); ctx.render(); }
-      toast(r.zac ? `JOBNo. ${r.zac.no} と紐づけました。${on.size ? `${on.size} 項目を入れました。` : ''}` : `${on.size} 項目を取り込みました。${on.has('tasks') ? '工程は「工程表」に入っています。' : ''}${on.has('todos') ? 'やることは「TODO」に入っています。' : ''}${on.has('docs') ? '図面・仕様書は、台帳に「ファイル待ち」で入っています。' : ''}`);
+      if (fresh) ctx.addSite(dst); else { ctx.save(); ctx.refreshTop(); ctx.render(); }
+      toast(r.zac ? `JOBNo. ${r.zac.no} ${to === 'add' ? 'を足しました' : 'と紐づけました'}。${on.size ? `${on.size} 項目を入れました。` : ''}` : `${on.size} 項目を取り込みました。${on.has('tasks') ? '工程は「工程表」に入っています。' : ''}${on.has('todos') ? 'やることは「TODO」に入っています。' : ''}${on.has('docs') ? '図面・仕様書は、台帳に「ファイル待ち」で入っています。' : ''}`);
     } }]
   });
 }

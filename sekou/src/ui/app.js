@@ -24,13 +24,15 @@ import { readyDir, writeTo } from './savedir.js';
 import { startPwa } from './pwa.js';
 import { icon } from './icons.js';
 import * as tabInfo from './tab_info.js';
+import { listenZac } from './zac.js';
 import * as tabSched from './tab_sched.js';
 import * as tabDaily from './tab_daily.js';
 import * as tabTodo from './tab_todo.js';
 import { renderDocs } from './tab_docs.js';
 import { renderHelp } from './help.js';
 import * as tabSet from './tab_set.js';
-import { prefs, setPrefs, watchPrefs } from './theme.js';
+import { prefs, prefsSaved, setPrefs, watchPrefs } from './theme.js';
+import { appOf, fillApp } from '../core/appset.js';
 import { buildDocs } from './bundle.js';
 
 const TABS = [
@@ -166,7 +168,7 @@ function renderTop() {
   clear(document.getElementById('sideFoot')).append(
     h('span', { class: 'cap' }, '現場ファイル'),
     h('button', { 'data-act': 'open', title: '保存した現場ファイル（zip）を読み込む', onclick: openSite }, '開く'),
-    h('button', { 'data-act': 'saveAll', disabled: !store.sites.length, title: 'このブラウザにある全部の現場を、取り込んだファイルごと1つの zip に書き出す（バックアップ用）。「開く」で元に戻せます', onclick: saveAll }, '全現場を保存'),
+    h('button', { 'data-act': 'saveAll', disabled: !store.sites.length, title: 'このブラウザにある全部の現場を、取り込んだファイル・資料の Excel と PDF・設定ごと、1つの zip に書き出す（バックアップ用）。「開く」で元に戻せます', onclick: saveAll }, '全現場を保存'),
     h('button', { 'data-act': 'sample', onclick: addSample }, 'サンプル'),
     h('button', { 'data-act': 'delSite', class: 'danger', disabled: !site, onclick: removeSite }, '現場を削除'));
   clear(document.getElementById('top')).append(
@@ -395,28 +397,56 @@ async function saveOut(dir, name, buf) {
   return '';
 }
 
-// 全部の現場を、1つのファイルに書き出す（ブラウザのデータを消した・PC を替えるときの備え）
+// 資料（Excel・PDF）を作っている間の画面。閉じるまで、ほかの操作はできない
+function progDlg(text) {
+  const prog = h('p', { id: 'saveProg', class: 'msg' }, '資料（Excel・PDF）を作っています…');
+  const dlg = dialog({ title: '保存', body: h('div', {}, prog, h('p', { class: 'cap' }, text)), buttons: [], closable: false });
+  return { close: () => dlg.close(), say: t => { prog.textContent = t; } };
+}
+// これまでに作った資料を、Excel と PDF にする（作れなかったものは failed。保存は止めない）
+async function docsOf(s, prog, head = '') {
+  try { return await buildDocs(ctx, s, (n, all, name) => prog.say(`${head}${name ? `資料（Excel・PDF）を作っています… ${n + 1} ／ ${all}　${name}` : 'ファイルにまとめています…'}`)); }
+  catch (e) { console.warn(e); return { docs: [], failed: ['資料（Excel・PDF）'] }; }
+}
+const some = (a, n) => `${a.slice(0, n).join('、')}${a.length > n ? ' ほか' : ''}`;
+// 作れなかった資料・無かったファイルの知らせ（無ければ ''）
+const lacks = (failed, missing) => [
+  failed.length ? `${failed.length} 件の資料を作れませんでした（各タブの「印刷・PDF」「Excel」から出してください）：${some(failed, 4)}` : '',
+  missing.length ? `${missing.length} 件のファイルがこのブラウザに残っておらず、入っていません：${some(missing, 5)}` : ''
+].filter(Boolean).join('。');
+
+// 全部の現場を、資料の Excel・PDF と設定も入れて、1つのファイルに書き出す（ブラウザのデータを消した・PC を替えるときの備え）
 const saveAll = saveLock(async () => {
   if (!store.sites.length) return;
   const dir = await readyDir();
   try {
-    const items = [], missing = [];
-    for (const s of store.sites) { const r = await filesOf(s); items.push({ site: s, files: r.files }); missing.push(...r.missing); }
-    const at = await saveOut(dir, `施工管理資料_全現場_${today().replace(/-/g, '')}.zip`, await packAll(items));
-    for (const s of store.sites) noteSaved(store, s.id);
+    const items = [], missing = [], failed = [], sites = [...store.sites], prog = progDlg('全部の現場のデータと取り込んだファイルに加えて、資料の Excel と PDF・設定も、1つのファイル（zip）に入れます。現場が多いと、時間がかかります。');
+    let buf;
+    try {
+      for (const [n, s] of sites.entries()) {
+        const label = siteLabel(s), r = await filesOf(s), made = await docsOf(s, prog, `現場 ${n + 1} ／ ${sites.length}「${label}」　`);
+        items.push({ site: s, files: r.files, docs: made.docs, label });
+        missing.push(...r.missing); failed.push(...made.failed.map(x => `${label} ${x}`));
+      }
+      prog.say('ファイルにまとめています…');
+      buf = await packAll(items, appOf(store, prefs()));
+    } finally { prog.close(); }
+    const at = await saveOut(dir, `施工管理資料_全現場_${today().replace(/-/g, '')}.zip`, buf);
+    for (const s of sites) noteSaved(store, s.id);
     ctx.saveApp(); drawBackup();
-    if (missing.length) toast(`全部の現場（${items.length} 現場）を書き出しましたが、${missing.length} 件のファイルがこのブラウザに残っておらず、入っていません：${missing.slice(0, 5).join('、')}${missing.length > 5 ? ' ほか' : ''}`, 'err');
-    else toast(`全部の現場（${items.length} 現場）を、1つのファイルに${at ? `して、${at}に保存しました。` : '書き出しました。会社の所定の場所に置いてください。'}`);
+    const bad = lacks(failed, missing), n = items.reduce((k, x) => k + x.docs.length, 0);
+    if (bad) toast(`全部の現場（${items.length} 現場）を書き出しましたが、${bad}`, 'err');
+    else toast(`全部の現場（${items.length} 現場と、資料の Excel・PDF ${n} 件）を、1つのファイルに${at ? `して、${at}に保存しました。` : '書き出しました。会社の所定の場所に置いてください。'}`);
   } catch (e) { toast(`保存できませんでした：${e.message}`, 'err'); }
 });
 
 // 全部の現場のファイルを開く：同じ現場は、ファイルの内容で置き換える。ファイルに無い現場は、そのまま残す
-async function openAll(items, failed = []) {
+async function openAll(items, failed = [], app = {}) {
   const same = items.filter(it => store.sites.some(x => x.id === it.site.id)).length;
   const msg = `全部の現場のファイルです（${items.length} 現場）。`
     + (failed.length ? `\nほかに ${failed.length} 現場は、壊れていて読めません（読める現場だけを読み込みます）。` : '')
     + (same ? `\nこのうち ${same} 現場は、すでにこのブラウザにあります。その現場は、いまの内容を、ファイルの内容で置き換えます。` : '')
-    + '\nファイルに入っていない現場は、そのまま残ります。';
+    + '\nファイルに入っていない現場は、そのまま残ります。設定は、この PC でまだ決めていないものだけ入ります。';
   if (!await confirmDlg(msg, '読み込む', same > 0)) return;
   let n = 0;
   const drop = [];
@@ -433,6 +463,8 @@ async function openAll(items, failed = []) {
       n++;
     }
   } catch (e) { toast(`${n} 現場まで読み込みましたが、途中で止まりました：${e.message || e}`, 'err'); }
+  fillApp(store, app);
+  if (app.prefs && !prefsSaved()) setPrefs(app.prefs);
   if (!store.sites.some(x => x.id === store.cur)) store.cur = store.sites[0]?.id || null;
   tab = 'home'; ctx.ui = {};
   renderAll();
@@ -448,19 +480,14 @@ const saveSite = saveLock(async () => {
   try {
     const { files, missing } = await filesOf(s);
     // これまでに作った資料を、Excel と PDF にして「資料」フォルダに入れる（できなかったものは、あとで知らせる）
-    const prog = h('p', { id: 'saveProg', class: 'msg' }, '資料（Excel・PDF）を作っています…');
-    const dlg = dialog({ title: '保存', body: h('div', {}, prog, h('p', { class: 'cap' }, '現場のデータ（JSON）と取り込んだファイルに加えて、これまでに作った資料を Excel と PDF にして、同じファイル（zip）の「資料」フォルダに入れます。')), buttons: [], closable: false });
-    let made = { docs: [], failed: [], total: 0 };
-    let buf;
-    try {
-      try { made = await buildDocs(ctx, s, (n, all, name) => { prog.textContent = name ? `資料（Excel・PDF）を作っています… ${n + 1} ／ ${all}　${name}` : 'ファイルにまとめています…'; }); }
-      catch { made.failed.push('資料（Excel・PDF）'); }
-      buf = await packSite(s, files, made.docs);
-    } finally { dlg.close(); }
+    const prog = progDlg('現場のデータ（JSON）と取り込んだファイルに加えて、これまでに作った資料を Excel と PDF にして、同じファイル（zip）の「資料」フォルダに入れます。');
+    let made, buf;
+    try { made = await docsOf(s, prog); buf = await packSite(s, files, made.docs); }
+    finally { prog.close(); }
     at = await saveOut(dir, `${safeName(siteLabel(s))}_${today().replace(/-/g, '')}.zip`, buf);
     noteSaved(store, s.id); ctx.saveApp(); drawBackup();
-    if (made.failed.length) toast(`現場ファイルを書き出しましたが、${made.failed.length} 件の資料を作れませんでした（各タブの「印刷・PDF」「Excel」から出してください）：${made.failed.slice(0, 4).join('、')}${made.failed.length > 4 ? ' ほか' : ''}`, 'err');
-    else if (missing.length) toast(`現場ファイルを書き出しましたが、${missing.length} 件のファイルがこのブラウザに残っておらず、入っていません：${missing.slice(0, 5).join('、')}${missing.length > 5 ? ' ほか' : ''}`, 'err');
+    const bad = lacks(made.failed, missing);
+    if (bad) toast(`現場ファイルを書き出しましたが、${bad}`, 'err');
     else toast(`現場ファイルを${at ? `、${at}に保存しました` : '書き出しました'}（現場のデータと、資料の Excel・PDF ${made.docs.length} 件）。`);
   } catch (e) { toast(`保存できませんでした：${e.message}`, 'err'); return; }
   if (prefs().ask === 'on') senderDlg(); // 保存のあと：送信者を入れて、報告メールの本文を作れる
@@ -476,7 +503,7 @@ async function openSite() {
       site = normalizeSite(j.site || j);
     } else {
       const r = await unpackAny(await file.arrayBuffer());
-      if (r.kind === 'all') { await openAll(r.items, r.failed); return; } // 「全現場を保存」で作ったファイル
+      if (r.kind === 'all') { await openAll(r.items, r.failed, r.app); return; } // 「全現場を保存」で作ったファイル
       ({ site, files } = r.items[0]);
     }
   } catch (e) { toast(e.message || 'ファイルを読めませんでした。', 'err'); return; }
@@ -536,6 +563,7 @@ async function boot() {
   } catch (e) { console.error(e); }
   renderAll();
   startPwa();
+  listenZac(ctx, tabInfo.inboxPickDlg);   // Chrome の拡張機能から届く ZAC の案件
   if (!db.persistent) toast('このブラウザには保存できない設定です。作ったものは「保存」でファイルにしてください。', 'err');
   // 閉じる・再読み込みの直前：まだ保存していない変更（入力から 400 ミリ秒以内・保存の途中）があれば、すぐ保存しにいき、
   // 保存が終わる前にページが消えないように、ブラウザの「このページを離れますか」を出す（保存が済んでいれば、何も出さない）。

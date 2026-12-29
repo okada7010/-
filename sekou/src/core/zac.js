@@ -1,6 +1,7 @@
 // ZAC（基幹システム）の案件との紐づけ：ZAC から出した案件一覧（CSV・Excel・貼り付けた表）を読み、JOBNo. で現場と結ぶ。
 //   このツールから ZAC へは、つながない（送らない・書き換えない）。金額・メモの列は、読まない
-//   site.info.jobNo：紐づけの番号　site.zac：読んだときの案件の内容（進捗・日付など。見るだけのもの）
+//   site.info.jobNo：紐づけの番号　site.zac：読んだときの案件の内容（進捗・日付など。見るだけのもの）　site.zacMore：足した案件（追加工事など）
+//   画面のコピー・Chrome のボタンから読むところは zac_page.js
 import { norm, parseCSV, parseDateCell } from './table.js';
 import { fmtDate, today } from './util.js';
 
@@ -17,13 +18,18 @@ const COLS = [
 ];
 const KEYS = COLS.map(c => c.k);
 const STAGE = { 引未: '引合（未承認）', 引承: '引合（承認済）', 受承: '受注', 請済: '請求済', 売確: '売上確定', 売完: '売上完了', 失完: '失注' };
+// 画面では、長い名前で出る（受注承認済・売上完了済 など）
+const LONG = [[/^引合?未/, '引未'], [/^引合?承/, '引承'], [/^受注?承|^受注$/, '受承'], [/^請求?済/, '請済'], [/^売上?確/, '売確'], [/^売上?完/, '売完'], [/^失注?完|^失注$/, '失完']];
 const MONEY = /[円¥￥]|金額|原価|粗利|見積|請求/;
 
 const S = v => String(v ?? '');
 const kana = v => S(v).replace(/[\uFF61-\uFF9F]+/g, t => t.normalize('NFKC'));   // 案件名は、字数の制限で半角カナが混じる
 const jobNo = v => S(v).normalize('NFKC').trim();
+const stageKey = v => { const t = S(v).normalize('NFKC').replace(/\s/g, ''); return LONG.find(([re]) => re.test(t))?.[1] || S(v).trim(); };
+// 1つの項目の値を、決まった形にそろえる
+export const zacCell = (k, v) => { const t = COLS.find(c => c.k === k).date ? parseDateCell(v) : k === 'no' ? jobNo(v) : kana(v).trim(); return k === 'stage' ? stageKey(t) : k === 'naiyo' && MONEY.test(t) ? '' : t; };
 
-// 表の行 → 案件の並び。JOBNo. と案件名の列が無い表は null
+// 表の行 → 案件の並び。JOBNo. と案件名の列が無い表は null。表に無い列は、項目ごと持たない（前に読んだ内容を、空で消さないため）
 export function readZac(rows) {
   const at = names => h => { for (const n of names.map(norm)) { const i = h.indexOf(n); if (i >= 0) return i; } return -1; };
   const top = rows.slice(0, 40).findIndex(r => { const h = (r || []).map(norm); return at(COLS[0].names)(h) >= 0 && at(COLS[1].names)(h) >= 0; });
@@ -32,11 +38,7 @@ export function readZac(rows) {
   const out = new Map();
   for (const r of rows.slice(top + 1)) {
     const p = {};
-    for (const c of cols) {
-      const v = r?.[c.i] ?? '', w = S(v).trim() || r?.[c.j] || '';
-      p[c.k] = c.date ? parseDateCell(v) : c.k === 'no' ? jobNo(v) : kana(w).trim();
-    }
-    if (MONEY.test(p.naiyo)) p.naiyo = '';
+    for (const c of cols) if (c.i >= 0 || c.j >= 0) { const v = r?.[c.i] ?? ''; p[c.k] = zacCell(c.k, S(v).trim() ? v : r?.[c.j] ?? ''); }
     if (p.no && !out.has(p.no)) out.set(p.no, p);
   }
   return [...out.values()];
@@ -50,39 +52,82 @@ export function zacText(text) {
   return body[0].includes('\t') ? body.map(l => l.split('\t')) : parseCSV(body.join('\n'));
 }
 
-// 案件 → 現場情報に入れる項目。案件名は「エンドユーザー_現場_設備_作業」の決まりで付けてあるときだけ、現場名と工事名称に分ける
+// 案件 → 現場情報に入れる項目。案件名は「エンドユーザー_現場_設備_作業」か「…工場　工事名」の形のときだけ、現場名と工事名称に分ける
 export function zacFound(p) {
   const w = p.name.split(/[_＿]/).map(x => x.trim()).filter(Boolean), cut = w.length >= 3;
-  const f = { jobNo: p.no, kyaku: p.user || p.kyaku, genba: cut ? w[1] : '', koji: cut ? w.slice(2).join('　') : p.name, gaiyo: p.naiyo };
+  const place = cut ? null : /^(\S+(?:工場|センター|事業所|営業所|支店|支社))[\s　]+(\S.*)$/.exec(p.name);   // 「…工場　工事名」の付け方
+  const f = { jobNo: p.no, kyaku: p.user || p.kyaku, genba: cut ? w[1] : place?.[1], koji: cut ? w.slice(2).join('　') : place?.[2] || p.name, gaiyo: p.naiyo };
   return Object.fromEntries(Object.entries(f).filter(([, v]) => v));
 }
 
 export function normalizeZac(z) {
   if (!z || typeof z !== 'object' || !z.no) return undefined;
-  return Object.fromEntries([...KEYS, 'at'].map(k => [k, ['string', 'number'].includes(typeof z[k]) ? S(z[k]) : '']));
+  const o = Object.fromEntries([...KEYS, 'at'].map(k => [k, ['string', 'number'].includes(typeof z[k]) ? S(z[k]) : '']));
+  return { ...o, url: zacUrl(typeof z.url === 'string' ? z.url : '') };
 }
+export function normalizeMore(list) { const a = (Array.isArray(list) ? list : []).map(normalizeZac).filter(Boolean); return a.length ? a : undefined; }
+// Chrome のボタンから届いた内容：決まった項目だけを、決まった形で受け取る
+export function cleanZac(list) {
+  return (Array.isArray(list) ? list : []).slice(0, 1000).filter(p => p && typeof p === 'object').map(p => {
+    const o = Object.fromEntries(KEYS.filter(k => ['string', 'number'].includes(typeof p[k])).map(k => [k, zacCell(k, S(p[k]).slice(0, 500))]));
+    return 'url' in p ? { ...o, url: zacUrl(p.url) } : o;
+  }).filter(p => p.no);
+}
+
 // 現場に紐づいている案件の内容。JOBNo. を書き換えたあとの、古い番号の内容は出さない
 export const zacOf = site => (site.zac?.no && site.zac.no === jobNo(site.info.jobNo) ? site.zac : null);
-export function linkZac(site, p, at = today()) { site.info.jobNo = p.no; site.zac = { ...p, at }; }
-export function unlinkZac(site) { site.info.jobNo = ''; delete site.zac; }
+export const zacMore = site => (site.zacMore || []).filter(z => z.no !== jobNo(site.info.jobNo));   // 足した案件
+const setMore = (site, list) => { if (list.length) site.zacMore = list; else delete site.zacMore; };
+// 前に読んだ内容に、新しく読んだ項目を重ねる。リンクは、新しいものが無ければ残す
+const merge = (old, p, at) => normalizeZac({ ...old, ...p, url: p.url || old?.url, at });
 
-export const stageName = v => STAGE[v] || v;
+// 主の案件にする
+export function linkZac(site, p, at = today()) {
+  const old = [site.zac, ...(site.zacMore || [])].find(z => z?.no === p.no);
+  site.info.jobNo = p.no; site.zac = merge(old, p, at); setMore(site, zacMore(site));
+}
+// 案件を足す（まだ1つも無ければ、主の案件になる。もうある番号なら、内容を新しくする）
+export function addZac(site, p, at = today()) {
+  const main = jobNo(site.info.jobNo);
+  if (!main || main === p.no) { linkZac(site, p, at); return; }
+  const list = zacMore(site), i = list.findIndex(z => z.no === p.no), z = merge(list[i], p, at);
+  setMore(site, i < 0 ? [...list, z] : list.map((x, j) => (j === i ? z : x)));
+}
+export function dropZac(site, no) { setMore(site, zacMore(site).filter(z => z.no !== no)); }
+// 主の案件をはずす。足した案件があれば、次の案件が主になる
+export function unlinkZac(site) {
+  const [next, ...rest] = zacMore(site);
+  site.info.jobNo = next?.no || ''; if (next) site.zac = next; else delete site.zac;
+  setMore(site, rest);
+}
+// 案件の画面へのリンクを張る（空なら、はずす）。使えない URL なら false
+export function setZacUrl(site, no, v) {
+  const url = zacUrl(v); if (S(v).trim() && !url) return false;
+  const z = [zacOf(site), ...zacMore(site)].find(x => x?.no === no);
+  if (z) z.url = url; else if (url) site.zac = normalizeZac({ no, url });
+  return true;
+}
+
+export const STAGES = Object.entries(STAGE);
+export const stageName = v => STAGE[v] || v || '';
 // 画面に出す内容（見出しと値）
-export const zacRows = site => {
-  const z = zacOf(site); if (!z) return [];
+export const zacRows = site => rowsOf(zacOf(site));
+const rowsOf = z => {
+  if (!z) return [];
   return [['案件名', z.name], ['エンドユーザー', z.user], ['契約先', z.kyaku], ['営業担当', z.tanto], ['進捗', stageName(z.stage)],
     z.juchu ? ['受注日', fmtDate(z.juchu)] : ['受注予定日', fmtDate(z.juchuY)], ['売上予定日', fmtDate(z.uriageY)], ['完了予定日', fmtDate(z.kanryoY)]].filter(([, v]) => v);
 };
 
 // 読み直した一覧で、紐づいた現場の案件の内容を新しくする（現場情報は変えない）。→ [{ site, diffs: [{label, from, to}] }]
 export function refreshZac(sites, list, at = today()) {
-  const by = new Map(list.map(p => [p.no, p]));
-  return sites.filter(s => by.has(jobNo(s.info.jobNo))).map(site => {
-    const old = zacOf(site) && new Map(zacRows(site));
-    linkZac(site, by.get(jobNo(site.info.jobNo)), at);
-    const now = new Map(zacRows(site)), labels = old ? [...new Set([...now.keys(), ...old.keys()])] : [];
-    return { site, diffs: labels.filter(k => old.get(k) !== now.get(k)).map(label => ({ label, from: old.get(label) || '', to: now.get(label) || '' })) };
-  });
+  const by = new Map(list.map(p => [p.no, p])), all = s => [jobNo(s.info.jobNo), ...zacMore(s).map(z => z.no)].filter(no => by.has(no));
+  const read = (s, no) => [zacOf(s), ...zacMore(s)].find(z => z?.no === no);
+  return sites.filter(s => all(s).length).map(site => ({ site, diffs: all(site).flatMap(no => {
+    const was = read(site, no), old = was?.at ? new Map(rowsOf(was)) : null;
+    addZac(site, by.get(no), at);
+    const now = new Map(rowsOf(read(site, no))), labels = old ? [...new Set([...now.keys(), ...old.keys()])] : [], head = no === jobNo(site.info.jobNo) ? '' : `${no} の`;
+    return labels.filter(k => old.get(k) !== now.get(k)).map(k => ({ label: head + k, from: old.get(k) || '', to: now.get(k) || '' }));
+  }) }));
 }
 
 const CORP = /株式会社|有限会社|合同会社|[㈱㈲]|[（(][株有][）)]/g;

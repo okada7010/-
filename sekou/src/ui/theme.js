@@ -3,6 +3,7 @@ import { PREF_KEY, ZOOM, readPrefs } from '../core/prefs.js';
 const dark = matchMedia('(prefers-color-scheme: dark)');
 const load = () => { let t = null; try { t = localStorage.getItem(PREF_KEY); } catch { /* 使えない設定のブラウザ */ } return readPrefs(t); };
 let cur = load();
+export const prefsSaved = () => { try { return !!localStorage.getItem(PREF_KEY); } catch { return true; } };   // この PC で、画面の設定を決めたことがあるか
 export const prefs = () => cur;
 
 export function applyPrefs() {
