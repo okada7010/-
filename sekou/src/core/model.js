@@ -2,10 +2,12 @@
 import { uid, today } from './util.js';
 import { norm } from './table.js';
 import { normalizeAlbum } from './album.js';
+import { normalizeZac } from './zac.js';
 
 // 現場情報の項目。alias は、取り込みのときに同じ項目とみなす見出し
 export const INFO_FIELDS = [
-  { k: 'ankenNo', label: '案件No', group: '基本', alias: ['案件No.', '案件番号', 'プロジェクトNo', 'プロジェクトNo.', '管理No', 'JOBNo'] },
+  { k: 'ankenNo', label: '案件No', group: '基本', alias: ['案件No.', '案件番号', 'プロジェクトNo', 'プロジェクトNo.', '管理No'] },
+  { k: 'jobNo', label: 'JOBNo.（ZAC）', group: '基本', alias: ['JOBNo.', 'JOB番号'] },   // ZAC の案件との紐づけ（zac.js）
   { k: 'kyaku', label: '客先名称', group: '基本', alias: ['御客様名称', 'お客様名称', '顧客名', '顧客', '客先名', '客先'] },
   { k: 'genba', label: '現場名', group: '基本', alias: ['現場名称', '納入先', '事業所名'] },
   { k: 'jusho', label: '現場住所', group: '基本', alias: ['住所', '所在地', '工事場所', '客先住所'] },
@@ -149,6 +151,7 @@ export function normalizeSite(o) {
     for (const it of x.items) it.rev = revInt(it.rev);
   }
   s.album = normalizeAlbum(s.album);
+  s.zac = normalizeZac(s.zac); if (!s.zac) delete s.zac;
   s.created = s.created || today();
   return s;
 }

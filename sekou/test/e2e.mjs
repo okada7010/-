@@ -2526,6 +2526,53 @@ if (part(3)) {
   ok('図面・仕様書を探して台帳に入れる（ファイル待ち・同じ名前のファイル）、Claude に頼む（日報・報告メール・作業報告書）、工程表の日付順・行のドラッグ・棒のドラッグ');
 }
 
+// Ver1.51：ZAC の案件との紐づけ
+if (part(4)) {
+  const c = await browser.newContext({ viewport: { width: 1360, height: 900 }, locale: 'ja-JP', timezoneId: 'Asia/Tokyo' });
+  const g = await c.newPage(); g.setDefaultTimeout(9000); g.on('pageerror', e => errors.push('v151: ' + e.message));
+  const sent = []; g.on('request', r => { if (/^https?:/.test(r.url())) sent.push(r.url()); });
+  await g.goto(url); await g.waitForFunction(() => window.__sekou);
+  await g.evaluate(() => { document.querySelector('[data-act="sample"]').click(); Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async t => { window.__clip = t; } } }); });
+  const press = name => g.locator('.modal').last().getByRole('button', { name, exact: true }).last().click(), gone = () => g.waitForFunction(() => !document.querySelector('.modal'));
+  const shot = n => g.screenshot({ path: `${process.env.SHOT || '/tmp'}/${n}.png` }), clip = () => g.evaluate(() => window.__clip);
+  const state = () => g.evaluate(() => { const { site, store } = window.__sekou.ctx; return { n: store.sites.length, no: site.info.jobNo, an: site.info.ankenNo, ky: site.info.kyaku, ge: site.info.genba, ko: site.info.koji, st: site.zac?.stage }; });
+  const csv = (stage, more = '') => 'JOBNo.,案件名,営業担当者,契約先名,エンドユーザー名,進捗,受注予定日,受注日,売上予定日,完了予定日,売上計上(予定実績)額,案件内容\r\n'
+    + `9000001,見本運輸_第二倉庫_コンベヤ_ﾛｰﾗｰ交換工事<b>,営業 四郎,サンプル商事,見本運輸,${stage},2026/12/1,2026/12/8,2027/1/29,2027/2/28,1234567,ローラー交換\r\n9000002,サンプル物流_第一物流センター_自動倉庫_点検,営業 五郎,ｻﾝﾌﾟﾙ物流,ｻﾝﾌﾟﾙ物流,引承,2027/1/15,,2027/3/31,2027/4/30,7654321,\r\n${more}`;
+  const file = async (name, text) => { const ch = g.waitForEvent('filechooser'); await g.click('[data-act="zacFile"]'); await (await ch).setFiles([{ name, mimeType: 'text/csv', buffer: Buffer.from(text) }]); };
+
+  // ファイルを読む → 客先名で、はじめからしぼられている → 選ぶ → いまの現場は、入っている項目を置き換えない
+  await g.click('#tabs [data-tab="info"]'); const s0 = await state(); await shot('zac_card0'); await g.click('[data-act="zacLink"]'); await shot('zac_dlg');
+  await file('違う表.csv', '作業,開始\r\na,b\r\n'); await g.locator('.toast', { hasText: '見つかりませんでした' }).waitFor();
+  await file('案件.csv', csv('引承', Array.from({ length: 60 }, (_, k) => `${9000100 + k},見本${k},営業 四郎,見本,見本,引未,,,,,1,\r\n`).join('')));
+  await g.waitForSelector('#zacList'); const nos = () => g.$$eval('#zacList tbody tr', a => a.map(x => x.dataset.no)); assert.deepEqual(await nos(), ['9000002']);
+  await g.fill('#zacQ', ''); assert.equal((await nos()).length, 50); await g.fill('#zacQ', '見本 ローラー'); assert.deepEqual(await nos(), ['9000001']); await shot('zac_list');
+  await g.click('#zacList tbody button'); assert.match(await g.locator('#zacPicked').innerText(), /9000001　見本運輸_第二倉庫_コンベヤ_ローラー交換工事<b>/); await shot('zac_pick');
+  assert.ok((await g.$$eval('#inboxList tbody tr', a => a.filter(x => x.querySelector('input').checked).map(x => x.dataset.k))).every(k => !s0[{ kyaku: 'ky', genba: 'ge', koji: 'ko' }[k]]));
+  await press('紐づける'); await gone(); assert.deepEqual(await state(), { ...s0, no: '9000001', st: '引承' });
+  assert.match(await g.locator('#infoZac').innerText(), /進捗\s*引合（承認済）/); assert.ok(!(await g.locator('#infoZac').innerText()).includes('1234567')); await shot('zac_card');
+  await g.click('#undoBtn'); assert.deepEqual(await state(), s0); await g.click('#redoBtn'); assert.equal((await state()).no, '9000001');
+
+  // 新しい現場を作って入れる（貼り付けから）。もう紐づいている現場は、内容が新しくなる
+  await g.click('[data-act="zacLink"]'); await g.fill('#zacWords', '見本運輸'); await g.click('[data-act="zacCopy"]'); assert.ok((await clip()).includes('探す言葉：見本運輸'));
+  await g.fill('#zacText', '見つかりました。\n```csv\n' + csv('受承') + '```'); await g.click('[data-act="zacRead"]');
+  assert.match(await g.locator('#zacMoved').innerText(), /進捗 引合（承認済） → 受注/); await shot('zac_moved'); await g.fill('#zacQ', '9000001'); await g.click('#zacList tbody button');
+  await g.locator('.modal').last().getByText('新しい現場を作って入れる').click(); await press('紐づける'); await gone();
+  assert.deepEqual(await state(), { n: s0.n + 1, no: '9000001', an: '', ky: '見本運輸', ge: '第二倉庫', ko: 'コンベヤ　ローラー交換工事<b>', st: '受承' });
+
+  // ZAC の URL は設定に入れたときだけ、「ZAC を開く」が出る。https でないものは覚えない
+  assert.equal(await g.locator('[data-act="zacOpen"]').count(), 0); await g.click('[data-act="zacNo"]'); assert.equal(await clip(), '9000001');
+  const set = async u => { await g.click('#tabs [data-tab="set"]'); await g.getByLabel('ZAC の URL').fill(u); await shot('zac_set'); await g.click('#tabs [data-tab="info"]'); };
+  await set('javascript:alert(1)'); assert.equal(await g.locator('[data-act="zacOpen"]').count(), 0);
+  await set('https://zac.example.com/project'); assert.equal(await g.locator('[data-act="zacOpen"]').getAttribute('href'), 'https://zac.example.com/project');
+  // 番号を書き換えると、古い内容は出ない。はずすと、客先名などは残る
+  await g.getByLabel('JOBNo.（ZAC）').fill('9000009'); assert.match(await g.locator('#infoZac').innerText(), /9000009 の内容は、まだ読んでいません/);
+  await g.getByLabel('JOBNo.（ZAC）').fill('9000001'); assert.match(await g.locator('#infoZac').innerText(), /受注日/);
+  await g.setViewportSize({ width: 390, height: 844 }); await g.locator('#infoZac').scrollIntoViewIfNeeded(); await shot('zac_sp'); assert.ok(await g.evaluate(() => document.documentElement.scrollWidth - innerWidth) <= 1);
+  await g.click('[data-act="zacUnlink"]'); assert.deepEqual(await state().then(x => [x.no, x.ky, x.st]), ['', '見本運輸', undefined]);
+  assert.deepEqual(sent, []); await c.close();
+  ok('ZAC の案件一覧を読み、JOBNo. で現場と紐づける（いまの現場・新しい現場・読み直し・はずす）。金額は読まない。外へは送らない');
+}
+
 assert.deepEqual(errors, []);
 ok('ブラウザのエラーなし');
 await browser.close();

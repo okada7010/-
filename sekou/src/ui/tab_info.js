@@ -4,6 +4,8 @@ import { readTableFile } from './importer.js';
 import { INFO_FIELDS, EQUIP_COLS, KEIKA_COLS, siteLabel, newSite, equipFromRows, equipFromJson } from '../core/model.js';
 import { readInbox, inboxPrompt, inboxTasks, addKeika, addTodos, addDocs } from '../core/inbox.js';
 import { copyPart } from './ask.js';
+import { zacCard } from './zac.js';
+import { linkZac } from '../core/zac.js';
 import { labelPairs, parseDateCell } from '../core/table.js';
 import { infoHtml } from '../core/report.js';
 import { infoXl, IMPORT_SHEET } from '../core/report_xlsx.js';
@@ -13,7 +15,8 @@ import { siteFromTemplate, copyDocs } from '../core/copy_site.js';
 
 export function render(root, ctx) {
   const site = ctx.site, info = site.info;
-  const onChange = k => { ctx.save(); if (k === 'kyaku' || k === 'koji' || k === 'genba') ctx.refreshTop(); };
+  const onChange = k => { ctx.save(); if (k === 'kyaku' || k === 'koji' || k === 'genba') ctx.refreshTop(); if (k === 'jobNo') zac.redraw(); };
+  const zac = zacCard(ctx, inboxPickDlg);
   root.append(
     h('div', { class: 'bar' },
       h('button', { 'data-act': 'infoImport', onclick: () => importInfo(ctx) }, '取り込み（Excel・CSV・JSON）'),
@@ -27,6 +30,7 @@ export function render(root, ctx) {
   if (!info.kyaku && !info.genba && !info.koji) root.append(h('section', { class: 'card', id: 'infoStart' }, h('h3', {}, '情報を集めて入れる'),
     h('p', { class: 'msg' }, 'メール・Teams・Box などに、この工事のやりとりや資料があれば、Claude に探してもらって、現場情報・工程・これまでの経過・やることを、まとめて入れられます。'),
     h('button', { class: 'primary', 'data-act': 'infoStartInbox', onclick: () => inboxDlg(ctx) }, '集めて入れる')));
+  root.append(zac);
   for (const g of [...new Set(INFO_FIELDS.map(f => f.group))]) {
     root.append(h('section', { class: 'card' }, h('h3', {}, g), formGrid(INFO_FIELDS.filter(f => f.group === g), info, onChange),
       g === '設備' ? [h('h4', {}, '設備概要（名称・数量・号機）'), tableEdit({ cols: EQUIP_COLS, rows: info.equip, onChange: () => ctx.save(), newRow: () => ({ name: '', qty: '', goki: '', memo: '' }), addLabel: '設備を追加', empty: '設備はまだありません。' })] : null));
@@ -138,11 +142,11 @@ export function inboxDlg(ctx, only) {
   });
 }
 
-// 読み取った内容を確かめて、いまの現場か、新しい現場に入れる
+// 読み取った内容を確かめて、いまの現場か、新しい現場に入れる。r.zac があれば、その案件と紐づける
 function inboxPickDlg(ctx, r, done) {
   const site = ctx.site, info = site.info, body = h('div', {}), zumen = site.docs.filter(d => d.group === 'zumen').length;
   const rows = [
-    ...INFO_FIELDS.filter(f => f.k in r.found).map(f => ({ k: f.k, label: f.label, next: f.type === 'date' ? fmtDate(r.found[f.k]) : r.found[f.k], cur: f.type === 'date' ? fmtDate(info[f.k]) : info[f.k] })),
+    ...INFO_FIELDS.filter(f => f.k in r.found && !(r.zac && f.k === 'jobNo')).map(f => ({ k: f.k, label: f.label, next: f.type === 'date' ? fmtDate(r.found[f.k]) : r.found[f.k], cur: f.type === 'date' ? fmtDate(info[f.k]) : info[f.k] })),
     r.equip.length && { k: 'equip', label: '設備概要', next: r.equip.map(e => [e.name, e.qty, e.goki, e.memo].filter(Boolean).join('　')).join('\n'), cur: info.equip.length ? `${info.equip.length} 行` : '' },
     r.tasks.length && { k: 'tasks', label: '工程', next: r.tasks.map(t => [t.name, [...new Set([t.sd, t.ed])].filter(Boolean).map(fmtDate).join('〜'), t.tanto].filter(Boolean).join('　')).join('\n'), cur: '' },
     r.keika.length && { k: 'keika', label: 'これまでの経過', add: true, next: r.keika.map(x => [fmtDate(x.date), x.text, x.src && `（${x.src}）`].filter(Boolean).join('　')).join('\n'), cur: info.keika.length ? `${info.keika.length} 件（残して、足します）` : '' },
@@ -157,6 +161,7 @@ function inboxPickDlg(ctx, r, done) {
   function draw() {
     body.replaceChildren(
       h('div', { class: 'radios' }, where(`いまの現場（${siteLabel(site)}）に入れる`, false), where('新しい現場を作って入れる', true)),
+      r.zac ? h('p', { class: 'msg', id: 'zacPicked' }, '紐づける案件：', h('b', {}, `${r.zac.no}　${r.zac.name}`)) : null,
       h('p', { class: 'msg' }, fresh ? '入れる項目に、チェックを付けてください。いまの現場は変わりません。' : '入れる項目に、チェックを付けてください。はじめは、まだ空の項目と、足すだけの項目に付けてあります。もう入っている項目は、チェックを付けると置き換わります。'),
       h('table', { class: 'edit view hkd', id: 'inboxList' },
         h('thead', {}, h('tr', {}, h('th', {}, ''), h('th', {}, '項目'), h('th', {}, '取り込む内容'), fresh ? null : h('th', {}, 'いまの内容'))),
@@ -164,14 +169,16 @@ function inboxPickDlg(ctx, r, done) {
           h('td', { class: 'ck' }, h('input', { type: 'checkbox', 'aria-label': `${x.label} を取り込む`, checked: on.has(x.k), onchange: e => { e.target.checked ? on.add(x.k) : on.delete(x.k); } })),
           h('td', { class: 'nm' }, x.label), h('td', {}, x.next), fresh ? null : h('td', { class: 'now' }, x.cur || '（空欄）'))))),
       ...list('確認すること', [...r.checks, ...r.notes]), ...list('出どころ', r.sources),
-      h('p', { class: 'cap' }, `${r.tasks.length ? '工程は、新しい工程表として入ります（いまある工程表は変わりません）。' : ''}取り込む前に、元のメール・Teams・資料と見比べてください。「確認すること」と「出どころ」は、保存されません。`));
+      r.zac ? null : h('p', { class: 'cap' }, `${r.tasks.length ? '工程は、新しい工程表として入ります（いまある工程表は変わりません）。' : ''}取り込む前に、元のメール・Teams・資料と見比べてください。「確認すること」と「出どころ」は、保存されません。`));
   }
   reset(); draw();
   dialog({
-    title: '読み取った内容を確かめる', wide: true, body,
-    buttons: [{ label: '戻る' }, { label: '取り込む', primary: true, onClick: () => {
-      if (!on.size) { toast('入れる項目に、チェックを付けてください。', 'err'); return false; }
+    title: r.zac ? 'ZAC の案件と紐づける' : '読み取った内容を確かめる', wide: true, body,
+    buttons: [{ label: '戻る' }, { label: r.zac ? '紐づける' : '取り込む', primary: true, onClick: () => {
+      if (!on.size && !r.zac) { toast('入れる項目に、チェックを付けてください。', 'err'); return false; }
       const to = fresh ? newSite() : site;
+      if (!fresh) ctx.step();
+      if (r.zac) linkZac(to, r.zac);
       for (const k of on) {
         if (k === 'equip') to.info.equip = r.equip;
         else if (k === 'tasks') to.schedules.push(inboxTasks(r.tasks));
@@ -182,7 +189,7 @@ function inboxPickDlg(ctx, r, done) {
       }
       done();
       if (fresh) ctx.addSite(to); else { ctx.save(); ctx.refreshTop(); ctx.render(); }
-      toast(`${on.size} 項目を取り込みました。${on.has('tasks') ? '工程は「工程表」に入っています。' : ''}${on.has('todos') ? 'やることは「TODO」に入っています。' : ''}${on.has('docs') ? '図面・仕様書は、台帳に「ファイル待ち」で入っています。' : ''}`);
+      toast(r.zac ? `JOBNo. ${r.zac.no} と紐づけました。${on.size ? `${on.size} 項目を入れました。` : ''}` : `${on.size} 項目を取り込みました。${on.has('tasks') ? '工程は「工程表」に入っています。' : ''}${on.has('todos') ? 'やることは「TODO」に入っています。' : ''}${on.has('docs') ? '図面・仕様書は、台帳に「ファイル待ち」で入っています。' : ''}`);
     } }]
   });
 }
