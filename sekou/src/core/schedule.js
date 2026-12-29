@@ -29,7 +29,7 @@ export const MAX_DAYS = 400;
 export function newSchedule(name, unit = 'hour') {
   return {
     id: uid(), name: name || '工程表', unit: unit === 'day' ? 'day' : 'hour', hourFrom: 9, hourTo: 18,
-    tasks: [], notes: [...DEFAULT_NOTES], crew: [], base: '', holidays: [], rev: '第1版', author: '', created: today(), updated: today()
+    tasks: [], notes: [...DEFAULT_NOTES], crew: [], holidays: [], rev: '第1版', author: '', created: today(), updated: today()
   };
 }
 
@@ -210,8 +210,12 @@ function dateTimeOnly(v) {
 }
 
 // ── 予定・実績のガントチャート（1日刻みの工程表） ──
-// 基準日（その日の時点で、進み具合を見る日）。入れていなければ今日
-export function baseDate(s) { return validDate(s?.base) ? s.base : today(); }
+// 基準日（その日の時点で、進み具合を見る日）：いつも今日。画面で別の日を選んだときは、見るあいだだけ覚える（現場のデータには入れない）
+let picked = new WeakMap();
+export function setBase(s, day) { if (validDate(day) && day !== today()) picked.set(s, day); else picked.delete(s); }
+export function resetBase() { picked = new WeakMap(); }
+export const pickedBase = s => picked.get(s) || '';
+export function baseDate(s) { return pickedBase(s) || today(); }
 
 // 検査・立会は、棒ではなく ◆ で出す。人員・進捗の計算にも入れる（日数ぶん）
 export function isMilestone(t) { return /検査|立会/.test(t.kubun || ''); }

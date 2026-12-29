@@ -48,7 +48,7 @@ test('ひな型から新しい現場：工程と自社の担当は引き継ぎ�
   for (const k of ['ankenNo', 'genba', 'jusho', 'kyakuTanto', 'kyakuTel', 'rule', 'hannyu', 'nyujo', 'kinkyu', 'biko']) assert.equal(n.info[k], '', k);
   assert.deepEqual([n.daily, n.todos, n.issues, n.monthly], [[], [], [], {}]);
   assert.equal(n.schedules.length, o.schedules.length);
-  n.schedules.forEach((s, k) => { const p = o.schedules[k]; assert.notEqual(s.id, p.id); s.tasks.forEach((t, j) => { assert.notEqual(t.id, p.tasks[j].id); assert.deepEqual([t.name, t.asd, t.aed, t.prog, t.byDaily], [p.tasks[j].name, '', '', '', undefined]); }); assert.equal(s.base, ''); });
+  n.schedules.forEach((s, k) => { const p = o.schedules[k]; assert.notEqual(s.id, p.id); s.tasks.forEach((t, j) => { assert.notEqual(t.id, p.tasks[j].id); assert.deepEqual([t.name, t.asd, t.aed, t.prog, t.byDaily], [p.tasks[j].name, '', '', '', undefined]); }); assert.equal('base' in s, false); });
   assert.equal(n.schedules[0].tasks[0].sd, '2027-02-01');                       // 着工日に合わせて、同じ間隔でずれる
   assert.ok(!JSON.stringify(n).includes(o.info.kyaku) && !JSON.stringify(n).includes(o.info.genba), '元の客先名・現場名が残らない');
 });

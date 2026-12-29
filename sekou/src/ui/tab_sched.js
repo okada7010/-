@@ -1,7 +1,7 @@
 // 工程表：作業の表とガント、備考、入場人数、取り込み、出力
 import { h, clear, tableEdit, confirmDlg, dialog, toast, preview } from './ui.js';
 import { importTable } from './importer.js';
-import { newSchedule, newTask, taskStatus, actualRange, dayKind, dayName, isMilestone, validDate, scheduleDays, scheduleWarnings, scheduleFileName, importTasks, TASK_TARGETS, readGanttExtras, applyGanttExtras, baseDate, sortTasks, dragDates } from '../core/schedule.js';
+import { newSchedule, newTask, taskStatus, actualRange, dayKind, dayName, isMilestone, validDate, scheduleDays, scheduleWarnings, scheduleFileName, importTasks, TASK_TARGETS, readGanttExtras, applyGanttExtras, baseDate, pickedBase, setBase, sortTasks, dragDates } from '../core/schedule.js';
 import { ganttTable, scheduleHtml, kpiHtml, ganttLegend } from '../core/report.js';
 import { scheduleWorkbook } from '../core/xlsx.js';
 import { scheduleXl } from '../core/report_xlsx.js';
@@ -206,12 +206,10 @@ export function render(root, ctx) {
   const hourOpt = (v, on, lo, hi) => h('select', { 'aria-label': on, onchange: e => { s[on === '表示を始める時刻' ? 'hourFrom' : 'hourTo'] = +e.target.value; if (s.hourTo <= s.hourFrom) s.hourTo = s.hourFrom + 1; touch(); ctx.render(); } },
     Array.from({ length: hi - lo + 1 }, (_, n) => lo + n).map(i => h('option', { value: i, selected: i === v }, `${i}時`)));
 
-  // 基準日を入れたまま日が過ぎると、状態・遅れの数が古い日のままになる（左メニューの「遅れ」は今日の時点）。気づけるように出す
+  // 基準日は、いつも今日。別の日を選んだときは、下の数がその日の時点になる（左メニューの「遅れ」は今日の時点）ので、気づけるように出す
   const baseHint = h('span', { class: 'cap', id: 'schedBaseHint' });
   const drawHint = () => {
-    const now = today();
-    clear(baseHint).append(...(!s.base ? [`（空欄＝今日 ${baseDate(s).slice(5).replace('-', '/')}）`]
-      : s.base !== now ? [`${day ? '下の数は、この日の時点（メニューの「遅れ」は今日）。' : ''}今日は ${fmtMD(now)} `, h('button', { 'data-act': 'schedBaseToday', title: '基準日を空欄にして、いつも今日の時点で見る', onclick: () => { s.base = ''; touch(); ctx.render(); } }, '今日にする')] : []));
+    clear(baseHint).append(...(!pickedBase(s) ? ['（今日）'] : [`${day ? '下の数は、この日の時点（メニューの「遅れ」は今日）。' : ''}今日は ${fmtMD(today())} `, h('button', { 'data-act': 'schedBaseToday', title: '今日の時点に戻す', onclick: () => { setBase(s, ''); ctx.render(); } }, '今日にする')]));
   };
   drawHint();
   // 1日刻みだけの部品は、時間刻みのとき null になる。append は null を「null」という文字にしてしまうので、除いてから足す
@@ -228,7 +226,7 @@ export function render(root, ctx) {
         h('option', { value: 'day', selected: s.unit === 'day' }, '1日（ガントチャート）'), h('option', { value: 'hour', selected: s.unit === 'hour' }, '時間（短い工事）'))),
       // ラベルと欄を組にする（画面の幅で折り返すときに、ラベルだけが前の行に残らないように）
       day ? [h('span', { class: 'grp' }, h('span', { class: 'cap' }, '基準日'),
-        h('input', { type: 'date', id: 'schedBase', 'aria-label': '基準日', value: s.base || '', title: '進み具合を見る日。空欄なら今日', onchange: e => { s.base = e.target.value; touch(); drawGantt(); drawHint(); } }),
+        h('input', { type: 'date', id: 'schedBase', 'aria-label': '基準日', value: baseDate(s), title: '進み具合を見る日。いつも今日です。別の日を選べるのは見るあいだだけで、画面を開き直すと今日に戻ります', onchange: e => { setBase(s, e.target.value); e.target.value = baseDate(s); drawGantt(); drawHint(); } }),
         baseHint),
         h('span', { class: 'grp' }, h('span', { class: 'cap' }, '改訂'),
         h('input', { type: 'text', id: 'schedRev', 'aria-label': '改訂', value: s.rev || '', placeholder: '第1版', style: { width: '70px' }, oninput: e => { s.rev = e.target.value; touch(); } })),

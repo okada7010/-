@@ -1,6 +1,6 @@
 // 画面テスト（e2e.mjs）用の現場（架空の内容）。画面の「サンプル」を入れ替えても、テストの数字が変わらないように、ここに固定する
 import { newSite } from '../src/core/model.js';
-import { newSchedule, newTask } from '../src/core/schedule.js';
+import { newSchedule, newTask, setBase } from '../src/core/schedule.js';
 import { newDaily, newWorker } from '../src/core/daily.js';
 import { newTodo } from '../src/core/todo.js';
 import { newDoc, autoDocNo } from '../src/core/docs.js';
@@ -39,7 +39,7 @@ export function fixtureSite() {
   G('機械工事', 'ワイヤの交換（取外し・取付け・張り調整）', 'サンプル工業', 6, '2026-12-26', '2026-12-27', 0);
   G('電気・制御', '原点・位置の再学習・試運転', 'APT 機械制御部', 2, '2026-12-27', '2026-12-27', 0);
   G('検査・立会', '稼働立会', '客先立会', 0, '2026-12-28', '2026-12-28', 0);
-  g.base = '2026-12-24';
+  setBase(g, '2026-12-24');
   g.crew = [{ date: '2026-12-14', people: 2, cars: 1, memo: '', weather: '晴' }, { date: '2026-12-15', people: 2, cars: 1, memo: '', weather: '曇' }, { date: '2026-12-23', people: 2, cars: 1, memo: '', weather: '雨' }];
   g.holidays = [{ date: '2026-12-29', name: '年末年始休暇' }, { date: '2026-12-30', name: '年末年始休暇' }, { date: '2026-12-31', name: '年末年始休暇' }];
   s.schedules.push(g);

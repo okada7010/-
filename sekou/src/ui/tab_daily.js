@@ -10,7 +10,7 @@ import { today, fmtDate, fmtMD, fmtYM, youbi, safeName } from '../core/util.js';
 import { linkedTasks, setDailyProgress, syncDaily, plannedOnDate, planTitle, planCrew, adoptDailyMarks } from '../core/link.js';
 import { dailyPrompt, readDaily } from '../core/ask.js';
 import { askDlg, draftDlg } from './ask.js';
-import { taskStatus, baseDate, validDate } from '../core/schedule.js';
+import { taskStatus, validDate } from '../core/schedule.js';
 
 const DAILY_FIELDS = [
   { k: 'date', label: '作業日', type: 'date' },
@@ -107,7 +107,7 @@ function daily(root, ctx) {
             const show = () => {
               act.textContent = range(t.asd, t.aed) + (validDate(t.asd) && !validDate(t.aed) ? '〜' : '');
               now.textContent = `${Math.round(+t.prog) || 0}%`;
-              st.textContent = taskStatus(t, baseDate(s));
+              st.textContent = taskStatus(t, d.date);   // 帳票と同じく、日報の日の時点
               tr?.classList.toggle('done', st.textContent === '完了');
               const has = d.prog?.[t.id] != null;
               paintBar(has ? d.prog[t.id] : (Math.round(+t.prog) || 0), has);

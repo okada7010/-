@@ -49,7 +49,6 @@ export function sampleSite() {
   const g = newSchedule('工程表', 'day');
   for (const [kubun, name, sd, , ed, , tanto, nin, prog, asd, aed, memo = ''] of ROWS) g.tasks.push(newTask({ kubun, name, tanto, nin, sd, ed, prog, asd, aed, memo }));
   g.notes = [...NOTES];
-  g.base = '2026-12-26';
   g.crew = [{ date: '2026-12-26', people: 9, cars: '', memo: '', weather: '晴' }];
   s.schedules.push(g);
 

@@ -33,6 +33,7 @@ import { renderHelp } from './help.js';
 import * as tabSet from './tab_set.js';
 import { prefs, prefsSaved, setPrefs, watchPrefs } from './theme.js';
 import { appOf, fillApp } from '../core/appset.js';
+import { resetBase } from '../core/schedule.js';
 import { buildDocs } from './bundle.js';
 
 const TABS = [
@@ -85,9 +86,9 @@ const ctx = {
   mark(sites) { for (const s of sites) { undo.cut(s.id); undo.note(s); undo.cut(s.id); } },
   render() { renderTab(); },
   // タブを替える。ui：そのタブの画面の状態（選ぶ日報など）
-  go(k, ui) { saveNow(); tab = k; Object.assign(ctx.ui, ui || {}); renderAll(); view().scrollTop = 0; },
+  go(k, ui) { saveNow(); resetBase(); tab = k; Object.assign(ctx.ui, ui || {}); renderAll(); view().scrollTop = 0; },
   // 別の現場を開いて、その画面を出す
-  openSite(id, k, ui) { saveNow(); store.cur = id; tab = k; ctx.ui = { ...ui }; ctx.saveApp(); renderAll(); view().scrollTop = 0; },
+  openSite(id, k, ui) { saveNow(); resetBase(); store.cur = id; tab = k; ctx.ui = { ...ui }; ctx.saveApp(); renderAll(); view().scrollTop = 0; },
   addSite(s) { pushSite(s); },
   copy: t => copyText(t),
   report() { reportDlg(); },
@@ -159,11 +160,11 @@ function renderTop() {
       h('div', { class: 'pick' },
         // 見た目はボタン。中の選択欄（透明）が、上に重なっている
         h('label', { class: 'swap' }, h('span', {}, '現場を切り替える'),
-          h('select', { id: 'siteSel', 'aria-label': '現場を選ぶ', disabled: !store.sites.length, onchange: e => { saveNow(); store.cur = e.target.value; ctx.ui = {}; ctx.saveApp(); renderAll(); view().scrollTop = 0; } },
+          h('select', { id: 'siteSel', 'aria-label': '現場を選ぶ', disabled: !store.sites.length, onchange: e => { saveNow(); resetBase(); store.cur = e.target.value; ctx.ui = {}; ctx.saveApp(); renderAll(); view().scrollTop = 0; } },
             store.sites.length ? store.sites.map(s => h('option', { value: s.id, selected: s.id === store.cur }, siteLabel(s))) : h('option', { value: '' }, '（現場がありません）'))),
         h('button', { 'data-act': 'newSite', title: '新しい現場を作る', onclick: addSite }, '新しい現場'))));
   const tabs = clear(document.getElementById('tabs'));
-  tabs.append(...TABS.filter(([k]) => k !== 'all' || store.sites.length > 1).map(([k, label]) => h('button', { role: 'tab', 'aria-selected': k === tab ? 'true' : 'false', class: k === tab ? 'on' : '', 'data-tab': k, title: folded ? label : null, onclick: () => { const from = document.querySelector('#tabs .on')?.getBoundingClientRect(); saveNow(); tab = k; renderAll(); view().scrollTop = 0; slidePill(from, document.querySelector('#tabs .on')); } },
+  tabs.append(...TABS.filter(([k]) => k !== 'all' || store.sites.length > 1).map(([k, label]) => h('button', { role: 'tab', 'aria-selected': k === tab ? 'true' : 'false', class: k === tab ? 'on' : '', 'data-tab': k, title: folded ? label : null, onclick: () => { const from = document.querySelector('#tabs .on')?.getBoundingClientRect(); saveNow(); resetBase(); tab = k; renderAll(); view().scrollTop = 0; slidePill(from, document.querySelector('#tabs .on')); } },
     icon(k), h('span', { class: 'tl' }, label), h('span', { class: 'mark', hidden: true }))));
   drawMarks();
   tabs.querySelector('.on')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
@@ -578,6 +579,9 @@ async function boot() {
   });
   // 別のタブ・別のアプリに切り替えたとき（スマホでは、そのまま閉じられることがある）も、待たずに保存する
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden' && saveTimer) flush(); });
+  // 開いたまま日が変わったら、今日の時点（基準日・遅れ・今日の日報）で描き直す
+  let day = today();
+  window.addEventListener('focus', () => { if (day === today()) return; day = today(); saveNow(); resetBase(); renderAll(); });
   // Ctrl+Z・Ctrl+Y（入力欄の中では、ブラウザの「元に戻す」に任せる）
   document.addEventListener('keydown', e => {
     const k = e.key.toLowerCase(), dir = !(e.ctrlKey || e.metaKey) || e.altKey ? '' : k === 'z' ? (e.shiftKey ? 'redo' : 'undo') : k === 'y' ? 'redo' : '';
