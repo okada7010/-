@@ -2708,6 +2708,29 @@ if (part(3)) {
   ok('全角の JOBNo.・はじめて読んだ案件・置き換えを元に戻す・写真を外す・画面の上から見せる・スマホの見出しと表');
 }
 
+// Ver1.60：日報の入力を、PC で見やすく
+if (part(4)) {
+  const c = await browser.newContext({ viewport: { width: 1280, height: 720 }, timezoneId: 'Asia/Tokyo', locale: 'ja-JP' }), g = await c.newPage();
+  g.on('pageerror', e => errors.push(String(e))); await g.goto(url); await g.waitForFunction(() => window.__sekou);
+  await g.click('#side [data-act="sample"]'); await g.click('#tabs [data-tab="daily"]'); await g.waitForSelector('#dailyPhotos [data-act="photoAdd"]');
+  const box = n => g.locator('#view .dayform').getByLabel(n, { exact: true }).boundingBox(), fits = () => g.evaluate(() => { const v = document.getElementById('view'), r = v.getBoundingClientRect(), t = document.querySelector('#dailyWorkers .scroll'); return { over: t.scrollWidth - t.clientWidth, page: v.scrollHeight / v.clientHeight, side: v.scrollWidth - v.clientWidth, right: r.right }; });
+  // 1280：作業日と天気が1段、文の3つの欄が横に並び、はじめの画面に全部入る。作業者の表は、横に送らずに右端の「×」まで見える
+  let [d, w, n, i] = [await box('作業日'), await box('本日の作業内容'), await box('次回作業'), await box('課題等')], we = await g.locator('.dayform .chips').boundingBox();
+  assert.ok(Math.abs(d.y - we.y) < 6, '作業日と天気が1段'); assert.ok(w.y === n.y && n.y === i.y && w.x < n.x && n.x < i.x, '文の欄が横に並ぶ'); assert.ok(i.y + i.height < 720, 'はじめの画面に入る');
+  let f = await fits(); assert.ok(f.over <= 0 && f.side <= 0, `作業者の表が横にはみ出す ${f.over}`); assert.ok(f.page < 2.5, `画面 ${f.page} 枚分`); assert.deepEqual(await g.evaluate(() => { document.activeElement?.blur(); return [...document.querySelectorAll('#dailyWorkers tbody td:nth-child(-n+2) input')].filter(e => e.scrollWidth > e.clientWidth).map(e => e.value); }), [], '会社・氏名が切れない'); await shot2('v160_1280');
+  // 長い文は、欄が伸びて全部見える
+  const ta = g.locator('#view .dayform').getByLabel('課題等', { exact: true }), was = await ta.inputValue(); await ta.fill(Array.from({ length: 14 }, (_, k) => `・課題 ${k + 1}`).join('\n'));
+  assert.ok(await ta.evaluate(e => e.scrollHeight <= e.clientHeight + 1), '長い文が隠れない'); await ta.fill(was);
+  // 広い画面：作業日・天気・設備名称・内容が1段。時間刻みの予定は、進捗の表の右に並ぶ
+  await g.setViewportSize({ width: 1920, height: 950 }); assert.ok(Math.abs((await box('作業日')).y - (await box('内容')).y) < 6);
+  const [l, p] = [await g.locator('#dailyLink').boundingBox(), await g.locator('#dailyPlan').boundingBox()]; assert.ok(p.x > l.x + l.width - 1 && Math.abs(p.y - l.y) < 40); f = await fits(); assert.ok(f.page < 1.5, `画面 ${f.page} 枚分`); await shot2('v160_1920');
+  for (const width of [1001, 1100, 1366, 1536]) { await g.setViewportSize({ width, height: 768 }); f = await fits(); assert.ok(f.side <= 0, `${width}: 画面が横にはみ出す`); assert.ok((await box('内容')).width >= 150, `${width}: 内容の欄が狭い`); }
+  // スマホ：これまでどおり、縦に1つずつ
+  await g.setViewportSize({ width: 390, height: 844 }); [w, n] = [await box('本日の作業内容'), await box('次回作業')]; assert.ok(n.y > w.y + w.height && w.width > 300); await shot2('v160_sp');
+  async function shot2(name) { if (process.env.SHOT) await g.screenshot({ path: `${process.env.SHOT}/${name}.png` }); }
+  await c.close(); ok('日報の入力（PC）：1画面に入る並び・作業者の表の右端・伸びる欄・スマホは今までどおり');
+}
+
 assert.deepEqual(errors, []);
 ok('ブラウザのエラーなし');
 await browser.close();
