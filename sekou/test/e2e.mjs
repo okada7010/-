@@ -865,11 +865,19 @@ if (part(2)) {
   // 全部の現場をまとめて保存・元に戻す
   const nSites = await p.evaluate(() => window.__sekou.ctx.store.sites.length);
   assert.equal(nSites, 2);
-  const [dz] = await Promise.all([p.waitForEvent('download'), p.click('#side [data-act="saveAll"]')]);
+  await p.evaluate(() => { window.__sekou.ctx.store.sender = '施工 花子'; window.__sekou.setPrefs({ tone: 'green' }); });
+  const [dz] = await Promise.all([p.waitForEvent('download', { timeout: 60000 }), p.click('#side [data-act="saveAll"]')]);
   assert.match(dz.suggestedFilename(), /^施工管理資料_全現場_\d{8}\.zip$/);
   const zp = join(tmp, 'all9.zip'); await dz.saveAs(zp);
   const all = await unpackAny(readFileSync(zp));
   assert.deepEqual([all.kind, all.items.length], ['all', 2]);
+  // Ver1.55：資料の Excel・PDF と設定も入る。開いていない現場の分も。まっさらな PC で開くと、設定も戻る
+  const inZip = Object.values((await JSZip.loadAsync(readFileSync(zp))).files).filter(f => !f.dir), docIn = n => inZip.filter(f => f.name.startsWith(`資料/00${n}_`));
+  for (const n of [1, 2]) for (const x of ['.pdf', '.xlsx']) assert.ok(docIn(n).some(f => f.name.endsWith(x)), `${n} 番目の現場の ${x} が無い：${inZip.map(f => f.name)}`);
+  assert.equal(all.app.sender, '施工 花子'); assert.equal(all.app.prefs.tone, 'green');
+  { const cN = await browser.newContext({ locale: 'ja-JP', timezoneId: 'Asia/Tokyo' }), q = await cN.newPage(); await q.goto(url); await q.waitForFunction(() => window.__sekou);
+    const [fc] = await Promise.all([q.waitForEvent('filechooser'), q.click('#side [data-act="open"]')]); await fc.setFiles(zp); await q.locator('.modal .foot button', { hasText: '読み込む' }).click();
+    await q.waitForFunction(() => window.__sekou.ctx.store.sites.length === 2); assert.equal(await q.evaluate(() => window.__sekou.ctx.store.sender), '施工 花子'); assert.equal(await q.evaluate(() => document.documentElement.dataset.tone), 'green'); await cN.close(); }
   await p.click('#side [data-act="delSite"]'); await pdlg().locator('.foot button', { hasText: '削除する' }).click();
   await p.waitForFunction(() => window.__sekou.ctx.store.sites.length === 1);
   await p.evaluate(() => { window.__sekou.ctx.site.info.biko = '消える前の内容'; });
@@ -901,7 +909,7 @@ if (part(2)) {
   const A = await open();
   await A.click('#side [data-act="newSite"]');
   await addDoc(A, 'old.txt', 'OLD'); assert.match(await flushed(A), /保存済み/);
-  const [dAll] = await Promise.all([A.waitForEvent('download'), A.click('#side [data-act="saveAll"]')]);
+  const [dAll] = await Promise.all([A.waitForEvent('download', { timeout: 60000 }), A.click('#side [data-act="saveAll"]')]);
   const zOld = join(tmp, 'all9r.zip'); await dAll.saveAs(zOld);
   const fNew = await addDoc(A, 'new.txt', 'NEW'); assert.match(await flushed(A), /保存済み/);
   const B = await open();                                                                   // B は、new.txt まで知っている
@@ -2351,9 +2359,9 @@ if (part(3)) {
   // 保存先のフォルダ：「保存」で、決めたフォルダに直接書く。やめると、ダウンロードに戻る
   await goTab('set'); await g.click('[data-act="dirPick"]'); await g.waitForSelector('#saveDir >> text=保存先'); await st(() => window.__sekou.setPrefs({ ask: 'off' }));
   const list = () => st(async () => { const d = await (await navigator.storage.getDirectory()).getDirectoryHandle('保存先'), o = []; for await (const [k, v] of d.entries()) o.push([k, (await v.getFile()).size]); return o; });
-  await g.reload(); await g.waitForFunction(() => window.__sekou); await g.click('[data-act="save"]'); await g.waitForSelector('.toast >> text=「保存先」フォルダ', { timeout: 60000 }); await g.click('[data-act="saveAll"]'); await g.waitForSelector('.toast >> text=全部の現場');
+  await g.reload(); await g.waitForFunction(() => window.__sekou); await g.click('[data-act="save"]'); await g.waitForSelector('.toast >> text=「保存先」フォルダ', { timeout: 60000 }); await g.click('[data-act="saveAll"]'); await g.waitForSelector('.toast >> text=全部の現場', { timeout: 60000 });
   const fs = await list(); assert.equal(fs.length, 2); assert.ok(fs.every(x => /\.zip$/.test(x[0]) && x[1] > 1000), JSON.stringify(fs));
-  await goTab('set'); await g.click('[data-act="dirClear"]'); await Promise.all([g.waitForEvent('download'), g.click('[data-act="saveAll"]')]);
+  await goTab('set'); await g.click('[data-act="dirClear"]'); await Promise.all([g.waitForEvent('download', { timeout: 60000 }), g.click('[data-act="saveAll"]')]);
   // アプリとして使う：電波のない所でも開ける
   assert.equal(await g.locator('link[rel=manifest]').count(), 1); await st(() => navigator.serviceWorker.ready); const man = await (await c.request.get(base + 'manifest.webmanifest')).json(); assert.equal(man.display, 'standalone'); assert.equal(man.icons.length, 2);
   await g.reload(); await c.setOffline(true); srv.closeAllConnections(); await new Promise(r => srv.close(r)); await g.goto(base + '?a=1'); await g.waitForFunction(() => window.__sekou); assert.equal(await nd(), n0);

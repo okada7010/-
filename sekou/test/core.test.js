@@ -1062,6 +1062,7 @@ test('ガント（Excel）：休日のシートは、最後のページが空欄
 import { carryDaily, isOvernight } from '../src/core/daily.js';
 import { equipFromRows, equipFromJson, sekoshaOf } from '../src/core/model.js';
 import { packAll, unpackAny } from '../src/core/archive.js';
+import { appOf, fillApp } from '../src/core/appset.js';
 import { createSaver } from '../src/core/saver.js';
 
 test('日報（Excel）：「日報」のシートに、全部の作業の進捗が出る。完了の行は緑の字', async () => {
@@ -1210,6 +1211,27 @@ test('現場ファイル：全部の現場を1つのファイルにまとめて�
   const one = await unpackAny(await packSite(a, []));
   assert.equal(one.kind, 'site'); assert.equal(one.items[0].site.id, a.id);
   await assert.rejects(unpackAny(new Uint8Array([1, 2, 3])), /読めません/);
+});
+
+test('全部の現場のファイル：資料（Excel・PDF）は、現場ごとのフォルダに入り、設定も入る。開くときは、資料を読まない', async () => {
+  const JSZip = (await import('jszip')).default, u8 = t => new TextEncoder().encode(t);
+  const a = newSite(), b = newSite(); a.info.genba = b.info.genba = '第一物流センター';
+  const buf = await packAll([{ site: a, files: [], label: '第一物流センター/A', docs: [{ path: '日報/日報.pdf', data: u8('A') }] }, { site: b, files: [], label: '第一物流センター/A', docs: [{ path: '日報/日報.pdf', data: u8('B') }] }], { sender: '施工 花子', zacUrl: 'https://zac.example.com/' });
+  const names = Object.keys((await JSZip.loadAsync(buf)).files).filter(n => /\.pdf$/.test(n));
+  assert.deepEqual(names, ['資料/001_第一物流センター_A/日報/日報.pdf', '資料/002_第一物流センター_A/日報/日報.pdf'], '同じ名前の現場でも、混ざらない');
+  const r = await unpackAny(buf);
+  assert.equal(r.items.length, 2); assert.deepEqual(r.failed, []); assert.deepEqual(r.app, { sender: '施工 花子', zacUrl: 'https://zac.example.com/' });
+  const long = Object.keys((await JSZip.loadAsync(await packAll([{ site: a, label: 'あ'.repeat(39) + '. い'.repeat(20), docs: [{ path: 'a.pdf', data: u8('A') }] }]))).files).find(n => n.endsWith('a.pdf'));
+  assert.equal(long, `資料/001_${'あ'.repeat(39)}/a.pdf`, '長い名前は切る。終わりの点・空きは、Windows で開けないので取る');
+  assert.deepEqual((await unpackAny(await packAll([{ site: a }]))).app, {}, '前の版のファイルには、設定が無い');
+});
+
+test('設定の読み込み：いま空の所だけに入れる。形の合わないものは入れない', () => {
+  const st = { sender: '現場 太郎' };
+  assert.equal(fillApp(st, { sender: '施工 花子', mailLong: 'paste', zacUrl: 'https://zac.example.com/', cur: 'x' }), 2);
+  assert.deepEqual(st, { sender: '現場 太郎', mailLong: 'paste', zacUrl: 'https://zac.example.com/' });
+  const s2 = {}; assert.equal(fillApp(s2, { sender: { a: 1 }, mailLong: 'zzz', zacUrl: 'javascript:alert(1)' }), 0); assert.deepEqual(s2, {});
+  assert.equal(fillApp(s2, null), 0);
 });
 
 test('保存：保存が重なっても1つずつ順に行い、自分の保存を「ほかのタブの変更」と取り違えない。ほかのタブが先に保存していたら上書きしない', async () => {

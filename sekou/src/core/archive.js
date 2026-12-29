@@ -46,21 +46,22 @@ export async function zipFiles(items) {
   return zip.generateAsync({ type: 'uint8array', compression: 'DEFLATE' });
 }
 
-// 全部の現場を1つの zip にまとめる（バックアップ用）。items: [{ site, files }]
-// 中身：zenbu.json（一覧）＋ genba/（現場ごとの現場ファイル。1つずつ取り出して「開く」こともできる）
-export async function packAll(items) {
+// 全部の現場を1つの zip にまとめる（バックアップ用）。items: [{ site, files, docs, label }]　app：現場ではない設定（appset.js）
+// 中身：zenbu.json（一覧・設定）＋ genba/（現場ごとの現場ファイル。1つずつ取り出して「開く」こともできる）＋ 資料/番号_現場名/（Excel・PDF。見るためのもので、開くときは読まない）
+export async function packAll(items, app = {}) {
   const zip = new JSZip();
   const list = [];
   for (const [n, it] of (items || []).entries()) {
-    const path = `genba/${String(n + 1).padStart(3, '0')}_${safe(it.site.id)}.zip`;
+    const no = String(n + 1).padStart(3, '0'), path = `genba/${no}_${safe(it.site.id)}.zip`;
     zip.file(path, await packSite(it.site, it.files || []), { compression: 'STORE' });
+    for (const d of it.docs || []) zip.file([DOCS_DIR, `${no}_${String(it.label || it.site.id).slice(0, 40).replace(/[. 　]+$/, '')}`, ...String(d.path).split('/')].map(safe).join('/'), d.data);
     list.push({ id: it.site.id, path });
   }
-  zip.file('zenbu.json', JSON.stringify({ app: 'sekou-shiryo', ver: 1, kind: 'all', sites: list }, null, 1));
+  zip.file('zenbu.json', JSON.stringify({ app: 'sekou-shiryo', ver: 1, kind: 'all', sites: list, set: app }, null, 1));
   return zip.generateAsync({ type: 'uint8array' });
 }
 
-// 現場ファイル（1現場）でも、全部の現場のファイルでも読む。{ kind: 'site' | 'all', items: [{ site, files }], failed: [読めなかった現場のファイル名] }
+// 現場ファイル（1現場）でも、全部の現場のファイルでも読む。{ kind: 'site' | 'all', items: [{ site, files }], failed: [読めなかった現場のファイル名], app: 設定 }
 // 全部の現場のファイルは、中の1つが壊れていても、読める現場は読む
 export async function unpackAny(buf) {
   let zip;
@@ -68,11 +69,12 @@ export async function unpackAny(buf) {
   catch { throw new Error('現場ファイル（zip）として読めません。このツールの「保存」で作ったファイルを選んでください。'); }
   if (!zip.file('zenbu.json')) return { kind: 'site', items: [await unpackSite(buf)], failed: [] };
   const items = [], failed = [];
+  const app = await zip.file('zenbu.json').async('string').then(t => JSON.parse(t).set || {}).catch(() => ({}));
   for (const [path, entry] of Object.entries(zip.files)) {
     if (entry.dir || !/^genba\/[^/]+\.zip$/.test(path)) continue;
     try { items.push(await unpackSite(await entry.async('uint8array'))); }
     catch { failed.push(path.slice('genba/'.length)); }
   }
   if (!items.length) throw new Error(failed.length ? '全部の現場のファイルですが、中に読める現場がありません（壊れています）。' : '全部の現場のファイルですが、中に現場がありません。');
-  return { kind: 'all', items, failed };
+  return { kind: 'all', items, failed, app };
 }
