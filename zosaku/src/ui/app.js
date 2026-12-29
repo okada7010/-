@@ -11,9 +11,11 @@ import { buildCutlist, cutlistTables, cutlistCsv } from '../core/cutlist.js';
 import { MATS, LIBRARY, KIND_NAMES, SIZE_LABELS, WALL_PRESETS } from '../core/catalog.js';
 import { buildSample } from '../core/sample.js';
 import { autoDims } from '../core/dims.js';
+import { createBox } from './db.js';
 
 const VERSION = '__VER__';
-const SAVE_KEY = 'zosaku3dcad.autosave.v1';
+// 自動保存（図面）と、寸法表示の入り切りの保存場所。右側は、Ver1.2 までの localStorage のキー（初回に写す）
+const box = createBox('zosaku-3dcad', { autosave: 'zosaku3dcad.autosave.v1', autodim: 'zosaku3dcad.autosave.v1.autodim' });
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const fmt = v => { const r = Math.round(v * 10) / 10; return Number.isInteger(r) ? String(r) : r.toFixed(1); };
@@ -78,10 +80,21 @@ function lightRefresh() {
 
 function autosaveSoon() {
   clearTimeout(autosaveSoon.t);
-  autosaveSoon.t = setTimeout(() => {
-    try { localStorage.setItem(SAVE_KEY, serializeDoc(S.doc)); } catch (e) { /* 保存できない環境でも動かす */ }
-  }, 600);
+  autosaveSoon.t = setTimeout(autosaveNow, 600);
 }
+
+async function autosaveNow() {
+  clearTimeout(autosaveSoon.t);
+  autosaveSoon.t = 0;
+  try { await box.save('autosave', serializeDoc(S.doc)); autosaveSoon.failed = false; } catch (e) {
+    // 保存できない環境でも動かす。1度だけ知らせる
+    if (!autosaveSoon.failed) { autosaveSoon.failed = true; toast('ブラウザの自動保存ができませんでした。「保存」でファイルに保存してください'); }
+  }
+}
+
+// 消えない知らせ（自動保存が止まっているとき）
+function saveWarn(msg) { const el = $('#saveWarn'); el.textContent = msg; el.hidden = false; }
+const LOAD_NG = '前回の続きを読み込めませんでした。前のデータを消さないように、自動保存を止めています。ページを読み込み直してください。直らないときは、作ったものを「保存」でファイルにしてください';
 
 // 自動の寸法：選んだ部材（なければ表示中の全部）。壁・床がある図面全体は外形だけ
 function updateAutoDims() {
@@ -739,7 +752,7 @@ const A = {
   },
   autodim() {
     S.autoDim = !S.autoDim;
-    try { localStorage.setItem(SAVE_KEY + '.autodim', S.autoDim ? '1' : '0'); } catch (e) { /* 保存できなくても動かす */ }
+    box.save('autodim', S.autoDim ? '1' : '0').catch(() => { /* 保存できなくても動かす */ });
     updateLabels(); updateButtons();
   },
   cutlist() { showCutlist(); },
@@ -1250,7 +1263,21 @@ function setViewByName(name) {
   updateButtons(); updateStatus();
 }
 
-function init() {
+// 前の版のデータが、あとから見つかったとき（前回は空に見えていた）。どちらを使うか選んでもらう
+async function offerLate(text) {
+  let old = null;
+  try { old = parseDoc(text); } catch (e) { /* 読めないものは出さない。元のデータは残っている */ }
+  if (old && confirm(`前の版で自動保存した図面「${old.name}」が見つかりました。開きますか？\n（いまの図面には「元に戻す」で戻れます。「キャンセル」を選ぶと、次からは聞きません）`)) {
+    commit(() => { S.doc = old; S.sel.clear(); });
+    $('#docName').value = S.doc.name;
+    A.fit('iso');
+  }
+  await box.settle('autosave');
+}
+
+async function init() {
+  let data = {}, late = {};
+  try { ({ data, late } = await box.load()); } catch (e) { console.warn(e); saveWarn(LOAD_NG); }
   view = new View3D($('#view'), $('#labels'));
   view.setTheme(readTheme());
   matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => view.setTheme(readTheme()));
@@ -1294,6 +1321,8 @@ function init() {
   $('#docName').addEventListener('change', e => { S.doc.name = e.target.value.trim() || '無題'; e.target.value = S.doc.name; autosaveSoon(); });
   $('#file').addEventListener('change', e => { const f = e.target.files[0]; e.target.value = ''; if (f) openFile(f); });
   window.addEventListener('dragover', e => e.preventDefault());
+  // 別のタブに替えた・閉じたとき：待っている自動保存があれば、すぐ保存する
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden' && autosaveSoon.t) autosaveNow(); });
   window.addEventListener('drop', e => { e.preventDefault(); const f = e.dataTransfer.files[0]; if (f) openFile(f); });
 
   const clipSet = v => { S.clip = v; $('#clipRange').value = v; $('#clipNum').value = v; view.setClip(v); };
@@ -1324,12 +1353,14 @@ function init() {
     refresh(false);
   });
 
-  try { if (localStorage.getItem(SAVE_KEY + '.autodim') === '0') S.autoDim = false; } catch (e) { /* 既定のまま */ }
+  if (data.autodim === '0') S.autoDim = false;
   let restored = false;
-  try {
-    const saved = localStorage.getItem(SAVE_KEY);
-    if (saved) { S.doc = parseDoc(saved); restored = true; }
-  } catch (e) { /* 壊れた自動保存は使わない */ }
+  if (data.autosave) {
+    try { S.doc = parseDoc(data.autosave); restored = true; } catch (e) {
+      // 読めない（壊れた）ものは使わないが、上書きで消えないように、別の名前で残す
+      if (await box.setAside('autosave', data.autosave)) toast('前回の自動保存は、読めないデータでした（消さずに残してあります）'); else saveWarn(LOAD_NG);
+    }
+  }
   if (!restored) S.doc = buildSample();
   $('#docName').value = S.doc.name;
   setTool('select');
@@ -1337,6 +1368,8 @@ function init() {
   A.fit('iso');
   if (restored) toast('前回の続きを開きました');
   window.__zosaku = { S, view, A, history, refresh, setTool, version: VERSION };
+  if (late.autodim) await box.settle('autodim');
+  if (late.autosave) await offerLate(late.autosave);
 }
 
 init();

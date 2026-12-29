@@ -1,4 +1,4 @@
-# 電気図面CAD（Ver2.4）
+# 電気図面CAD（Ver2.5）
 
 制御盤・機械まわりの電気図面（展開接続図）を、社内標準様式（盤ごとの図面番号・固定のページコード・列1〜8×段A〜F）で一から作るための、ブラウザで動く簡易CADです。`index.html` 1つで動きます（インストール不要）。
 
@@ -6,6 +6,7 @@
 
 - 公開URL（GitHub Pages）か `denki/index.html` を Edge／Chrome で開く。初めて開くとサンプル（架空の客先）が出る
 - 作業中の図面一式はブラウザに自動で保存され、次に開いたとき続きから始まる。別のPCへは「保存」で JSON に書き出して持っていく
+- 前の続きを読み込めなかったときは、赤い知らせを出して自動保存を止める（前の図面を上書きしないため）。ページを読み込み直す
 - **1ファイル＝1つの盤**（図面番号は盤で1つ）。別の盤は「新しい盤」で、顧客名・氏名・配線仕様を引き継いで作る
 
 ## Ver2.0 で変わったこと（社内標準様式）
@@ -117,7 +118,8 @@ denki/
   dwg/                ← DWG を読む部品（LibreDWG の WebAssembly 版。ビルドで node_modules から写す。index.html と一緒に配る）
   src/ui/             ← 画面：app.js 操作　view.js 用紙（SVG）　tools.js 判定・吸着　panels.js 左右の欄
                          symedit.js 図記号の編集　output.js 印刷・DXF・部品表　dialogs.js Ver2.0 の入力画面　dwgload.js DWG を DXF に変換する部品の読み込み
-  test/               ← core.test.js（Ver1.0 の計算。書き換えない）、v2.test.js（Ver2.0 の計算）、dxfin.test.js（DXF の読み込み）、e2e.mjs（画面の操作）
+                         db.js 自動保存の場所（IndexedDB）と、前の版からの引き継ぎ
+  test/               ← core.test.js（Ver1.0 の計算。書き換えない）、v2.test.js（Ver2.0 の計算）、dxfin.test.js（DXF の読み込み）、e2e.mjs（画面の操作）、e2e-save.mjs（自動保存と再読み込みの繰り返し）
 ```
 
 ```
@@ -126,6 +128,7 @@ npm install                                   # esbuild（初回だけ）
 npm test                                      # 計算の確認
 npm run build                                 # index.html を作る
 NODE_PATH=$(npm root -g) node test/e2e.mjs    # 画面の操作の確認（Playwright が必要）
+NODE_PATH=$(npm root -g) node test/e2e-save.mjs 300   # 自動保存の確認（数字は再読み込みの回数）
 ```
 
 ### データの約束
@@ -133,6 +136,7 @@ NODE_PATH=$(npm root -g) node test/e2e.mjs    # 画面の操作の確認（Playw
 - 座標は用紙上の mm（x 右、y 下）。DXF では y を反転する
 - 図面一式 JSON：`{ app:'denkicad', version:2, info, sheets:[...], parts:{}, symbols:{}, spec:{}, specNote:{}, bom:[], seq }`（version 1 も読める）。ページは `code`（ページコード）と `frame`（`apt`・`aptCover`・`aptToc`・`aptSpec`・`aptBom`・`aptPlain`／旧様式 `zone`・`ladder`・`cover`）を持つ。使った独自図記号・共通部品の定義を `symbols`・`parts` に同梱する
 - ライブラリ JSON：`{ app:'denkicad-lib', version:1, company, companyInfo, logo, panelCodes, people, frameLabels, parts, symbols }`
+- 自動保存は IndexedDB（`denki-cad` の `autosave`・`library`）。localStorage は、開いた直後に触ると空に見えることがあるので、起動の処理で直接読まない。Ver2.4 までの localStorage のデータは初回に写し、元は消さない
 - 画面・印刷・DXF は、すべて `render.js` の描画リスト（線・円・弧・折れ線・文字）を描くだけ
 - 端子は 2.5mm の刻みに乗る。ラダー枠の行（y＝25＋15×行）と母線（x＝32.5・172.5・232.5・372.5）も刻みに乗る
 
@@ -142,5 +146,6 @@ NODE_PATH=$(npm root -g) node test/e2e.mjs    # 画面の操作の確認（Playw
 |---|---|---|
 | Ver1.0 | 2026年12月02日 | 新規作成（段階1：共通の部分＋主回路・シーケンス回路、図記号の編集、ライブラリ、PDF/DXF/部品表） |
 | Ver2.4 | 2026年12月22日 | 図記号を JIS C 0617（電気用図記号）の形に置き換え（接点は斜めの線、コイルは四角、遮断器は ×、電磁接触器は半円、押しボタン・切替・熱動は操作のしるし付き。端子の位置は同じ）。機器の記号の頭を「CR・MC・NFB／K・Q・F（JIS C 0452-2）」から図面ごとに選べる |
+| Ver2.5 | 2026年12月29日 | 図面一式とライブラリの自動保存を localStorage から IndexedDB に変更（開いた直後に空に見え、前の図面を上書きするおそれがあったため）。前の版のデータは初回に引き継ぎ、元のデータも残す。読み込みに失敗したときは自動保存を止めて知らせる |
 
 次の段階（予定）：Ver1.1 シーケンサ入出力回路、Ver1.2 機内配線図、Ver1.3 盤内配置図・外形図（設計書 `docs/superpowers/specs/2026-12-02-denki-cad-design.md`）。

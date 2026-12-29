@@ -1,4 +1,4 @@
-# 造作3DCAD（Ver1.2）
+# 造作3DCAD（Ver1.3）
 
 建築造作（間仕切り壁の下地・ボード、角材・板材、建具、造作家具）を、mm 単位で3Dに組み立てて、部材表（拾い出し）まで出せる簡易3DCADです。`index.html` 1つで動きます（インストール不要、オフライン可）。
 
@@ -7,6 +7,7 @@
 - `zosaku/index.html` をブラウザ（Edge／Chrome）で開く。
 - 棚など、部屋なしで1つだけ作るときは「新規」で空の図面にしてから置く。
 - 作業中の図面は、そのブラウザに自動で保存され、次に開いたとき続きから始まる。別のPCへ持っていくときは「保存」でJSONファイルに書き出す。
+- 前の続きを読み込めなかったときは、赤い知らせを出して自動保存を止める（前の図面を上書きしないため）。ページを読み込み直す。
 
 ## できること
 
@@ -39,8 +40,8 @@ zosaku/
   build.mjs         ← src をまとめて index.html を作る
   src/core/         ← 計算（画面なし）：geom 幾何／model 図面データ／snap 位置合わせ／
                        framing 下地割付／cabinet 造作家具・壁付け棚／dims 自動の寸法／cutlist 部材表／catalog 材料と部材一覧／sample
-  src/ui/           ← 画面：view3d（three.js の3D表示）／app（操作）／style.css／index.template.html
-  test/             ← core.test.js（計算の確認）／e2e.mjs（画面を実際に操作する確認）
+  src/ui/           ← 画面：view3d（three.js の3D表示）／app（操作）／db（自動保存の場所と、前の版からの引き継ぎ）／style.css／index.template.html
+  test/             ← core.test.js（計算の確認）／e2e.mjs（画面を実際に操作する確認）／e2e-save.mjs（自動保存と再読み込みの繰り返し）
 ```
 
 ```
@@ -49,6 +50,7 @@ npm install                      # three.js と esbuild（初回だけ）
 npm test                         # 計算の確認
 npm run build                    # index.html を作る
 NODE_PATH=$(npm root -g) node test/e2e.mjs   # 画面の操作の確認（Playwright が必要）
+NODE_PATH=$(npm root -g) node test/e2e-save.mjs 300   # 自動保存の確認（数字は再読み込みの回数）
 ```
 
 - 版は `build.mjs` の `VER`。ファイル名とアプリ内の版を同時に上げる。
@@ -57,6 +59,7 @@ NODE_PATH=$(npm root -g) node test/e2e.mjs   # 画面の操作の確認（Playwr
 ### データの約束
 
 - 座標は mm。X＝左右、Y＝奥行、Z＝高さ。
+- 自動保存は IndexedDB（`zosaku-3dcad` の `autosave`・`autodim`）。localStorage は、開いた直後に触ると空に見えることがあるので、起動の処理で直接読まない。Ver1.2 までの localStorage のデータは初回に写し、元は消さない。
 - 部材はすべて「中心 `c`・ローカル寸法 `s`・回転 `r`（度。X→Y→Z の順に固定軸で回す）」の箱。
 - 角材は `s[0]` が長さ、板材・床は `s[2]` が厚さ、壁は `s`＝［長さ, 厚さ, 高さ］で、開口は壁の始点からの位置で持つ。
 - 金物（棚受け）は `s`＝［幅, 腕の長さ, 縦の長さ］で、背（壁の側）が +Y。造作家具・壁付け棚は正面が -Y。
@@ -79,3 +82,4 @@ NODE_PATH=$(npm root -g) node test/e2e.mjs   # 画面の操作の確認（Playwr
 | Ver1.0 | 2026年11月25日 | 新規作成 |
 | Ver1.1 | 2026年11月25日 | 壁付け棚（棚板＋棚受け金物）、金物（部材の種類・部材表の欄）、棚受け金物の単品を追加 |
 | Ver1.2 | 2026年11月25日 | 寸法表示（外形寸法と板の割付寸法を自動で描く）を追加。「全体」で寸法線の分も入るようにした |
+| Ver1.3 | 2026年12月29日 | 図面の自動保存を localStorage から IndexedDB に変更（開いた直後に空に見え、前の図面を上書きするおそれがあったため）。前の版のデータは初回に引き継ぎ、元のデータも残す。読み込みに失敗したときは自動保存を止めて知らせる |
