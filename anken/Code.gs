@@ -50,7 +50,7 @@ function onOpen() {
     .addItem('初期設定（シートを作成）', 'setup')
     .addItem('共通パスワードを設定', 'setPassword')
     .addSeparator()
-    .addItem('古いデータの整理：Box の保存先アドレスを設定', 'setBoxAddress')
+    .addItem('古いデータの整理：Googleドライブの保存先フォルダを設定', 'setDriveFolder')
     .addItem('古いデータの整理：今すぐ実行', 'cleanupNow')
     .addItem('古いデータの整理：毎月の自動実行をオンにする', 'enableMonthlyCleanup')
     .addItem('古いデータの整理：毎月の自動実行をオフにする', 'disableMonthlyCleanup')
@@ -105,33 +105,44 @@ function setPassword() {
 /**
  * 対象：状態が「完了」（並び順が最後の状態）またはボードから外した案件のうち、
  * 案件とそのタスクの最終更新から KEEP_MONTHS か月を過ぎたもの。案件とタスクをまとめて削除する。
- * 削除の前に、CSV（案件・タスク）をメールに添付して Box のアップロード用アドレスへ送る
- * （控えとして、スプレッドシートの所有者にも同じメールを送る）。送信に失敗したら削除しない。
+ * 削除の前に、CSV（案件・タスク）を Googleドライブの保存先フォルダに保存する
+ * （控えとして、スプレッドシートの所有者にも同じCSVをメールで送る）。保存に失敗したら削除しない。
  */
 
-function setBoxAddress() {
+function setDriveFolder() {
   var ui = SpreadsheetApp.getUi();
   var props = PropertiesService.getScriptProperties();
-  var res = ui.prompt('Box の保存先アドレスを設定',
-    'Box の保存先フォルダの「メールでアップロード」用アドレスを入力してください。\n' +
-    '現在：' + (props.getProperty('BOX_UPLOAD_EMAIL') ? '設定済み' : '未設定'), ui.ButtonSet.OK_CANCEL);
+  var res = ui.prompt('Googleドライブの保存先フォルダを設定',
+    'Googleドライブで保存先フォルダを開き、アドレス欄の URL（または フォルダID）を貼り付けてください。\n' +
+    '現在：' + (props.getProperty('DRIVE_FOLDER_ID') ? '設定済み' : '未設定'), ui.ButtonSet.OK_CANCEL);
   if (res.getSelectedButton() !== ui.Button.OK) return;
-  var addr = String(res.getResponseText() || '').trim();
-  if (!/^[^@\s,;]+@[^@\s,;]+\.[^@\s,;]+$/.test(addr)) { ui.alert('メールアドレスの形式ではありません。設定は変更されていません。'); return; }
-  props.setProperty('BOX_UPLOAD_EMAIL', addr);
-  ui.alert('保存先アドレスを設定しました。');
+  var id = driveFolderId_(res.getResponseText());
+  if (!id) { ui.alert('フォルダの URL または ID の形式ではありません。設定は変更されていません。'); return; }
+  var name;
+  try { name = DriveApp.getFolderById(id).getName(); } catch (e) {
+    ui.alert('フォルダを開けませんでした。URL と、このアカウントに編集の権限があるかを確認してください。設定は変更されていません。'); return;
+  }
+  props.setProperty('DRIVE_FOLDER_ID', id);
+  ui.alert('保存先フォルダを「' + name + '」に設定しました。');
+}
+
+/** フォルダの URL（…/folders/ID、…?id=ID）または ID そのものから、フォルダID を取り出す。取れなければ ''。 */
+function driveFolderId_(text) {
+  var s = String(text || '').trim();
+  var m = /\/folders\/([A-Za-z0-9_-]{10,})/.exec(s) || /[?&]id=([A-Za-z0-9_-]{10,})/.exec(s) || /^([A-Za-z0-9_-]{10,})$/.exec(s);
+  return m ? m[1] : '';
 }
 
 function cleanupNow() {
   var ui = SpreadsheetApp.getUi();
-  if (!PropertiesService.getScriptProperties().getProperty('BOX_UPLOAD_EMAIL')) {
-    ui.alert('先に「Box の保存先アドレスを設定」を行ってください。'); return;
+  if (!PropertiesService.getScriptProperties().getProperty('DRIVE_FOLDER_ID')) {
+    ui.alert('先に「Googleドライブの保存先フォルダを設定」を行ってください。'); return;
   }
   var cutoff = cutoff_();
   var plan = archiveOld_(cutoff, true);
   if (!plan.projects) { ui.alert('削除の対象はありません。\n（終わった案件のうち、最終更新が ' + cutoff.slice(0, 10) + ' より前のものが対象です）'); return; }
   var ans = ui.alert('古いデータの整理',
-    '案件 ' + plan.projects + ' 件・タスク ' + plan.tasks + ' 件をCSVに書き出して Box へ送り、シートから削除します。\n' +
+    '案件 ' + plan.projects + ' 件・タスク ' + plan.tasks + ' 件をCSVに書き出して Googleドライブに保存し、シートから削除します。\n' +
     '（終わった案件のうち、最終更新が ' + cutoff.slice(0, 10) + ' より前のもの）\n\n実行しますか？', ui.ButtonSet.OK_CANCEL);
   if (ans !== ui.Button.OK) return;
   var done = archiveOld_(cutoff, false);
@@ -140,16 +151,16 @@ function cleanupNow() {
 
 /** 毎月1日に自動で実行される（「毎月の自動実行をオンにする」で登録）。 */
 function monthlyCleanup() {
-  if (!PropertiesService.getScriptProperties().getProperty('BOX_UPLOAD_EMAIL')) {
-    throw new Error('Box の保存先アドレスが未設定のため、古いデータの整理を実行しませんでした。');
+  if (!PropertiesService.getScriptProperties().getProperty('DRIVE_FOLDER_ID')) {
+    throw new Error('Googleドライブの保存先フォルダが未設定のため、古いデータの整理を実行しませんでした。');
   }
   archiveOld_(cutoff_(), false);
 }
 
 function enableMonthlyCleanup() {
   var ui = SpreadsheetApp.getUi();
-  if (!PropertiesService.getScriptProperties().getProperty('BOX_UPLOAD_EMAIL')) {
-    ui.alert('先に「Box の保存先アドレスを設定」を行ってください。'); return;
+  if (!PropertiesService.getScriptProperties().getProperty('DRIVE_FOLDER_ID')) {
+    ui.alert('先に「Googleドライブの保存先フォルダを設定」を行ってください。'); return;
   }
   removeCleanupTriggers_();
   ScriptApp.newTrigger('monthlyCleanup').timeBased().onMonthDay(1).atHour(3).create();
@@ -204,7 +215,7 @@ function archiveOld_(cutoff, dryRun) {
         tasks.map(function (t) { var o = { projectName: nameOf[t.projectId] }; for (var k in t) o[k] = t[k]; return o; }))
     ];
     result.files = blobs.map(function (b) { return b.getName(); });
-    sendArchive_(blobs, result, cutoff);   // 失敗すると例外になり、下の削除は行わない
+    saveArchive_(blobs, result, cutoff);   // 失敗すると例外になり、下の削除は行わない
 
     deleteRows_(tt.sheet, tasks);
     deleteRows_(pt.sheet, projects);
@@ -215,21 +226,24 @@ function archiveOld_(cutoff, dryRun) {
   }
 }
 
-function sendArchive_(blobs, result, cutoff) {
-  var to = PropertiesService.getScriptProperties().getProperty('BOX_UPLOAD_EMAIL');
-  if (!to) throw new Error('Box の保存先アドレスが未設定です。');
-  var owner = '';
-  try { owner = Session.getEffectiveUser().getEmail(); } catch (e) {}
-  var mail = {
-    to: to,
-    subject: '案件管理ボード 削除データ（案件 ' + result.projects + ' 件・タスク ' + result.tasks + ' 件）',
-    body: '終わった案件のうち、最終更新が ' + cutoff.slice(0, 10) + ' より前のものを、シートから削除しました。\n' +
-      '削除した内容は添付のCSV（UTF-8）のとおりです。\n' +
-      '元に戻すときは、CSVの行を「案件」「タスク」シートの同じ見出しの列に貼り付けてください。',
-    attachments: blobs
-  };
-  if (owner) mail.cc = owner;
-  MailApp.sendEmail(mail);
+function saveArchive_(blobs, result, cutoff) {
+  var id = PropertiesService.getScriptProperties().getProperty('DRIVE_FOLDER_ID');
+  if (!id) throw new Error('Googleドライブの保存先フォルダが未設定です。');
+  var folder = DriveApp.getFolderById(id);
+  blobs.forEach(function (b) { folder.createFile(b); });
+
+  // 控えのメール（所有者あて）。CSV はもう保存できているので、送れなくても削除は続ける
+  try {
+    var owner = Session.getEffectiveUser().getEmail();
+    if (owner) MailApp.sendEmail({
+      to: owner,
+      subject: '案件管理ボード 削除データ（案件 ' + result.projects + ' 件・タスク ' + result.tasks + ' 件）',
+      body: '終わった案件のうち、最終更新が ' + cutoff.slice(0, 10) + ' より前のものを、シートから削除しました。\n' +
+        '削除した内容は添付のCSV（UTF-8）のとおりです。同じCSVを Googleドライブの「' + folder.getName() + '」に保存しました。\n' +
+        '元に戻すときは、CSVの行を「案件」「タスク」シートの同じ見出しの列に貼り付けてください。',
+      attachments: blobs
+    });
+  } catch (e) {}
 }
 
 /** 見出し（シートと同じ名前）付きのCSV。Excel でそのまま開けるように BOM 付き UTF-8・CRLF にする。 */
