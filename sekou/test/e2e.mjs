@@ -2591,6 +2591,14 @@ if (part(4)) {
   assert.deepEqual(await state(), { n: 1, no: '9000001', ky: 'サンプル物流', ge: '第一物流センター', st: '受承', url: 'https://zac.example.com/a?id=1', more: [] });
   assert.equal(await g.locator('[data-act="zacCase"]').getAttribute('href'), 'https://zac.example.com/a?id=1'); assert.ok(!(await g.evaluate(() => JSON.stringify(window.__sekou.ctx.store))).includes('1234567'));
 
+  // Ver1.54：読む画面から、ZAC へ飛べる。URL は、はじめの1回だけ貼り付ける
+  await g.context().route('https://zac.example.com/**', r => r.fulfill({ contentType: 'text/html', body: 'zac' }));
+  await g.click('[data-act="zacLink"]'); await g.locator('.modal [data-act="zacHome"]').click(); await g.getByLabel('ZAC の URL').fill('javascript:alert(1)'); await press('覚えて、ZAC を開く');
+  await g.locator('.toast', { hasText: 'https:// で始まる URL' }).waitFor(); await g.getByLabel('ZAC の URL').fill('https://zac.example.com/top'); await shot('zac4_url');
+  const [tab] = await Promise.all([g.context().waitForEvent('page'), press('覚えて、ZAC を開く')]); await tab.waitForURL('https://zac.example.com/top'); assert.equal(await tab.evaluate(() => window.opener), null); await tab.close();
+  assert.equal(await g.locator('.modal [data-act="zacOpen"]').getAttribute('href'), 'https://zac.example.com/top', '2回目からは、すぐ飛べる'); assert.equal(await g.locator('.modal [data-act="zacHome"]').count(), 0); await shot('zac4_dlg');
+  await press('やめる'); await gone(); assert.equal(await g.locator('#infoZac [data-act="zacOpen"]').getAttribute('href'), 'https://zac.example.com/top'); assert.equal(await g.evaluate(() => window.__sekou.ctx.store.zacUrl), 'https://zac.example.com/top');
+
   // 案件の画面の貼り付け：割り付けの表・見出しと値の組・dl。はじめは「案件を足す」。いまの内容は変わらない
   const page = `<div><h1>案件基本</h1><table><tr><td><table><tr><th>JOB No.</th><td><b>9000002</b></td><th>旧JOBNo.</th><td></td></tr><tr><th><span>案件名</span><span>必須</span></th><td colspan="3">見本運輸_第二倉庫_コンベヤ_ﾛｰﾗｰ交換</td></tr></table></td></tr></table>
     <div class="r"><div>クライアント（エンドユーザー）</div><div>見本運輸</div></div><div><label>営業担当者</label><span>営業 四郎</span></div><dl><dt>進捗</dt><dd>引合承認済</dd><dt>受注日</dt><dd></dd><dt>受注予定日</dt><dd>2027/1/15</dd></dl><p>受注金額</p><p>7,654,321</p><script>x</script></div>`;
