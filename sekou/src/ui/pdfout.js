@@ -44,6 +44,30 @@ export function ruler(host) {
   return el => fix(el.getBoundingClientRect ? el.getBoundingClientRect() : el);
 }
 
+// 文の行と行の間（1つの欄の中で上下に並ぶ、2つの行のまん中）。横に並ぶほかの欄の字・写真にかかる所は入れない（字が半分に切れるため）
+function lineGaps(host, R, top0) {
+  const mine = new Map(), all = [], walk = document.createTreeWalker(host, NodeFilter.SHOW_TEXT), rg = document.createRange(), size = new Map();
+  for (let n; (n = walk.nextNode());) {
+    const el = n.parentElement, box = n.data.trim() && el.closest('td, th, .tx');
+    if (!box) continue;
+    if (!size.has(el)) size.set(el, parseFloat(getComputedStyle(el).fontSize) * 0.55);
+    rg.selectNodeContents(n);
+    for (const q of [...rg.getClientRects()].map(R)) { const m = (q.top + q.bottom) / 2 - top0, s = [m - size.get(el), m + size.get(el)]; all.push(s); mine.has(box) ? mine.get(box).push(s) : mine.set(box, [s]); }
+  }
+  for (const im of host.querySelectorAll('img, svg')) { const q = R(im); all.push([q.top - top0, q.bottom - top0]); }
+  const merge = L => { const o = []; for (const [a, b] of L.sort((x, y) => x[0] - y[0])) { if (o.length && a <= o.at(-1)[1]) o.at(-1)[1] = Math.max(o.at(-1)[1], b); else o.push([a, b]); } return o; };
+  const ink = merge(all.map(s => [...s])), out = [];
+  for (const L of mine.values()) {
+    const m = merge(L);
+    for (let k = 1; k < m.length; k++) {
+      const lo = m[k - 1][1], hi = m[k][0];                                       // この欄の、行と行の間。ほかの欄の字の無い所を探す
+      let i = 0, j = ink.length; while (i < j) { const c = (i + j) >> 1; if (ink[c][1] <= lo - 0.01) i = c + 1; else j = c; }
+      for (; i < ink.length && ink[i][0] < hi; i++) { const a = Math.max(lo, ink[i][1]), b = Math.min(hi, ink[i + 1]?.[0] ?? hi); if (b - a >= 0) out.push((a + b) / 2); }
+    }
+  }
+  return out;
+}
+
 // ページを分けてよい位置を集める（印刷と同じ考え方：ひとまとまりの途中では分けない）。
 //   cuts：まとまりの境目（1つの欄・作業指示書の1枠・一覧の表の1行・写真の段）
 //   fine：まとまりの中の境目（欄の中の表の行・文の行）。まとまりが1ページより長いときだけ使う。上のセルが下の行までまたがっている途中（rowspan）は入れない
@@ -52,7 +76,7 @@ export function cutPoints(host) {
   const cuts = [], fine = [], forced = [];
   for (const el of host.querySelectorAll('.sec, .fm > *, .sheet > *, tbody.blk, .fs-note, .form-no')) cuts.push(y(el));
   for (const el of host.querySelectorAll('.sb > *, figure')) fine.push(y(el));
-  for (const el of host.querySelectorAll('.tx br')) fine.push(R(el).bottom - top0);
+  fine.push(...lineGaps(host, R, top0));
   for (const tb of host.querySelectorAll('table')) {
     const to = tb.closest('.sec') || tb.querySelector('tbody.blk') ? fine : cuts; // 欄の外にある表（一覧の帳票）は、1行がひとまとまり
     let hold = 0;

@@ -163,7 +163,8 @@ export const PRINT_CSS = `
 .rp .gantt.gd .st-run { color: #2e75b6; background: #ddebf7; }
 .rp .gantt.gd .st-yet { color: #7f7f7f; background: #ededed; }
 .rp .gf, .rp .gantt.gd, .rp .kpi, .rp .legend { font-family: "Meiryo UI", "Meiryo", "Yu Gothic UI", "Hiragino Sans", "Noto Sans JP", sans-serif; }
-.rp .iss { text-align: right; font-size: 8.5pt; line-height: 1.3; margin-bottom: 1mm; white-space: nowrap; }
+.rp .iss { text-align: right; font-size: 8.5pt; line-height: 1.3; margin-bottom: 1mm; overflow-wrap: anywhere; }
+.rp .iss span { display: inline-block; max-width: 100%; }   /* 入るかぎり、日付・会社名の途中では折らない */
 .rp .gf-top { display: flex; align-items: stretch; gap: 2mm; margin-bottom: 1.5mm; }
 .rp .gf-left { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 .rp .gf-title { background: #1f3864; color: #fff; font-weight: 700; font-size: 14pt; line-height: 1.3; padding: 1mm 2.5mm; }

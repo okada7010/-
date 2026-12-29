@@ -2806,6 +2806,20 @@ if (part(3)) {
   await c.close(); ok('資料：長い語が並ぶ表・制御文字・長い写真の説明でも、切れずに出る');
 }
 
+// Ver1.63：1日分の文が1ページより長い月報でも、文の行の途中でページが分かれない（ページの下の端・次のページの上の端に、字の切れはしが無い）
+if (part(4)) {
+  const s = JSON.parse(JSON.stringify(FIX)); s.daily[0].work = Array.from({ length: 170 }, (_, j) => `・作業その${j + 1}を行い、国の字を並べて確かめる`).join('\n');
+  const c = await browser.newContext({ acceptDownloads: true, reducedMotion: 'reduce', locale: 'ja-JP', timezoneId: 'Asia/Tokyo' }), g = await c.newPage(); g.setDefaultTimeout(20000);
+  g.on('pageerror', e => errors.push('v163: ' + e.message)); await g.goto(url); await g.waitForFunction(() => window.__sekou); await g.evaluate(x => window.__sekou.addSite(x, 'shiryo'), s);
+  await g.click('#tabs [data-tab="shiryo"]'); await g.click('[data-act="outSet"]'); await g.evaluate(() => { for (const x of document.querySelectorAll('#outList input')) if (x.checked !== /月報/.test(x.closest('label')?.textContent || '')) x.click(); });
+  const [dl] = await Promise.all([g.waitForEvent('download', { timeout: 60000 }), g.locator('.modal').last().locator('.foot button', { hasText: '出す' }).first().click()]); const f = join(tmp, 'v163.pdf'); await dl.saveAs(f);
+  const buf = readFileSync(f), t = buf.toString('latin1'), pics = [...t.matchAll(/\/Subtype \/Image[^\n]*\/Length (\d+) >>\nstream\n/g)].map(m => buf.subarray(m.index + m[0].length, m.index + m[0].length + +m[1]).toString('base64'));
+  assert.ok(pics.length >= 3, `月報のページが少ない：${pics.length}`);
+  const ink = await g.evaluate(async list => { const out = []; for (const b of list) { const im = new Image(); im.src = 'data:image/jpeg;base64,' + b; await im.decode(); const cv = document.createElement('canvas'); cv.width = im.width; cv.height = im.height; const x = cv.getContext('2d'); x.drawImage(im, 0, 0); const row = y => { const d = x.getImageData(0, y, im.width, 1).data; let n = 0; for (let k = 0; k < d.length; k += 4) if (d[k] < 120) n++; return n; }; out.push([row(0) + row(1), row(im.height - 1) + row(im.height - 2)]); } return out; }, pics);
+  assert.deepEqual(ink.flatMap(([a, b], k) => [k ? a : 0, k < ink.length - 1 ? b : 0]), ink.flatMap(() => [0, 0]), `文の行の途中でページが分かれている：${JSON.stringify(ink)}`);
+  await c.close(); ok('月報：1日分の文が1ページより長くても、行の途中でページが分かれない');
+}
+
 // Ver1.62：パソコンの表示倍率（Windows の 125%・150% など）が違っても、PDF の罫線が閉じている・印刷が1ページに収まる
 //   倍率は、ブラウザの起動の指定で本当に変える（newContext の deviceScaleFactor では、罫線の太さの丸めが変わらず、ずれが出ない）
 if (part(4)) {
