@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readZac, zacText, zacFound, zacOf, linkZac, unlinkZac, refreshZac, searchZac, zacPrompt, zacUrl, zacRows, zacMore, addZac, dropZac, setZacUrl, cleanZac } from '../src/core/zac.js';
+import { readZac, zacText, zacFound, zacOf, linkZac, unlinkZac, refreshZac, searchZac, zacPrompt, zacUrl, zacRows, zacMore, addZac, dropZac, setZacUrl, cleanZac, zacUrls, caseUrl, zacTalk } from '../src/core/zac.js';
 import { zacPage, textRows } from '../src/core/zac_page.js';
 import { INFO_FIELDS, newSite, normalizeSite } from '../src/core/model.js';
 import { readInbox } from '../src/core/inbox.js';
@@ -89,7 +89,7 @@ test('ZAC の案件：Claude に頼む文は、見るだけにして、読める
 
 test('ZAC の場所：https だけを使う', () => {
   assert.equal(zacUrl(' https://zac.example.com/a '), 'https://zac.example.com/a');
-  for (const v of ['javascript:alert(1)', 'http://zac.example.com', 'zac', '', null, 'https://u:p@zac.example.com/']) assert.equal(zacUrl(v), '', String(v));
+  for (const v of ['javascript:alert(1)', 'zac', '', null, 'https://u:p@zac.example.com/']) assert.equal(zacUrl(v), '', String(v));
 });
 
 test('現場情報の JOBNo.：案件No（管理No）とは別の欄に入る。ひな型にするときは引き継がない', () => {
@@ -164,7 +164,7 @@ test('ZAC の案件：リンクを張る。https だけ。番号だけの現場�
 });
 
 test('ZAC の案件：ボタンから届いた内容は、決まった項目だけにする', () => {
-  assert.deepEqual(cleanZac([{ no: ' 9000001 ', name: '工事', stage: '受注', juchu: '2026/12/8', kin: '100', url: 'http://x.example.com', naiyo: '見積 100万円' }, { no: '' }, null, 'x', { no: { a: 1 } }]),
+  assert.deepEqual(cleanZac([{ no: ' 9000001 ', name: '工事', stage: '受注', juchu: '2026/12/8', kin: '100', url: 'ftp://x.example.com', naiyo: '見積 100万円' }, { no: '' }, null, 'x', { no: { a: 1 } }]),
     [{ no: '9000001', name: '工事', stage: '受承', juchu: '2026-12-08', url: '', naiyo: '' }]);
   assert.deepEqual(cleanZac('x'), []);
 });
@@ -229,4 +229,35 @@ test('ZAC の案件：倉庫・デポ・ビル・棟で終わる場所も、現�
 
 test('ZAC の画面：売上予定日が 2027-01-31・2027年1月31日 の形でも読む', () => {
   for (const d of ['2027/01/31', '2027-01-31', '2027年1月31日']) assert.equal(zacPage([['受承'], ['9000001 見本の工事'], ['営業担当者 1234 営業 四郎'], [`売上予定日 ${d}`]]).list?.[0].uriageY, '2027-01-31', d);
+});
+
+test('ZAC の URL：いろいろな貼り付け方でも、URL だけを取り出す', () => {
+  const H = 'zac.example.com/sample/b/project/profit-plan/9319', U = 'https://' + H;
+  for (const v of [U, ' ' + U + '　', H, 'http://' + H, '利益計画 | sample ' + U, '9000001 サンプル物流_点検\n' + U, '9000001 サンプル物流_点検 ' + U, `<${U}>`, `（${U}）`, `[利益計画](${U})`, `"${U}"`, '\u200b' + U, U + '。', 'ｈｔｔｐｓ：／／' + H,
+    U + ' ' + U, 'view-source:' + U, 'https://zac.example.com/sample/Logon.aspx?ReturnUrl=%2fsample%2fb%2fproject%2fprofit-plan%2f9319']) assert.equal(zacUrl(v), U, v);
+  // そのままで使える URL は、1文字も変えない
+  for (const v of [U + '?a=(1)&b=c|d#x', 'https://zac.example.com/', U + '?back=https://zac.example.com/top']) assert.equal(zacUrl(v), v);
+  for (const v of ['9000001', '9000001.5', 'あいう', 'file:///c:/a', 'a@example.com', 'ftp://zac.example.com/a', 'https://u:p@zac.example.com/a']) assert.equal(zacUrl(v), '', v);
+  // 前の URL に続けて貼り付いたもの：2つと数える。ログインの画面の戻り先が、ほかのサイトなら使わない
+  assert.deepEqual(zacUrls(U + 'https://zac.example.com/sample/b/project/juchu/77'), [U, 'https://zac.example.com/sample/b/project/juchu/77']);
+  const evil = 'https://zac.example.com/sample/Logon.aspx?ReturnUrl=https%3a%2f%2fevil.example%2f'; assert.equal(zacUrl(evil), evil); assert.equal(zacUrl(evil.replace('https%3a', '')), evil.replace('https%3a', ''));
+  const s = newSite(); assert.equal(setZacUrl(s, '9000001', '9000001 点検\n' + H), true); assert.equal(s.zac.url, U);
+});
+
+test('案件の番号の無い URL（検索の画面など）は、案件へのリンクにしない', () => {
+  for (const v of ['https://zac.example.com/sample2/b/project/profit-plan/9319', 'https://zac.example.com/a?id=1', 'https://zac.example.com/x#/case/5']) assert.equal(caseUrl(v), v);
+  for (const v of ['https://zac.example.com/sample2/b/project/project-search', 'https://zac.example.com/sample2/', 'x', '']) assert.equal(caseUrl(v), '', v);
+});
+
+test('Teams などの「番号 案件名」と URL の行から、案件を読む', () => {
+  const U = 'https://zac.example.com/sample/b/project/profit-plan/';
+  assert.deepEqual(zacTalk(`施工 花子\n9000001 サンプル物流_第一物流センター_点検(4月1日、2日) ${U}1\nとりあえず概算で。`), [{ no: '9000001', name: 'サンプル物流_第一物流センター_点検(4月1日、2日)', url: U + '1' }]);
+  assert.deepEqual(zacTalk(`9000001 見本A\n${U}1\n\n9000002　見本B\r\n\r\n${U}2`).map(p => [p.no, p.name, p.url]), [['9000001', '見本A', U + '1'], ['9000002', '見本B', U + '2']]);
+  for (const t of ['', '9000001 見本', U + '1', '2026 年の予定 ' + U + '1', `9000001 見本\n別の話\nつづき\n${U}1`]) assert.deepEqual(zacTalk(t), [], t);
+});
+
+test('拡張機能の「コピー」には、案件の画面の URL も付く', () => {
+  const U = 'https://zac.example.com/sample/b/project/profit-plan/1', r = t => readZac(zacText(t));
+  assert.deepEqual(r(`JOBNo.,案件名,案件のURL\n9000001,点検,${U}`), [{ no: '9000001', name: '点検', url: U }]);
+  assert.deepEqual(r('JOBNo.,案件名,案件のURL\n9000001,点検,'), [{ no: '9000001', name: '点検' }]);
 });

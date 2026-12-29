@@ -60,15 +60,17 @@ export function todoStats(todos, todayIso) {
   };
 }
 
-// 取り込んだ文字を、状態の名前に読み替える
+// 取り込んだ文字を、状態の名前に読み替える（「完了予定」「発注済み・納入待ち」のように、終わっていないものを、完了にしない）
 export function readStatus(v, hasDone) {
   const s = String(v ?? '').normalize('NFKC').trim();
-  if (/未着手|未対応|未完|未$/.test(s)) return '未着手';
-  if (/完了|済|クローズ|close|done|^[○◯〇✓✔]$/i.test(s)) return '完了';
+  if (/未着手|着手前|未対応|未完|未済|まだ|(して|って|んで)い?(ない|ません)|未$/.test(s)) return '未着手';
   if (/保留|待ち|ペンディング|pending|hold/i.test(s)) return '保留';
+  if (/完了|^完$|済|クローズ|close|done|^[○◯〇✓✔]$/i.test(s)) return /予定|見込|一部|以外|次第/.test(s) ? '対応中' : '完了';
   if (/対応中|進行|着手|作業中|確認中|調整中|中$/.test(s)) return '対応中';
   return hasDone ? '完了' : '未着手';
 }
+// 状態の名前として、そのまま読めた文字か（違うときは、書いてあった文を残す）
+const plainStatus = s => !s || TODO_STATUS.includes(s) || /^(未|未対応|未完了?|未済|着手前|(対応|処理|実施)?済み?|完|クローズ|closed?|done|open|[○◯〇✓✔×-]|保留中|待ち|ペンディング|pending|hold|進行中|着手中?|作業中|確認中|調整中)$/i.test(s.normalize('NFKC'));
 
 // 取り込み。mode は 'add'（追加）か 'replace'（置き換え）。No. は、空・重複なら振り直す
 // 年のない日付は、起票日は今日に、期限・完了日は起票日（無ければ今日）にいちばん近い年にする
@@ -85,10 +87,13 @@ export function importTodos(site, records, mode, todayIso = today()) {
     if (!(no > 0) || used.has(no)) no = Math.max(0, ...used) + 1;
     used.add(no);
     const bunrui = String(r.bunrui ?? '').trim();
+    const word = String(r.status ?? '').trim(), keep = plainStatus(word) ? '' : word, memo = String(r.memo ?? '').trim();
+    let joukyo = String(r.joukyo ?? '').trim(), more = '';
+    if (keep && !joukyo) joukyo = keep; else if (keep && !joukyo.includes(keep)) more = `状態：${keep}`;
     added.push({
       id: uid(), no, date, place: String(r.place ?? '').trim(), bunrui,
       kihyo: String(r.kihyo ?? '').trim(), content, tanto: String(r.tanto ?? '').trim(), due: parseDateNear(r.due, date || todayIso),
-      joukyo: String(r.joukyo ?? '').trim(), status: readStatus(r.status, !!done), done, memo: String(r.memo ?? '').trim()
+      joukyo, status: readStatus(r.status, !!done), done, memo: [memo, more].filter(Boolean).join('\n')
     });
   }
   site.todos = [...base, ...added];

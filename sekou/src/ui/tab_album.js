@@ -36,7 +36,8 @@ export function render(root, ctx) {
     e.target.value = '';
     for (const f of files) {
       const d = { photos: [] };
-      try { await addPhotos(ctx, d, [f], 1); } catch { bad.push(f.name); continue; }
+      try { await addPhotos(ctx, d, [f], 1); } catch { /* 下で、読めなかった写真に数える */ }
+      if (!d.photos.length) { bad.push(f.name); continue; }
       const p = d.photos[0], date = (p.taken || '').slice(0, 10);
       got.push({ ...p, taken: undefined, date, koshu: (date && site.daily.find(x => x.date === date)?.naiyo) || '', key: p.taken || '9' });
     }

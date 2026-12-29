@@ -2,7 +2,7 @@
 //   帳票を画像にして、1ページに1枚ずつ置く（core/pdf.js）。見た目は「印刷・PDF」と同じ。文字は選べない
 //   罫線は、画像に入れず、その上に「塗りの長方形」で描く。画像の中の細い線は、PDF を見る倍率によって線ごとに太さ・濃さが変わる（縮めるときに、にじむ）ため。
 //   罫線の位置は、ブラウザが実際に描いた「罫線だけの絵」から取り出す（表の罫線の重なり・太い線・色の違う線・点線も、描かれたとおりになる）
-import { PRINT_CSS, fitRows } from '../core/report.js';
+import { PRINT_CSS, fitRows, fitTables } from '../core/report.js';
 import { imagesToPdf, pageSlices, traceRects, pageContent } from '../core/pdf.js';
 
 // 画像の側：罫線を透明にする（丸い枠・回した枠は、長方形にできないので、画像に残す → data-rb の印）
@@ -91,7 +91,8 @@ export function canvasBytes(cv, type, q) {
 }
 
 export function hostPicture(host, lw, total) {
-  const body = new XMLSerializer().serializeToString(host).replace(/ style="[^"]*"/, ` style="width:${lw}px"`);
+  // 目に見えない制御文字（Word などから貼った行内の改行）は、SVG に入れると絵にできないので、除く
+  const body = new XMLSerializer().serializeToString(host).replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\uFFFE\uFFFF]/g, '').replace(/ style="[^"]*"/, ` style="width:${lw}px"`);
   return async extra => {
     const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${lw}" height="${total}"><foreignObject x="0" y="0" width="${lw}" height="${total}"><div xmlns="http://www.w3.org/1999/xhtml"><style>${(BASE + PRINT_CSS + extra).replace(/&/g, '&amp;').replace(/</g, '&lt;')}</style>${body}</div></foreignObject></svg>`;
     const img = new Image();
@@ -123,6 +124,7 @@ async function pagesOf(html, { landscape = false, paper = 'A4', fit = false } = 
   document.body.append(host);
   try {
     await Promise.all([...host.querySelectorAll('img')].map(i => i.decode?.().catch(() => {})));
+    fitTables(host);
     let z = 1;
     if (fit) {
       const hNow = () => host.scrollHeight;

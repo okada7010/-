@@ -47,6 +47,7 @@ export function render(root, ctx) {
       for (const t of site.todos) {
         const now = t.status === '完了';
         if (now && !wasDone.get(t) && !t.done) { t.done = today(); filled = true; }
+        if (!now && wasDone.get(t) && t.done) { t.done = ''; filled = true; }   // 完了から戻したとき：前の完了日は残さない（もう一度完了にした日が入るように）
         wasDone.set(t, now);
       }
       ctx.save(); drawStats(); drawTantos();

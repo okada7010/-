@@ -9,6 +9,7 @@ import { backupState } from '../core/backup.js';
 import { fmtDate, ymd } from '../core/util.js';
 import { siteLabel } from '../core/model.js';
 import { zacUrl } from '../core/zac.js';
+import { urlBox } from './zac.js';
 
 const change = part => { if (!setPrefs(part)) toast('画面に反映しましたが、このブラウザは設定を覚えられません（閉じると、元に戻ります）。', 'err'); };
 const row = k => {
@@ -60,7 +61,7 @@ function appCard() {
 // ZAC の場所：会社ごとに違うので、このブラウザにだけ覚える
 function zacField(ctx) {
   const v = { zacUrl: ctx.store.zacUrl || '' }, bad = h('p', { class: 'warnline', hidden: true }, '⚠ https:// で始まる URL を入れてください（いまの内容は、覚えていません）。');
-  return h('div', {}, h('div', { class: 'form' }, field({ k: 'zacUrl', label: 'ZAC の URL', ph: 'https://' }, v, () => { const t = v.zacUrl.trim(), u = zacUrl(t); bad.hidden = !t || !!u; ctx.store.zacUrl = u; ctx.saveApp(); })), bad,
+  return h('div', {}, urlBox(h('div', { class: 'form' }, field({ k: 'zacUrl', label: 'ZAC の URL', ph: 'https://' }, v, () => { const t = v.zacUrl.trim(), u = zacUrl(t); bad.hidden = !t || !!u; ctx.store.zacUrl = u; ctx.saveApp(); }))), bad,
     h('p', { class: 'cap' }, '現場情報の「ZAC の案件」の「ZAC を開く」で開く場所です。ログインは ZAC の画面で行います（ID・パスワードは、ここに入れません）。'));
 }
 

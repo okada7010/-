@@ -1,6 +1,6 @@
 // 日報・月報：日報の入力と出力（日報・現場用日報）、月報（工事月報）
 import { h, clear, once, formGrid, tableEdit, confirmDlg, toast, preview } from './ui.js';
-import { addPhotos, thumb, photoUrls, photoBytes } from './photo.js';
+import { addPhotos, photoNote, thumb, photoUrls, photoBytes } from './photo.js';
 import { WORKER_COLS, PHOTO_MAX, WEATHER, workerLists, newDaily, newWorker, dailyTotals, draftFromSchedule, nextFromSchedule, addLines, monthlyReport, carryDaily, workerHours, isOvernight } from '../core/daily.js';
 import { dailyHtml, monthlyHtml } from '../core/report.js';
 import { dailyXl, monthlyXl } from '../core/report_xlsx.js';
@@ -155,10 +155,9 @@ function daily(root, ctx) {
     for (const p of d.photos) if (!blobs.has(p.id)) { blobs.set(p.id, await ctx.files.blob(p.id).catch(() => null)); }
     const pick = h('input', { type: 'file', accept: 'image/*', multiple: true, 'aria-label': '写真を選ぶ', style: { display: 'none' }, onchange: async e => {
       try {
-        const { added, over } = await addPhotos(ctx, d, e.target.files);
-        if (added) ctx.save();
-        if (over) toast(`写真は ${PHOTO_MAX} 枚までです。${over} 枚は入れていません。`, 'err');
-        else if (added) toast(`写真を ${added} 枚入れました。`);
+        const n = { added: 0, over: 0, bad: [] }, before = d.photos.length;
+        try { Object.assign(n, await addPhotos(ctx, d, e.target.files)); } finally { if (d.photos.length > before) ctx.save(); }   // 途中で止まっても、入った分は保存する
+        const note = photoNote(n, PHOTO_MAX); if (note) toast(...note);
       } catch (err) { toast(err.message || '写真を取り込めませんでした。', 'err'); }
       drawPhotos();
     } });

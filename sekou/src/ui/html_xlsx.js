@@ -8,6 +8,7 @@ import { pageSlices, traceRects } from '../core/pdf.js';
 import { gridSheet } from '../core/grid_xlsx.js';
 import { book } from '../core/xlsx.js';
 import { cutPoints, hostPicture, markCurved, canvasBytes, CSS_LINES_ONLY, MM } from './pdfout.js';
+import { fitTables } from '../core/report.js';
 
 const hex = n => '#' + (n >>> 0).toString(16).padStart(6, '0');
 // 'rgb(31, 56, 100)'・'rgba(0, 0, 0, 0)' → { c: '#1f3864', a: 1 }
@@ -210,6 +211,7 @@ export async function htmlToGrid(html, { landscape = false, name = '帳票' } = 
   document.body.append(host);
   try {
     await Promise.all([...host.querySelectorAll('img')].map(i => i.decode?.().catch(() => {})));
+    fitTables(host);
     const total = host.scrollHeight;
     const { cuts, fine, forced } = cutPoints(host);
     const breaks = pageSlices(total, H, cuts, forced, fine).slice(1).map(x => x[0]);

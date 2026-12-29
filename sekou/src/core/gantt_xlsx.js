@@ -224,7 +224,7 @@ export function buildGanttSheets(wb, site, s, opt = {}) {
   for (let d = 0; d < nD; d++) {
     const a = col(d), c = crew.get(dayAt(d)), p = c?.people;
     set(rP, D0 + d, f(`SUMPRODUCT((${rng('F')}="予定")*(${rng1('L')}<>"◆")*(${rng('G')}<=${a}$10)*(${rng('H')}>=${a}$10),${rng('E')})`, planPeople(s, dayAt(d))),
-      { ...dayCell, font: { size: 8, bold: true }, fmt: '0;-0;""' });
+      { ...dayCell, font: { size: 8, bold: true }, fmt: 'General;-General;""' });
     set(rA, D0 + d, p === '' || p == null ? null : (Number.isFinite(+p) ? +p : String(p)), { ...dayCell, font: { size: 8, ...inFont } });
     set(rW, D0 + d, skyMark(c?.weather) || null, { ...dayCell, font: { size: 8, ...inFont } });
     ws.getCell(rW, D0 + d).dataValidation = { type: 'list', allowBlank: true, showErrorMessage: false, formulae: ['"晴,曇,雨,雪"'] };

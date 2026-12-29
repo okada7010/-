@@ -1,6 +1,6 @@
 // 現場のデータの形と、項目の定義
 import { uid, today } from './util.js';
-import { norm } from './table.js';
+import { norm, parseDateCell } from './table.js';
 import { normalizeAlbum } from './album.js';
 import { normalizeZac, normalizeMore } from './zac.js';
 
@@ -111,13 +111,23 @@ export function newSite(name) {
 // 版は 1 以上の整数にそろえる（手で作ったファイルに文字が入っていても、帳票に生の文字を出さない）
 function revInt(v) { const n = parseInt(v, 10); return n >= 1 ? n : 1; }
 
+// 取り込んだ値を、現場情報の欄の形にする。日付の欄は yyyy-MM-dd。文字の欄に来た日付・時刻のセルは、見えている形に近づける（納入年月は年と月、時刻だけのセルは 8:00）
+export function infoValue(k, v) {
+  if (INFO_FIELDS.find(f => f.k === k)?.type === 'date') return parseDateCell(v);
+  const m = /^(\d{4})-(\d{2})-(\d{2})(?:T(\d{2}):(\d{2}))?$/.exec(String(v ?? ''));
+  if (!m) return String(v ?? '');
+  const time = m[4] ? `${+m[4]}:${m[5]}` : '';
+  return +m[1] < 1901 && time ? time : k === 'nonyu' ? `${m[1]}年${+m[2]}月` : [`${m[1]}年${m[2]}月${m[3]}日`, time].filter(Boolean).join(' ');
+}
+
 // 足りない項目を補う（古いファイル・手で作った JSON を読んでも落ちないように）
 export function normalizeSite(o) {
-  const s = o && typeof o === 'object' ? o : {};
+  const s = o && typeof o === 'object' && !Array.isArray(o) ? o : {};
   s.id = s.id || uid();
   s.ver = 1;
   s.info = s.info && typeof s.info === 'object' ? s.info : {};
   for (const f of INFO_FIELDS) if (typeof s.info[f.k] !== 'string') s.info[f.k] = s.info[f.k] == null ? '' : String(s.info[f.k]);
+  for (const f of INFO_FIELDS) if (f.type === 'date' && s.info[f.k] && !/^\d{4}-\d{2}-\d{2}$/.test(s.info[f.k])) s.info[f.k] = parseDateCell(s.info[f.k]) || s.info[f.k];   // 2026/12/26 など（欄に出るのは 2026-12-26 の形だけ）
   if (!Array.isArray(s.info.equip)) s.info.equip = [];
   s.info.keika = (Array.isArray(s.info.keika) ? s.info.keika : []).filter(x => x && typeof x === 'object');
   for (const x of s.info.keika) for (const c of KEIKA_COLS) if (typeof x[c.k] !== 'string') x[c.k] = x[c.k] == null ? '' : String(x[c.k]);

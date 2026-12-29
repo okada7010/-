@@ -1,6 +1,6 @@
 // 画面の部品：要素を作る、入力欄、編集できる表、ダイアログ、ファイルの出し入れ、印刷
 import { leave } from './motion.js';
-import { PRINT_CSS, fitRows } from '../core/report.js';
+import { PRINT_CSS, fitRows, fitTables } from '../core/report.js';
 
 export function h(tag, attrs, ...kids) {
   const el = document.createElement(tag);
@@ -185,12 +185,18 @@ export function tableEdit({ cols, rows, onChange, newRow, filter, rowClass, addL
 
 // ダイアログ。buttons: [{label, primary, danger, onClick}]　onClick が false を返すと閉じない
 const openDialogs = []; // 開いているダイアログ（最後が、いちばん手前）
+// いちばん手前のダイアログのほかは、操作できないようにする（Tab キーで、うしろの画面に移って動かしてしまわないように）
+function shield() {
+  const top = openDialogs[openDialogs.length - 1];
+  for (const el of document.body.children) el.inert = !!top && el !== top && el.id !== 'toasts';
+}
 // closable: false … 処理の途中の表示。×・Esc では閉じない（呼んだ側が close() で閉じる）
 export function dialog({ title, body, buttons = [{ label: '閉じる' }], wide, closable = true }) {
   const prev = document.activeElement;
   const close = () => {
     wrap.remove(); document.removeEventListener('keydown', onKey, true);
     const i = openDialogs.indexOf(wrap); if (i >= 0) openDialogs.splice(i, 1);
+    shield();
     prev?.focus?.();
   };
   const onKey = e => { if (e.key === 'Escape' && openDialogs[openDialogs.length - 1] === wrap) { e.stopPropagation(); if (closable) close(); } };
@@ -210,7 +216,7 @@ export function dialog({ title, body, buttons = [{ label: '閉じる' }], wide, 
     h('div', { class: 'body' }, body), foot);
   const wrap = h('div', { class: 'modal' }, dlg);
   document.body.append(wrap);
-  openDialogs.push(wrap);
+  openDialogs.push(wrap); shield();
   document.addEventListener('keydown', onKey, true);
   (dlg.querySelector('.body input, .body textarea, .body select') || foot.querySelector('button.primary') || foot.querySelector('button'))?.focus();
   return { close, el: dlg };
@@ -269,10 +275,13 @@ export function printHtml(html, landscape, paper = 'A4', fit = false, name = '')
   st.textContent = `@page { size: ${a3 ? 'A3' : 'A4'} ${landscape ? 'landscape' : 'portrait'}; margin: ${a3 ? 14 : 10}mm; }`;
   area.style.zoom = '';
   area.innerHTML = html;
+  const off = w => Object.assign(area.style, { display: 'block', position: 'absolute', left: '-99999px', top: '0', visibility: 'hidden', width: w });
+  const on = () => Object.assign(area.style, { display: '', position: '', left: '', top: '', visibility: '', width: '' });
+  off(`${landscape ? 277 : 190}mm`); fitTables(area); on();   // 右の列が切れたり、全体が縮んだりしないように、表を紙の幅に収める
   let k = 1;
   if (fit) {
     const W = landscape ? 277 : 190, H = (landscape ? 190 : 277) - 1.5; // A4 の内のり（mm）。高さは少し余裕を見る
-    Object.assign(area.style, { display: 'block', position: 'absolute', left: '-99999px', top: '0', visibility: 'hidden', width: `${W}mm` });
+    off(`${W}mm`);
     const mm = () => area.scrollHeight * 25.4 / 96;
     fitRows(area, () => mm() > H);                      // 工程表の行は、入りきらなければ、1段ずつ低くする
     if (mm() > H) {
@@ -282,9 +291,21 @@ export function printHtml(html, landscape, paper = 'A4', fit = false, name = '')
       for (let n = 0; n < 6 && hi - lo > 0.01; n++) { const mid = (lo + hi) / 2; if (hAt(mid) * mid <= H) lo = mid; else hi = mid; }
       k = lo;
     }
-    Object.assign(area.style, { display: '', position: '', left: '', top: '', visibility: '', width: '' });
+    on();
   }
-  area.style.zoom = a3 || k < 1 ? String(Math.round((a3 ? 1.414 : 1) * k * 1000) / 1000) : '';
+  const zoomAt = z => (a3 || z < 1 ? String(Math.round((a3 ? 1.414 : 1) * z * 1000) / 1000) : '');
+  if (fit && k > 0.3) {
+    // 罫線や文字の高さは、縮めた分だけきっちりは縮まない。実際に縮めて測り、まだはみ出すなら、少しずつ縮める
+    const q = a3 ? 1.414 : 1, W = (landscape ? 277 : 190) * q, H = (landscape ? 190 : 277) * q - 1.5;
+    off('');
+    for (let n = 0; n < 12 && k > 0.3; n++) {
+      const z = zoomAt(k) || '1'; area.style.zoom = z; area.style.width = `${W / z}mm`;
+      if (area.getBoundingClientRect().height * 25.4 / 96 <= H) break;
+      k *= 0.99;
+    }
+    on();
+  }
+  area.style.zoom = zoomAt(k);
   if (!name) { window.print(); return; }
   const title = document.title;
   let done = false;
@@ -307,11 +328,13 @@ export function preview(title, html, { landscape, buttons = [], papers, fit, nam
     h('select', { id: 'paperSel', onchange: e => { size = e.target.value; paperChoice[key] = size; } },
       papers.map(p => h('option', { value: p, selected: p === size }, `${p} ${landscape ? '横' : '縦'}`)))),
     h('span', {}, fit ? '見た目は同じで、大きさだけが変わります。作業が多いときは、1ページに収まるように全体を縮めます。' : '見た目は同じで、大きさだけが変わります。')) : null;
-  return dialog({
+  const d = dialog({
     title, wide: true, body: bar ? [bar, paper] : paper,
     buttons: [{ label: '閉じる' }, ...buttons.map(b => ({ ...b, onClick: async () => { await b.onClick(); return false; } })),
       { label: '印刷・PDF', primary: true, onClick: () => { printHtml(html, landscape, size, fit, name); return false; } }]
   });
+  fitTables(paper);
+  return d;
 }
 
 export function installPrintCss() {

@@ -32,7 +32,7 @@ const url = 'file://' + join(here, '..', 'index.html');
 // 条件が成り立つまで待つ（waitForFunction は、async の関数の答えを待たずに「成り立った」とみなすので、ブラウザの保存場所を調べるときは、こちらを使う）
 const until = async (f, ms = 9000) => { for (const t = Date.now(); !await f();) { if (Date.now() - t > ms) throw new Error(`待っても成り立たない：${f}`); await new Promise(r => setTimeout(r, 100)); } };
 // 要らなくなったファイルが、どの現場からも使われておらず、消えているか、消すのを待つ一覧に入っているか
-const DROPPED = async ids => { const { ctx } = window.__sekou, all = JSON.stringify(ctx.store.sites); for (const id of ids) if (all.includes(id) || (await ctx.files.blob(id) && !ctx.store.wait?.[id])) return false; return true; };
+const DROPPED = async ids => { const { ctx } = window.__sekou, all = JSON.stringify(ctx.store.sites, (k, v) => (k === 'src' ? undefined : v)); for (const id of ids) if (all.includes(id) || (await ctx.files.blob(id) && !ctx.store.wait?.[id])) return false; return true; };
 const tmp = mkdtempSync(join(tmpdir(), 'sekou-e2e-'));
 
 const browser = await chromium.launch();
@@ -2729,6 +2729,102 @@ if (part(4)) {
   await g.setViewportSize({ width: 390, height: 844 }); [w, n] = [await box('本日の作業内容'), await box('次回作業')]; assert.ok(n.y > w.y + w.height && w.width > 300); await shot2('v160_sp');
   async function shot2(name) { if (process.env.SHOT) await g.screenshot({ path: `${process.env.SHOT}/${name}.png` }); }
   await c.close(); ok('日報の入力（PC）：1画面に入る並び・作業者の表の右端・伸びる欄・スマホは今までどおり');
+}
+
+// Ver1.61：ZAC の取り込みとリンクで、エラーになっていたところ
+if (part(2)) {
+  const c = await browser.newContext({ viewport: { width: 1280, height: 860 }, timezoneId: 'Asia/Tokyo', locale: 'ja-JP' }), g = await c.newPage(); g.setDefaultTimeout(8000);
+  g.on('pageerror', e => errors.push('v161 zac: ' + e.message)); await g.goto(url); await g.waitForFunction(() => window.__sekou); await g.click('#side [data-act="sample"]'); await g.click('#tabs [data-tab="info"]');
+  const U = 'https://zac.example.com/sample/b/project/profit-plan/', one = (i, x) => ({ no: `900000${i}`, name: `サンプル物流_第一物流センター_自動倉庫_点検${i}`, stage: '受承', url: U + i, ...x });
+  const send = l => g.evaluate(l => postMessage({ type: 'sekou-zac', id: String(Math.random()), list: l }, '*'), l), press = n => g.locator('.modal').last().getByRole('button', { name: n, exact: true }).click();
+  const heads = () => g.$$eval('.modal .head b', a => a.map(x => x.textContent)), zac = () => g.evaluate(() => { const s = window.__sekou.ctx.site; return [s.zac?.no, s.zac?.url, (s.zacMore || []).map(z => z.no)]; });
+  // 欄に貼り付ける（前の内容が入ったまま、欄の途中に）
+  const paste = (text, html = '') => g.locator('.modal input[placeholder="https://"], #view input[placeholder="https://"]').last().evaluate((el, [t, h]) => { el.focus(); el.setSelectionRange(3, 3); const d = new DataTransfer(); d.setData('text/plain', t); if (h) d.setData('text/html', h); if (el.dispatchEvent(new ClipboardEvent('paste', { clipboardData: d, bubbles: true, cancelable: true }))) document.execCommand('insertText', false, t); return el.value; }, [text, html]);
+  // 「案件を読む・足す」を開いたまま、Chrome のボタンで届く：前の画面は閉じ、紐づけたら何も残らない
+  await g.click('[data-act="zacLink"]'); await send([one(1)]); await g.locator('#zacPicked').waitFor(); assert.deepEqual(await heads(), ['ZAC の案件と紐づける']);
+  // 確かめる前に、もう1つ届く：あとのものだけになる（前のものを押して、あとの案件が消えることがない）
+  await send([one(2)]); await g.locator('#zacPicked', { hasText: '9000002' }).waitFor(); assert.equal((await heads()).length, 1); await press('紐づける'); assert.deepEqual([await heads(), await zac()], [[], ['9000002', U + 2, []]]);
+  // 同じ案件が、案件検索の画面（番号の無い URL）から届いても、前のリンクは残る
+  await send([one(2, { url: 'https://zac.example.com/sample/b/project/project-search' })]); await g.locator('#zacMoved').waitFor(); await press('更新だけで終わる'); assert.equal((await zac())[1], U + 2);
+  // リンクを直す：前の URL に続けて貼っても、入れ替わる。Teams の文・題だけのリンク・https:// の無いものも使える
+  for (const [t, h, want] of [[U + 77, '', U + 77], [`9000002 サンプル物流_点検\n${U}78`, '', U + 78], ['利益計画 | sample', `<a href="${U}79">利益計画 | sample</a>`, U + 79], [U.slice(8) + 80, '', U + 80]]) {
+    await g.click('#infoZac [data-act="zacUrl"]'); assert.equal(await paste(t, h), want); await press('リンクを張る'); assert.equal((await zac())[1], want);
+  }
+  await g.click('#infoZac [data-act="zacUrl"]'); await g.getByLabel('案件の画面の URL').fill(`${U}1 ${U}2`); await press('リンクを張る'); await g.locator('.toast', { hasText: '2つ以上' }).waitFor();
+  await g.getByLabel('案件の画面の URL').fill('https://zac.example.com/sample/b/project/project-search'); await press('リンクを張る'); await g.locator('.toast', { hasText: '番号が無い URL' }).waitFor();
+  // 読む欄：URL だけなら、どうすればよいかを出す。「番号 案件名」と URL なら、案件として読む
+  await g.click('[data-act="zacLink"]'); await g.fill('#zacText', U + 1); await g.click('[data-act="zacRead"]'); await g.locator('.toast', { hasText: 'URL だけでは' }).waitFor();
+  await g.fill('#zacText', `9000003 サンプル物流_第二倉庫_改造\n${U}3`); await g.click('[data-act="zacRead"]'); await g.locator('#zacPicked', { hasText: '9000003' }).waitFor(); await press('紐づける'); assert.deepEqual((await zac())[2], ['9000003']);
+  // ファイル：「Unicode テキスト」・タブ区切り・="番号" の CSV
+  for (const [i, buf] of [[4, Buffer.from('\ufeffJOBNo.\t案件名\r\n9000004\t見本\r\n', 'utf16le')], [5, Buffer.from('JOBNo.\t案件名\r\n9000005\t見本\r\n')], [6, Buffer.from('JOBNo.,案件名\r\n="9000006",見本\r\n')]]) {
+    await g.click('[data-act="zacLink"]'); const [fc] = await Promise.all([g.waitForEvent('filechooser'), g.click('[data-act="zacFile"]')]); await fc.setFiles({ name: 'a.csv', mimeType: 'text/csv', buffer: buf });
+    await g.locator('#zacPicked', { hasText: `900000${i}　見本` }).waitFor(); await press('戻る'); await press('やめる');
+  }
+  // 設定の「ZAC の URL」も同じ
+  await g.click('#tabs [data-tab="set"]'); await paste('利益計画 | sample ' + U + 1); assert.equal(await g.evaluate(() => window.__sekou.ctx.store.zacUrl), U + 1);
+  await c.close(); ok('ZAC：続けて届いた案件・前の URL に続けた貼り付け・Teams の文・検索の画面の URL・いろいろな CSV');
+}
+
+// Ver1.61：長い語・長い説明・見えない制御文字が入っていても、資料が切れない
+if (part(3)) {
+  const c = await browser.newContext({ viewport: { width: 1366, height: 860 }, acceptDownloads: true, locale: 'ja-JP', timezoneId: 'Asia/Tokyo' }), g = await c.newPage(); g.setDefaultTimeout(9000);
+  g.on('pageerror', e => errors.push('v161 out: ' + e.message)); await g.goto(url); await g.waitForFunction(() => window.__sekou); await g.evaluate(() => { window.print = () => {}; });
+  const LONG = '自動倉庫スタッカークレーン昇降ワイヤ交換', s = JSON.parse(JSON.stringify(FIX)), foot = t => g.locator('.modal').last().locator('.foot button', { hasText: t }).first().click();
+  s.todos = [{ id: 't1', content: LONG, place: 'スタッカークレーン2号機', kihyo: 'サンプルエンジニアリング', tanto: 'サンプルエンジニアリング', joukyo: LONG, memo: `${LONG}末尾の備考`, status: '未着手', due: '2026-12-29' }];
+  s.daily[0].work = '搬入\u000b養生';
+  s.docs.push({ id: 'dt', group: 'shiryo', type: '作業手順書', no: '施-091', title: '作業手順書', tpl: 'tejun', status: '作成中', history: [], cur: { rev: 1, date: '2026-12-29', note: '', by: '', issued: '', body: { steps: [1, 2, 3, 4].map(k => ({ kubun: '準備', tejun: '朝礼・KY、作業範囲の区画、スタッカークレーンの電源遮断', kyusho: '合図を確かめる', danger: '墜落・転落、挟まれ', taisaku: '墜落制止用器具を使用し、キャリッジストッパーを掛ける', sekinin: `責任者その${k}` })) } } });
+  await g.evaluate(x => window.__sekou.addSite(x, 'todo'), s);
+  const over = sel => g.evaluate(q => [...document.querySelectorAll(`${q} .rp table`)].map(t => Math.round(t.getBoundingClientRect().right - t.closest('.rp').getBoundingClientRect().right)).filter(x => x > 1), sel);
+  await g.click('#view [data-act="todoPrint"]'); await g.waitForSelector('.modal .paper .rp'); assert.deepEqual(await over('.modal .paper'), []);
+  await foot('印刷・PDF'); assert.deepEqual(await g.evaluate(() => { const a = document.getElementById('printArea'); a.style.cssText = 'display:block;position:absolute;left:0;top:0;width:277mm'; const w = a.querySelector('.rp').getBoundingClientRect().right, o = [...a.querySelectorAll('table')].filter(t => t.getBoundingClientRect().right > w + 1).length; a.style.cssText = ''; return o; }), 0);
+  await g.locator('.modal .head .x').last().click();
+  // まとめて出す（zip）：右の列（責任者・備考）が Excel に残る。制御文字が入っていても、PDF ができる
+  await g.click('#tabs [data-tab="shiryo"]'); await g.click('[data-act="outSet"]'); await g.locator('[aria-label="出し方"]').selectOption('zip');
+  await g.evaluate(() => { for (const b of document.querySelectorAll('#outList input')) { const t = b.closest('label')?.textContent || b.value; if (/施-091|TODO|^\s*日報/.test(t) !== b.checked) b.click(); } });
+  const [zd] = await Promise.all([g.waitForEvent('download', { timeout: 60000 }), foot('出す')]); const zp = join(tmp, 'v161.zip'); await zd.saveAs(zp); const z = await JSZip.loadAsync(readFileSync(zp)), names = Object.keys(z.files);
+  const read = async re => { const wb = new ExcelJS.Workbook(); await wb.xlsx.load(await z.file(names.find(x => re.test(x) && x.endsWith('.xlsx'))).async('nodebuffer')); let t = ''; wb.worksheets[0].eachRow(r => r.eachCell(x => { t += x.isMerged && x.master !== x ? '' : (x.value?.richText ? x.value.richText.map(y => y.text).join('') : x.value) ?? ''; })); return t.replace(/\s/g, ''); };
+  const tj = await read(/施-091/); for (const k of [1, 2, 3, 4]) assert.ok(tj.includes(`責任者その${k}`), `責任者その${k} が Excel に無い`);
+  assert.ok((await read(/TODO|課題/)).includes('末尾の備考')); for (const re of [/施-091.*\.pdf$/, /日報.*\.pdf$/]) assert.ok(names.some(x => re.test(x)), `${re} が無い：${names}`);
+  // 工程表：作業が 50 件あっても、印刷は 1 ページ
+  await g.evaluate(() => { const sc = window.__sekou.ctx.site.schedules[0]; sc.unit = 'day'; sc.tasks = Array.from({ length: 50 }, (_, k) => ({ ...sc.tasks[0], id: `k${k}`, kubun: '据付', name: `作業 ${k + 1}`, sd: '2027-01-12', ed: '2027-01-14', asd: '', aed: '', prog: '', memo: '' })); document.querySelector('#tabs [data-tab="sched"]').click(); });
+  await g.locator('#view [data-act="schedPrint"]').first().click(); await g.waitForSelector('.modal .paper .gf'); await foot('印刷・PDF');
+  assert.equal(((await g.pdf({ preferCSSPageSize: true, printBackground: true })).toString('latin1').match(/\/Type \/Page\b(?!s)/g) || []).length, 1); await g.locator('.modal .head .x').last().click();
+  // 写真台帳：説明が長くても、1枚の紙に決まった数だけ並ぶ
+  for (const per of [2, 3]) {
+    const h = await g.evaluate(async per => { const st = window.__sekou.ctx, cap = '既設の昇降ワイヤを取り外したところ、端末金具の近くで素線切れを12本確認した。規定の本数を超えているため、左右とも新品に交換した。'.repeat(5); st.site.album = { per, board: false, items: Array.from({ length: per * 2 }, (_, k) => ({ id: `x${k}`, name: 'a.jpg', w: 4, h: 3, date: '2026-12-26', koshu: '交換', basho: '2号機', cap })) }; document.querySelector('#tabs [data-tab="album"]').click(); await new Promise(r => setTimeout(r, 300)); document.querySelector('[data-act="albumPrint"]').click(); await new Promise(r => setTimeout(r, 500)); const p = [...document.querySelectorAll('.modal .paper .sheet')].map(e => Math.round(e.getBoundingClientRect().height * 25.4 / 96)); return p; }, per);
+    assert.equal(h.length, 2); assert.ok(Math.max(...h) <= 277, `${per}枚：${h}mm`); if (process.env.SHOT) await g.screenshot({ path: `${process.env.SHOT}/v161_al${per}.png` }); await g.locator('.modal .head .x').last().click();
+  }
+  await c.close(); ok('資料：長い語が並ぶ表・制御文字・長い写真の説明でも、切れずに出る');
+}
+
+// Ver1.61：保存・元に戻す・メール・ダイアログ
+if (part(1)) {
+  const c = await browser.newContext({ viewport: { width: 1366, height: 860 }, acceptDownloads: true, locale: 'ja-JP', timezoneId: 'Asia/Tokyo' }), g = await c.newPage(); g.setDefaultTimeout(9000);
+  g.on('pageerror', e => errors.push('v161 save: ' + e.message)); await g.goto(url); await g.waitForFunction(() => window.__sekou);
+  await g.evaluate(s => window.__sekou.addSite(s, 'daily'), FIX); const site1 = f => g.evaluate(f), foot = t => g.locator('.modal').last().locator('.foot button', { hasText: t }).first().click();
+  // 元に戻す：日報で、続けて何回も戻せる。やり直すも同じ
+  const ins = ['本日の作業内容', '次回作業', '課題等'], val = () => Promise.all(ins.map(n => g.locator('#view .dayform').getByLabel(n, { exact: true }).inputValue())), was = await val();
+  for (const n of ins) { const t = g.locator('#view .dayform').getByLabel(n, { exact: true }); await t.fill('直し'); await t.blur(); await g.waitForTimeout(700); }
+  const back = g.locator('#undoBtn'), redo = g.locator('#redoBtn'), E = '直し';
+  await back.click(); assert.deepEqual(await val(), [E, E, was[2]]); await back.click(); assert.deepEqual(await val(), [E, was[1], was[2]]); await back.click(); assert.deepEqual(await val(), was); await redo.click(); await redo.click(); assert.deepEqual(await val(), [E, E, was[2]]);
+  // 読めない写真が途中に混ざっていても、読める写真は全部入って、保存もされる
+  const jpg = Buffer.from(await g.evaluate(async () => { const v = document.createElement('canvas'); v.width = 80; v.height = 60; v.getContext('2d').fillRect(0, 0, 80, 60); return [...new Uint8Array(await (await new Promise(r => v.toBlob(r, 'image/jpeg'))).arrayBuffer())]; }));
+  await g.locator('#dailyPhotos input[type=file]').setInputFiles([['a.jpg', jpg], ['b.jpg', Buffer.from('x')], ['c.jpg', jpg]].map(([name, buffer]) => ({ name, mimeType: 'image/jpeg', buffer })));
+  await g.waitForFunction(() => document.querySelectorAll('#dailyPhotos figure img').length === 2); await g.waitForTimeout(900); await g.reload(); await g.waitForFunction(() => window.__sekou?.ctx.site); assert.equal(await g.evaluate(() => window.__sekou.ctx.site.daily.flatMap(d => d.photos).length), 2);
+  // 現場のデータでない JSON は、断る（空の現場を作らない）
+  const n0 = await site1(() => window.__sekou.ctx.store.sites.length), open = async (name, mimeType, text) => { const [fc] = await Promise.all([g.waitForEvent('filechooser'), g.locator('#side [data-act="open"], #top [data-act="open"]').first().click()]); await fc.setFiles({ name, mimeType, buffer: Buffer.from(text) }); };
+  await open('x.json', 'application/json', '{"name":"別のツール","version":1}'); await g.locator('.toast.err').waitFor(); assert.equal(await site1(() => window.__sekou.ctx.store.sites.length), n0);
+  // 置き換えて開いたあとも、「元に戻す」で、前の内容に戻る
+  const json = await site1(() => { const s = JSON.parse(JSON.stringify(window.__sekou.ctx.site)); s.info.genba = '置き換えた現場'; return JSON.stringify(s); }), g0 = await site1(() => window.__sekou.ctx.site.info.genba);
+  await open('y.json', 'application/json', json); await foot('置き換える'); await g.waitForFunction(() => window.__sekou.ctx.site.info.genba === '置き換えた現場'); await back.click(); assert.equal(await site1(() => window.__sekou.ctx.site.info.genba), g0);
+  // ダイアログを開いている間は、Tab キーで後ろの画面に移らない。閉じると、もとどおり
+  await g.click('#top [data-act="report"]'); await g.waitForSelector('.modal'); const inside = [];
+  for (let k = 0; k < 40; k++) { await g.keyboard.press('Tab'); inside.push(await g.evaluate(() => document.activeElement === document.body || !!document.activeElement.closest('.modal, #toasts'))); } assert.ok(inside.every(Boolean));
+  // 報告メール：直した本文は、送信者・宛先を打っても残る。使えない宛先は知らせる
+  const body = g.locator('.modal textarea').last(); await body.fill((await body.inputValue()) + '\n追伸：明日は8時に集合です。');
+  const from = g.locator('.modal').getByLabel(/送信者/).first(); await from.fill('施工 花子'); assert.match(await body.inputValue(), /追伸：明日は8時に集合です。/); assert.match(await body.inputValue(), /施工 花子/);
+  await g.locator('.modal .head .x').last().click(); assert.equal(await g.evaluate(() => [...document.body.children].some(e => e.inert)), false);
+  await c.close(); ok('元に戻す（何回も）・無関係の JSON・置き換えを戻す・ダイアログの Tab・報告メールの直した本文');
 }
 
 assert.deepEqual(errors, []);

@@ -31,20 +31,27 @@ export function thumb(blob, alt) {
   return img;
 }
 
-// 写真を足す（d：日報、または作業報告書の本文。max：枚数の上限）。足した枚数と、入りきらなかった枚数を返す
+// 写真を足す（d：日報、または作業報告書の本文。max：枚数の上限）。足した枚数と、入りきらなかった枚数・読めなかった写真の名前を返す（読めない写真があっても、残りは入れる）
 export async function addPhotos(ctx, d, fileList, max = PHOTO_MAX) {
   d.photos = Array.isArray(d.photos) ? d.photos : [];
   const files = [...fileList], room = Math.max(0, max - d.photos.length);
-  let added = 0;
+  let added = 0; const bad = [];
   for (const f of files.slice(0, room)) {
-    const { blob, w, h } = await shrinkImage(f);
+    let img; try { img = await shrinkImage(f); } catch { bad.push(f.name); continue; }
+    const { blob, w, h } = img;
     const name = String(f.name || '写真').replace(/\.[A-Za-z0-9]{1,8}$/, '') + '.jpg';
     const meta = await ctx.files.add(new File([blob], name, { type: 'image/jpeg' }));
     const taken = exifDate(new Uint8Array(await f.slice(0, 262144).arrayBuffer()));   // 撮影日時（小さくすると消えるので、元の写真から読んでおく）
     d.photos.push({ id: meta.id, name, cap: '', w, h, ...(taken ? { taken } : {}) });
     added++;
   }
-  return { added, over: files.length - Math.min(files.length, room) };
+  return { added, over: files.length - Math.min(files.length, room), bad };
+}
+// 写真を入れたあとの知らせ：[文, 種類]。何も無ければ null
+export function photoNote({ added, over, bad }, max) {
+  const got = added ? `写真を ${added} 枚入れました。` : '', ng = (over ? `写真は ${max} 枚までです。${over} 枚は入れていません。` : '')
+    + (bad.length ? `${bad.length} 枚は、画像として読めませんでした（JPEG・PNG などを選んでください。iPhone の HEIC は、JPEG に直してから入れてください）：${bad.slice(0, 3).join('、')}` : '');
+  return ng ? [(bad.length ? got : '') + ng, 'err'] : got ? [got] : null;
 }
 
 const dataUrl = blob => new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(r.result); r.onerror = () => rej(r.error); r.readAsDataURL(blob); });
@@ -76,7 +83,7 @@ export async function rotatePhoto(ctx, p) {
   bmp.close?.();
   const meta = await ctx.files.add(new File([await jpegOf(cv, p.name)], p.name || '写真.jpg', { type: 'image/jpeg' }));
   const old = p.id;
-  Object.assign(p, { id: meta.id, w: cv.width, h: cv.height });
+  Object.assign(p, { id: meta.id, src: p.src || old, w: cv.width, h: cv.height });   // src：もとの写真（台帳で、同じ写真を2回入れないため）
   return old;
 }
 

@@ -34,11 +34,12 @@ export function readZac(rows) {
   const at = names => h => { for (const n of names.map(norm)) { const i = h.indexOf(n); if (i >= 0) return i; } return -1; };
   const top = rows.slice(0, 40).findIndex(r => { const h = (r || []).map(norm); return at(COLS[0].names)(h) >= 0 && at(COLS[1].names)(h) >= 0; });
   if (top < 0) return null;
-  const head = rows[top].map(norm), cols = COLS.map(c => ({ ...c, i: at(c.names)(head), j: c.or ? at(c.or)(head) : -1 }));
+  const head = rows[top].map(norm), cols = COLS.map(c => ({ ...c, i: at(c.names)(head), j: c.or ? at(c.or)(head) : -1 })), link = head.indexOf(norm('案件のURL'));   // 拡張機能の「コピー」に付く
   const out = new Map();
   for (const r of rows.slice(top + 1)) {
     const p = {};
     for (const c of cols) if (c.i >= 0 || c.j >= 0) { const v = r?.[c.i] ?? ''; p[c.k] = zacCell(c.k, S(v).trim() ? v : r?.[c.j] ?? ''); }
+    const url = link >= 0 && caseUrl(r?.[link]); if (url) p.url = url;
     if (p.no && !out.has(p.no)) out.set(p.no, p);
   }
   return [...out.values()];
@@ -138,11 +139,43 @@ export function searchZac(list, q) {
     .sort((a, b) => b.no.localeCompare(a.no, 'en', { numeric: true }));
 }
 
-// ZAC の画面の場所（設定で入れたもの）。https だけ。ID・パスワードの入ったものは使わない
-export function zacUrl(v) {
-  try { const u = new URL(S(v).trim()); return u.protocol === 'https:' && !u.username && !u.password ? S(v).trim() : ''; } catch { return ''; }
+// 貼り付けた文から、使える URL を取り出す（重なりは1つに）。https だけ。ID・パスワードの入ったものは使わない
+//   アドレス欄の一部（https:// の無いもの）・Teams の「案件名と URL」・前の URL に続けて貼ったものなど、いろいろな形で貼られるため
+export function zacUrls(v) {
+  const t = S(v).replace(/[\uFF01-\uFF5E]/g, c => String.fromCharCode(c.charCodeAt(0) - 0xFEE0)).replace(/[\u200B-\u200D\u2060\uFEFF]/g, '').trim();
+  const http = /^https:\/\/[!-~]+$/i.test(t) ? [t] : t.match(/https?:\/\/[^\s"'<>`{}|\\^\u0080-\uFFFF]+/gi);
+  const bare = () => [...t.matchAll(/(?:^|[\s<(:])((?:[a-z0-9-]+\.)+[a-z]{2,}\/[^\s"'<>`{}|\\^\u0080-\uFFFF]*)/gi)].map(m => 'https://' + m[1]);
+  return [...new Set((http ? http.flatMap(cutUrls) : bare()).map(okUrl).filter(Boolean))];
 }
-
+// 続けて貼られた URL を分ける（?back=https://… のように、URL の中に入っているものは分けない）
+function cutUrls(x) {
+  const at = [...x.matchAll(/https?:\/\//gi)].map(m => m.index).filter(i => !i || !/[=&?#%]/.test(x[i - 1]));
+  return at.map((a, k) => x.slice(a, at[k + 1]));
+}
+function okUrl(v) {
+  let t = v.replace(/^http:/i, 'https:').replace(/[.,;:]+$/, ''); if (!t.includes('(')) t = t.replace(/\)+$/, '');
+  let u; try { u = new URL(t); } catch { return ''; }
+  if (u.protocol !== 'https:' || u.username || u.password) return '';
+  // ログインの画面の URL は、ログインのあとに開く画面（同じ場所の中だけ）にする
+  const back = /\/logon\.aspx$/i.test(u.pathname) && [...u.searchParams].find(([k]) => /^returnurl$/i.test(k))?.[1];
+  return back && /^\/[^/\\]/.test(back) ? u.origin + back : t;
+}
+export const zacUrl = v => { const a = zacUrls(v); return a[a.length - 1] || ''; };
+// 案件の画面の URL だけを通す：番号の無いもの（案件検索など）は、開いても案件の画面にならない
+export function caseUrl(v) {
+  const t = zacUrl(v); if (!t) return '';
+  const u = new URL(t); return /\d/.test(u.pathname.split('/').slice(2).join('/') + u.search + u.hash) && !/search/i.test(u.pathname) ? t : '';
+}
+// Teams・メールの「番号 案件名」と、すぐ後の URL → 案件の並び
+export function zacTalk(text) {
+  const lines = S(text).split(/\r?\n/).map(l => l.trim()).filter(Boolean), out = new Map();
+  lines.forEach((l, i) => {
+    const m = /(?:^|\s)(\d{5,10})[\s　]+(?!https?:)(\S.*)$/i.exec(l); if (!m) return;
+    const [name, ...rest] = m[2].split(/\s*(?=https?:\/\/)/i), url = zacUrl(rest.join('')) || (/^https?:/i.test(lines[i + 1] || '') ? zacUrl(lines[i + 1]) : '');
+    if (name && url && !out.has(m[1])) out.set(m[1], { no: m[1], name: zacCell('name', name), url: caseUrl(url) });
+  });
+  return [...out.values()];
+}
 // CSV を出せないとき：Claude（Chrome を操作できるもの）に、ZAC の案件検索の画面を読んでもらう文
 export function zacPrompt({ words, url }) {
   return `Chrome で ZAC の案件検索を開いて、次の案件を探し、一覧にしてください。ログインは、私がします。

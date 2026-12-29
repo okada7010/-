@@ -44,6 +44,10 @@ test('table：CSV', () => {
   const rows = parseCSV('\uFEFFa,b\r\n"x,1","改\n行"\r\n"q""q",\r\n');
   assert.deepEqual(rows, [['a', 'b'], ['x,1', '改\n行'], ['q"q', '']]);
   assert.deepEqual(parseCSV(toCSV(rows)), rows);
+  // 番号を文字として出した形（="0001"）と、タブ区切りの .csv も読む
+  assert.deepEqual(parseCSV('番号,名前\r\n="0001",="見""本"\r\n=1+2,a="b"\r\n'), [['番号', '名前'], ['0001', '見"本'], ['=1+2', 'a=b']]);
+  assert.deepEqual(parseCSV('番号\t名前\r\n0001\t"a,b\tc"\r\n'), [['番号', '名前'], ['0001', 'a,b\tc']]);
+  assert.deepEqual(parseCSV('a\tb,c\r\n1,2\r\n'), [['a\tb', 'c'], ['1', '2']]);
 });
 
 test('table：日付・時刻のセル', () => {

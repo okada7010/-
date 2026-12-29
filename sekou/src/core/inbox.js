@@ -4,7 +4,7 @@
 // どちらも、入れるかどうかは画面で選ぶ（tab_info）
 import { INFO_FIELDS, EQUIP_COLS, DOC_TYPES } from './model.js';
 import { newDoc, autoDocNo } from './docs.js';
-import { norm, parseDateNear } from './table.js';
+import { norm, parseDateNear, endNear } from './table.js';
 import { newSchedule, newTask } from './schedule.js';
 import { newTodo } from './todo.js';
 import { fmtDate, today } from './util.js';
@@ -52,11 +52,14 @@ function headOf(line) {
 // 期間：「1/12（火）～15（金）」「12月28日から1月5日まで」→ [開始, 終了]
 function period(text, now) {
   const t = S(text).normalize('NFKC').replace(/\([日月火水木金土](曜日?)?(・?祝)?\)/g, '');
-  const D = '(?:\\d{4}[/\\-.年]\\d{1,2}[/\\-.月]\\d{1,2}|\\d{1,2}[/月]\\d{1,2})日?';
-  const m = new RegExp(`(${D})(?:\\s*(?:[~〜～\\-–]|から)\\s*(?:(${D})|(\\d{1,2})日?(?![\\d:時])))?`).exec(t);
+  if (/(平成|昭和|大正|明治)\s*[\d元]|(^|[^A-Za-z])[HSTM]\d{1,2}[/\-.年]/.test(t)) return ['', ''];   // 令和より前の元号は、読まない（月日だけを拾うと、違う年になる）
+  const D = '(?:(?:令和|R)\\s*(?:\\d{1,2}|元)[/\\-.年]\\d{1,2}[/\\-.月]\\d{1,2}|\\d{4}[/\\-.年]\\d{1,2}[/\\-.月]\\d{1,2}|\\d{1,2}[/月]\\d{1,2})日?', T = '(?:\\s*\\d{1,2}(?::\\d{2}|時(?:\\d{1,2}分|半)?))?';
+  const m = new RegExp(`(${D})${T}(?:\\s*(?:[~〜～\\-–]|から)\\s*(?:(${D})|(\\d{1,2})日?(?![\\d:時])))?`).exec(t);
   if (!m) return ['', ''];
   const from = parseDateNear(m[1], now);
-  return [from, m[2] ? parseDateNear(m[2], from || now) : m[3] && from ? parseDateNear(`${from.slice(0, 8)}${m[3].padStart(2, '0')}`, from) : ''];
+  const to = m[2] ? endNear(m[2], from || now) : m[3] && from ? parseDateNear(`${from.slice(0, 8)}${m[3].padStart(2, '0')}`, from) : '';
+  // half：「～」のあとに日付らしいものがあるのに、終わりの日を読めなかった
+  return [from, to, !to && /^\s*(?:[~〜～]|から)(?!\s*\d{1,2}[:時])[^\d]{0,8}\d/.test(t.slice(m.index + m[0].length))];
 }
 
 const cells = line => unmark(line).split(/[\s　]*[／|｜\t][\s　]*|[\s　]+\/[\s　]+/).map(clean);
@@ -90,8 +93,9 @@ export function readInbox(text, now = today()) {
     return all[0] || '';
   };
   const unread = (k, v) => notes.push(`「${label(k)}」の「${v}」は、日付として読めませんでした。`);
-  const span = first('kikan'), [a, z] = period(span, now);
+  const span = first('kikan'), [a, z, half] = period(span, now);
   if (span && !a) unread('kikan', span);
+  if (half) notes.push(`「工期」の「${span}」は、終わりの日を読めませんでした。`);
   if (a) found.from = a; if (z) found.to = z;
   for (const f of INFO_FIELDS) {
     const v = first(f.k); if (!v) continue;
@@ -104,7 +108,7 @@ export function readInbox(text, now = today()) {
     .map(c => Object.fromEntries(EQUIP_COLS.map((x, i) => [x.k, c[i] || ''])));
   let ref = found.from || now;
   const tasks = rows('tasks').map(cells).filter(c => c[0] && !/^(作業内容|名称|作業名)$/.test(c[0])).map(c => {
-    const sd = parseDateNear(c[1], ref), ed = parseDateNear(c[2], sd || ref) || sd;
+    const sd = parseDateNear(c[1], ref), ed = endNear(c[2], sd || ref) || sd;
     if (sd) ref = sd;
     return { name: c[0], sd, ed, tanto: c[3] || '' };
   });
