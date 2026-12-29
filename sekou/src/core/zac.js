@@ -52,10 +52,11 @@ export function zacText(text) {
   return body[0].includes('\t') ? body.map(l => l.split('\t')) : parseCSV(body.join('\n'));
 }
 
-// 案件 → 現場情報に入れる項目。案件名は「エンドユーザー_現場_設備_作業」の決まりで付けてあるときだけ、現場名と工事名称に分ける
+// 案件 → 現場情報に入れる項目。案件名は「エンドユーザー_現場_設備_作業」か「…工場　工事名」の形のときだけ、現場名と工事名称に分ける
 export function zacFound(p) {
   const w = p.name.split(/[_＿]/).map(x => x.trim()).filter(Boolean), cut = w.length >= 3;
-  const f = { jobNo: p.no, kyaku: p.user || p.kyaku, genba: cut ? w[1] : '', koji: cut ? w.slice(2).join('　') : p.name, gaiyo: p.naiyo };
+  const place = cut ? null : /^(\S+(?:工場|センター|事業所|営業所|支店|支社))[\s　]+(\S.*)$/.exec(p.name);   // 「…工場　工事名」の付け方
+  const f = { jobNo: p.no, kyaku: p.user || p.kyaku, genba: cut ? w[1] : place?.[1], koji: cut ? w.slice(2).join('　') : place?.[2] || p.name, gaiyo: p.naiyo };
   return Object.fromEntries(Object.entries(f).filter(([, v]) => v));
 }
 

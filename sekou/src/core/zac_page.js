@@ -22,8 +22,24 @@ const has = v => String(v ?? '').trim() !== '';
 // 画面の行 → { list: 案件の並び（読めなければ null）, labels: 見つかった見出し }
 export function zacPage(rows) {
   const list = readList(rows); if (list.length) return { list, labels: [] };
-  const { p, labels } = readOne(rows);
+  const { p, labels } = readOne(rows), top = readHead(rows);
+  // 上の見出しが正。下の項目（エンドユーザーなど）は、値のあるものだけ足す（ほかのタブで読んだ内容を、空で消さないため）
+  if (top) { const { stage, uriageY, ...rest } = p; return { list: [{ ...Object.fromEntries(Object.entries(rest).filter(([, v]) => has(v))), ...top }], labels }; }
   return isNo(p.no) && p.name ? { list: [p], labels } : { list: null, labels };
+}
+
+// 案件の画面の、上の見出し：「受承　番号 案件名」と、その下の「営業担当者 社員番号 名前　売上予定日 …」。どのタブでも同じ所に出る
+//   一覧の行と取り違えないよう、すぐ後に「営業担当者」があるものだけ。番号が2つ以上見つかる画面は読まない
+function readHead(rows) {
+  const text = rows.flat().filter(has).map(v => String(v).trim()).join('\n'), one = v => zacCell('name', v.replace(/\s+/g, ' '));
+  const all = [...text.matchAll(/(?:^|\s)(?:(引未|引承|受承|請済|売確|売完|失完)\s+)?(\d{5,10})\s+(\S[^\n]*)\n(?:[^\n]*\n){0,2}?営業担当者?(?=([\s\S]{0,200}))/g)];
+  if (!all.length || all.some(m => m[2] !== all[0][2])) return null;
+  const [, stage, no, name, sub] = all[0], p = { no, name: one(name) };
+  const tanto = /^[\s:：]*(?:\d{3,6}[\s:：]+)?([^\n\d]*?)\s*(?:売上|受注|与信|\n|$)/.exec(sub)?.[1], day = /売上予定日[\s:：]*(\d{4}\/\d{1,2}\/\d{1,2})/.exec(sub)?.[1];
+  if (stage) p.stage = stage;
+  if (tanto) p.tanto = one(tanto);
+  if (day) p.uriageY = zacCell('uriageY', day);
+  return p;
 }
 
 function readList(rows) {

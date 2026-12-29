@@ -2605,6 +2605,12 @@ if (part(4)) {
   assert.match(await g.locator('#zacMoved').innerText(), /9000002 の進捗 引合（承認済） → 受注/); await press('更新だけで終わる'); await gone();
   assert.match(await g.locator('#zacMore').innerText(), /9000002[\s\S]*受注/);
 
+  // 本物の案件の画面の形：JOBNo. の見出しは無く、上に「進捗の印・番号 案件名・営業担当者…」がある
+  await g.click('[data-act="zacLink"]'); await paste('<header><input placeholder="JOBNo. / 案件名 を入力"></header><nav><a>案件検索</a></nav><div class="h"><div><span>受承</span></div><div><h1>9000006 サンプル物流第一工場　保全工事＋更新</h1><ul><li><span>営業担当者</span> 1007 営業　四郎</li><li><span>売上予定日</span> 2027/01/31</li><li><span>売上金額</span> 12,345,678</li></ul></div></div><table><tr><th>売上項目</th><th>売上進捗</th><th>売上予定日</th></tr><tr><td>001 保全</td><td>未計上</td><td>2027/03/31</td></tr></table>');
+  await g.locator('#zacPicked').waitFor(); await press('紐づける'); await gone();
+  assert.deepEqual(await g.evaluate(() => { const z = window.__sekou.ctx.site.zacMore.find(x => x.no === '9000006'); return [z.name, z.tanto, z.stage, z.uriageY]; }), ['サンプル物流第一工場 保全工事＋更新', '営業 四郎', '受承', '2027-01-31']);
+  await g.evaluate(() => { const s = window.__sekou.ctx.site; s.zacMore = s.zacMore.filter(z => z.no !== '9000006'); });
+
   // 読めない画面：見つかった見出しだけを知らせ、貼った文は残す。文字だけの貼り付けも読む
   await g.click('[data-act="zacLink"]'); await paste('<p>案件名</p><p>ひみつの工事</p>', '案件名\nひみつの工事'); await g.click('[data-act="zacRead"]');
   assert.match(await g.locator('.toast', { hasText: '読み取れませんでした' }).innerText(), /見つかった見出し：案件名/); assert.equal(await g.inputValue('#zacText'), '案件名\nひみつの工事');
