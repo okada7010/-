@@ -4,23 +4,23 @@ import { fmt, isBlank } from '../core/calc.js';
 import { CHAINS, RAILS, keyFor } from '../core/tables.js';
 import { pitchDia } from '../core/chain.js';
 
-const n1 = v => Math.round(v * 10) / 10;
-const num = v => typeof v === 'number' && Number.isFinite(v) && v > 0 ? v : null;
-const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
-const line = (x1, y1, x2, y2, c = 'th') => `<line class="${c}" x1="${n1(x1)}" y1="${n1(y1)}" x2="${n1(x2)}" y2="${n1(y2)}"/>`;
-const rect = (x, y, w, h, c = 'ol', r = 0) => `<rect class="${c}" x="${n1(x)}" y="${n1(y)}" width="${n1(Math.max(w, .5))}" height="${n1(Math.max(h, .5))}" rx="${r}"/>`;
-const circ = (x, y, r, c = 'ol') => `<circle class="${c}" cx="${n1(x)}" cy="${n1(y)}" r="${n1(Math.max(r, .5))}"/>`;
-const text = (x, y, s, c = '', a = 'middle') => `<text class="${c}" x="${n1(x)}" y="${n1(y)}" text-anchor="${a}">${s}</text>`;
-const arrow = (x1, y1, x2, y2, c = 'fc') => { const L = Math.hypot(x2 - x1, y2 - y1) || 1, u = (x2 - x1) / L, v = (y2 - y1) / L, bx = x2 - u * 9, by = y2 - v * 9; return `${line(x1, y1, bx, by, c)}<path class="${c}h" d="M${n1(x2)} ${n1(y2)}L${n1(bx - v * 4)} ${n1(by + u * 4)}L${n1(bx + v * 4)} ${n1(by - u * 4)}z"/>`; };
+export const n1 = v => Math.round(v * 10) / 10;
+export const num = v => typeof v === 'number' && Number.isFinite(v) && v > 0 ? v : null;
+export const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
+export const line = (x1, y1, x2, y2, c = 'th') => `<line class="${c}" x1="${n1(x1)}" y1="${n1(y1)}" x2="${n1(x2)}" y2="${n1(y2)}"/>`;
+export const rect = (x, y, w, h, c = 'ol', r = 0) => `<rect class="${c}" x="${n1(x)}" y="${n1(y)}" width="${n1(Math.max(w, .5))}" height="${n1(Math.max(h, .5))}" rx="${r}"/>`;
+export const circ = (x, y, r, c = 'ol') => `<circle class="${c}" cx="${n1(x)}" cy="${n1(y)}" r="${n1(Math.max(r, .5))}"/>`;
+export const text = (x, y, s, c = '', a = 'middle') => `<text class="${c}" x="${n1(x)}" y="${n1(y)}" text-anchor="${a}">${s}</text>`;
+export const arrow = (x1, y1, x2, y2, c = 'fc') => { const L = Math.hypot(x2 - x1, y2 - y1) || 1, u = (x2 - x1) / L, v = (y2 - y1) / L, bx = x2 - u * 9, by = y2 - v * 9; return `${line(x1, y1, bx, by, c)}<path class="${c}h" d="M${n1(x2)} ${n1(y2)}L${n1(bx - v * 4)} ${n1(by + u * 4)}L${n1(bx + v * 4)} ${n1(by - u * 4)}z"/>`; };
 const tick = (x, y, dx, dy) => `<path class="dh" d="M${n1(x)} ${n1(y)}L${n1(x + dx * 8 - dy * 2.6)} ${n1(y + dy * 8 - dx * 2.6)}L${n1(x + dx * 8 + dy * 2.6)} ${n1(y + dy * 8 + dx * 2.6)}z"/>`;
 // 寸法。f：押すと移る入力欄（data-k）。v が空なら「？」。alt：新しい品の値（違うときだけ出す）
 const label = (name, v, alt) => `${name ? name + ' ' : ''}${num(v) || v === 0 ? fmt(v) : '？'}${alt != null && num(alt) && alt !== v ? `<tspan class="alt" dx="5">${fmt(alt)}</tspan>` : ''}`;
 const wrap = (f, v, s, title) => `<g class="dim${isBlank(v) || (!num(v) && v !== 0) ? ' unk' : ''}" ${f ? `data-f="${f}" tabindex="0" role="button" aria-label="${title}を入れる"` : ''}>${s}</g>`;
-const dimH = (x1, x2, y, from, name, v, f, title, alt) => { const m = (x1 + x2) / 2; return wrap(f, v, `${line(x1, from, x1, y + 4)}${line(x2, from, x2, y + 4)}${line(x1, y, x2, y)}${tick(x1, y, 1, 0)}${tick(x2, y, -1, 0)}<rect class="hit" x="${n1(m - 45)}" y="${n1(y - 19)}" width="90" height="26"/>${text(m, y - 5, label(name, v, alt))}`, title); };
-const dimV = (y1, y2, x, from, name, v, f, title, alt) => { const m = (y1 + y2) / 2; return wrap(f, v, `${line(from, y1, x + 4, y1)}${line(from, y2, x + 4, y2)}${line(x, y1, x, y2)}${tick(x, y1, 0, 1)}${tick(x, y2, 0, -1)}<g transform="rotate(-90 ${n1(x)} ${n1(m)})"><rect class="hit" x="${n1(x - 45)}" y="${n1(m - 19)}" width="90" height="26"/>${text(x, m - 5, label(name, v, alt))}</g>`, title); };
-const note = (x, y, name, v, f, title, a = 'middle', alt) => wrap(f, v, `<rect class="hit" x="${n1(a === 'start' ? x - 6 : a === 'end' ? x - 94 : x - 50)}" y="${n1(y - 15)}" width="100" height="22"/>${text(x, y, label(name, v, alt), '', a)}`, title);
-const balloon = (no, x, y, tx, ty) => `<g class="bl" data-g="${no}">${line(x, y, tx, ty)}${circ(tx, ty, 2, 'bd')}${circ(x, y, 11, 'bc')}${text(x, y + 4.5, no)}</g>`;
-const sheet = (w, h, title, body, cls = '') => `<svg class="dwg ${cls}" viewBox="0 0 ${w} ${h}" role="group" aria-label="${title}">${body}</svg>`;
+export const dimH = (x1, x2, y, from, name, v, f, title, alt) => { const m = (x1 + x2) / 2; return wrap(f, v, `${line(x1, from, x1, y + 4)}${line(x2, from, x2, y + 4)}${line(x1, y, x2, y)}${tick(x1, y, 1, 0)}${tick(x2, y, -1, 0)}<rect class="hit" x="${n1(m - 45)}" y="${n1(y - 19)}" width="90" height="26"/>${text(m, y - 5, label(name, v, alt))}`, title); };
+export const dimV = (y1, y2, x, from, name, v, f, title, alt) => { const m = (y1 + y2) / 2; return wrap(f, v, `${line(from, y1, x + 4, y1)}${line(from, y2, x + 4, y2)}${line(x, y1, x, y2)}${tick(x, y1, 0, 1)}${tick(x, y2, 0, -1)}<g transform="rotate(-90 ${n1(x)} ${n1(m)})"><rect class="hit" x="${n1(x - 45)}" y="${n1(m - 19)}" width="90" height="26"/>${text(x, m - 5, label(name, v, alt))}</g>`, title); };
+export const note = (x, y, name, v, f, title, a = 'middle', alt) => wrap(f, v, `<rect class="hit" x="${n1(a === 'start' ? x - 6 : a === 'end' ? x - 94 : x - 50)}" y="${n1(y - 15)}" width="100" height="22"/>${text(x, y, label(name, v, alt), '', a)}`, title);
+export const balloon = (no, x, y, tx, ty) => `<g class="bl" data-g="${no}">${line(x, y, tx, ty)}${circ(tx, ty, 2, 'bd')}${circ(x, y, 11, 'bc')}${text(x, y + 4.5, no)}</g>`;
+export const sheet = (w, h, title, body, cls = '') => `<svg class="dwg ${cls}" viewBox="0 0 ${w} ${h}" role="group" aria-label="${title}">${body}</svg>`;
 const val = (rows, id) => rows.find(r => r.id === id)?.value ?? null;
 
 const N = 24;   // 開いたとき、チェーンが送られるリンク数（歯車の回り方と合わせる）
@@ -31,7 +31,7 @@ function sprocket(x, y, z, p, s, id) {
   return `<g class="spin" style="transform-origin:${n1(x)}px ${n1(y)}px;--turn:${n1(N / z * 360)}deg"><path class="ol fill" d="M${pts.join('L')}z"/>${holes}</g>${circ(x, y, rp, 'cl')}<g class="spin" style="transform-origin:${n1(x)}px ${n1(y)}px;--turn:${n1(N / z * 360)}deg" id="${id}">`;
 }
 const bore = (x, y, r) => `${circ(x, y, r, 'ol sheet')}${rect(x - r * .28, y - r * 1.3, r * .56, r * .5, 'ol sheet')}</g>`;
-const cross = (x, y, r) => line(x - r, y, x + r, y, 'cl') + line(x, y - r, x, y + r, 'cl');
+export const cross = (x, y, r) => line(x - r, y, x + r, y, 'cl') + line(x, y - r, x, y + r, 'cl');
 
 export function chainDrawing(o, rows) {
   const p = CHAINS[o.size]?.p || 25.4, int = (v, d) => { const x = num(v); return x ? clamp(Math.round(x), 6, 90) : d; }, z2 = int(o.z2, 19), pw = o.mode !== 'force', F = val(rows, 'b.F'), d2 = pitchDia(p, z2);

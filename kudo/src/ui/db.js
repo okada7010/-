@@ -18,3 +18,12 @@ async function tx(mode, fn) {
 }
 export const loadStore = () => tx('readonly', s => s.get('store'));
 export const saveStore = data => tx('readwrite', s => s.put(data, 'store'));
+// なぞりの元（写真・DXF）。案件とは別の鍵で持つ（元に戻す・自動保存のたびに、写さないため）
+export const getImage = id => tx('readonly', s => s.get(`img:${id}`));
+export const putImage = (id, text) => tx('readwrite', s => s.put(text, `img:${id}`));
+export const newImageId = () => `i${Date.now().toString(36)}${Math.random().toString(36).slice(2, 7)}`;
+// どの案件も使っていない、1日より古いものを消す
+export async function sweepImages(used) {
+  const keys = await tx('readonly', s => s.getAllKeys()), keep = new Set(used), old = Date.now() - 864e5;
+  for (const k of keys) if (String(k).startsWith('img:') && !keep.has(k.slice(4)) && parseInt(k.slice(5, 13), 36) < old) await tx('readwrite', s => s.delete(k));
+}

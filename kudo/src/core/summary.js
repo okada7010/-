@@ -2,9 +2,10 @@
 import { chainChecks } from './chain.js';
 import { wheelChecks } from './wheel.js';
 import { fitChecks } from './fit.js';
+import { partChecks } from './parts.js';
 import { TOOLS } from './model.js';
 
-export const checksOf = (p, tool) => tool === 'c' ? fitChecks(p.c).flatMap(x => x.rows) : tool === 'b' ? chainChecks(p.b) : wheelChecks(p.a);
+export const checksOf = (p, tool) => tool === 'p' ? p.p.flatMap(partChecks) : tool === 'c' ? fitChecks(p.c).flatMap(x => x.rows) : tool === 'b' ? chainChecks(p.b) : wheelChecks(p.a);
 export function count(rows) {
   const n = { ok: 0, warn: 0, ng: 0, none: 0, err: 0, info: 0 };
   for (const r of rows) n[r.st]++;
@@ -23,8 +24,8 @@ export function measureList(p) {
   for (const [k, tool] of TOOLS) {
     if (!p.use[k]) continue;
     for (const r of checksOf(p, k)) for (const n of r.need) {
-      const key = `${k}|${n.who}|${n.label}`;
-      if (!seen.has(key)) { seen.add(key); out[n.who].push({ tool, k, label: n.label }); }
+      const label = r.part ? `${r.part}：${n.label}` : n.label, key = `${k}|${n.who}|${r.part ? r.id.split('.')[1] : ''}|${n.label}`;
+      if (!seen.has(key)) { seen.add(key); out[n.who].push({ tool, k, label }); }
     }
   }
   return out;
