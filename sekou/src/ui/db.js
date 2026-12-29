@@ -45,4 +45,6 @@ export async function saveStore(store) {
 }
 export async function putFile(id, blob) { return tx('files', 'readwrite', s => s ? s.put(blob, id) : (mem.files.set(id, blob), null)); }
 export async function getFile(id) { return tx('files', 'readonly', s => s ? s.get(id) : { result: mem.files.get(id) }); }
+export async function delKv(k) { return tx('kv', 'readwrite', s => s ? s.delete(k) : (mem.kv.delete(k), null)); }
+export async function fileIds() { return tx('files', 'readonly', s => s ? s.getAllKeys() : { result: [...mem.files.keys()] }); }
 export async function delFile(id) { return tx('files', 'readwrite', s => s ? s.delete(id) : (mem.files.delete(id), null)); }

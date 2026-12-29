@@ -34,6 +34,7 @@ import * as tabSet from './tab_set.js';
 import { prefs, prefsSaved, setPrefs, watchPrefs } from './theme.js';
 import { appOf, fillApp } from '../core/appset.js';
 import { buildDocs } from './bundle.js';
+import { canSync, startSync, syncSoon, syncGone, syncing, syncBtn, press as syncPress } from './sync.js';
 
 const TABS = [
   ['home', 'ホーム', (r, c) => tabHome.render(r, c)],
@@ -109,6 +110,7 @@ function flush() {
   clearTimeout(saveTimer); saveTimer = null;
   if (ctx.site) undo.note(ctx.site);
   drawMarks();
+  syncSoon();
   return saver.flush();
 }
 // 要らなくなったファイルは、現場の一覧を保存できてから消す
@@ -175,7 +177,7 @@ function renderTop() {
     h('h1', { id: 'pageName' }, TABS.find(x => x[0] === tab)[1]),
     h('button', { id: 'bkBadge', hidden: true, onclick: () => (store.sites.length > 1 ? saveAll() : saveSite()) }),
     h('span', { id: 'status', class: 'cap', role: 'status' }, statusText),
-    undoBtn('undo', '元に戻す', 'Ctrl+Z'), undoBtn('redo', 'やり直す', 'Ctrl+Y'),
+    syncBtn() || '', undoBtn('undo', '元に戻す', 'Ctrl+Z'), undoBtn('redo', 'やり直す', 'Ctrl+Y'),
     h('button', { 'data-act': 'report', disabled: !site, title: 'この現場の報告メールの文（件名・本文）を、日報と工程表から作って出す（送信はしません）', onclick: reportDlg }, '報告'),
     h('button', { 'data-act': 'save', class: 'primary', disabled: !site, title: 'この現場を、取り込んだファイルごと1つの zip に書き出す', onclick: saveSite }, '保存'),
     // 狭い画面だけ：現場の切り替え・現場ファイルのボタンを出し入れする
@@ -216,8 +218,8 @@ function renderTab() {
     root.append(h('div', { class: 'welcome' },
       h('h2', {}, 'はじめに'),
       h('p', {}, '現場を1つ作ると、その現場の現場情報・工程表・日報・月報・TODO・図面仕様書・施工資料を、ここでまとめて扱えます。'),
-      h('div', { class: 'bar' }, h('button', { class: 'primary', onclick: addSite }, '新しい現場を作る'), h('button', { onclick: addSample }, 'サンプルの現場で試す'), h('button', { onclick: openSite }, '現場ファイルを開く')),
-      h('p', { class: 'cap' }, 'データは、この PC のブラウザの中にだけ保存されます（外へは送りません。ブラウザを閉じても残ります）。大事な現場は「保存」でファイルにして、会社の所定の場所に置いてください。')));
+      h('div', { class: 'bar' }, h('button', { class: 'primary', onclick: addSite }, '新しい現場を作る'), h('button', { onclick: addSample }, 'サンプルの現場で試す'), h('button', { onclick: openSite }, '現場ファイルを開く'), canSync() && !syncing() ? h('button', { 'data-act': 'syncOn', onclick: syncPress }, 'Google でログイン（ほかの端末の現場を出す）') : null),
+      h('p', { class: 'cap' }, `データは、この PC のブラウザの中にだけ保存されます（${canSync() ? 'Google でログインしたときだけ、その人の Google ドライブにも入ります。' : '外へは送りません。'}ブラウザを閉じても残ります）。大事な現場は「保存」でファイルにして、会社の所定の場所に置いてください。`)));
     return;
   }
   try { t[2](root, ctx); }
@@ -357,9 +359,9 @@ function reportDlg() {
 async function removeSite() {
   const s = ctx.site;
   if (!s) return;
-  if (!await confirmDlg(`現場「${siteLabel(s)}」を削除します。取り込んだファイルも、このブラウザから消えます。\n残したい場合は、先に「保存」でファイルにしてください。`, '削除する', true)) return;
+  if (!await confirmDlg(`現場「${siteLabel(s)}」を削除します。取り込んだファイルも、このブラウザから消えます。${syncing() ? '同期しているので、同じアカウントのほかの端末からも消えます。' : ''}\n残したい場合は、先に「保存」でファイルにしてください。`, '削除する', true)) return;
   const drop = fileIdsOf(s);
-  undo.forget(s.id);
+  undo.forget(s.id); syncGone(s.id);
   store.sites = store.sites.filter(x => x.id !== s.id);
   store.cur = store.sites[0]?.id || null; ctx.ui = {};
   renderAll();
@@ -548,6 +550,22 @@ async function openSite() {
   } else await put(false);
 }
 
+// 同期で、ほかの端末の内容を入れる・消す。ブラウザに保存できたら true（put は、入れた現場）
+async function putSynced(o) {
+  const s = tidy(normalizeSite(o)), k = store.sites.findIndex(x => x.id === s.id), old = store.sites[k], top = view().scrollTop;
+  if (k < 0) store.sites.push(s); else store.sites[k] = s;
+  store.cur ||= s.id; undo.forget(s.id);
+  renderAll(); view().scrollTop = top;
+  return await saveThenDrop(old ? fileIdsOf(old) : []) ? s : null;
+}
+async function removeSynced(id) {
+  const old = store.sites.find(x => x.id === id);
+  undo.forget(id); store.sites = store.sites.filter(x => x.id !== id);
+  if (store.cur === id) { store.cur = store.sites[0]?.id || null; ctx.ui = {}; }
+  renderAll();
+  return saveThenDrop(old ? fileIdsOf(old) : []);
+}
+
 async function boot() {
   installPrintCss();
   tab = prefs().start;
@@ -563,6 +581,7 @@ async function boot() {
   } catch (e) { console.error(e); }
   renderAll();
   startPwa();
+  startSync(ctx, { flush, put: putSynced, remove: removeSynced });
   listenZac(ctx, tabInfo.inboxPickDlg);   // Chrome の拡張機能から届く ZAC の案件
   if (!db.persistent) toast('このブラウザには保存できない設定です。作ったものは「保存」でファイルにしてください。', 'err');
   // 閉じる・再読み込みの直前：まだ保存していない変更（入力から 400 ミリ秒以内・保存の途中）があれば、すぐ保存しにいき、

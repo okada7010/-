@@ -9,6 +9,7 @@ import { backupState } from '../core/backup.js';
 import { fmtDate, ymd } from '../core/util.js';
 import { siteLabel } from '../core/model.js';
 import { zacUrl } from '../core/zac.js';
+import { syncCard } from './sync.js';
 
 const change = part => { if (!setPrefs(part)) toast('画面に反映しましたが、このブラウザは設定を覚えられません（閉じると、元に戻ります）。', 'err'); };
 const row = k => {
@@ -67,6 +68,7 @@ function zacField(ctx) {
 export function render(root, ctx) {
   const mail = { sender: ctx.store.sender || '', long: ctx.store.mailLong === 'paste' ? 'paste' : 'eml' };
   root.append(h('div', { class: 'set' },
+    syncCard(),
     card('画面の見た目', ['theme', 'tone', 'bg', 'size', 'motion'].map(row)),
     card('開いたとき', row('start')),
     card('報告メール',

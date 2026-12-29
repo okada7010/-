@@ -1,5 +1,5 @@
 // 電波のない所でも開けるように、画面（index.html）を端末に置いておく。つながるときは、いつも新しい版を取りに行く
-//   現場のデータ・写真は、ここでは扱わない（ブラウザの中の IndexedDB にあり、外へは送らない）
+//   現場のデータ・写真は、ここでは扱わない（ブラウザの中の IndexedDB にある。同期は、画面の側が Google ドライブと直接やり取りする）
 const CACHE = 'sekou-__VER__', PAGE = './', FILES = [PAGE, 'manifest.webmanifest', 'icon-192.png', 'icon-512.png'];
 self.addEventListener('install', e => e.waitUntil(caches.open(CACHE).then(c => c.addAll(FILES.map(f => new Request(f, { cache: 'reload' })))).then(() => self.skipWaiting())));
 self.addEventListener('activate', e => e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k.startsWith('sekou-') && k !== CACHE).map(k => caches.delete(k)))).then(() => self.clients.claim())));

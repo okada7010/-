@@ -2652,6 +2652,69 @@ if (part(4)) {
   ok('ZAC の画面を貼り付けて読む・Chrome のボタンから受け取る・リンクを張る・案件を足す。外へは送らない');
 }
 
+// Ver1.56：PC とスマホの同期。Google の代わり（ログインの部品と、ドライブの置き場所）を用意して、2台で確かめる
+if (part(3)) {
+  const html = readFileSync(fileURLToPath(new URL('../index.html', import.meta.url))), srv = createServer((q, r) => { if (/^\/(\?.*)?$/.test(q.url)) r.writeHead(200, { 'content-type': 'text/html' }).end(html); else r.writeHead(404).end(); });
+  await new Promise(r => srv.listen(0, '127.0.0.1', r)); const base = `http://127.0.0.1:${srv.address().port}/`;
+  const users = {}, calls = []; let n = 0, tick = Date.now() - 1e6;   // アカウントごとの置き場所
+  const device = async (who, vp) => {
+    const c = await browser.newContext({ viewport: vp, locale: 'ja-JP', timezoneId: 'Asia/Tokyo' }); let user = who;
+    await c.addInitScript(() => { window.__SEKOU_GID = 'test-id'; });
+    await c.route('https://accounts.google.com/gsi/client', r => r.fulfill({ contentType: 'text/javascript', body: 'window.google={accounts:{oauth2:{initTokenClient:o=>({requestAccessToken(){window.__req=o;setTimeout(()=>o.callback({access_token:window.__user||"",expires_in:3600,scope:o.scope}),20)}})}}}' }));
+    await c.route('https://www.googleapis.com/**', async r => {
+      const q = r.request(), u = new URL(q.url()), me = (q.headers().authorization || '').replace('Bearer ', ''), cors = { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*', 'access-control-allow-methods': '*', 'access-control-expose-headers': 'Location' };
+      if (q.method() === 'OPTIONS') return r.fulfill({ status: 204, headers: cors });
+      const out = (b, status = 200, h = {}) => r.fulfill({ status, headers: { ...cors, 'content-type': 'application/json', ...h }, body: Buffer.isBuffer(b) ? b : JSON.stringify(b) });
+      if (!me || me === 'old') return out({ error: { errors: [{ reason: 'authError' }] } }, 401);
+      const box = (users[me] ||= new Map()), meta = f => ({ id: f.id, name: f.name, createdTime: f.createdTime, appProperties: f.appProperties }), id = /\/files\/([^/?]+)/.exec(u.pathname)?.[1]; calls.push(`${q.method()} ${u.pathname}`);
+      if (u.pathname.endsWith('/about')) return out({ user: { permissionId: `id-${me}`, emailAddress: `${me}@example.com` } });
+      if (u.searchParams.has('put')) { const f = box.get(u.searchParams.get('put')); f.body = q.postDataBuffer() || Buffer.alloc(0); return out(meta(f)); }
+      if (u.pathname.startsWith('/upload/')) { const j = q.postDataJSON(); let f = box.get(id); if (!f) { f = { id: `f${++n}`, createdTime: new Date(tick += 1000).toISOString(), appProperties: {} }; assert.deepEqual(j.parents, ['appDataFolder']); f.name = j.name; box.set(f.id, f); } Object.assign(f.appProperties, j.appProperties); f.type = q.headers()['x-upload-content-type']; return out({}, 200, { Location: `https://www.googleapis.com/up?put=${f.id}` }); }
+      if (q.method() === 'DELETE') { box.delete(id); return out({}); }
+      if (q.method() === 'PATCH') { Object.assign(box.get(id).appProperties, q.postDataJSON().appProperties); return out(meta(box.get(id))); }
+      if (id) return !box.has(id) ? out({ error: {} }, 404) : u.searchParams.get('alt') === 'media' ? out(box.get(id).body, 200, { 'content-type': box.get(id).type }) : out(meta(box.get(id)));
+      assert.equal(u.searchParams.get('spaces'), 'appDataFolder'); const nm = /name = '(.*)'/.exec(u.searchParams.get('q') || '')?.[1];
+      return out({ files: [...box.values()].filter(f => !nm || f.name === nm).map(meta) });
+    });
+    const g = await c.newPage(); g.setDefaultTimeout(9000); g.on('pageerror', e => errors.push('sync pageerror: ' + e.message)); g.on('console', m => { if (m.type() === 'error' && !/401|404|favicon/.test(m.text())) errors.push('sync console: ' + m.text()); });
+    await c.addInitScript(w => { window.__user = w; }, user); await g.goto(base); await g.waitForFunction(() => window.__sekou);
+    return { c, g, st: f => g.evaluate(f), press: t => g.locator('.modal .foot button', { hasText: t }).last().click(), sync: async () => { await g.locator('#syncBtn:not([disabled])').click(); await g.waitForFunction(() => document.querySelector('#syncBtn')?.textContent === '同期済み' || document.querySelector('.modal')); }, shot: async k => { if (process.env.SHOT) await g.screenshot({ path: join(process.env.SHOT, `${k}.png`) }); } };
+  };
+  const pc = await device('hanako', { width: 1280, height: 800 }), sp = await device('hanako', { width: 390, height: 844 }), ot = await device('taro', { width: 1280, height: 800 });
+  // 使い始める前は、Google と何も話さない
+  assert.equal(await pc.g.locator('#syncBtn').count(), 0); assert.deepEqual(calls, []);
+  await pc.g.click('#side [data-act="sample"]'); await pc.st(async () => { const k = window.__sekou.ctx; k.site.daily[0].photos = [await k.files.add(new File([new Uint8Array([1, 2, 3, 250])], 'a.jpg', { type: 'image/jpeg' }))]; k.site.info.biko = 'はじめ'; k.store.sender = '施工 花子'; k.save(); await window.__sekou.flush(); });
+  await pc.g.click('#tabs [data-tab="set"]'); await pc.shot('sync_card'); await pc.g.click('#syncCard [data-act="syncOn"]'); await pc.g.locator('.modal', { hasText: 'hanako@example.com' }).waitFor(); await pc.shot('sync_ask'); await pc.press('合わせる');
+  await pc.g.waitForFunction(() => document.querySelector('#syncBtn')?.textContent === '同期済み'); assert.match(await pc.g.innerText('#syncCard'), /hanako@example\.com/); await pc.shot('sync_on');
+  assert.equal(await pc.st(() => window.__req.scope), 'https://www.googleapis.com/auth/drive.appdata');
+  // スマホ：はじめの画面からログインすると、写真も出る。送信者も入る
+  await sp.shot('sync_sp0'); await sp.g.click('.welcome [data-act="syncOn"]'); await sp.g.waitForFunction(() => window.__sekou.ctx.store.sites.length === 1 && document.querySelector('#syncBtn')?.textContent === '同期済み');
+  assert.deepEqual(await sp.st(async () => { const k = window.__sekou.ctx, b = await k.files.blob(k.site.daily[0].photos[0].id); return [k.site.info.biko, b.type || 'image/jpeg', ...new Uint8Array(await b.arrayBuffer())]; }), ['はじめ', 'image/jpeg', 1, 2, 3, 250]);
+  await sp.g.waitForFunction(() => window.__sekou.ctx.store.sender === '施工 花子'); await sp.g.waitForTimeout(300); await sp.shot('sync_sp1'); assert.ok(await sp.st(() => document.documentElement.scrollWidth <= innerWidth), 'スマホで横にはみ出す');
+  // 別の人には、出ない
+  await ot.g.click('.welcome [data-act="syncOn"]'); await ot.g.waitForFunction(() => document.querySelector('#syncBtn')?.textContent === '同期済み'); assert.equal(await ot.st(() => window.__sekou.ctx.store.sites.length), 0); await ot.c.close();
+  // 別々の所を直すと、両方残る
+  const set = (d, k, v) => d.g.evaluate(async ([k, v]) => { const c = window.__sekou.ctx; c.site.info[k] = v; c.save(); await window.__sekou.flush(); }, [k, v]), info = d => d.st(() => { const i = window.__sekou.ctx.site.info; return [i.biko, i.rule]; });
+  await set(pc, 'biko', 'PC'); await set(sp, 'rule', 'スマホ'); await pc.sync(); await sp.sync(); await pc.sync(); assert.deepEqual([await info(pc), await info(sp)], [['PC', 'スマホ'], ['PC', 'スマホ']]);
+  // 同じ所を直すと、聞く
+  await set(pc, 'biko', 'PC 2'); await set(sp, 'biko', 'スマホ 2'); await pc.sync(); await sp.sync(); await sp.g.locator('#syncAsk', { hasText: '現場情報：備考' }).waitFor(); await sp.shot('sync_conflict'); await sp.press('あとで決める'); await sp.g.waitForFunction(() => document.querySelector('#syncBtn')?.textContent === '同期する'); await sp.st(() => document.dispatchEvent(new Event('visibilitychange'))); await sp.g.waitForTimeout(600); assert.equal(await sp.g.locator('.modal').count(), 0, '「あとで」のあとは、自動では聞かない'); assert.equal((await info(sp))[0], 'スマホ 2'); await sp.shot('sync_due');
+  await sp.g.locator('#syncBtn:not([disabled])').click(); await sp.g.locator('#syncAsk').waitFor(); await sp.press('この端末の内容');
+  await sp.g.waitForFunction(() => document.querySelector('#syncBtn')?.textContent === '同期済み' && !document.querySelector('.modal')); await pc.sync(); assert.equal((await info(pc))[0], 'スマホ 2');
+  // ログインが切れたら「同期する」。開き直しても、アカウントは覚えている。書きかけの画面は替えない
+  await set(sp, 'biko', 'スマホ 3'); await sp.sync(); await pc.g.click('#tabs [data-tab="info"]'); await pc.g.locator('#view textarea').first().focus(); await pc.st(() => document.dispatchEvent(new Event('visibilitychange'))); await pc.g.waitForFunction(() => document.querySelector('#syncBtn')?.textContent === '同期する'); assert.equal((await info(pc))[0], 'スマホ 2');
+  await pc.g.locator('#pageName').click(); await pc.sync(); assert.equal((await info(pc))[0], 'スマホ 3');
+  await pc.st(() => sessionStorage.clear()); await pc.g.reload(); await pc.g.waitForFunction(() => window.__sekou); assert.equal(await pc.g.innerText('#syncBtn'), '同期する'); await pc.sync(); assert.equal(await pc.st(() => window.__req.login_hint), 'hanako@example.com');
+  // 違うアカウントでログインしたら、確かめる。やめると、何も送らない
+  await pc.st(() => { sessionStorage.clear(); }); await pc.g.reload(); await pc.g.waitForFunction(() => window.__sekou); await pc.st(() => { window.__user = 'taro'; }); await pc.g.click('#syncBtn'); await pc.g.locator('.modal', { hasText: '前と違うアカウント' }).waitFor(); await pc.press('やめる'); await pc.g.waitForTimeout(200); assert.equal([...users.taro.values()].filter(f => f.name.startsWith('site:')).length, 0);
+  await pc.st(() => { window.__user = 'hanako'; }); await pc.sync();
+  // 現場を削除すると、スマホからも消える
+  await pc.g.click('#side [data-act="delSite"]'); assert.match(await pc.g.locator('.modal').innerText(), /ほかの端末からも消えます/); await pc.press('削除する'); await pc.sync(); await sp.sync(); assert.equal(await sp.st(() => window.__sekou.ctx.store.sites.length), 0);
+  // やめる
+  await pc.g.click('#tabs [data-tab="set"]'); await pc.g.click('[data-act="syncOff"]'); await pc.press('同期をやめる'); await pc.g.waitForFunction(() => !document.querySelector('#syncBtn')); assert.equal(await pc.g.locator('#syncCard [data-act="syncOn"]').count(), 1);
+  await pc.c.close(); await sp.c.close(); srv.closeAllConnections(); srv.close();
+  ok('PC とスマホの同期：同じアカウントなら同じ現場が出る・両方の変更が残る・同じ所は聞く・別の人には出ない・削除も伝わる');
+}
+
 assert.deepEqual(errors, []);
 ok('ブラウザのエラーなし');
 await browser.close();
