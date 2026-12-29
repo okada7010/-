@@ -13,8 +13,7 @@ const bundle = async name => (await build({
   legalComments: 'none', charset: 'utf8'
 })).outputFiles[0].text.replaceAll('__VER__', VER).replace(/<\/script/gi, '<\\/script');
 const [js, early] = await Promise.all(['app.js', 'early.js'].map(bundle));
-const css = readFileSync(join(here, 'src/ui/style.css'), 'utf8')
-  .replace('url(bg.webp)', () => `url("data:image/webp;base64,${readFileSync(join(here, 'src/ui/bg.webp')).toString('base64')}")`);
+const css = readFileSync(join(here, 'src/ui/style.css'), 'utf8');
 const html = readFileSync(join(here, 'src/ui/index.template.html'), 'utf8')
   .replace('/*__EARLY__*/', () => early.trim()).replace('/*__CSS__*/', () => css).replace('/*__JS__*/', () => js);
 writeFileSync(join(here, 'index.html'), html);

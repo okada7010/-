@@ -1,5 +1,4 @@
 // 画面の部品（施工管理資料ツールの ui.js から、使う分だけにしたもの）
-import { leave } from './motion.js';
 
 function add(el, kids) { for (const k of kids.flat(Infinity)) if (k != null && k !== false) el.append(k); }
 export function h(tag, attrs, ...kids) {
@@ -54,7 +53,7 @@ export function toast(msg, kind, action) {
   const t = h('div', { class: 'toast' + (kind === 'err' ? ' err' : ''), style: action ? 'pointer-events:auto' : null }, msg, action ? h('button', { style: 'margin-left:12px;color:#17202e;background:#fff', onclick: () => { t.remove(); action.onClick(); } }, action.label) : null);
   box.append(t);
   while (box.children.length > 3) box.firstChild.remove();
-  setTimeout(() => leave(t), kind === 'err' || action ? 8000 : 3500);
+  setTimeout(() => t.remove(), kind === 'err' || action ? 8000 : 3500);
 }
 
 export function download(name, text) {

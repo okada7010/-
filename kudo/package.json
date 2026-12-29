@@ -1,6 +1,6 @@
 {
   "name": "kudobu-kentou",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "private": true,
   "type": "module",
   "description": "駆動部検討ツール（取り合い比較・チェーンと軸・車輪とレール、単一HTML）",

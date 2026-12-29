@@ -141,3 +141,18 @@ test('最小の輪重がちょうど 0 は NG。仮値の印は、はじめの�
   assert.equal(judge({ q: val(0), limit: val(0), op: '>' }).st, 'ng');
   assert.ok(isProv({ k: 'sf', d: 7, prov: true }, { sf: 7 })); assert.ok(!isProv({ k: 'sf', d: 7, prov: true }, { sf: 8 }));
 });
+
+// 図面：どんな値でも、壊れた図（NaN など）にしない
+test('図面：空・極端な値・取付方式の組み合わせでも、壊れない', async () => {
+  const { chainDrawing, craneDrawing, fitDrawing, shaftDrawing } = await import('../src/ui/draw.js');
+  const { checksOf } = await import('../src/core/summary.js');
+  const { newProject, sample } = await import('../src/core/model.js');
+  const { newCand } = await import('../src/core/fit.js');
+  const ok = (svg, at) => { assert.doesNotMatch(svg, /NaN|undefined|Infinity|null/, at); assert.match(svg, /^<svg .*<\/svg>$/s, at); for (const m of svg.matchAll(/ (?:width|height|r)="(-[\d.]+)"/g)) assert.fail(`${at} 負の大きさ ${m[0]}`); };
+  const all = (p, at) => { ok(chainDrawing(p.b, checksOf(p, 'b')), `${at} チェーン`); for (const k of ['a', 'b']) ok(shaftDrawing(p[k], checksOf(p, k), k), `${at} 軸${k}`); ok(craneDrawing(p.a, checksOf(p, 'a')), `${at} 走行部`); };
+  for (const make of [newProject, sample]) for (const v of [undefined, null, 0, -5, NaN, .001, 1, 1e7]) {
+    const p = make(); if (v !== undefined) for (const k of ['a', 'b']) for (const f of Object.keys(p[k])) if (typeof p[k][f] === 'number' || p[k][f] == null) p[k][f] = v;
+    for (const mode of ['power', 'force']) for (const sup of ['both', 'over']) { p.b.mode = mode; p.a.sup = p.b.sup = sup; all(p, `${make.name} ${v} ${mode} ${sup}`); }
+    for (const a of ['foot', 'flange', 'hollow']) for (const b of ['foot', 'flange', 'hollow']) { const q = make(); q.c.mount = a; const c = { ...newCand(''), mount: b }; if (v !== undefined) for (const k of ['d', 'd2', 'sl', 'H', 'e', 'pa', 'pb', 'sp', 'pcd', 'hd', 'hn', 'hl', 'ta', 'L', 'W', 'T']) { q.c.old[k] = v; c.v[k] = v; } ok(fitDrawing(q.c, c), `${a}→${b} ${v}`); }
+  }
+});
