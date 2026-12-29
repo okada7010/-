@@ -451,8 +451,6 @@ dl.zac dt { color: var(--sub); } dl.zac dd { margin: 0; overflow-wrap: anywhere;
 .hcard { position: relative; } .hcard .h3sub { position: absolute; top: 12px; right: 18px; } .hcard .h3sub button { min-height: 28px; padding: 1px 12px; font-size: 12px; }
 #slideList .scroll { max-height: 46vh; overflow: auto; } #slideList td { padding: 6px 8px; } #slideList td.nw { white-space: nowrap; } #slideList td small { color: var(--sub); }
 #slideList td input { width: 18px; height: 18px; }
-#top #syncBtn { display: inline-flex; align-items: center; gap: 6px; padding: 4px 13px; white-space: nowrap; } #syncBtn .ic { font-size: 17px; line-height: 0; }
-#top #syncBtn.due { background: var(--signal); color: var(--signal-ink); border-color: transparent; font-weight: 700; }
 #top #bkBadge { min-height: 30px; padding: 2px 12px; font-size: 12.5px; font-weight: 700; background: var(--signal); color: var(--signal-ink); border-color: transparent; white-space: nowrap; } #bkBadge .ln { display: none; }
 .boards { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 14px; align-items: start; } .boards .card { margin: 0; }
 .boardsum { margin: 0 0 12px; padding: 10px 16px; border-radius: var(--r-s); background: var(--glass); color: var(--ink); }
@@ -482,7 +480,7 @@ dl.zac dt { color: var(--sub); } dl.zac dd { margin: 0; overflow-wrap: anywhere;
   body.menu .site-now { flex-wrap: wrap; } body.menu #side [data-act=newSite] { display: inline-block; }
   body.menu #sideFoot { display: grid; order: 1; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); padding: 4px 12px 12px; border-top: none; } body.menu #tabs { order: 2; }
 }
-@media (max-width: 480px) { #menuBtn span:not(.ic) { display: none; } #syncBtn:not(.due) span:not(.ic), #top:has(#syncBtn.due) #status { display: none; } #top #syncBtn { padding: 4px 9px; } #top #status { max-width: 92px; font-size: 11px; white-space: normal; line-height: 1.3; } }
+@media (max-width: 480px) { #menuBtn span:not(.ic) { display: none; } #top #status { max-width: 92px; font-size: 11px; white-space: normal; line-height: 1.3; } }
 @media (max-width: 760px) {
   #view { padding: 12px 10px 72px; border-radius: 0; }
   .gcard .h3sub { position: static; margin: 0 0 10px; flex-wrap: wrap; } .gcard .h3sub button { margin-left: auto; }
