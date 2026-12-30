@@ -3,7 +3,7 @@
 //   readInbox：その答え、または、コピーした文を読む。「項目名：内容」の形で書いてあることだけを読み、文の意味は推測しない
 // どちらも、入れるかどうかは画面で選ぶ（tab_info）
 import { INFO_FIELDS, EQUIP_COLS, DOC_TYPES } from './model.js';
-import { newDoc, autoDocNo } from './docs.js';
+import { newDoc, autoDocNo, srcKind } from './docs.js';
 import { norm, parseDateNear, endNear } from './table.js';
 import { newSchedule, newTask } from './schedule.js';
 import { newTodo } from './todo.js';
@@ -155,7 +155,9 @@ export function addDocs(site, rows, by = '') {
     const mine = site.docs.filter(d => d.group === 'zumen');
     const same = d => (r.file && (d.cur.want === r.file || d.cur.file?.name === r.file))
       || (d.title === title && d.type === r.type && (!r.no || d.no === r.no || d.cur.note.includes(`元の番号：${r.no}`)));
-    if (!title || mine.some(same)) continue;
+    const has = title && mine.find(same), isLink = v => ['mail', 'url'].includes(srcKind(v));
+    if (has && isLink(r.src) && !isLink(has.cur.src)) has.cur.src = r.src;   // 前に「メール 日付 差出人」の文で入れたものは、リンクに直す
+    if (!title || has) continue;
     const taken = r.no && site.docs.some(d => d.no === r.no), m = /^第?\s*(\d{1,3})\s*版?$/.exec(S(r.rev).normalize('NFKC').trim()), rev = m && +m[1] > 0 ? +m[1] : 0;
     const d = newDoc({ group: 'zumen', type: r.type, title, no: r.no && !taken ? r.no : autoDocNo(site.docs, r.type), by, date: r.date });
     Object.assign(d.cur, { rev: rev || 1, want: r.file, src: r.src, note: ['取り込み', r.rev && !rev && `元の版：${r.rev}`, taken && `元の番号：${r.no}`].filter(Boolean).join('　') });
@@ -165,7 +167,7 @@ export function addDocs(site, rows, by = '') {
 }
 
 const DOCS_BLOCK = `■ 図面・仕様書：
-（1行に1つ。種類／名称／図番・文書番号／版／日付／ファイル名／場所。種類は ${DOC_TYPES.zumen.join('・')} のどれか。ファイル名は拡張子まで、元のまま。場所は、開けるリンク。リンクが無ければ「メール 日付 差出人」。分からない欄は空けて、区切りの「／」は残す。同じ図面は、いちばん新しい版だけ）`;
+（1行に1つ。種類／名称／図番・文書番号／版／日付／ファイル名／場所。種類は ${DOC_TYPES.zumen.join('・')} のどれか。ファイル名は拡張子まで、元のまま。場所は、開けるリンク。メールの添付は、そのメールを開くリンク（webLink）。リンクがどうしても無いときだけ「メール 日付 差出人」。分からない欄は空けて、区切りの「／」は残す。同じ図面は、いちばん新しい版だけ）`;
 
 // 図面・仕様書だけを探す文
 function docsPrompt({ words, from }) {

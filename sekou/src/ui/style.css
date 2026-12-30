@@ -6,7 +6,7 @@
 :root {
   --z: 1; --tint: rgba(0, 0, 0, 0); --bg: #5d7583; --veil: rgba(0, 0, 0, 0); --panel: #fff; --ink: #13202a; --sub: #3a4b57; --line: rgba(19, 32, 42, .17); --field: rgba(255, 255, 255, .72); --head: #e3eaee;
   --glass: rgba(255, 255, 255, .79); --rim: rgba(255, 255, 255, .62); --smoke: rgba(13, 34, 46, .78); --smoke-rim: rgba(255, 255, 255, .24); --btn: rgba(255, 255, 255, .84);
-  --navy: #12313f; --edge: #90a1ac; --day-off: #e6ebee; --day-now: #fdeeb5; --bar-plan: #8db8dd; --bar-act: #548235; --slate: #44546a; --mark: #12313f; --entry: #0a32d6;
+  --navy: #12313f; --edge: #90a1ac; --day-off: #e6ebee; --day-now: #fdeeb5; --bar-plan: #5b9bd5; --bar-act: #548235; --bar-plan-ink: #1f5f99; --bar-act-ink: #3f6a22; --slate: #44546a; --mark: #12313f; --entry: #0a32d6;
   --accent: #17607a; --accent-ink: #fff; --accent-soft: #e2f0f5; --danger: #a91c1b; --warn: #734a00;
   --ok: #22683a; --done: #2e7d32; --signal: #ffc62e; --signal-ink: #2a2100;
   --r: 22px; --r-s: 12px;
@@ -15,7 +15,7 @@
 :root:where([data-theme=dark]) {
   --bg: #10181e; --veil: rgba(5, 11, 16, .74); --panel: #1a252e; --ink: #e9eff3; --sub: #b0bfc9; --line: rgba(255, 255, 255, .16); --field: rgba(8, 15, 20, .55); --head: #26343f;
   --glass: rgba(24, 36, 45, .82); --rim: rgba(255, 255, 255, .14); --smoke: rgba(9, 23, 32, .84); --smoke-rim: rgba(255, 255, 255, .15); --btn: rgba(255, 255, 255, .1);
-  --navy: #12313f; --edge: #5f7480; --day-off: #22303a; --day-now: #4a3f16; --bar-plan: #6b9dcb; --bar-act: #7fb35c;
+  --navy: #12313f; --edge: #5f7480; --day-off: #22303a; --day-now: #4a3f16; --bar-plan: #6b9dcb; --bar-act: #7fb35c; --bar-plan-ink: #9cc4ea; --bar-act-ink: #a5d385;
   --mark: #8fd0e8; --entry: #a9ccf0;
   --accent: #7cc4dc; --accent-ink: #0b161c; --accent-soft: #1d3b48; --danger: #ff9a90; --warn: #e8bb52;
   --ok: #93d07a; --done: #7fd08a; --shadow: 0 18px 50px rgba(0, 0, 0, .6); --lift: 0 12px 30px rgba(0, 0, 0, .3), inset 0 1px 0 rgba(255, 255, 255, .1);
@@ -218,9 +218,9 @@ table.edit tr.overdue td { background: color-mix(in srgb, var(--danger) 9%, tran
 .gcard { position: relative; padding-left: 12px; padding-right: 12px; } .gcard .h3sub { position: absolute; top: 12px; right: 18px; display: flex; align-items: center; gap: 5px; font-weight: 400; font-size: 12px; color: var(--sub); }
 .gcard .h3sub button { margin-left: 10px; min-height: 28px; padding: 1px 10px; font-size: 12px; color: var(--ink); }
 .gcard .lg { width: 20px; height: 8px; border-radius: 2px; margin-left: 6px; } .gcard .lg.bp { background: var(--bar-plan); } .gcard .lg.ba { background: var(--bar-act); }
-.gcard table.edit > tbody > tr > td { vertical-align: middle; height: 42px; }
+.gcard table.edit > tbody > tr > td { vertical-align: middle; height: 46px; }
 .gcard table.edit td.calc { text-align: center; padding: 0 3px; } .gcard td.calc .tag { padding: 0 6px; }
-.gcard table.edit input { padding: 4px 5px; } .gcard table.edit input[type=date] { width: 116px; font-size: 12.5px; padding-right: 2px; }
+.gcard table.edit input { padding: 4px 5px; } .gcard table.edit input[type=date] { width: 110px; font-size: 12.5px; padding-right: 2px; }
 .gcard table.edit td.ops button { padding: 1px 5px; margin: 0; }
 .gcard table.edit input[type=number] { text-align: right; appearance: textfield; } .gcard input[type=number]::-webkit-inner-spin-button { display: none; }
 table.edit .stick { position: sticky; left: 0; z-index: 2; box-shadow: 1px 0 0 var(--line); } table.edit td.stick { background: var(--panel); }
@@ -229,9 +229,13 @@ table.edit th.tail, table.edit td.tail { padding: 0; width: 60%; } table.edit th
 .gdays { position: relative; display: flex; height: 54px; padding-top: 17px; } .gdays em { position: absolute; top: 0; height: 17px; padding-left: 5px; font-style: normal; font-size: 11px; line-height: 17px; border-left: 1px solid var(--line); border-bottom: 1px solid var(--line); overflow: hidden; } .gdays em:first-child { border-left: none; } .gdays span { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; line-height: 1.25; border-left: 1px solid var(--line); font-size: 11.5px; }
 .gdays em + span { border-left: none; } .gdays b { font-weight: 400; } .gdays i { font-style: normal; font-size: 10.5px; color: var(--sub); }
 .gdays .off { background: var(--day-off); } .gdays .now { background: var(--signal); color: var(--signal-ink); } .gdays .now b { font-weight: 700; } .gdays .now i { color: inherit; }
-.gbars { position: relative; height: 41px; background: repeating-linear-gradient(90deg, transparent 0 calc(100% / var(--n) - 1px), var(--line) calc(100% / var(--n) - 1px) calc(100% / var(--n))), var(--off); }
-.gbars span { position: absolute; height: 9px; border-radius: 2px; }
-.gbars .bp { top: 10px; background: var(--bar-plan); } .gbars .ba { top: 23px; background: var(--bar-act); } .gbars .ba.late { background: #c0392b; }
+.gbars { position: relative; height: 45px; background: repeating-linear-gradient(90deg, transparent 0 calc(100% / var(--n) - 1px), var(--line) calc(100% / var(--n) - 1px) calc(100% / var(--n))), var(--off); }
+.gbars span { position: absolute; height: 13px; border-radius: 2px; }
+.lane { display: flex; } .lane > :last-child { flex: 1; } .lane .lnm { flex: none; width: 18px; padding-top: 7px; border-right: 1px solid var(--line); font-size: 11px; line-height: 13px; text-align: center; } .lane .lnm i { display: block; font-style: normal; font-weight: 700; color: var(--bar-plan-ink); } .lane .lnm i + i { margin-top: 5px; color: var(--bar-act-ink); }
+.gbars .bn { top: 25px; border: 1.5px dashed var(--bar-act); }
+table.edit th.gh { text-align: center; font-weight: 700; padding-left: 2px; padding-right: 2px; word-break: keep-all; line-height: 1.35; } table.edit th.gh.gp { box-shadow: inset 0 -3px 0 var(--bar-plan); } table.edit th.gh.ga { box-shadow: inset 0 -3px 0 var(--bar-act); }
+.gcard table.edit td.actd { white-space: pre; font-size: 12px; line-height: 1.35; font-variant-numeric: tabular-nums; } #noActual button { margin-left: 10px; }
+.gbars .bp { top: 7px; background: var(--bar-plan); } .gbars .ba { top: 25px; background: var(--bar-act); } .gbars .ba.late { background: #c0392b; }
 .gbars .bp { touch-action: auto; cursor: grab; } .gbars .bp::before, .gbars .bp::after { content: ""; position: absolute; top: -6px; bottom: -4px; width: min(8px, 25%); cursor: ew-resize; } .gbars .bp::before { left: 0; } .gbars .bp::after { right: 0; } .gbars .bp.isday::before, .gbars .bp.isday::after { display: none; }
 .gbars .bp.drag { cursor: grabbing; outline: 2px solid var(--accent); z-index: 3; transition: none; }
 .gbars span.tip { top: -9px; height: auto; padding: 1px 6px; border-radius: 5px; background: #17202e; color: #fff; font-size: 11px; line-height: 16px; white-space: nowrap; z-index: 4; pointer-events: none; }
@@ -240,8 +244,8 @@ table.edit th.grip, table.edit td.grip { width: 16px; min-width: 16px; padding: 
 body.rowdrag, body.rowdrag * { cursor: grabbing !important; user-select: none; -webkit-user-select: none; } table.edit tr.dragging > td { opacity: .45; }
 table.edit tr.dropA > td { box-shadow: inset 0 3px 0 var(--accent); } table.edit tr.dropB > td { box-shadow: inset 0 -3px 0 var(--accent); }
 label[for=askMemo] { display: block; } #askMemo { width: 100%; }
-table.docs b.wait { color: var(--warn); }
-.gbars .mile { background: none; color: #7030a0; font-size: 14px; line-height: 9px; text-align: center; } .gbars .ba.mile { color: var(--bar-act); }
+table.docs b.wait { color: var(--warn); } .srcops { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 3px; } .srcops button { min-height: 26px; padding: 0 9px; font-size: 12px; }
+.gbars .mile { background: none; color: #7030a0; font-size: 14px; line-height: 13px; text-align: center; } .gbars .ba.mile { color: var(--bar-act); }
 .tag.g-done { color: var(--ok); border-color: var(--ok); } .tag.g-run { background: var(--signal); border-color: var(--signal); color: var(--signal-ink); } .tag.g-late { color: var(--danger); border-color: var(--danger); font-weight: 700; } .tag.g-yet { color: var(--sub); }
 :where([data-theme=dark]) .gbars .mile { color: #c79be6; } :where([data-theme=dark]) .gbars .ba.late { background: #e5695e; }
 
@@ -451,6 +455,12 @@ dl.zac dt { color: var(--sub); } dl.zac dd { margin: 0; overflow-wrap: anywhere;
 .pickcell input { position: absolute; top: 6px; left: 6px; width: 22px; height: 22px; margin: 0; } .pickcell:has(input:checked) { box-shadow: 0 0 0 2px var(--accent); }
 #outList { columns: 2 320px; column-gap: 24px; } #outList fieldset { border: none; margin: 0 0 12px; padding: 0; break-inside: avoid; } #outList legend { padding: 0; font-weight: 700; font-size: 13px; } #outList .chk { margin: 6px 0; }
 /* Ver1.44：天気の候補・日程をずらす・ひな型・全現場・バックアップの知らせ */
+/* 日報：日付から開く（あり＝実線、無い日＝点線） */
+.daystrip { display: flex; gap: 6px; overflow-x: auto; padding: 2px 3px 4px; position: relative; } .daystrip button { flex: none; min-width: 74px; padding: 4px 8px; border-radius: 8px; line-height: 1.35; text-align: center; } .daystrip i { font-style: normal; font-size: 12px; } .daystrip small { display: block; font-size: 11px; color: var(--ok); }
+.daycard { display: flex; align-items: center; gap: 12px; flex: 1 0 100%; min-width: 0; } .daycard > b { flex: none; line-height: 1.4; } .daycard .daystrip { flex: 1; min-width: 0; } .dayany { flex: none; display: flex; align-items: center; gap: 6px; } .dayany input { width: 132px; }
+@media (min-width: 1500px) { .daycard > b br { display: none; } .daycard .daystrip { padding: 0 3px 2px; } .daystrip small { display: inline; margin-left: 4px; } }
+@media (max-width: 899px) { .daycard { flex-wrap: wrap; } .daycard > b br { display: none; } .daycard > b, .daycard .daystrip { flex: 1 0 100%; } .dayany { flex: 1 1 100%; flex-wrap: wrap; } }
+.daystrip .yet { border-style: dashed; background: none; } .daystrip .yet small { color: var(--warn); } .daystrip button[aria-pressed=true] { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); } .daystrip button[aria-pressed=true] small { color: inherit; }
 .chips { display: flex; flex-wrap: wrap; gap: 6px; }
 .chips button { min-height: 34px; padding: 3px 14px; }
 .chips button[aria-pressed=true] { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); font-weight: 700; }
@@ -556,11 +566,9 @@ dl.zac dt { color: var(--sub); } dl.zac dd { margin: 0; overflow-wrap: anywhere;
   button:active:not(:disabled) { transform: scale(.97); }
   .toast { animation: toast-in .32s cubic-bezier(.2, .8, .2, 1); }
   .modal { animation: fade-in .16s; } .modal > .dlg { animation: dlg-in .26s cubic-bezier(.2, .8, .2, 1); }
-  .gbars span { transition: opacity .16s; }
   @keyframes toast-in { from { opacity: 0; transform: translateX(40px); } }
   @keyframes fade-in { from { opacity: 0; } }
   @keyframes dlg-in { from { opacity: 0; transform: translateY(14px) scale(.98); } }
 }
 :root[data-motion=off] *, :root[data-motion=off] *::before { animation: none !important; transition: none !important; }   /* 設定の「画面の動き：なし」 */
-/* 工程表：指している作業の棒だけを、はっきり見せる */
-@media (hover: hover) { .gcard table.edit > tbody:has(> tr:hover) > tr:not(:hover) .gbars span { opacity: .35; } }
+

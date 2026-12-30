@@ -27,7 +27,7 @@ export function siteFromTemplate(site, { kyaku = '', koji = '', from = '', sched
   n.info.from = validDate(from) ? from : ''; n.info.to = day(old.to);
   if (scheds) n.schedules = (site.schedules || []).map(s => ({
     ...clone(s), id: uid(), rev: '第1版', created: today(), updated: today(), notes: text(s.notes || []),
-    tasks: s.tasks.map(t => { const x = { ...text(clone(t)), id: uid(), sd: day(t.sd), ed: day(t.ed), asd: '', aed: '', prog: '' }; delete x.byDaily; return x; }),
+    tasks: s.tasks.map(t => { const x = { ...text(clone(t)), id: uid(), sd: day(t.sd), ed: day(t.ed), asd: '', aed: '', prog: '' }; delete x.byDaily; delete x.byPlan; return x; }),
     crew: s.unit === 'hour' && gap != null ? (s.crew || []).map(c => ({ ...text(clone(c)), date: day(c.date) })) : []   // 1日刻みの人員・天候は実績なので、引き継がない
   }));
   if (docs) for (const d of copyDocs(site)) {

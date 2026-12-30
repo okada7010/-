@@ -2,7 +2,7 @@
 import { h, clear, once, control, formGrid, tableEdit, dialog, confirmDlg, toast, download, pickFiles, preview } from './ui.js';
 import * as db from './db.js';
 import { DOC_GROUPS, DOC_TYPES, DOC_STATUS, ISSUE_PURPOSE, siteLabel } from '../core/model.js';
-import { newDoc, autoDocNo, revUp, allRevs, revLabel, revFiles, newIssue, issueGroup, docFolder, exportName, waitingDoc } from '../core/docs.js';
+import { newDoc, autoDocNo, revUp, allRevs, revLabel, revFiles, newIssue, issueGroup, docFolder, exportName, waitingDoc, srcKind } from '../core/docs.js';
 import { TEMPLATES, newBody, migrateBody } from '../core/templates.js';
 import { ledgerHtml, issueHtml, docHtml } from '../core/report.js';
 import { docWorkbook } from '../core/forms_xlsx.js';
@@ -52,7 +52,7 @@ export function renderDocs(root, ctx, group) {
           h('td', { class: 'nw' }, d.no), h('td', { class: 'nw' }, d.type), h('td', { class: 'ttl' }, d.title || '（名称なし）'),
           h('td', { class: 'nw' }, revLabel(d.cur.rev)), h('td', { class: 'nw' }, fmtDate(d.cur.date)),
           h('td', {}, h('span', { class: 'tag s' + DOC_STATUS.indexOf(d.status) }, d.status)), h('td', {}, fmtDate(d.cur.issued)),
-          h('td', { class: 'cap src' }, d.tpl ? 'このツールで作成' : d.cur.file ? `${d.cur.file.name}（${kb(d.cur.file.size)}）` : waitInfo(d.cur)),
+          h('td', { class: 'cap src' }, d.tpl ? 'このツールで作成' : d.cur.file ? [`${d.cur.file.name}（${kb(d.cur.file.size)}）`, srcLink(d.cur.src)] : waitInfo(ctx, d)),
           h('td', { class: 'ops' },
             !d.tpl && !d.cur.file ? h('button', { 'data-act': 'docPut', class: 'primary', title: 'この文書のファイルを選んで入れる', onclick: () => putFile(ctx, d) }, 'ファイルを入れる') : d.tpl ? h('button', { 'data-act': 'docEdit', onclick: () => editBody(ctx, d) }, '書く・直す') : h('button', { 'data-act': 'docGet', disabled: !d.cur.file, onclick: () => getFile(d, d.cur) }, '取り出す'),
             d.tpl ? h('button', { 'data-act': 'docPrint', onclick: once(() => showDoc(ctx, d)) }, '印刷') : null,
@@ -75,11 +75,23 @@ export function renderDocs(root, ctx, group) {
 }
 
 // ファイル待ち（台帳に名前だけ入っている）の文書：待っているファイルの名前と、置いてある所
-const isUrl = v => /^https?:\/\/[^\s]+$/i.test(v || '');
-function waitInfo(cur) {
+function srcLink(src) {
+  const k = srcKind(src);
+  return k === 'mail' || k === 'url' ? h('div', {}, h('a', { href: src.trim(), target: '_blank', rel: 'noopener noreferrer' }, k === 'mail' ? 'メールを開く' : '置いてある所を開く')) : null;
+}
+function waitInfo(ctx, d) {
+  const cur = d.cur, link = srcLink(cur.src);
   if (!cur.want && !cur.src) return 'ファイルなし';
+  // リンクが無いとき：メールは、探す言葉をコピーして Outlook を開く（検索の画面を直接開く、決まった URL が無いため）。リンクは、あとから張れる
+  const find = async () => {
+    const word = (cur.want || d.title).replace(/\.[A-Za-z0-9]{1,8}$/, ''), ok = await ctx.copy(word);
+    toast(ok ? `「${word}」をコピーしました。Outlook の検索の欄に、貼り付けてください。` : `Outlook の検索の欄に「${word}」と入れてください。`);
+    window.open('https://outlook.office.com/mail/', '_blank', 'noopener');
+  };
   return [h('b', { class: 'wait' }, 'ファイル待ち'), cur.want ? ` ${cur.want}` : '',
-    cur.src ? h('div', {}, isUrl(cur.src) ? h('a', { href: cur.src, target: '_blank', rel: 'noopener noreferrer' }, '置いてある所を開く') : `場所：${cur.src}`) : null];
+    link || h('div', {}, cur.src ? `場所：${cur.src}` : '', h('div', { class: 'srcops' },
+      srcKind(cur.src) === 'mailtext' ? h('button', { 'data-act': 'mailFind', title: 'ファイルの名前をコピーして、Outlook（ブラウザ）を開く', onclick: find }, 'メールを探す') : null,
+      h('button', { 'data-act': 'srcLink', title: 'メールや置き場のリンクを張る', onclick: () => editMeta(ctx, d) }, 'リンクを張る')))];
 }
 async function putFile(ctx, d, f) {
   const file = f || (await pickFiles('', false))[0];
@@ -338,13 +350,14 @@ export function editBody(ctx, d) {
 }
 
 function editMeta(ctx, d) {
-  const v = { no: d.no, type: d.type, title: d.title, status: d.status, date: d.cur.date, by: d.cur.by, note: d.cur.note };
+  const v = { no: d.no, type: d.type, title: d.title, status: d.status, date: d.cur.date, by: d.cur.by, note: d.cur.note, src: d.cur.src || '' };
   dialog({
     title: '文書の項目',
     body: formGrid([
       { k: 'no', label: '番号' }, { k: 'type', label: '種別', type: 'select', opts: DOC_TYPES[d.group] }, { k: 'title', label: '名称' },
       { k: 'status', label: '状態', type: 'select', opts: DOC_STATUS }, { k: 'date', label: `${revLabel(d.cur.rev)}の日付`, type: 'date' }, { k: 'by', label: '作成・改訂した人' },
-      { k: 'note', label: 'この版の内容（改訂の内容）', type: 'area' }
+      { k: 'note', label: 'この版の内容（改訂の内容）', type: 'area' },
+      ...(d.tpl ? [] : [{ k: 'src', label: '置いてある所（メール・Box などのリンク）', ph: 'https://…' }])
     ], v),
     buttons: [{ label: 'やめる' }, {
       label: '決定', primary: true, onClick: () => {
@@ -352,6 +365,7 @@ function editMeta(ctx, d) {
         if (dup) { toast(`番号「${v.no}」は、ほかの文書で使っています。`, 'err'); return false; }
         Object.assign(d, { no: v.no, type: v.type, title: v.title, status: v.status });
         Object.assign(d.cur, { date: v.date, by: v.by, note: v.note });
+        if (!d.tpl) d.cur.src = v.src.trim();
         ctx.save(); ctx.render();
       }
     }]

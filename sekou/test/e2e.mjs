@@ -1958,15 +1958,15 @@ if (part(4)) {
   await row.nth(2).locator('[aria-label="終了日"]').fill('2026-12-30');
   assert.deepEqual((await bars())[2], ['1-4', '']);
   await row.nth(2).locator('[aria-label="進捗率(%)"]').fill('100');
-  assert.equal(await row.nth(2).locator('td.calc').innerText(), '完了');
+  assert.equal(await row.nth(2).locator('td.calc:not(.actd)').innerText(), '完了');
   await h.waitForFunction(() => document.querySelector('#tabs [data-tab="sched"] .mark').textContent === '遅れ 3');
   // 基準日は、いつも今日。別の日を選ぶと知らせて、押すと今日に戻る
   assert.equal(await h.inputValue('#schedBase'), '2026-12-28'); await h.fill('#schedBase', '2026-12-26');
   assert.match(await h.locator('#schedBaseHint').innerText(), /今日は 12\/28/);
-  assert.equal(await row.nth(3).locator('td.calc').innerText(), '未着手');
+  assert.equal(await row.nth(3).locator('td.calc:not(.actd)').innerText(), '未着手');
   await h.click('[data-act="schedBaseToday"]');
   assert.match(await h.locator('#schedBaseHint').innerText(), /^（今日）$/);
-  assert.equal(await row.nth(3).locator('td.calc').innerText(), '遅延');
+  assert.equal(await row.nth(3).locator('td.calc:not(.actd)').innerText(), '遅延');
   assert.match((await h.locator('#schedKpi').innerText()).replace(/\s+/g, ' '), /遅延工程 3件/);
   // ふだん隠している列
   assert.equal(await h.locator('.gcard [aria-label="実績の開始"]').count(), 0);
@@ -2804,6 +2804,72 @@ if (part(3)) {
     assert.equal(h.length, 2); assert.ok(Math.max(...h) <= 277, `${per}枚：${h}mm`); if (process.env.SHOT) await g.screenshot({ path: `${process.env.SHOT}/v161_al${per}.png` }); await g.locator('.modal .head .x').last().click();
   }
   await c.close(); ok('資料：長い語が並ぶ表・制御文字・長い写真の説明でも、切れずに出る');
+}
+
+// Ver1.64：工程表の画面で、予定と実績が見分けられる（見出しの組・予／実の段・実績の日付が無い作業の知らせ）
+if (part(4)) {
+  const c = await browser.newContext({ reducedMotion: 'reduce', locale: 'ja-JP', timezoneId: 'Asia/Tokyo', viewport: { width: 1680, height: 900 } }), g = await c.newPage(); g.setDefaultTimeout(20000);
+  g.on('pageerror', e => errors.push('v164: ' + e.message)); await g.clock.setFixedTime(new Date('2026-12-30T10:00:00+09:00')); await g.goto(url); await g.waitForFunction(() => window.__sekou);
+  const s = JSON.parse(JSON.stringify(FIX)), day = s.schedules.find(x => x.unit === 'day'), base = day.tasks[0]; s.schedules = [day]; s.daily = [];
+  day.tasks = [['A', '2026-12-26', '2026-12-27', 100, '2026-12-26', '2026-12-28'], ['B', '2026-12-26', '2026-12-29', 100, '', ''], ['C', '2026-12-29', '2027-01-01', 50, '', ''], ['D', '2027-01-02', '2027-01-03', 0, '', '']].map(([name, sd, ed, prog, asd, aed], n) => ({ ...base, id: 't' + n, kubun: '据付工', name, sd, ed, prog, asd, aed, byDaily: undefined }));
+  await g.evaluate(x => window.__sekou.addSite(x, 'sched'), s); await g.click('#tabs [data-tab="sched"]'); await g.waitForSelector('.gbars .bp');
+  const look = () => g.evaluate(() => ({ grp: [...document.querySelectorAll('.gcard thead th.gh')].map(x => x.textContent), rows: [...document.querySelectorAll('.gcard tbody tr')].map(tr => ({ yj: [...tr.querySelectorAll('.lane i')].map(x => x.textContent).join(''), act: tr.querySelector('td.actd').textContent.replace('\n', ''), bp: tr.querySelectorAll('.bp').length, ba: tr.querySelectorAll('.ba').length, ghost: tr.querySelectorAll('.bn').length })), note: document.querySelector('#noActual')?.textContent || '' }));
+  let v = await look();
+  assert.deepEqual(v.grp, ['予定（この表で入れる）', '実績（日報から入る）']);
+  assert.deepEqual(v.rows, [{ yj: '予実', act: '12/26〜12/28', bp: 1, ba: 1, ghost: 0 }, { yj: '予実', act: '日付なし', bp: 1, ba: 0, ghost: 1 }, { yj: '予実', act: '日付なし', bp: 1, ba: 0, ghost: 1 }, { yj: '予実', act: '', bp: 1, ba: 0, ghost: 0 }]);
+  assert.match(v.note, /実績の日付が無い作業が 2 件/);
+  // 日付の見出しと棒の位置がそろっている。指していない行の棒も薄くしない
+  const at = await g.evaluate(() => { const d = [...document.querySelectorAll('.gdays > span')].find(x => x.title.startsWith('12/26')).getBoundingClientRect(), b = document.querySelector('.gbars .bp').getBoundingClientRect(), a = document.querySelector('.gbars .ba').getBoundingClientRect(); return [Math.abs(d.left - b.left) < 1.5, a.top >= b.bottom, b.height >= 11]; });
+  assert.deepEqual(at, [true, true, true]);
+  await g.hover('.gcard tbody tr:nth-child(1) td.actd'); assert.equal(await g.evaluate(() => getComputedStyle(document.querySelector('.gcard tbody tr:nth-child(2) .bp')).opacity), '1');
+  // 予定の日付で入れる → 緑の棒が出る。「元に戻す」で戻る
+  await g.click('[data-act="actFill"]'); await g.locator('.modal').last().locator('.foot button', { hasText: '入れる' }).click(); await g.waitForFunction(() => !document.querySelector('#noActual'));
+  v = await look(); assert.deepEqual(v.rows.map(r => [r.act, r.ba, r.ghost]), [['12/26〜12/28', 1, 0], ['12/26〜12/29', 1, 0], ['12/29〜', 1, 0], ['', 0, 0]]);
+  await g.click('#undoBtn'); await g.waitForSelector('#noActual'); assert.equal((await look()).rows[1].ba, 0);
+  // 実績の列も出したとき：見出しの組は、そのまま
+  await g.click('[data-act="schedMore"]'); assert.equal(await g.locator('.gcard thead th.gh').count(), 2); assert.equal(await g.locator('td.actd').count(), 0); await g.click('[data-act="schedMore"]');
+  await c.close(); ok('工程表の画面：予定と実績を見出しと段で分け、実績の日付が無い作業を知らせて、予定の日付で入れられる');
+}
+
+// Ver1.64：過去の日報を、日付のボタンから開いて直す・足す
+if (part(4)) {
+  const c = await browser.newContext({ reducedMotion: 'reduce', locale: 'ja-JP', timezoneId: 'Asia/Tokyo', viewport: { width: 1280, height: 900 } }), g = await c.newPage(); g.setDefaultTimeout(20000);
+  g.on('pageerror', e => errors.push('v164d: ' + e.message)); await g.clock.setFixedTime(new Date('2026-12-30T10:00:00+09:00')); await g.goto(url); await g.waitForFunction(() => window.__sekou);
+  const s = JSON.parse(JSON.stringify(FIX)), day = s.schedules.find(x => x.unit === 'day'), d0 = s.daily[0]; s.schedules = [day];
+  day.tasks = [{ ...day.tasks[0], id: 'ta', name: '据付', sd: '2026-12-26', ed: '2026-12-30', prog: 0, asd: '', aed: '', byDaily: undefined }];
+  s.daily = [{ ...d0, id: 'd26', date: '2026-12-26', prog: { ta: 20 } }, { ...d0, id: 'd30', date: '2026-12-30', prog: {}, workers: d0.workers.slice(0, 1) }];
+  await g.evaluate(x => window.__sekou.addSite(x, 'daily'), s); await g.click('#tabs [data-tab="daily"]'); await g.waitForSelector('#dailyDays');
+  const days = () => g.evaluate(() => [...document.querySelectorAll('#dailyDays button')].map(b => `${b.dataset.day.slice(5)}${b.classList.contains('has') ? '済' : ''}${b.getAttribute('aria-pressed') === 'true' ? '*' : ''}`)), cur = () => g.inputValue('[aria-label="作業日"]');
+  const v = await days(); assert.ok(v.includes('12-26済') && v.includes('12-30済*') && v.includes('12-28'), v.join());
+  // ある日：開いて直せる
+  await g.click('#dailyDays [data-day="2026-12-26"]'); assert.equal(await cur(), '2026-12-26'); assert.ok((await days()).includes('12-26済*'));
+  await g.fill('[aria-label="本日の作業内容"]', '直した内容'); assert.equal(await g.evaluate(() => window.__sekou.ctx.site.daily.find(d => d.id === 'd26').work), '直した内容');
+  // 無い日：その日の日報ができ、直前の日報（12/26）の作業者を引き継ぐ。進捗率は、その日の実績として工程表に入る
+  await g.click('#dailyDays [data-day="2026-12-28"]'); assert.equal(await cur(), '2026-12-28');
+  assert.equal(await g.evaluate(() => window.__sekou.ctx.site.daily.find(d => d.date === '2026-12-28').workers.length), d0.workers.length);
+  await g.fill('#dailyLink .prog-num', '100'); await g.locator('#dailyLink .prog-num').dispatchEvent('change');
+  assert.deepEqual(await g.evaluate(() => { const t = window.__sekou.ctx.site.schedules[0].tasks[0]; return [t.prog, t.asd, t.aed]; }), [100, '2026-12-26', '2026-12-28']);
+  // 休みの日など、ボタンに無い日も、日付を選んで足せる。もうある日を選ぶと、2つ目は作らずに開く
+  const n0 = await g.evaluate(() => window.__sekou.ctx.site.daily.length), pick = async x => { await g.fill('#dailyPick', x); await g.click('[data-act="dailyAt"]'); };
+  await pick('2026-12-20'); assert.equal(await cur(), '2026-12-20'); assert.ok((await days()).includes('12-20済*')); assert.equal(await g.evaluate(() => window.__sekou.ctx.site.daily.length), n0 + 1);
+  await pick('2026-12-26'); assert.equal(await cur(), '2026-12-26'); assert.equal(await g.evaluate(() => window.__sekou.ctx.site.daily.length), n0 + 1);
+  await c.close(); ok('日報：過去の日を日付のボタンで開いて直せる・無い日は作れる・進捗率はその日の実績になる');
+}
+
+// Ver1.64：ファイル待ちの文書から、元のメールへ行ける
+if (part(4)) {
+  const c = await browser.newContext({ reducedMotion: 'reduce', locale: 'ja-JP', viewport: { width: 1500, height: 900 }, permissions: ['clipboard-read', 'clipboard-write'] }), g = await c.newPage(); g.setDefaultTimeout(20000);
+  g.on('pageerror', e => errors.push('v164m: ' + e.message)); await g.goto(url); await g.waitForFunction(() => window.__sekou); await c.route('https://**', r => r.fulfill({ body: 'ok' }));
+  const s = JSON.parse(JSON.stringify(FIX)), mk = (id, title, src) => ({ id, group: 'zumen', type: 'その他', no: id, title, status: '作成中', tpl: null, cur: { rev: 1, date: '2026-12-29', note: '', by: '', file: null, body: null, issued: '', want: `${title}.pdf`, src }, history: [] });
+  s.docs = [mk('M1', '全体工程', 'メール 2026/12/29 現場 太郎'), mk('M2', '配置図', 'https://outlook.office365.com/owa/?ItemID=AA%3D'), mk('M3', '仕様書', 'https://example.com/f/1')];
+  await g.evaluate(x => window.__sekou.addSite(x, 'zumen'), s); await g.click('#tabs [data-tab="zumen"]');
+  const row = t => g.locator('table.docs tbody tr', { hasText: t });
+  assert.equal(await row('配置図').locator('a').innerText(), 'メールを開く'); assert.equal(await row('仕様書').locator('a').innerText(), '置いてある所を開く');
+  const [pop] = await Promise.all([g.waitForEvent('popup'), row('全体工程').locator('[data-act="mailFind"]').click()]); assert.match(pop.url(), /^https:\/\/outlook\.office\.com\/mail\//); await pop.close();
+  await g.bringToFront(); assert.equal(await g.evaluate(() => navigator.clipboard.readText()), '全体工程');
+  await row('全体工程').locator('[data-act="srcLink"]').click(); await g.fill('[aria-label^="置いてある所"]', 'https://outlook.office.com/mail/id/AA'); await g.locator('.modal .foot button', { hasText: '決定' }).click();
+  assert.equal(await row('全体工程').locator('a').innerText(), 'メールを開く'); assert.equal(await row('全体工程').locator('a').getAttribute('href'), 'https://outlook.office.com/mail/id/AA');
+  await c.close(); ok('図面・仕様書：ファイル待ちの文書から、元のメールを開ける・探せる・リンクを張れる');
 }
 
 // Ver1.63：1日分の文が1ページより長い月報でも、文の行の途中でページが分かれない（ページの下の端・次のページの上の端に、字の切れはしが無い）

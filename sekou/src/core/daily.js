@@ -58,6 +58,22 @@ export function isOvernight(w) {
   return !Number.isNaN(a) && !Number.isNaN(b) && b < a;
 }
 
+// 日付から日報を開く・足すための一覧：[{ date, ids: その日の日報の id }]（古い順）。
+//   出すのは、工程表に作業のある日（休みを除く。日報の無い日も）・日報のある日・今日。今日より先は、日報のある日だけ
+export function dailyDaysOf(site, iso) {
+  const by = new Map([[iso, []]]);
+  for (const d of site?.daily || []) if (validDate(d.date)) by.set(d.date, [...(by.get(d.date) || []), d.id]);
+  const named = s => (s.tasks || []).filter(t => String(t.name || '').trim() && validDate(t.sd));
+  const from = (site?.schedules || []).flatMap(s => named(s).map(t => t.sd)).sort()[0];
+  if (from) for (let n = 0, d = iso; n < 400 && d >= from; n++, d = addDays(d, -1)) if (!by.has(d) && site.schedules.some(s => tasksOnDate(s, d).some(t => String(t.name || '').trim() && !restOn(s, t, d)))) by.set(d, []);
+  return [...by].sort((a, b) => a[0].localeCompare(b[0])).map(([date, ids]) => ({ date, ids }));
+}
+// その日の日報を作るときの、引き継ぎ元：その日以前で、いちばん近い日報。無ければ、その後の、いちばん近い日報
+export function nearestDaily(list, date) {
+  const xs = (list || []).filter(d => validDate(d.date)).sort((a, b) => a.date.localeCompare(b.date));
+  return xs.filter(d => d.date <= date).pop() || xs[0] || null;
+}
+
 // 前の日報から作業者を引き継いで、新しい日報を作る。
 //   引き継ぐ：設備名称、作業者（会社・氏名・時間・通勤経路・交通費・宿泊・出張手当）
 //   引き継がない：内容（「…（1日目）」のような、その日だけの題が残るのを防ぐ）、時間外（日ごとに違う）、作業の文、天気、進捗率

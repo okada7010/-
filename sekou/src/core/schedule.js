@@ -255,6 +255,15 @@ export function actualRange(t, base) {
   return to >= t.asd ? { from: t.asd, to } : null;
 }
 
+// 進捗率だけが入っていて、実績の日付が無い作業（実績の棒が出ない）
+export const noActual = t => progOf(t) > 0 && !validDate(t.asd) && planDays(t) > 0 && !!String(t.name || '').trim();
+// そのうち、予定の日付で埋められるもの：[{ t, asd, aed }]（書き換えはしない）。終わりは 100% のときだけで、今日より先にはしない。まだ始まる日になっていない作業は、除く
+export function actualFromPlan(s, day = today()) {
+  return s.tasks.filter(t => noActual(t) && t.sd <= day).map(t => { const ed = validDate(t.ed) ? t.ed : t.sd; return { t, asd: t.sd, aed: progOf(t) >= 1 ? (ed < day ? ed : day) : '' }; });
+}
+// 予定の日付を、実績に入れる。byPlan：予定から入れた印（あとから日報で進捗率を入れたら、日報の日付に直す。link.js）
+export function fillActual(list) { for (const { t, asd, aed } of list) Object.assign(t, { asd, aed, byPlan: { asd, aed } }); }
+
 // その日の種類：'off'（日曜・祝日・休工日）、'sat'（土曜）、''（平日）
 export function dayKind(s, d) {
   const w = parseYmd(d)?.getDay();

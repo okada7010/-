@@ -81,7 +81,9 @@ function syncTask(site, taskId, force) {
     const val = x => x.prog[taskId], last = val(snaps[snaps.length - 1]);
     if (force || m.prog == null || (+t.prog || 0) === m.prog) { t.prog = last; m.prog = last; }
     // 実績の開始：進捗率が 0 より大きい、最初の日
-    const first = snaps.find(x => val(x) > 0), asd = first ? first.date : '';
+    const first = snaps.find(x => val(x) > 0), p = t.byPlan;
+    if (first && p) { if (t.asd === p.asd) t.asd = ''; if (t.aed === p.aed) t.aed = ''; delete t.byPlan; }   // 予定の日付で埋めてあった実績は、日報の日付に直す
+    const asd = first ? first.date : '';
     if (!validDate(t.asd) || t.asd === m.asd) { t.asd = asd; m.asd = asd; }
     // 実績の終了：100% になった最初の日（その後の日報も 100% のとき）
     let k = snaps.length; while (k > 0 && val(snaps[k - 1]) >= 100) k--;

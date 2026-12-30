@@ -5,7 +5,7 @@ import { normalizeSite, newSite, siteLabel, INFO_FIELDS } from '../src/core/mode
 import { parseCSV, toCSV, guessMapping, findHeaderRow, mapRows, parseDateCell, parseTimeCell, labelPairs } from '../src/core/table.js';
 import { newSchedule, newTask, scheduleDays, barRange, scheduleWarnings, tasksOnDate, scheduleFileName, importTasks, TASK_TARGETS, kubunList } from '../src/core/schedule.js';
 import { colName } from '../src/core/gantt_xlsx.js';
-import { newDaily, newWorker, workerHours, dailyTotals, monthlyReport, draftFromSchedule, nextFromSchedule, addLines } from '../src/core/daily.js';
+import { newDaily, newWorker, workerHours, dailyTotals, monthlyReport, draftFromSchedule, nextFromSchedule, addLines, dailyDaysOf, nearestDaily } from '../src/core/daily.js';
 import { newTodo, isOverdue, filterTodos, importTodos, readStatus, todoStats, TODO_TARGETS } from '../src/core/todo.js';
 import { newDoc, autoDocNo, revUp, allRevs, newIssue, fileIdsOf, exportName } from '../src/core/docs.js';
 import { TEMPLATES, newBody, shijiRows } from '../src/core/templates.js';
@@ -3238,4 +3238,40 @@ test('作業報告書：長い写真の説明・作業者名は、字を小さ�
 test('帳票：右上の日付・会社名の行は、長いとき折り返せる（日付の途中では折らない）', () => {
   const css = /\.rp \.iss \{([^}]*)\}/.exec(R0.PRINT_CSS)[1];
   assert.doesNotMatch(css, /nowrap/); assert.match(css, /overflow-wrap: anywhere/);
+});
+
+// Ver1.64：進捗率だけが入っていて、実績の日付が無い作業（緑の棒が出ない）を、予定の日付で埋める
+test('工程表：実績の日付が無い作業を見つけ、予定の日付で入れる', () => {
+  const T = (name, sd, ed, prog, more = {}) => newTask({ name, sd, ed, prog, ...more });
+  const s = { unit: 'day', tasks: [
+    T('済み', '2026-12-26', '2026-12-27', 100), T('今日より先の終わり', '2026-12-29', '2027-01-02', 100), T('途中', '2026-12-28', '2026-12-31', 40),
+    T('日付あり', '2026-12-26', '2026-12-26', 100, { asd: '2026-12-27', aed: '2026-12-27' }), T('未着手', '2026-12-26', '2026-12-31', 0), T('これから', '2027-01-03', '2027-01-04', 100), T('予定なし', '', '', 50)] };
+  const list = S.actualFromPlan(s, '2026-12-30');
+  assert.deepEqual(list.map(x => [x.t.name, x.asd, x.aed]), [['済み', '2026-12-26', '2026-12-27'], ['今日より先の終わり', '2026-12-29', '2026-12-30'], ['途中', '2026-12-28', '']]);
+  assert.equal(s.tasks[0].asd || '', '');   // 見るだけでは、書き換えない
+  assert.equal(S.noActual(s.tasks[5]), true); assert.equal(S.noActual(s.tasks[3]), false); assert.equal(S.noActual(s.tasks[4]), false);
+});
+
+// Ver1.64：過去の日報を、日付から開く・足す
+test('日報：工事の日ごとに、日報の有無を出す（休みの日は、日報があるときだけ）', () => {
+  const site = { info: {}, daily: [], schedules: [{ unit: 'day', holidays: [], tasks: [newTask({ name: '据付', sd: '2026-12-24', ed: '2026-12-29' }), newTask({ name: '立会', kubun: '検査・立会', sd: '2027-01-04', ed: '2027-01-04' })] }] };
+  site.daily = [{ id: 'a', date: '2026-12-25' }, { id: 'b', date: '2026-12-25' }, { id: 'c', date: '2026-12-20' }, { id: 'z', date: '' }];
+  const v = dailyDaysOf(site, '2026-12-30');
+  assert.deepEqual(v.map(x => [x.date, x.ids]).filter(x => x[1].length), [['2026-12-20', ['c']], ['2026-12-25', ['a', 'b']]]);
+  assert.ok(v.some(x => x.date === '2026-12-24' && !x.ids.length) && v.some(x => x.date === '2026-12-28')); assert.ok(!v.some(x => x.date === '2026-12-21' || x.date > '2026-12-30'));
+  assert.deepEqual(v.at(-1), { date: '2026-12-30', ids: [] });   // 今日は、いつも出す
+  assert.deepEqual(dailyDaysOf({ daily: [], schedules: [] }, '2026-12-30'), [{ date: '2026-12-30', ids: [] }]);
+});
+test('日報：過去の日報を足すときは、その日より前の、いちばん近い日報から引き継ぐ', () => {
+  const ds = [{ id: 'a', date: '2026-12-25' }, { id: 'b', date: '2026-12-28' }, { id: 'c', date: '2026-12-30' }, { id: 'z', date: '' }];
+  assert.equal(nearestDaily(ds, '2026-12-29').id, 'b'); assert.equal(nearestDaily(ds, '2026-12-28').id, 'b'); assert.equal(nearestDaily(ds, '2026-12-01').id, 'a'); assert.equal(nearestDaily([], '2026-12-01'), null);
+});
+test('日報：予定の日付で埋めた実績は、あとから足した過去の日報の日付に直る', () => {
+  const t = newTask({ id: 't', name: '据付', sd: '2026-12-26', ed: '2026-12-29', prog: 100 }), site = { daily: [{ id: 'a', date: '2026-12-27', prog: {} }, { id: 'b', date: '2026-12-28', prog: {} }], schedules: [{ unit: 'day', tasks: [t] }] };
+  S.fillActual(S.actualFromPlan(site.schedules[0], '2026-12-30')); assert.deepEqual([t.asd, t.aed], ['2026-12-26', '2026-12-29']);
+  L.setDailyProgress(site, site.daily[0], 't', 50); L.setDailyProgress(site, site.daily[1], 't', 100);
+  assert.deepEqual([t.asd, t.aed, t.prog], ['2026-12-27', '2026-12-28', 100]);
+  // じかに直した日付は、そのまま
+  const u = newTask({ id: 'u', name: '配線', sd: '2026-12-26', ed: '2026-12-29', prog: 100 }); site.schedules[0].tasks.push(u); S.fillActual(S.actualFromPlan(site.schedules[0], '2026-12-30')); u.asd = '2026-12-25';
+  L.setDailyProgress(site, site.daily[1], 'u', 100); assert.equal(u.asd, '2026-12-25');
 });
