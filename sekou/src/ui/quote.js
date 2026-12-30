@@ -41,13 +41,13 @@ export function quoteDlg(ctx, d, b, tab, done) {
         list, skipped ? h('p', { class: 'cap' }, `工程表の、まだ始まっていない作業（実績・進捗が無いもの）${skipped} 件は、出していません（予定を、行ったこととして書かないため）。`) : null);
     },
     parts: () => {
-      const tb = h('tbody', {}), table = h('table', { class: 'edit view hkd', id: 'hkQuoteParts' }, h('thead', {}, h('tr', {}, ['', '品名', '型式', 'メーカー', '数量', '備考', '出どころ'].map(t => h('th', {}, t)))), tb), none = h('p', { class: 'empty' }, '部品が書いてある資料は、まだありません。下のファイルか、貼り付けた表からも読めます。');
+      const tb = h('tbody', {}), table = h('table', { class: 'edit view hkd', id: 'hkQuoteParts' }, h('thead', {}, h('tr', {}, ['', '区分', '品名', '型式', 'メーカー', '数量', '備考', '出どころ'].map(t => h('th', {}, t)))), tb), none = h('p', { class: 'empty' }, '部品が書いてある資料は、まだありません。下のファイルか、貼り付けた表からも読めます。');
       const row = x => tb.append(h('tr', {}, h('td', { class: 'ck' }, h('input', { type: 'checkbox', 'aria-label': `${x.part.name} を引用`, checked: on.parts.has(x.id), onchange: tick('parts', x.id) })),
-        h('td', { class: 'nm' }, x.part.name), ['kata', 'maker', 'qty', 'biko'].map(k => h('td', {}, x.part[k])), h('td', { class: 'now' }, x.from, x.src ? h('small', {}, `\n「${x.src}」`) : null)));
+        h('td', {}, x.part.kubun || ''), h('td', { class: 'nm' }, x.part.name), ['kata', 'maker', 'qty', 'biko'].map(k => h('td', {}, x.part[k])), h('td', { class: 'now' }, x.from, x.src ? h('small', {}, `\n「${x.src}」`) : null)));
       const add = (list, from) => { for (const part of list) { const x = { id: `f${parts.length}`, group: 'ファイル', from, src: '', part }; parts.push(x); on.parts.add(x.id); row(x); } sync(); count(); };
       const sync = () => { table.hidden = !parts.length; none.hidden = !!parts.length; };
       parts.forEach(row); sync();
-      const ta = h('textarea', { class: 'hkmemo', id: 'hkQuotePaste', rows: 4, 'aria-label': '部品の表を貼り付ける', placeholder: 'Excel の部品表をコピーして貼り付けます。1行に「品名／型式／メーカー／数量／備考」と書いても読めます。' });
+      const ta = h('textarea', { class: 'hkmemo', id: 'hkQuotePaste', rows: 4, 'aria-label': '部品の表を貼り付ける', placeholder: 'Excel の部品表をコピーして貼り付けます。1行に「品名／型式／メーカー／数量／備考／区分」と書いても読めます。' });
       return h('div', {}, h('p', { class: 'msg' }, '使用部品に足すものを選びます。日報・工程表の文から読んだものは、元の文（「」の中）と見比べてください。実際に使ったものだけを選びます。'), none, table,
         h('h4', {}, '取り込んだファイル（図面・仕様書など）の部品表から読む'),
         files.read.length ? h('div', { class: 'bar' }, files.read.map(f => { const btn = h('button', { type: 'button', 'data-act': 'hkQuoteFile', onclick: once(async () => {

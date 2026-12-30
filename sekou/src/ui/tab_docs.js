@@ -7,7 +7,7 @@ import { TEMPLATES, newBody, migrateBody } from '../core/templates.js';
 import { ledgerHtml, issueHtml, docHtml } from '../core/report.js';
 import { docWorkbook } from '../core/forms_xlsx.js';
 import { sealPng } from './seal.js';
-import { hkForm, hkSetForm, HK_FORMS, hkChecks, hkLayout, hkFileName, hkParts, HK_PHOTO_MAX, HK_BESSHI_MIN } from '../core/houkoku.js';
+import { hkForm, hkSetForm, HK_FORMS, hkChecks, hkLayout, hkFileName, HK_PHOTO_MAX } from '../core/houkoku.js';
 import { hkDraft, hkMemo, hkMemoFormat } from '../core/houkoku_draft.js';
 import { hkPrompt, unfence } from '../core/ask.js';
 import { askDlg, draftDlg } from './ask.js';
@@ -221,7 +221,7 @@ function hkPhotoPart(ctx, b, onChange) {
     } });
     const swap = (n, m) => { [b.photos[n], b.photos[m]] = [b.photos[m], b.photos[n]]; changed(); draw(); };
     clear(box).append(...[
-      h('p', { class: 'msg' }, '写真は、詳細の下に2枚1組で左右に並べ、上に「状況写真①　作業前」の形の見出しを付けます。並べた順（指定が無ければ、作業前 → 新旧部品 → 作業後）に番号が付き、大きさは全部同じになります（縦横比が少し違う写真は、引き伸ばさずに端を少し切ります）。'),
+      h('p', { class: 'msg' }, `写真は、詳細の下に2枚1組で左右の枠に並べ、${hkForm(b) === 'kouji' ? '枠の上に説明を出します（説明が空なら「状況写真①」）' : '枠の上に「状況写真①　作業前」の形の見出しを付けます'}。並べる順の指定が無ければ、作業前 → 新旧部品 → 作業後にします。奇数枚なら、空いた枠に斜線を引きます。大きさは全部同じになります（縦横比が少し違う写真は、引き伸ばさずに端を少し切ります）。`),
       b.photos.length ? h('div', { class: 'photos' }, b.photos.map((p, n) => h('figure', {},
         blobs.get(p.id) ? thumb(blobs.get(p.id), p.cap || `写真${n + 1}`) : h('div', { class: 'noimg' }, '写真のファイルが見つかりません'),
         h('figcaption', {},
@@ -250,7 +250,7 @@ function hkCheckPart(ctx, d, b) {
     const list = hkChecks(b, d.cur.by || ctx.site.info.tanto || ''), L = hkLayout(b);
     clear(box).append(
       h('h4', {}, '渡す前の確認'),
-      h('p', {}, `様式：${L.form === 'kouji' ? '工事（作業日は期間だけ）' : `${L.ver}回ver（作業日が ${L.ver} 日）`}　A4 縦・${L.pages.length}ページ${hkParts(b).length >= HK_BESSHI_MIN ? `＋別紙「部品使用明細」（${L.pages.length + 1}ページ目）` : ''}`),
+      h('p', {}, `様式：${L.form === 'kouji' ? '工事（作業日は期間だけ）' : `${L.ver}回ver（作業日が ${L.ver} 日）`}　A4 縦・${L.pages.length}ページ${L.parts.length ? `（部品使用明細は${L.parts[0].p + 1}ページ目）` : ''}`),
       h('p', {}, 'ファイル名：', h('b', {}, hkFileName(b)), '　（Excel と PDF は同じ名前）'),
       list.length ? h('ul', {}, list.map(x => h('li', { class: x.lv }, h('span', { class: 'mk' }, MARK[x.lv]), x.text))) : h('p', { class: 'fine' }, '気になる点は見つかりませんでした。'),
       h('p', { class: 'cap' }, 'メモに無いこと（原因・型式・数量・時刻・試運転をしたか）は書き足さず、分からない欄は空欄のまま出します。写真の大事な部分が切れていないか、文字が欠けていないかは、「印刷・PDF」の画面で確かめてください。安全に関わる記載は、この画面では判断しません。責任者が確かめてから渡してください。'));

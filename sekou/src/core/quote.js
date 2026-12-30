@@ -60,7 +60,7 @@ export function partFromText(line) {
     if (q < 0 && !code) return null;
     const p = blank(), rest = cells.filter((_, n) => n !== q);
     if (q > 0) p.qty = cells[q];
-    ['name', 'kata', 'maker', 'biko'].forEach((k, n) => { p[k] = rest[n] || ''; });
+    ['name', 'kata', 'maker', 'biko'].forEach((k, n) => { p[k] = rest[n] || ''; }); if (rest[4]) p.kubun = rest[4];
     return p.name ? p : null;
   }
   const code = CODE.exec(t), free = code && !QTY.exec(code[0]) ? t.replace(code[0], ' '.repeat(code[0].length)) : t, q = QTY.exec(free);
@@ -75,23 +75,38 @@ const TARGETS = [
   { k: 'kata', label: '型式', alias: ['形式', '型番', '品番', '仕様', '規格', '寸法'] },
   { k: 'maker', label: 'メーカー', alias: ['メーカ', 'メーカー名', '製造元', '製造者'] },
   { k: 'qty', label: '数量', alias: ['員数', '個数', '台数', '必要数', '数'] },
-  { k: 'biko', label: '備考', alias: ['摘要', 'メモ'] }
+  { k: 'biko', label: '備考', alias: ['摘要', 'メモ'] },
+  { k: 'kubun', label: '区分', alias: ['部位', '使用箇所', '設置箇所'] }
 ];
+// このツール・社内の様式の「部品使用明細」（見出しが 種別・メーカー・数量・備考。種別の下に、区分・名称・型式の3つか、名称・型式の2つが並ぶ）
+function partsFromMeisai(rows) {
+  const key = v => S(v).replace(/[\s　]/g, ''), at = rows.findIndex(r => ['種別', 'メーカー', '数量'].every(t => (r || []).some(v => key(v) === t)));
+  if (at < 0) return [];
+  const col = t => rows[at].findIndex(v => key(v) === t), [a, m, q, b] = ['種別', 'メーカー', '数量', '備考'].map(col), body = [];
+  for (const r of rows.slice(at + 1)) { if (!(r || []).some(v => S(v))) break; body.push(r); }
+  const used = []; for (let c = a; c < m; c++) if (body.some(r => S(r[c]))) used.push(c);   // 結合したセルは、左端の列にだけ字がある
+  const [k, n, t] = used.length > 2 ? used : [-1, ...used];
+  let kubun = '';
+  return body.map(r => { if (k >= 0) kubun = S(r[k]).replace(/\s+/g, '') || kubun; return { ...blank(), name: S(r[n]), kata: S(r[t]), maker: S(r[m]), qty: S(r[q]), biko: b < 0 ? '' : S(r[b]), ...(kubun ? { kubun } : {}) }; }).filter(p => p.name);
+}
 // 表（Excel のシート・CSV）から。見出しに「品名」と、型式・メーカー・数量のどれかがある表だけを読む
 export function partsFromRows(rows) {
+  const own = partsFromMeisai(rows);
+  if (own.length) return own;
   const at = findHeaderRow(rows, TARGETS), m = guessMapping(rows[at] || [], TARGETS), out = [];
   if (m.name < 0 || Math.max(m.kata, m.maker, m.qty) < 0) return out;
-  let gap = false;
+  let gap = false, kubun = '';
   for (let r = at + 1; r < rows.length; r++) {
     const row = rows[r] || [];
     if (row.every(v => S(v) === '')) { gap = true; continue; }
     const p = blank(); for (const k of Object.keys(p)) p[k] = m[k] >= 0 ? S(row[m[k]]) : '';
+    kubun = (m.kubun >= 0 && S(row[m.kubun])) || kubun; if (kubun) p.kubun = kubun;                       // 結合したセル・空欄は、上の行と同じ区分
     if (!p.name || /^(合計|小計|総計|計|品名|部品名)$/.test(p.name.replace(/[\s　]/g, '')) || (gap && !p.kata && !p.maker && !p.qty)) continue;   // 空の行の下は、品名だけの行を読まない（注記など）
     out.push(p);
   }
   return out;
 }
-// 貼り付けた文字から（Excel の表をコピーしたもの、または「品名／型式／メーカー／数量／備考」）
+// 貼り付けた文字から（Excel の表をコピーしたもの、または「品名／型式／メーカー／数量／備考／区分」）
 export function partsFromPaste(text) {
   const src = String(text ?? '').split(/\r?\n/).filter(x => x.trim()), rows = parseCSV(src.filter(x => x.includes('\t')).join('\n').replace(/,/g, '，'));
   const head = src.some(x => x.includes('\t')) ? partsFromRows(rows) : [];
@@ -110,7 +125,7 @@ export function quoteParts(site, me) {
   for (const d of site.docs || []) {
     if (d.id === me?.id) continue;
     const b = d.cur?.body || {};
-    for (const r of Array.isArray(b.buhin) ? b.buhin : []) add('施工資料', docName(d), { ...blank(), name: S(r?.name), kata: S(r?.kata), maker: S(r?.maker), qty: S(r?.qty), biko: S(r?.biko) });
+    for (const r of Array.isArray(b.buhin) ? b.buhin : []) add('施工資料', docName(d), { ...blank(), name: S(r?.name), kata: S(r?.kata), maker: S(r?.maker), qty: S(r?.qty), biko: S(r?.biko), ...(S(r?.kubun) ? { kubun: S(r.kubun) } : {}) });
     for (const r of Array.isArray(b.kizai) ? b.kizai : []) add('施工資料', docName(d), { ...blank(), name: S(r?.name), kata: S(r?.spec), qty: S(r?.qty), biko: S(r?.memo) });
   }
   for (const e of site.info?.equip || []) add('現場情報', '現場情報（設備概要）', { ...blank(), name: S(e?.name), qty: S(e?.qty), biko: [e?.goki, e?.memo].map(S).filter(Boolean).join('　') });

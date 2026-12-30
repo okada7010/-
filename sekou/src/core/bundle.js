@@ -48,8 +48,8 @@ export function bundleJobs(site) {
   for (const d of site.docs || []) {
     const tpl = TEMPLATES[d.tpl];
     if (!tpl) continue; // 取り込んだファイルは、zip の files に元のまま入る
-    if (d.tpl === 'houkoku') { // 作業報告書：決まりのファイル名（Excel と PDF は同じ名前）。1ページ（入りきらなければ2ページ目に続く。＋別紙）
-      add('07_施工資料', hkFileName(d.cur.body || {}), { kind: 'houkoku', html: o => docHtml(site, d, null, { photos: o?.urls }), wb: o => docWorkbook(site, d, null, { seal: o?.seal, photos: o?.bytes }), seal: d.cur.by || site.info.tanto || '', photos: d.cur.body?.photos || [], crop: true, body: d.cur.body });   // 行が多いときは、帳票そのものが縮む。別紙（部品使用明細）があれば2ページ
+    if (d.tpl === 'houkoku') { // 作業報告書：決まりのファイル名（Excel と PDF は同じ名前）。1ページ（入りきらなければ2ページ目に続く。部品使用明細は、最後のページの下）
+      add('07_施工資料', hkFileName(d.cur.body || {}), { kind: 'houkoku', html: o => docHtml(site, d, null, { photos: o?.urls }), wb: o => docWorkbook(site, d, null, { seal: o?.seal, photos: o?.bytes }), seal: d.cur.by || site.info.tanto || '', photos: d.cur.body?.photos || [], crop: true, body: d.cur.body });   // ページは、帳票の中で分かれている
       continue;
     }
     add('07_施工資料', [d.no, d.title || tpl.name, revLabel(d.cur.rev)].filter(Boolean).join('_'), { kind: d.tpl, html: () => docHtml(site, d), wb: o => docWorkbook(site, d, null, { seal: o?.seal }), xl: docXl(site, d) ? () => docXl(site, d) : null, seal: d.tpl === 'shiji' || d.tpl === 'ky' ? d.cur.by || site.info.tanto || '' : '', landscape: !!tpl.landscape, fit: !!tpl.onePage });

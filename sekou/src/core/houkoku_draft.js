@@ -174,7 +174,7 @@ export const HK_MEMO_FORMAT = `【作業報告書 入力フォーマット】
 ■ 作業内容　　：（1行に1つ。交換・補修した対象と部品）
 ■ 作業結果　　：（確認した方法と結果）
 ■ 備考　　　　：（経過観察、撤去品の扱いなど。あるときだけ）
-■ 使用部品　　：（1行に1点。品名／型式／メーカー／数量／備考）
+■ 使用部品　　：（1行に1点。品名／型式／メーカー／数量／備考／区分）
 `;
 // 工事の様式：作業日は期間、時刻の欄は無い
 export const HK_MEMO_KOUJI = HK_MEMO_FORMAT
@@ -187,8 +187,8 @@ export const hkMemoFormat = form => (form === 'kouji' ? HK_MEMO_KOUJI : HK_MEMO_
 // 項目名 → 読み取り先。社内の入力フォーマット（トラブル・作業報告書 共通）の項目名も読む
 const KEYS = [
   [/^種別$/, 'kind'], [/^管理(no|番号)$/i, 'kanriNo'], [/^顧客(名|名称)?([・／/].*)?$/, 'kokyaku'], [/^担当者/, 'tanto'], [/^設備(名|名称)?([・／/].*)?$/, 'setsubi'], [/^(設置)?場所$/, 'basho'], [/^内容$/, 'naiyo'],
-  [/^作業日$/, 'date'], [/^作業時間$/, 'time'], [/^作業者$/, 'sagyosha'], [/^発行日$/, 'hakko'], [/^経緯$/, 'keii'],
-  [/^(調査・)?作業内容$/, 'sagyo'], [/^処置$/, 'shochi'], [/^(作業)?結果(・要因)?$/, 'kekka'], [/^備考$/, 'biko'], [/^使用部品$/, 'buhin'], [/^写真$/, 'photo']
+  [/^作業日$/, 'date'], [/^作業時間$/, 'time'], [/^作業者$/, 'sagyosha'], [/^(発行日|作成日)$/, 'hakko'], [/^経緯$/, 'keii'],
+  [/^(調査・)?作業内容$/, 'sagyo'], [/^処置$/, 'shochi'], [/^(作業)?結果(・要因)?$/, 'kekka'], [/^備考$/, 'biko'], [/^(使用部品|部品使用明細)$/, 'buhin'], [/^写真$/, 'photo']
 ];
 const keyOf = raw => {
   const k = toHan(raw).replace(/[\s　]/g, '').replace(/[（(][^）)]*[）)]/g, '');
@@ -215,8 +215,8 @@ function timesIn(text) {
   }
   return out;
 }
-// 使用部品の1行：「品名／型式／メーカー／数量／備考」の順。「型式：○○」のように項目名を付けて書いてもよい
-const PART = [['name', /^品名$/], ['kata', /^(型式|形式|型番)$/], ['maker', /^メーカー?$/], ['qty', /^(数量|個数)$/], ['biko', /^備考$/]];
+// 使用部品の1行：「品名／型式／メーカー／数量／備考／区分」の順（後ろは省ける）。「型式：○○」のように項目名を付けて書いてもよい
+const PART = [['name', /^品名$/], ['kata', /^(型式|形式|型番)$/], ['maker', /^メーカー?$/], ['qty', /^(数量|個数)$/], ['biko', /^備考$/], ['kubun', /^区分$/]];
 export function partOf(line) {
   const cells = line.replace(/^[\s　]*[・･]\s*/, '').split(/[\s　]*／[\s　]*|[\s　]+\/[\s　]+/).map(x => toHan(x).trim());
   if (cells.every((c, n) => PART[n] && PART[n][1].test(c))) return null;        // 見出しの行

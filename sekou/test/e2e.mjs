@@ -1470,8 +1470,8 @@ if (part(4)) {
     const imgs = [...e.querySelectorAll('.hk td.pc img')].map(i => { const r = i.getBoundingClientRect(); return { w: Math.round(mm(r.width) * 10) / 10, h: Math.round(mm(r.height) * 10) / 10, left: mm(r.left - t.left), right: mm(r.right - t.left), bottom: mm(r.bottom - t.top), ok: i.complete && i.naturalWidth > 0 }; });
     const cut = tds.filter(td => td.scrollWidth > td.clientWidth + 1 && td.textContent.trim()).map(td => td.textContent.trim());
     const last = tds.at(-1), cs = getComputedStyle(last), first3 = e.querySelector('.hk tr:nth-child(3) td'), c3 = getComputedStyle(first3);
-    // 写真の横の、詳細の線：1枚目の写真のまん中の高さにある欄が、写真の左の端まで届いているか
-    const i0 = e.querySelector('.hk td.pc img').getBoundingClientRect(), midY = (i0.top + i0.bottom) / 2;
+    // 写真の横の、詳細の線：1枚目の写真のまん中の高さにある欄が、写真の枠の左の端まで届いているか
+    const i0 = e.querySelector('.hk td.pc img').closest('td').getBoundingClientRect(), midY = (i0.top + i0.bottom) / 2;
     const side = tds.filter(td => { const r = td.getBoundingClientRect(); return td.classList.contains('bb-h') && !td.classList.contains('pc') && r.top <= midY && r.bottom >= midY && r.right <= i0.left + 1; });
     const gap = side.length ? mm(i0.left - Math.max(...side.map(td => td.getBoundingClientRect().right))) : 99;
     return { gap, w: mm(t.width), h: mm(t.height), rows: e.querySelectorAll('.hk tr').length, imgs, cut, bottom: [cs.borderBottomStyle, cs.borderBottomWidth, cs.borderRightStyle, cs.borderRightWidth], left: [c3.borderLeftStyle, c3.borderLeftWidth],
@@ -1485,7 +1485,7 @@ if (part(4)) {
   assert.equal(geo.imgs.length, 3); assert.ok(geo.imgs.every(i => i.ok && i.w === geo.imgs[0].w && i.h === geo.imgs[0].h), JSON.stringify(geo.imgs));
   assert.ok(geo.imgs[0].w > 60 && Math.abs(geo.imgs[0].w / geo.imgs[0].h - 4 / 3) < 0.02);                         // 引き伸ばさない（4:3 のまま）
   assert.ok(geo.imgs[0].left > 5 && geo.imgs[1].right < 165 && Math.abs(geo.imgs[0].left - (170 - geo.imgs[1].right)) < 1);   // 左右そろえて、外枠に重ならない
-  assert.ok(geo.h - geo.imgs[2].bottom >= 8, `写真の下の余白 ${geo.h - geo.imgs[2].bottom}`);
+  assert.ok(geo.h - geo.imgs[2].bottom >= 5, `写真の下の余白 ${geo.h - geo.imgs[2].bottom}`);
   assert.ok(Math.abs(geo.gap) < 0.4, `写真と線のすき間 ${geo.gap}`);                                                 // 詳細の線は、写真の端まで（原紙の Excel と同じ見え方）                          // 最後の写真の下に2行ほどあける
   if (out) await paper.screenshot({ path: join(out, 'v123_houkoku.png') });
   await w.evaluate(() => { window.__title = ''; window.print = () => { window.__title = document.title; }; });
@@ -1511,7 +1511,7 @@ if (part(4)) {
   await hwb.xlsx.load(readFileSync(hx.path));
   const hws = hwb.worksheets[0];
   assert.equal(hws.getCell('AD2').value, 'E26-999'); assert.equal(hws.getCell('E3').value, 'サンプル物流株式会社'); assert.equal(hws.getCell('AA9').value, 40 / 1440);
-  assert.equal(hws.getCell('B31').value, '状況写真①　作業前'); assert.equal(hws.getCell('AH40').border.right.style, 'medium'); assert.equal(hws.getCell('A58').border.bottom.style, 'medium');
+  assert.equal(hws.getCell('C31').value, '状況写真①　作業前'); assert.equal(hws.getCell('AH40').border.right.style, 'medium'); assert.equal(hws.getCell('A58').border.bottom.style, 'medium');
   if (out) writeFileSync(join(out, fname + '.xlsx'), readFileSync(hx.path));
   await wd().locator('.foot button', { hasText: '閉じる' }).click();
 
@@ -1617,8 +1617,8 @@ if (part(4)) {
   // 印刷：期間だけ。時刻・作業時間・（完了）は出ない。Excel のシート名は「工事」
   await press('印刷・PDF'); await g.waitForSelector('.modal .paper .hk img');
   const t = (await wd().locator('.paper').innerText()).replace(/\s+/g, ' ');
-  for (const x of ['サンプル物流株式会社 御中／設備 様', 'サンプル工業製 スタッカークレーン(AB12)', '開始： 2026年12月26日 ～ 終了： 2026年12月29日', '現場', '施工', '状況写真① 搬入']) assert.ok(t.replace(/〜/g, '～').includes(x), `${x}：${t.slice(0, 400)}`);
-  assert.doesNotMatch(t, /作業時間|\d+時\d+分|完了）|90%/);
+  for (const x of ['サンプル物流株式会社 御中／設備 様', 'サンプル工業製 スタッカークレーン(AB12)', '開始： 2026年12月26日 ～ 終了： 2026年12月29日', '現場', '施工', '搬入', '株式会社 ＡＰＴ']) assert.ok(t.replace(/〜/g, '～').includes(x), `${x}：${t.slice(0, 400)}`);
+  assert.doesNotMatch(t, /作業時間|\d+時\d+分|完了）|90%|状況写真①/);                              // 工事の写真の説明は、書いた文だけ
   assert.deepEqual(await wd().locator('.paper td').evaluateAll(els => els.filter(e => e.textContent.trim() && e.scrollWidth > e.clientWidth + 1).map(e => e.textContent)), []);
   await wd().locator('.head .x').click();
   const [dl] = await Promise.all([g.waitForEvent('download', { timeout: 20000 }), press('Excel')]), xp = join(tmp, 'v165.xlsx'); await dl.saveAs(xp);
@@ -1637,7 +1637,7 @@ if (part(4)) {
   await c.close();
 }
 
-// ── Ver1.24：作業報告書の下書き（一括・1項目ずつ・メモから）、写真8枚、別紙「部品使用明細」（使用部品が5明細以上）──
+// ── Ver1.24：作業報告書の下書き（一括・1項目ずつ・メモから）、写真8枚、表「部品使用明細」（使用部品が5明細以上）──
 if (part(4)) {
   const JSZip = createRequire(import.meta.url)('jszip');
   const cD = await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: out ? 2 : 1, acceptDownloads: true, locale: 'ja-JP', timezoneId: 'Asia/Tokyo' });
@@ -1740,10 +1740,10 @@ if (part(4)) {
   assert.deepEqual(b.buhin[3], { name: '車輪', kata: 'WH-250', maker: 'サンプル電機', qty: '4', biko: '駆動側2・従動側2' });
   assert.equal(await wd().locator('.docedit table.edit tbody tr').count(), 5);
   assert.equal(await wd().locator('.docedit table.edit tbody tr:nth-child(4) [aria-label="備考"]').inputValue(), '駆動側2・従動側2');   // 使用部品に「備考」の列
-  // 渡す前の確認：別紙が付くことを知らせる
+  // 渡す前の確認：表「部品使用明細」が付くことと、付く場所を知らせる
   await fld('担当者').fill('');
   await fld('試運転').selectOption('した');
-  await w.waitForFunction(() => /A4 縦・1ページ＋別紙「部品使用明細」（2ページ目）/.test(document.querySelector('#hkCheck')?.textContent || ''));
+  await w.waitForFunction(() => /詳細には並べず、1ページ目の下に表「部品使用明細」を付けます/.test(document.querySelector('#hkCheck')?.textContent || ''));
   assert.match(await wd().locator('#hkCheck').innerText(), /使用部品が 5 明細あります。5 明細以上のため/);
 
   // 写真：8枚まで
@@ -1762,7 +1762,7 @@ if (part(4)) {
   assert.equal(await wd().locator('#hkPhotos figure').count(), 8);
   if (out) await wd().screenshot({ path: join(out, 'v124_edit.png') });
 
-  // 印刷・PDF：1ページ目は作業報告書（写真8枚・同じ大きさ・詳細は「別紙参照」）、2ページ目が別紙「部品使用明細」
+  // 印刷・PDF：写真8枚は2枚1組で、1ページ目と2ページ目へ。最後のページの下に、表「部品使用明細」（Ver1.66）
   const fname = '【作業報告書】サンプル物流株式会社_K261226E26-999_走行レール交換_20261226';
   assert.ok((await wd().locator('#hkCheck').innerText()).includes(fname));
   await wd().locator('.foot button', { hasText: '印刷・PDF' }).click();
@@ -1779,78 +1779,74 @@ if (part(4)) {
     });
     return sheets;
   });
-  // Ver1.25：8枚を1ページに入れると 30×22mm ほどになる（1組 7 行）。そこまでは小さくせずに、2ページ目に続ける（1ページ目・2ページ目・別紙の3枚）
-  assert.equal(geo.length, 3);
-  const [g1, gc, g2] = geo;
+  assert.equal(geo.length, 2);
+  const [g1, gc] = geo;
   assert.equal(g1.cls, 'hk hk1'); assert.equal(g1.rows, 58); assert.ok(Math.abs(g1.w - 170) < 1.5 && g1.h <= 277 && g1.h > 250, `1ページ目 ${g1.w}×${g1.h}`);
-  assert.equal(gc.cls, 'hk hkc'); assert.equal(gc.rows, 57); assert.ok(Math.abs(gc.w - 170) < 1.5 && gc.h <= g1.h + 0.5 && gc.h > 250, `2ページ目 ${gc.w}×${gc.h}（1ページ目 ${g1.h}）`);
+  assert.equal(gc.cls, 'hk hkc'); assert.equal(gc.rows, 58); assert.ok(Math.abs(gc.w - 170) < 1.5 && gc.h <= g1.h + 0.5 && gc.h > 250, `2ページ目 ${gc.w}×${gc.h}（1ページ目 ${g1.h}）`);
   assert.deepEqual(g1.cut, []); assert.deepEqual(gc.cut, []);
-  assert.ok(g1.text.includes('別紙「部品使用明細」をご参照ください。（計5明細）')); assert.ok(!g1.text.includes('SR-30'));
-  assert.ok(g1.text.trimEnd().endsWith('（次ページへ続く）'), g1.text.slice(-30)); assert.ok(!gc.text.includes('次ページへ続く'));
-  for (const t of ['作業報告書（2／2）', '発行日', '管理No', 'E26-999', '顧客/担当者', 'サンプル物流株式会社 御中', '設備名称', '内容', '走行レール交換', '作業日', '2026年12月26日', '詳 細（続き）']) assert.ok(gc.text.includes(t), t);
-  assert.ok(!gc.text.includes('ご確認印') && !gc.text.includes('作業者'));                 // 押印欄・作業者の欄は、1ページ目だけ
+  assert.ok(g1.text.includes('部品の種類・型式は、2ページ目の「部品使用明細」をご確認ください。（計5明細）')); assert.ok(!g1.text.includes('SR-30'));
+  assert.ok(!(g1.text + gc.text).includes('次ページへ続く'));                             // 続くのが写真のときは、書かない（文が途中で切れるときだけ）
+  for (const t of ['作業報告書', '発行日', '管理No', 'E26-999', '詳 細']) assert.ok(gc.text.includes(t), t);
+  assert.ok(!/ご確認印|作業者|顧客|設備名称|作業日/.test(gc.text));                 // 押印・顧客・作業者などの欄は、1ページ目だけ
   const im8 = [...g1.imgs, ...gc.imgs];
   assert.equal(im8.length, 8); assert.ok(im8.every(i => i.ok && i.w === im8[0].w && i.h === im8[0].h), JSON.stringify(im8));
   assert.ok(g1.imgs.length % 2 === 0 && gc.imgs.length >= 2);
-  assert.ok(im8[0].w > 55 && Math.abs(im8[0].w / im8[0].h - 4 / 3) < 0.02, JSON.stringify(im8[0]));   // 4:3 のまま、1枚は 59×44mm 以上（1組 12 行以上）
-  for (const g of [g1, gc]) if (g.imgs.length) assert.ok(g.h - g.imgs.at(-1).bottom >= 8, `写真の下の余白 ${g.h - g.imgs.at(-1).bottom}`);
+  assert.ok(im8[0].w >= 44 && Math.abs(im8[0].w / im8[0].h - 4 / 3) < 0.02, JSON.stringify(im8[0]));   // 4:3 のまま、小さくなりすぎない（1組 8 行以上）
+  for (const g of [g1, gc]) if (g.imgs.length) assert.ok(g.h - g.imgs.at(-1).bottom >= 3, `写真の下の余白 ${g.h - g.imgs.at(-1).bottom}`);
   assert.ok((g1.text + gc.text).includes('状況写真①')); assert.ok(gc.text.includes('状況写真⑧'));
-  assert.equal(g2.cls, 'hk hkp'); assert.equal(g2.rows, 11); assert.ok(Math.abs(g2.w - 170) < 1.5 && g2.h < 277, `別紙 ${g2.w}×${g2.h}`);
-  assert.deepEqual(g2.cut, []);
-  for (const t of ['部品使用明細', '発行日', '管理No', 'E26-999', '顧客/担当者', 'サンプル物流株式会社 御中', '設備名称', '内容', '走行レール交換', '作業日', '2026年12月26日', '№', '品名', '型式', 'メーカー', '数量', '備考',
-    '走行レール', 'SR-30', 'サンプル工業', '12m', 'アンカーボルト', 'M16×150', '96', '車輪', '駆動側2・従動側2', 'ガイドローラー', 'GR-80']) assert.ok(g2.text.includes(t), t);
-  assert.ok(!g2.text.includes('作業報告書') && !g2.text.includes('ご確認印'));
-  assert.deepEqual(g2.bottom, ['solid', '2px', 'solid', '2px']);                          // 別紙も、外枠は太い実線
-  if (out) for (const [n, name] of ['p1', 'p2', 'besshi'].entries()) await paper.locator('.sheet').nth(n).screenshot({ path: join(out, `v125_houkoku_${name}.png`) });
+  for (const t of ['部品使用明細', '種別', 'メーカー', '数量', '備考',
+    '走行レール', 'SR-30', 'サンプル工業', '12m', 'アンカーボルト', 'M16×150', '96', '車輪', '駆動側2・従動側2', 'ガイドローラー', 'GR-80']) assert.ok(gc.text.includes(t), t);
+  assert.ok(gc.text.indexOf('状況写真⑧') < gc.text.indexOf('種別'));                     // 表は、写真の下
+  assert.deepEqual(gc.bottom, ['solid', '2px', 'solid', '2px']);                          // 2ページ目も、外枠は太い実線
+  if (out) for (const [n, name] of ['p1', 'p2'].entries()) await paper.locator('.sheet').nth(n).screenshot({ path: join(out, `v125_houkoku_${name}.png`) });
   await w.evaluate(() => { window.print = () => {}; });
   await wd().locator('.foot button', { hasText: '印刷・PDF' }).click();
   const pdfW = await w.pdf({ preferCSSPageSize: true, printBackground: true });
   if (out) writeFileSync(join(out, 'v125_houkoku_print.pdf'), pdfW);
-  assert.equal(pages(pdfW), 3);
+  assert.equal(pages(pdfW), 2);
   await wd().locator('.head .x').click();
 
-  // Excel：1枚目「1回ver」（原紙のまま）、2枚目「2ページ目」、3枚目「部品使用明細」。写真8枚＋印
+  // Excel：1枚目「1回ver」、2枚目「2ページ目」（下に部品使用明細）。写真8枚＋印
   const hx = await dlw(() => wd().locator('.foot button', { hasText: 'Excel' }).click());
   assert.equal(hx.name, fname + '.xlsx');
   const hwb = new (createRequire(import.meta.url)('exceljs').Workbook)();
   await hwb.xlsx.load(readFileSync(hx.path));
-  assert.deepEqual(hwb.worksheets.map(x => x.name), ['1回ver', '2ページ目', '部品使用明細']);
-  const sc = hwb.worksheets[1], s2 = hwb.worksheets[2];
-  assert.equal(sc.getCell('A1').value, '作業報告書（2／2）'); assert.equal(sc.getCell('AD2').value, 'E26-999'); assert.equal(sc.getCell('E3').value, 'サンプル物流株式会社'); assert.equal(sc.getCell('A6').value, '詳　　　細（続き）');
-  assert.equal(sc.pageSetup.scale, 70); assert.equal(sc.getCell('A57').border.bottom.style, 'medium'); assert.equal(sc.getCell('AH30').border.right.style, 'medium');
+  assert.deepEqual(hwb.worksheets.map(x => x.name), ['1回ver', '2ページ目']);
+  const sc = hwb.worksheets[1];
+  assert.equal(sc.getCell('A1').value, '作業報告書'); assert.equal(sc.getCell('AD2').value, 'E26-999'); assert.equal(sc.getCell('A3').value, '詳　　　細');
+  assert.equal(sc.pageSetup.scale, 70); assert.equal(sc.getCell('A58').border.bottom.style, 'medium'); assert.equal(sc.getCell('AH30').border.right.style, 'medium');
   assert.equal(hwb.worksheets[0].pageSetup.scale, 70); assert.equal(hwb.worksheets[0].pageSetup.fitToPage, false);   // 1枚目も、縮めない
   assert.equal(hwb.worksheets[0].getImages().length + sc.getImages().length, 9); assert.equal(sc.getImages().length, gc.imgs.length);
-  assert.equal(s2.getCell('A1').value, '部品使用明細'); assert.equal(s2.getCell('AD2').value, 'E26-999'); assert.equal(s2.getCell('C7').value, '走行レール'); assert.equal(s2.getCell('AB10').value, '駆動側2・従動側2');
-  assert.equal(s2.getCell('L9').value, 'M16×150'); assert.equal(s2.getCell('A11').border.bottom.style, 'medium'); assert.equal(s2.pageSetup.scale, 70); assert.match(s2.pageSetup.printArea, /A\$?1:\$?AH\$?11/);
+  assert.equal(sc.getCell('A52').value, '部品使用明細'); assert.equal(sc.getCell('A54').value, '走行レール'); assert.equal(sc.getCell('AB57').value, '駆動側2・従動側2'); assert.equal(sc.getCell('K56').value, 'M16×150'); assert.equal(sc.headerFooter.oddFooter, '&C2&R株式会社　ＡＰＴ');
   const zx = await JSZip.loadAsync(readFileSync(hx.path));
   assert.equal(Object.keys(zx.files).filter(f => /^xl\/media\/image\d+\.jpeg$/.test(f)).length, 8);
   assert.equal(Object.keys(zx.files).filter(f => /^xl\/media\/image\d+\.png$/.test(f)).length, 1);
   const wbXml = await zx.file('xl/workbook.xml').async('string');
-  assert.match(wbXml, /1回ver(?:'|&apos;)?!\$A\$1:\$AH\$58/); assert.match(wbXml, /2ページ目(?:'|&apos;)?!\$A\$1:\$AH\$57/); assert.match(wbXml, /部品使用明細(?:'|&apos;)?!\$A\$1:\$AH\$11/);
+  assert.match(wbXml, /1回ver(?:'|&apos;)?!\$A\$1:\$AH\$58/); assert.match(wbXml, /2ページ目(?:'|&apos;)?!\$A\$1:\$AH\$58/);
   if (out) writeFileSync(join(out, fname + '.xlsx'), readFileSync(hx.path));
 
-  // 4明細に減らすと、詳細に並ぶ（別紙は付かない）
+  // 4明細に減らすと、詳細に並ぶ（表は付かない）
   await wd().locator('.docedit table.edit tbody tr:last-child button[aria-label="削除"], .docedit table.edit tbody tr:last-child td.ops button').last().click();
   await w.waitForFunction(() => window.__sekou.ctx.site.docs.at(-1).cur.body.buhin.length === 4);
-  await w.waitForFunction(() => !/別紙/.test(document.querySelector('#hkCheck')?.textContent || ''));
+  await w.waitForFunction(() => !/部品使用明細/.test(document.querySelector('#hkCheck')?.textContent || ''));
   await wd().locator('.foot button', { hasText: '印刷・PDF' }).click();
   await w.waitForSelector('.modal .paper .hk img');
   const g4 = await wd().locator('.paper').evaluate(e => ({ n: e.querySelectorAll('.sheet').length, text: e.innerText.replace(/\s+/g, ' '), h: e.querySelector('table').getBoundingClientRect().height * 25.4 / 96 }));
-  assert.equal(g4.n, 2); assert.ok(g4.text.includes('走行レール ／ 型式：SR-30 ／ メーカー：サンプル工業 ／ 数量：2 ／ 備考：12m')); assert.ok(!g4.text.includes('別紙'));
+  assert.equal(g4.n, 2); assert.ok(g4.text.includes('走行レール ／ 型式：SR-30 ／ メーカー：サンプル工業 ／ 数量：2 ／ 備考：12m')); assert.ok(!g4.text.includes('部品使用明細'));
   await wd().locator('.head .x').click();
   // 5明細に戻す
   await wd().locator('.docedit button', { hasText: '行を追加' }).click();
   for (const [label, v] of [['品名', 'ガイドローラー'], ['型式', 'GR-80'], ['メーカー', 'サンプル電機'], ['数量', '8']]) await wd().locator(`.docedit table.edit tbody tr:last-child [aria-label="${label}"]`).fill(v);
-  await w.waitForFunction(() => /別紙/.test(document.querySelector('#hkCheck')?.textContent || ''));
+  await w.waitForFunction(() => /部品使用明細/.test(document.querySelector('#hkCheck')?.textContent || ''));
 
-  // 文が多いとき（Ver1.25）：縮めずに、項目の区切りで2ページ目に続ける（Ver1.27）（字は欠けない。別紙は最後のページ）
-  await fld('■ 作業内容').fill(Array.from({ length: 30 }, (_, n) => `${n + 1}番目の作業として、走行レールの締結金具を点検し、増し締めを行いました。`).join('\n'));
-  await w.waitForFunction(() => window.__sekou.ctx.site.docs.at(-1).cur.body.sagyo.includes('30番目の作業'));
+  // 文が多いとき（Ver1.25）：縮めずに、項目の区切りで2ページ目に続ける（Ver1.27）（字は欠けない。部品使用明細は最後のページ）
+  await fld('■ 作業内容').fill(Array.from({ length: 50 }, (_, n) => `${n + 1}番目の作業として、走行レールの締結金具を点検し、増し締めを行いました。`).join('\n'));
+  await w.waitForFunction(() => window.__sekou.ctx.site.docs.at(-1).cur.body.sagyo.includes('50番目の作業'));
   await w.waitForFunction(() => /ページに分けて出します/.test(document.querySelector('#hkCheck')?.textContent || ''));
   const ckL = await wd().locator('#hkCheck').innerText();
   assert.doesNotMatch(ckL, /縮めて出します|1ページに収めるため/);
-  const nL = +/A4 縦・(\d)ページ＋別紙「部品使用明細」（(\d)ページ目）/.exec(ckL)[1];
-  assert.ok(nL >= 2 && ckL.includes(`（${nL + 1}ページ目）`) && ckL.includes(`${nL}ページに分けて出します`), ckL);
+  const nL = +/(\d)ページに分けて出します/.exec(ckL)[1];
+  assert.ok(nL >= 2 && ckL.includes(`${nL}ページ目の下に表「部品使用明細」を付けます`), ckL);
   await wd().locator('.foot button', { hasText: '印刷・PDF' }).click();
   await w.waitForSelector('.modal .paper .hk img');
   const gL = await wd().locator('.paper').evaluate(e => [...e.querySelectorAll('.sheet')].map(sh => {
@@ -1859,38 +1855,38 @@ if (part(4)) {
     const imgs = [...sh.querySelectorAll('td.pc img')].map(i => Math.round(mm(i.getBoundingClientRect().width)));
     return { cls: hk.className, k: hk.style.getPropertyValue('--hk'), w: mm(t.width), h: mm(t.height), rows: hk.querySelectorAll('tr').length, cut, imgs, text: sh.innerText.replace(/\s+/g, ' ') };
   }));
-  assert.equal(gL.length, nL + 1);
-  assert.deepEqual(gL.map(g => g.cls), ['hk hk1', ...Array(nL - 1).fill('hk hkc'), 'hk hkp']);
-  assert.deepEqual(gL.map(g => g.rows), [58, ...Array(nL - 1).fill(57), 11]);
+  assert.equal(gL.length, nL);
+  assert.deepEqual(gL.map(g => g.cls), ['hk hk1', ...Array(nL - 1).fill('hk hkc')]);
+  assert.deepEqual(gL.map(g => g.rows), Array(nL).fill(58));
   for (const g of gL) { assert.equal(g.k, ''); assert.ok(Math.abs(g.w - 170) < 1.5 && g.h <= 277, `${g.cls} ${g.w}×${g.h}`); assert.deepEqual(g.cut, []); }   // どのページも縮めない・字は欠けない
-  const tL = gL.slice(0, nL).map(g => g.text).join(' ');
-  for (let n = 1; n <= 30; n++) assert.ok(tL.includes(`${n}番目の作業として、走行レールの締結金具を点検し、増し締めを行いました。`), `${n}番目`);   // 文は1行も落とさない
-  assert.ok(gL[0].text.trimEnd().endsWith('（次ページへ続く）')); assert.ok(gL[1].text.includes(`作業報告書（2／${nL}）`));
+  const tL = gL.map(g => g.text).join(' ');
+  for (let n = 1; n <= 50; n++) assert.ok(tL.includes(`${n}番目の作業として、走行レールの締結金具を点検し、増し締めを行いました。`), `${n}番目`);   // 文は1行も落とさない
+  assert.match(gL[0].text, /（次ページへ続く） 1 株式会社 ＡＰＴ\s*$/); assert.ok(gL.at(-1).text.includes('ガイドローラー'));
   const iL = gL.flatMap(g => g.imgs);
-  assert.equal(iL.length, 8); assert.ok(iL.every(x => x === iL[0]) && iL[0] > 55, JSON.stringify(iL));
+  assert.equal(iL.length, 8); assert.ok(iL.every(x => x === iL[0]) && iL[0] >= 44, JSON.stringify(iL));
   // 画面のスタイルが、帳票に当たっていない（Ver1.26 で、ホーム用の .hk が作業報告書の枠に当たり、保存の PDF のページがずれた）
   assert.deepEqual(await wd().locator('.paper .hk').evaluateAll(els => [...new Set(els.map(e => getComputedStyle(e).padding))]), ['0px']);
   const shH = await wd().locator('.paper .sheet').evaluateAll(els => els.map(e => Math.round(e.getBoundingClientRect().height)));
-  assert.ok(shH.slice(0, nL).every(x => Math.abs(x - shH[0]) <= 26), JSON.stringify(shH));   // 1ページ目（58 行）と2ページ目（57 行）の高さは、1行ぶんしか違わない
+  assert.ok(shH.every(x => Math.abs(x - shH[0]) <= 26), JSON.stringify(shH));   // どのページも、ほぼ同じ高さ
   if (out) for (let n = 0; n < nL; n++) await wd().locator('.paper .sheet').nth(n).screenshot({ path: join(out, `v125_houkoku_long_p${n + 1}.png`) });
   await wd().locator('.foot button', { hasText: '印刷・PDF' }).click();
   const pdfL = await w.pdf({ preferCSSPageSize: true, printBackground: true });
   if (out) writeFileSync(join(out, 'v125_houkoku_long.pdf'), pdfL);
-  assert.equal(pages(pdfL), nL + 1);
+  assert.equal(pages(pdfL), nL);
   await wd().locator('.head .x').click();
   await wd().locator('.foot button', { hasText: '閉じる' }).click();
 
-  // 保存：現場ファイル（zip）の PDF も同じページ数。Excel は、ページごとのシート＋別紙
+  // 保存：現場ファイル（zip）の PDF も同じページ数。Excel は、ページごとのシート
   await w.evaluate(() => window.__sekou.flush());
   const zw = await dlw(() => w.click('#top [data-act="save"]'));
   const zz = await JSZip.loadAsync(readFileSync(zw.path));
   const zpdf = Buffer.from(await zz.file(`資料/07_施工資料/${fname}.pdf`).async('uint8array'));
-  assert.equal(pages(zpdf), nL + 1);
+  assert.equal(pages(zpdf), nL);
   if (out) { writeFileSync(join(out, 'v125_houkoku_saved.pdf'), zpdf); writeFileSync(join(out, 'v125_houkoku_saved.xlsx'), Buffer.from(await zz.file(`資料/07_施工資料/${fname}.xlsx`).async('uint8array'))); }
   const zwb = new (createRequire(import.meta.url)('exceljs').Workbook)();
   await zwb.xlsx.load(Buffer.from(await zz.file(`資料/07_施工資料/${fname}.xlsx`).async('uint8array')));
-  assert.deepEqual(zwb.worksheets.map(x => x.name), ['1回ver', ...Array.from({ length: nL - 1 }, (_, n) => `${n + 2}ページ目`), '部品使用明細']);
-  ok('作業報告書：下書き（一括・1項目ずつ・メモから）、写真8枚、使用部品5明細以上で別紙「部品使用明細」（印刷・PDF・Excel・保存）。1ページに入りきらないときは、縮めずに2ページ目へ続ける');
+  assert.deepEqual(zwb.worksheets.map(x => x.name), ['1回ver', ...Array.from({ length: nL - 1 }, (_, n) => `${n + 2}ページ目`)]);
+  ok('作業報告書：下書き（一括・1項目ずつ・メモから）、写真8枚、使用部品5明細以上で、ページの下に表「部品使用明細」（印刷・PDF・Excel・保存）。1ページに入りきらないときは、縮めずに2ページ目へ続ける');
   await cD.close();
 }
 

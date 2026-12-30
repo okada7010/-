@@ -1,4 +1,4 @@
-// 作業報告書の入力欄：印刷される紙と同じ並びの枠に、そのまま書き込む（上の表 → 詳細 → 作業内容・使用部品・作業結果・備考・写真）
+// 作業報告書の入力欄：印刷される紙と同じ並びの枠に、そのまま書き込む（上の表 → 詳細 → 作業内容・作業結果・備考 → 写真 → 部品使用明細）
 import { h, clear, control, tableEdit } from './ui.js';
 import { hkForm, HK_FORMS, HK_PHOTO_MAX } from '../core/houkoku.js';
 import { sealSvg } from '../core/seal.js';
@@ -51,10 +51,10 @@ export function hkSheetForm({ fields, b, save, act, quote, by, photos, setForm }
     head,
     h('div', { class: 'hkf-d' }, '詳　細'),
     sec('■ 作業内容', kouji ? '1行に1つ。作業だけを書く（「（完了）」などの進み具合は付けない）' : '1行に1つ。号機が複数なら「◎ 2号機」の行で分ける', [quoteBtn('text', '日報・月報・工程表から引用'), actBtn('sagyo', v => sagyo.fill(v))], sagyo),
-    sec('■ 使用部品', '使っていなければ、空のまま。5明細以上は、別紙「部品使用明細」になる', quoteBtn('parts', '部品を引用'), tableEdit({ cols: F.buhin.cols, rows: b.buhin, onChange: save, newRow: () => Object.fromEntries(F.buhin.cols.map(c => [c.k, ''])), addLabel: '行を追加' })),
     sec('■ 作業結果', '確認した方法と結果', h('label', { class: 'hkf-try' }, h('span', { class: 'cap' }, '試運転'), control({ ...F.shiunten, aria: F.shiunten.label }, b.shiunten, put('shiunten'))), area('kekka', 3)),
     sec('■ 備考', '経過観察、撤去品の扱いなど。あるときだけ', null, area('biko', 2)),
-    sec(`状況写真（${HK_PHOTO_MAX}枚まで）`, '', quoteBtn('photos', '写真を引用'), photos));
+    sec(`状況写真（${HK_PHOTO_MAX}枚まで）`, '', quoteBtn('photos', '写真を引用'), photos, h('label', { class: 'hkf-sita' }, h('span', { class: 'cap' }, '写真の下の文（「※」は自動で付く。あるときだけ）'), area('shita', 1))),
+    sec('部品使用明細', '使っていなければ、空のまま。5明細以上は、最後のページの下の表になる（4明細までは、詳細に「■ 使用部品」として並ぶ）。区分の空欄は、上の行と同じ', quoteBtn('parts', '部品を引用'), tableEdit({ cols: F.buhin.cols, rows: b.buhin, onChange: save, newRow: () => Object.fromEntries(F.buhin.cols.map(c => [c.k, ''])), addLabel: '行を追加' })));
 }
 
 // 作業者：紙と同じ2列の枠に、1名ずつ。枠が足りなければ増やす（紙では「他○名」になる）。まとめて貼り付けると、1名ずつに分ける

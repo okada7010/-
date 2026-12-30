@@ -2042,41 +2042,41 @@ test('作業報告書：詳細は「作業内容 → 作業結果 → 備考 →
 
 test('作業報告書：割り付け（1回ver は 13〜58行、2回ver は 17〜59行。見出しの間は1行空ける）', () => {
   const L = HK.hkLayout(hkBody());
-  assert.equal(L.ver, 1); assert.equal(L.bottom, 58); assert.equal(L.over, 0);
+  assert.equal(L.ver, 1); assert.equal(L.bottom, 58);
   assert.deepEqual(L.rows.map(x => [x.r, x.kind, x.text.slice(0, 6)]), [
     [13, 'head', '作業内容'], [14, 'item', '地上盤タッチ'], [16, 'head', '作業結果'], [17, 'item', '電源ON/O'], [19, 'head', '備考'], [20, 'item', '経過観察の程'], [22, 'head', '使用部品'], [23, 'item', 'バッテリー　']
   ]);
   assert.equal(L.photo, null);
   const L2 = HK.hkLayout(hkBody({ date2: '2026-12-23' }));
   assert.equal(L2.ver, 2); assert.equal(L2.bottom, 59); assert.equal(L2.rows[0].r, 17);
-  assert.deepEqual(L.pages.map(x => [x.n, x.top, x.bottom, x.more]), [[1, 13, 58, false]]);
+  assert.deepEqual(L.pages, [{ n: 1, top: 13, bottom: 58 }]);
   assert.ok(L.rows.every(x => x.p === 0)); assert.deepEqual(L.notes, []);
 });
 
 test('作業報告書：1ページに入りきらないときは、縮めずに、項目（■見出しのまとまり）の区切りで2ページ目を作る', () => {
   const many = n => Array.from({ length: n }, (_, k) => `作業${k + 1}を実施しました。`).join('\n');
-  // 作業内容が 50 件：1ページ目は 13〜57 行（58 行目は「次ページへ続く」）。続きは、2ページ目の 8 行目から、見出しは「作業内容（続き）」
+  // 作業内容が 50 件：1ページ目は 13〜57 行（58 行目は「次ページへ続く」）。続きは、2ページ目の 6 行目から、見出しは「作業内容（続き）」
   const a = HK.hkLayout(hkBody({ sagyo: many(50) }));
-  assert.equal(a.over, 0); assert.equal(a.bottom, 58);                              // 1ページ目は、原紙の行数のまま（縮めない）
-  assert.deepEqual(a.pages.map(x => [x.n, x.top, x.bottom, x.more]), [[1, 13, 58, true], [2, 8, 57, false]]);
+  assert.equal(a.bottom, 58);                              // 1ページ目は、原紙の行数のまま（縮めない）
+  assert.deepEqual(a.pages.map(x => [x.n, x.top, x.bottom]), [[1, 13, 58], [2, 6, 58]]);
   const p1 = a.rows.filter(x => x.p === 0), p2 = a.rows.filter(x => x.p === 1);
   assert.deepEqual([p1[0].r, p1[0].kind, p1[0].text], [13, 'head', '作業内容']);
   assert.deepEqual([p1.at(-2).r, p1.at(-2).text], [57, '作業44を実施しました。']);
   assert.deepEqual([p1.at(-1).r, p1.at(-1).kind, p1.at(-1).text], [58, 'note', '（次ページへ続く）']);
-  assert.deepEqual(p2.slice(0, 2).map(x => [x.r, x.kind, x.text]), [[8, 'head', '作業内容（続き）'], [9, 'item', '作業45を実施しました。']]);
-  assert.deepEqual(p2.filter(x => x.kind === 'head').map(x => [x.r, x.text]), [[8, '作業内容（続き）'], [16, '作業結果'], [19, '備考'], [22, '使用部品']]);
-  assert.ok(p2.every(x => x.r >= 8 && x.r <= 57) && !p2.some(x => x.kind === 'note'));
+  assert.deepEqual(p2.slice(0, 2).map(x => [x.r, x.kind, x.text]), [[6, 'head', '作業内容（続き）'], [7, 'item', '作業45を実施しました。']]);
+  assert.deepEqual(p2.filter(x => x.kind === 'head').map(x => [x.r, x.text]), [[6, '作業内容（続き）'], [14, '作業結果'], [17, '備考'], [20, '使用部品']]);
+  assert.ok(p2.every(x => x.r >= 6 && x.r <= 58) && !p2.some(x => x.kind === 'note'));
   assert.equal(a.rows.filter(x => x.kind !== 'note' && x.kind !== 'head').length, 50 + 3);   // 文は、1行も落とさない
   assert.ok(a.notes.some(x => /2ページに分けて/.test(x))); assert.deepEqual(a.warns, []);
   // ページの6割より下で、次の見出しが入りきらないとき：見出しの手前で区切る（見出しと文を分けない）
   const b = HK.hkLayout(hkBody({ sagyo: many(34), kekka: many(12) }));
   assert.deepEqual(b.rows.filter(x => x.p === 0).slice(-2).map(x => [x.r, x.kind, x.text]), [[47, 'item', '作業34を実施しました。'], [58, 'note', '（次ページへ続く）']]);
-  assert.deepEqual(b.rows.filter(x => x.p === 1).slice(0, 2).map(x => [x.r, x.kind, x.text]), [[8, 'head', '作業結果'], [9, 'item', '作業1を実施しました。']]);
+  assert.deepEqual(b.rows.filter(x => x.p === 1).slice(0, 2).map(x => [x.r, x.kind, x.text]), [[6, 'head', '作業結果'], [7, 'item', '作業1を実施しました。']]);
   // ページの上の方でも同じ：次の項目が入りきらないときは、項目の手前で区切る（項目の途中では分けない。2026年12月26日の指示）
   const c = HK.hkLayout(hkBody({ sagyo: many(10), kekka: many(40) }));
   assert.deepEqual(c.rows.filter(x => x.p === 0).map(x => [x.r, x.kind]).filter(x => x[1] !== 'item'), [[13, 'head'], [58, 'note']]);
   assert.equal(c.rows.filter(x => x.p === 0 && x.kind === 'item').at(-1).r, 23);
-  assert.deepEqual(c.rows.filter(x => x.p === 1).slice(0, 2).map(x => [x.r, x.kind, x.text]), [[8, 'head', '作業結果'], [9, 'item', '作業1を実施しました。']]);
+  assert.deepEqual(c.rows.filter(x => x.p === 1).slice(0, 2).map(x => [x.r, x.kind, x.text]), [[6, 'head', '作業結果'], [7, 'item', '作業1を実施しました。']]);
   assert.ok(!c.rows.some(x => /（続き）/.test(x.text)));
   assert.equal(c.pages.length, 2);
   // 1つの項目が1ページより長いときだけ、項目の途中で分ける。「◎ 2号機」のような区分があれば、区分の手前で区切る（区分の見出しと文を分けない）
@@ -2085,68 +2085,62 @@ test('作業報告書：1ページに入りきらないときは、縮めずに�
   const g1 = g.rows.filter(x => x.p === 0), g2 = g.rows.filter(x => x.p === 1);
   assert.deepEqual(g1.filter(x => x.kind === 'sub').map(x => [x.r, x.text]), [[14, '◎ 1号機'], [35, '◎ 2号機']]);
   assert.deepEqual(g1.slice(-2).map(x => [x.r, x.kind]), [[55, 'item'], [58, 'note']]);                    // 56・57 行目は空けて、3号機は次のページへ
-  assert.deepEqual(g2.slice(0, 3).map(x => [x.r, x.kind, x.text]), [[8, 'head', '作業内容（続き）'], [9, 'sub', '◎ 3号機'], [10, 'item', '作業1を実施しました。']]);
+  assert.deepEqual(g2.slice(0, 3).map(x => [x.r, x.kind, x.text]), [[6, 'head', '作業内容（続き）'], [7, 'sub', '◎ 3号機'], [8, 'item', '作業1を実施しました。']]);
   // 区分も1ページより長いときは、文と文の間で分ける。区分の見出しを、ページの最後の行に残さない
   const g3 = HK.hkLayout(hkBody({ sagyo: many(43) + '\n' + go('2号機', 60) }));                          // 「◎ 2号機」が 57 行目（最後の行）に来る
   assert.deepEqual(g3.rows.filter(x => x.p === 0).slice(-2).map(x => [x.r, x.kind]), [[56, 'item'], [58, 'note']]);
-  assert.deepEqual(g3.rows.filter(x => x.p === 1).slice(0, 3).map(x => [x.r, x.kind, x.text]), [[8, 'head', '作業内容（続き）'], [9, 'sub', '◎ 2号機'], [10, 'item', '作業1を実施しました。']]);
+  assert.deepEqual(g3.rows.filter(x => x.p === 1).slice(0, 3).map(x => [x.r, x.kind, x.text]), [[6, 'head', '作業内容（続き）'], [7, 'sub', '◎ 2号機'], [8, 'item', '作業1を実施しました。']]);
   assert.equal(g3.rows.filter(x => x.kind === 'item').length, 43 + 60 + 3);
   assert.equal(g3.rows.filter(x => x.kind === 'sub').length, 1);
   // 2行以上の文は、途中で分けない（まとまりごと、次のページへ）
   const long = '走行レールを交換しました。'.repeat(8);                                   // 全角 104 字 → 3 行
   const d = HK.hkLayout(hkBody({ sagyo: many(43) + '\n' + long }));
   assert.deepEqual(d.rows.filter(x => x.p === 0).slice(-2).map(x => [x.r, x.kind]), [[56, 'item'], [58, 'note']]);
-  assert.deepEqual(d.rows.filter(x => x.p === 1).slice(0, 4).map(x => [x.r, x.kind]), [[8, 'head'], [9, 'item'], [10, 'cont'], [11, 'cont']]);
+  assert.deepEqual(d.rows.filter(x => x.p === 1).slice(0, 4).map(x => [x.r, x.kind]), [[6, 'head'], [7, 'item'], [8, 'cont'], [9, 'cont']]);
   // 3ページになることもある
   const e = HK.hkLayout(hkBody({ sagyo: many(120) }));
-  assert.deepEqual(e.pages.map(x => [x.n, x.more]), [[1, true], [2, true], [3, false]]);
+  assert.deepEqual(e.pages.map(x => x.n), [1, 2, 3]);
   assert.equal(e.rows.filter(x => x.kind === 'note').length, 2);
   assert.equal(e.rows.filter(x => x.kind === 'item').length, 120 + 3);
   // 2回ver：1ページ目は 17〜59 行
   const f = HK.hkLayout(hkBody({ date2: '2026-12-23', sagyo: many(50) }));
-  assert.deepEqual(f.pages.map(x => [x.top, x.bottom]), [[17, 59], [8, 57]]);
+  assert.deepEqual(f.pages.map(x => [x.top, x.bottom]), [[17, 59], [6, 58]]);
   assert.deepEqual([f.rows.filter(x => x.p === 0).at(-1).r, f.rows.filter(x => x.p === 0).at(-1).kind], [59, 'note']);
 });
 
-test('作業報告書：写真は2枚1組・同じ大きさ・できるだけ大きく。最後の写真の下に2行あける', () => {
-  // 4:3 の写真 3枚：31行目から。1組は 13行（見出し1行＋写真）。写真は 352×264px（原紙のマス：27×24px）
+test('作業報告書：写真は2枚1組・同じ大きさ・できるだけ大きく。枠は左右に1つずつ、奇数枚のときは最後を空の枠にする', () => {
+  const box = p => [p.p, p.row, p.col, p.w, p.h];
+  // 4:3 の写真 3枚：31行目から。見出し1行＋枠 12行、枠の下は1行あける。写真は 345×258px（枠：13列＝351px）
   const a = HK.hkLayout(hkBody({ photos: P3 })).photo;
-  assert.equal(a.start, 31); assert.equal(a.pitch, 13); assert.equal(a.same, true); assert.equal(a.cropped, false);
-  assert.deepEqual(a.list.map(p => [p.row, p.col, p.w, p.h, p.x, p.cap]), [
-    [31, 2, 352, 264, 26, '状況写真①　作業前'], [31, 19, 352, 264, 26, '状況写真②　新旧バッテリー'], [44, 2, 352, 264, 26, '状況写真③　作業後']
+  assert.equal(a.rows, 12); assert.equal(a.same, true); assert.equal(a.cropped, false);
+  assert.deepEqual(a.list.map(p => [...box(p), p.cap]), [
+    [0, 31, 3, 345, 258, '状況写真①　作業前'], [0, 31, 20, 345, 258, '状況写真②　新旧バッテリー'], [0, 45, 3, 345, 258, '状況写真③　作業後'], [0, 45, 20, 0, 0, '']
   ]);
-  assert.ok(a.list.at(-1).row + a.pitch - 1 <= 58 - 2);
-  // 16:9 の写真：幅いっぱい（15列＝405px）。1組は 12行
+  assert.equal(a.list[3].id, '');
+  // 16:9 の写真：幅いっぱい。枠は 9行
   const b = HK.hkLayout(hkBody({ photos: P3.map(p => ({ ...p, h: 900 })) })).photo;
-  assert.equal(b.pitch, 12);
-  assert.deepEqual(b.list.map(p => [p.row, p.w, p.h, p.x]), [[31, 405, 227, 0], [31, 405, 227, 0], [43, 405, 227, 0]]);
-  // 2回ver は 33行目から
-  assert.equal(HK.hkLayout(hkBody({ date2: '2026-12-23', photos: P3 })).photo.start, 33);
+  assert.equal(b.rows, 9); assert.deepEqual(b.list.slice(0, 3).map(box), [[0, 31, 3, 345, 194], [0, 31, 20, 345, 194], [0, 42, 3, 345, 194]]);
+  // 縦長の写真：枠は 15行まで。31行目からでは入らないので、文のすぐ下から
+  const v = HK.hkLayout(hkBody({ photos: P3.map(p => ({ ...p, w: 1200, h: 1600 })) })).photo;
+  assert.equal(v.rows, 15); assert.deepEqual(v.list.slice(0, 3).map(box), [[0, 25, 3, 265, 354], [0, 25, 20, 265, 354], [0, 42, 3, 265, 354]]);
+  // とても横長の写真：枠も、写真に合わせて低くする
+  assert.equal(HK.hkLayout(hkBody({ photos: [P('a', 4000, 500), P('b', 4000, 500)] })).photo.rows, 3);
   // 文が長いときは、文の下から（1行空けて）
   const c = HK.hkLayout(hkBody({ sagyo: Array.from({ length: 16 }, (_, n) => `作業${n + 1}を実施しました。`).join('\n'), photos: P3.slice(0, 2) }));
-  assert.equal(c.rows.at(-1).r, 38);
-  assert.equal(c.photo.start, 40);
-  assert.equal(c.over, 0);
+  assert.equal(c.rows.at(-1).r, 38); assert.deepEqual(c.photo.list.map(p => p.row), [40, 40]); assert.equal(c.pages.length, 1);
   // 縦横比が少し違う：端を切って、同じ大きさにそろえる（引き伸ばさない）
   const d = HK.hkLayout(hkBody({ photos: [P('a', 1600, 1200), P('b', 1500, 1000)] })).photo;
-  assert.equal(d.same, true); assert.equal(d.cropped, true);
-  assert.deepEqual(d.list.map(p => [p.w, p.h]), [[405, 270], [405, 270]]);
-  assert.equal(d.base, 1.5);
+  assert.equal(d.same, true); assert.equal(d.cropped, true); assert.equal(d.base, 1.5);
+  assert.deepEqual(d.list.map(p => [p.w, p.h]), [[345, 230], [345, 230]]);
   // 縦横比が大きく違う（横と縦）：切らずに、高さだけそろえて、知らせる
   const e = HK.hkLayout(hkBody({ photos: [P('a', 1600, 1200), P('b', 1200, 1600)] }));
-  assert.equal(e.photo.same, false);
-  assert.deepEqual(e.photo.list.map(p => [p.w, p.h, p.x]), [[405, 303, 0], [227, 303, 89]]);
+  assert.equal(e.photo.same, false); assert.deepEqual(e.photo.list.map(p => [p.w, p.h]), [[345, 258], [194, 258]]);
   assert.ok(e.warns.some(w => /縦横比が大きく違う/.test(w)));
-  // 入りきらないとき（文が長い＋写真6枚）：写真を小さくせずに、2ページ目に並べる（8 行目から。大きさは、入るかぎり大きく）
+  // 1ページ目に1組も入らないとき：2ページ目の 6 行目から。写真の無いページだけの「次ページへ続く」は出さない
   const f = HK.hkLayout(hkBody({ sagyo: Array.from({ length: 30 }, (_, n) => `作業${n + 1}を実施しました。`).join('\n'), photos: [...P3, ...P3].map((p, n) => ({ ...p, id: 'q' + n })) }));
-  assert.equal(f.over, 0);
-  assert.deepEqual(f.pages.map(x => [x.n, x.more]), [[1, true], [2, false]]);
-  assert.ok(f.rows.filter(x => x.kind !== 'note').every(x => x.p === 0));           // 文は1ページ目に入っている
-  assert.equal(f.photo.pitch, 15);
-  assert.deepEqual(f.photo.list.map(p => [p.p, p.row, p.col, p.w, p.h]), [[1, 8, 2, 405, 303], [1, 8, 19, 405, 303], [1, 23, 2, 405, 303], [1, 23, 19, 405, 303], [1, 38, 2, 405, 303], [1, 38, 19, 405, 303]]);
-  assert.ok(f.photo.list.at(-1).row + f.photo.pitch - 1 <= 57 - 2);
+  assert.equal(f.pages.length, 2); assert.ok(f.rows.every(x => x.p === 0 && x.kind !== 'note'));
+  assert.deepEqual(f.photo.list.map(box), [[1, 6, 3, 345, 258], [1, 6, 20, 345, 258], [1, 20, 3, 345, 258], [1, 20, 20, 345, 258], [1, 34, 3, 345, 258], [1, 34, 20, 345, 258]]);
   assert.ok(f.notes.some(w => /2ページ/.test(w)));
-  assert.ok(HK.hkLayout(hkBody({ photos: P3 })).photo.list.every(p => p.p === 0));
   // 説明が無い写真は、番号だけ。8枚まで
   assert.equal(HK.hkLayout(hkBody({ photos: [P('a', 4, 3, '')] })).photo.list[0].cap, '状況写真①');
   assert.equal(HK.hkLayout(hkBody({ photos: Array.from({ length: 9 }, (_, n) => P('z' + n, 4, 3, '')) })).photo.list.length, 8);
@@ -2192,12 +2186,8 @@ test('作業報告書：帳票（印刷・PDF）は、原紙と同じ 34列・58
   const site = hkSite(), doc = hkDoc({ photos: P3 });
   const html = HK.houkokuHtml(site, doc, null, { photos: { p1: 'data:image/jpeg;base64,AAAA', p2: 'data:image/jpeg;base64,BBBB' } }).replace(/<\/?nobr>/g, '');
   assert.match(html, /<div class="rp" lang="ja"><div class="sheet"><div class="hk hk1">/);
-  // 列：原紙の 34 列（27px ずつ）。写真があるときは、写真の左右の端にも境目を足す（写真の横まで、詳細の線を引くため）。幅の合計は変わらない
-  const cols = [...html.matchAll(/<col(?: style="width:([\d.]+)mm")?>/g)].map(m => +(m[1] || 4.999));
-  const N = cols.length;
-  assert.equal(N, 36);
-  assert.ok(Math.abs(cols.reduce((a, b) => a + b, 0) - 34 * 4.999) < 0.05);
-  assert.equal((HK.houkokuHtml(site, hkDoc()).match(/<col>/g) || []).length, 34);      // 写真が無ければ、原紙と同じ 34 列
+  const N = 34;
+  assert.equal((html.match(/<col>/g) || []).length, N);                            // 写真があっても、原紙と同じ 34 列
   const g = hkGrid(html);
   assert.equal(g.rows, 58);
   assert.deepEqual([...new Set(g.fill)], [N]);
@@ -2216,18 +2206,15 @@ test('作業報告書：帳票（印刷・PDF）は、原紙と同じ 34列・58
   assert.ok(g.cells.some(c => cls(c).includes('bb-d')) && g.cells.some(c => cls(c).includes('br-d')));
   assert.equal(g.cells.filter(c => cls(c).includes('bb-W')).length, 1);
   assert.ok(g.cells.filter(c => cls(c).includes('bb-h')).length >= 40);
-  // 写真の段（36行目）：写真の左・あいだ・右の3つの欄に、詳細の線が写真の端まで引かれる（写真の下には線を引かない）
-  const band = g.cells.filter(c => c.r1 === 35);
-  assert.deepEqual(band.map(c => [c.c1, c.c2, cls(c).includes('bb-h')]), [[0, 1, true], [16, 19, true], [34, 35, true]]);
+  // 写真の枠：左は C〜O 列、右は T〜AF 列。枠の外（左・あいだ・右）には、行の線が続く。写真の無い枠には、斜線
   const pcs = g.cells.filter(c => cls(c).includes('pc'));
-  assert.deepEqual(pcs.map(c => [c.r1, c.r2, c.c1, c.c2]), [[31, 42, 2, 15], [31, 42, 20, 33], [44, 55, 2, 15]]);
-  // 横長の写真（16:9）：写真の下の空いた行には、線を引く（写真の欄は、写真がかかる行まで）
-  const gw = hkGrid(HK.houkokuHtml(site, hkDoc({ photos: P3.map(p => ({ ...p, h: 900 })) })).replace(/<\/?nobr>/g, ''));
-  assert.deepEqual(gw.cells.filter(c => c.cls.split(' ').includes('pc')).map(c => [c.r1, c.r2]), [[31, 40], [31, 40], [43, 52]]);
-  assert.deepEqual([...new Set(gw.fill)], [34]);                                          // 枠いっぱいの写真は、列の境目が増えない
+  assert.deepEqual(pcs.map(c => [c.r1, c.r2, c.c1, c.c2]), [[31, 42, 2, 14], [31, 42, 19, 31], [45, 56, 2, 14], [45, 56, 19, 31]]);
+  assert.deepEqual(g.cells.filter(c => c.r1 === 35).map(c => [c.c1, c.c2, cls(c).includes('bb-h')]), [[0, 1, true], [15, 18, true], [32, 33, true]]);
+  assert.ok(pcs.every(c => ['bb-t', 'br-t'].every(x => cls(c).includes(x))));
+  assert.equal((html.match(/aria-label="写真なし"/g) || []).length, 1);
   // 作成者の印。写真：同じ大きさ（mm）。ファイルが無い写真は、その旨を出す
   assert.match(html, /<svg[^>]*class="seal"[^>]*aria-label="印：施工"/);
-  assert.equal((html.match(/<img src="data:image\/jpeg;base64,[AB]{4}" alt="" style="width:65\.193mm;height:48\.895mm;margin-top:1\.111mm">/g) || []).length, 2);
+  assert.equal((html.match(/<img src="data:image\/jpeg;base64,[AB]{4}" alt="" style="width:63\.897mm;height:47\.784mm">/g) || []).length, 2);
   assert.match(html, /写真のファイルが見つかりません/);
   // 担当者があるとき。「御中」「様」を自分で入れても、二重にしない
   assert.ok(HK.houkokuHtml(site, hkDoc({ tanto: '設備課 ご担当者 様', kokyaku: 'サンプル物流株式会社　御中' })).replace(/<\/?nobr>/g, '').includes('サンプル物流株式会社　御中／設備課 ご担当者　様'));
@@ -2270,8 +2257,10 @@ test('作業報告書：Excel は原紙と同じ割り付け（A4 縦・70%・�
   assert.deepEqual([v('B13'), v('C13'), v('C14'), v('D14')], ['■', '作業内容', '・', '地上盤タッチパネルのバックアップバッテリーを交換しました。']);
   assert.equal(ws.getCell('D14').alignment.horizontal, 'left'); assert.equal(ws.getCell('B13').alignment.horizontal, 'center');
   assert.equal(ws.getCell('D14').isMerged, false);                                                    // 詳細の文は結合しない（原紙と同じ）
-  for (const m of ['A1:Z2', 'AD1:AH1', 'A3:D4', 'E3:U4', 'V4:Z8', 'AA3:AB4', 'AC3:AH4', 'AA5:AH5', 'AA6:AD6', 'AE8:AH8', 'E9:I10', 'AA9:AF10', 'A11:AH12', 'B31:P31', 'S31:AG31', 'B44:P44']) assert.ok(ws.model.merges.includes(m), m);
-  assert.equal(v('B31'), '状況写真①　作業前'); assert.equal(v('S31'), '状況写真②　新旧バッテリー'); assert.equal(v('B44'), '状況写真③　作業後');
+  for (const m of ['A1:Z2', 'AD1:AH1', 'A3:D4', 'E3:U4', 'V4:Z8', 'AA3:AB4', 'AC3:AH4', 'AA5:AH5', 'AA6:AD6', 'AE8:AH8', 'E9:I10', 'AA9:AF10', 'A11:AH12', 'C31:O31', 'T31:AF31', 'C45:O45', 'C32:O43', 'T32:AF43', 'T46:AF57']) assert.ok(ws.model.merges.includes(m), m);
+  assert.equal(v('C31'), '状況写真①　作業前'); assert.equal(v('T31'), '状況写真②　新旧バッテリー'); assert.equal(v('C45'), '状況写真③　作業後');
+  assert.equal(ws.getCell('T46').border.diagonal.down, true); assert.equal(ws.getCell('C46').border.diagonal, undefined);   // 写真の無い枠だけ、斜線
+  assert.equal(ws.headerFooter.oddFooter, '&C1&R株式会社　ＡＰＴ');
   // 外枠：上・左・右・下とも太い実線（点線・細線が残らない）
   for (let c = 1; c <= 34; c++) { assert.equal(ws.getCell(3, c).border.top.style, 'medium', `上 ${c}`); assert.equal(ws.getCell(2, c).border.bottom.style, 'medium'); assert.equal(ws.getCell(58, c).border.bottom.style, 'medium', `下 ${c}`); }
   for (let r = 3; r <= 58; r++) { assert.equal(ws.getCell(r, 1).border.left.style, 'medium', `左 ${r}`); assert.equal(ws.getCell(r, 34).border.right.style, 'medium', `右 ${r}`); }
@@ -2280,12 +2269,14 @@ test('作業報告書：Excel は原紙と同じ割り付け（A4 縦・70%・�
   assert.equal(ws.getCell('A12').border.bottom.style, 'double'); assert.equal(ws.getCell('H20').border.bottom.style, 'hair'); assert.equal(ws.getCell('I9').border.right.style, 'dotted');
   assert.equal(ws.getCell('E4').border.bottom.style, 'thin'); assert.equal(ws.getCell('A3').border.bottom.style, 'thin');   // 結合の左上にも、枠の線を持たせる
   assert.equal(ws.getCell('AD1').border?.bottom, undefined);
-  // 写真3枚＋印。写真は 352×264px、32行目・45行目から（6px 下げる）
+  // 写真3枚＋印。写真は 345×258px、枠のまん中（左右 3px・上下 15px あける）
   const im = ws.getImages();
   assert.equal(im.length, 4);
-  const ph = im.filter(x => x.range.ext.width === 352 && x.range.ext.height === 264).map(x => [x.range.tl.nativeCol, x.range.tl.nativeColOff, x.range.tl.nativeRow, x.range.tl.nativeRowOff]);
-  assert.deepEqual(ph, [[1, 26 * 9525, 31, 6 * 9525], [18, 26 * 9525, 31, 6 * 9525], [1, 26 * 9525, 44, 6 * 9525]]);
-  const seal = im.find(x => x.range.ext.width === x.range.ext.height);
+  // 左上と右下のセルで置く（列の幅が PC の設定で少し変わっても、写真が枠の外に出ない）
+  const at = p => [p.nativeCol, p.nativeColOff / 9525, p.nativeRow, p.nativeRowOff / 9525], ph = im.filter(x => x.range.br).map(x => [...at(x.range.tl), ...at(x.range.br)]);
+  assert.deepEqual(ph.map(x => x.slice(0, 4)), [[2, 3, 31, 15], [19, 3, 31, 15], [2, 3, 45, 15]]);
+  for (const [c1, x1, r1, y1, c2, x2, r2, y2] of ph) { assert.deepEqual([(c2 - c1) * 27 + x2 - x1, (r2 - r1) * 24 + y2 - y1], [345, 258]); assert.ok(c2 < c1 + 13 && r2 < r1 + 12); }
+  const seal = im.find(x => !x.range.br);
   assert.ok(seal.range.tl.nativeCol >= 28 && seal.range.tl.nativeCol <= 31 && seal.range.tl.nativeRow === 2);
   // 印の絵が無いときは、氏名を入れる。担当者があるときは、文字で入れる
   const w2 = houkokuWorkbook(site, hkDoc({ tanto: '設備課 ご担当者' }), null, {}).worksheets[0];
@@ -2305,22 +2296,20 @@ test('作業報告書：Excel は原紙と同じ割り付け（A4 縦・70%・�
   assert.deepEqual(wb4.worksheets.map(w => w.name), ['1回ver', '2ページ目']);
   const [w4, w5] = wb4.worksheets;
   assert.deepEqual([w4.pageSetup.fitToPage, w4.pageSetup.scale, w4.pageSetup.printArea], [false, 70, 'A$1:AH$58']);
-  assert.deepEqual([w5.pageSetup.fitToPage, w5.pageSetup.scale, w5.pageSetup.printArea, w5.pageSetup.orientation], [false, 70, 'A$1:AH$57', 'portrait']);
+  assert.deepEqual([w5.pageSetup.fitToPage, w5.pageSetup.scale, w5.pageSetup.printArea, w5.pageSetup.orientation], [false, 70, 'A$1:AH$58', 'portrait']);
   assert.equal(w4.getCell('B58').value, '（次ページへ続く）'); assert.equal(w4.getCell('B58').alignment.horizontal, 'right'); assert.equal(w4.getCell('A58').border.bottom.style, 'medium');
   assert.equal(w4.getCell('D57').value, '作業44を実施しました。');
   assert.equal(w4.getImages().length, 1);                                               // 1枚目：印だけ（写真は、文の続きの下＝2枚目）
-  // 2枚目：題・発行日・管理No・顧客・設備名称・内容・作業日、「詳細（続き）」、8 行目から続き
-  assert.equal(w5.getCell('A1').value, '作業報告書（2／2）'); assert.equal(w5.getCell('A1').font.size, 22); assert.ok(w5.model.merges.includes('A1:Z2'));
+  // 2枚目：題・発行日・管理No と「詳細」だけ。6 行目から続き
+  assert.equal(w5.getCell('A1').value, '作業報告書'); assert.equal(w5.getCell('A1').font.size, 22); assert.ok(w5.model.merges.includes('A1:Z2'));
   assert.equal(w5.getCell('AD1').value.toISOString(), '2026-12-26T00:00:00.000Z'); assert.equal(w5.getCell('AD2').value, 'E26-999');
-  assert.equal(w5.getCell('A3').value, '顧客/担当者'); assert.equal(w5.getCell('E3').value, 'サンプル物流株式会社'); assert.equal(w5.getCell('E3').numFmt, '@\\ "御中"');
-  assert.equal(w5.getCell('A4').value, '設備名称'); assert.equal(w5.getCell('E4').value, 'サンプル製　スタッカークレーン 1号機');
-  assert.equal(w5.getCell('A5').value, '内容'); assert.equal(w5.getCell('V5').value, '作業日'); assert.equal(w5.getCell('Z5').value, '2026年12月22日');
-  assert.equal(w5.getCell('A6').value, '詳　　　細（続き）'); assert.ok(w5.model.merges.includes('A6:AH7')); assert.equal(w5.getCell('A7').border.bottom.style, 'double');
-  assert.equal(w5.getCell('B8').value, '■'); assert.equal(w5.getCell('C8').value, '作業内容（続き）'); assert.equal(w5.getCell('C9').value, '・'); assert.equal(w5.getCell('D9').value, '作業45を実施しました。');
-  for (let r = 3; r <= 57; r++) { assert.equal(w5.getCell(r, 1).border.left.style, 'medium', `左 ${r}`); assert.equal(w5.getCell(r, 34).border.right.style, 'medium', `右 ${r}`); }
-  for (let c = 1; c <= 34; c++) { assert.equal(w5.getCell(57, c).border.bottom.style, 'medium'); assert.equal(w5.getCell(3, c).border.top.style, 'medium'); }
-  assert.equal(w5.getCell('A20').border.bottom.style, 'hair');
-  assert.deepEqual([w5.getRow(1).height, w5.getRow(3).height, w5.getRow(8).height], [18, 27, 18]);
+  assert.equal(w5.getCell('A3').value, '詳　　　細'); assert.ok(w5.model.merges.includes('A3:AH4')); assert.equal(w5.getCell('A4').border.bottom.style, 'double');
+  w5.eachRow(row => row.eachCell(c => assert.doesNotMatch(String(c.value ?? ''), /顧客|設備名称|作業日|作業者|ご確認印/)));
+  assert.equal(w5.getCell('B6').value, '■'); assert.equal(w5.getCell('C6').value, '作業内容（続き）'); assert.equal(w5.getCell('C7').value, '・'); assert.equal(w5.getCell('D7').value, '作業45を実施しました。');
+  for (let r = 3; r <= 58; r++) { assert.equal(w5.getCell(r, 1).border.left.style, 'medium', `左 ${r}`); assert.equal(w5.getCell(r, 34).border.right.style, 'medium', `右 ${r}`); }
+  for (let c = 1; c <= 34; c++) { assert.equal(w5.getCell(58, c).border.bottom.style, 'medium'); assert.equal(w5.getCell(3, c).border.top.style, 'medium'); }
+  assert.equal(w5.getCell('A20').border.bottom.style, 'hair'); assert.equal(w5.headerFooter.oddFooter, '&C2&R株式会社　ＡＰＴ');
+  assert.deepEqual([w5.getRow(1).height, w5.getRow(3).height, w5.getRow(8).height], [18, 18, 18]);
   assert.equal(w5.getImages().length, 4);                                               // 写真4枚（印は1枚目だけ）
   // 印刷：どのシートも、70% のまま、A4 縦の1ページに入る（行の高さの合計 × 70% が、上下の余白を引いた紙の高さより、1行ぶん以上小さい）。
   //   原紙の余白（上下 19mm）のままだと、計算上、最下行だけが次のページへ送られるため、上下の余白だけを 15mm にしている（倍率・行の高さ・列の幅・印刷範囲は原紙のまま）
@@ -2333,7 +2322,7 @@ test('作業報告書：Excel は原紙と同じ割り付け（A4 縦・70%・�
     assert.ok(m.header < m.top && m.footer < m.bottom);
   }
   const cap = []; w5.eachRow(row => row.eachCell(c => { if (c.master === c && /^状況写真/.test(String(c.value))) cap.push([c.address, c.value]); }));
-  assert.deepEqual(cap, [['B25', '状況写真①　作業前'], ['S25', '状況写真②　新旧バッテリー'], ['B40', '状況写真③　作業後'], ['S40', '状況写真④　完了']]);
+  assert.deepEqual(cap, [['C23', '状況写真①　作業前'], ['T23', '状況写真②　新旧バッテリー'], ['C37', '状況写真③　作業後'], ['T37', '状況写真④　完了']]);
 });
 
 test('作業報告書：型から作る（現場情報と、その日の日報から下書き）。保存の資料にも入る', () => {
@@ -2373,68 +2362,44 @@ import * as HD from '../src/core/houkoku_draft.js';
 
 const PARTS = n => Array.from({ length: n }, (_, k) => ({ name: `部品${k + 1}`, kata: `AB-${100 + k}`, maker: 'サンプル電機', qty: String(k + 1), biko: k ? '' : '予備' }));
 
-test('作業報告書：写真は8枚まで。7・8枚のときは、文のすぐ下から並べて、できるだけ大きく', () => {
+test('作業報告書：写真は8枚まで。1ページに入らない組は次のページへ。大きさは全部同じで、小さくしすぎない', () => {
   assert.equal(HK.HK_PHOTO_MAX, 8);
-  const P8 = Array.from({ length: 8 }, (_, n) => P('q' + n, 1600, 1200, `写真${n + 1}`));
-  // 文が短い（24行目まで）：6枚までは、これまでどおり 31行目から
-  assert.equal(HK.hkLayout(hkBody({ photos: P8.slice(0, 6) })).photo.start, 31);
-  // 8枚：31行目からでは入らないので、文の下（1行空けて）から。原紙の行数に収まる
+  const P8 = Array.from({ length: 8 }, (_, n) => P('q' + n, 1600, 1200, `写真${n + 1}`)), work = n => Array.from({ length: n }, (_, k) => `作業${k + 1}を実施しました。`).join('\n');
+  const rows = L => L.photo.list.map(p => [p.p, p.row]).filter((_, n) => n % 2 === 0), size = L => [...new Set(L.photo.list.filter(p => p.id).map(p => `${p.w}x${p.h}`))];
+  // 6枚：1ページに入るまで、少し小さくする（文のすぐ下から）
+  const s6 = HK.hkLayout(hkBody({ photos: P8.slice(0, 6) }));
+  assert.equal(s6.pages.length, 1); assert.deepEqual(rows(s6), [[0, 25], [0, 36], [0, 47]]); assert.deepEqual(size(s6), ['280x210']);
+  // 8枚：1ページに入れると、写真の高さが 34mm より小さくなる。2枚1組のまま、2組ずつに分ける
   const a = HK.hkLayout(hkBody({ photos: P8 }));
-  assert.equal(a.over, 0);
-  assert.equal(a.photo.start, 25);
-  assert.equal(a.photo.pitch, 8);
-  assert.equal(a.photo.list.length, 8);
-  assert.deepEqual([...new Set(a.photo.list.map(p => `${p.w}x${p.h}`))], ['192x144']);
-  assert.equal(a.photo.list[7].cap, '状況写真⑧　写真8');
-  assert.deepEqual(a.photo.list.map(p => p.row), [25, 25, 33, 33, 41, 41, 49, 49]);
-  assert.ok(a.photo.list.at(-1).row + a.photo.pitch - 1 <= a.bottom - 2);        // 最後の写真の下に2行
-  assert.deepEqual(a.warns, []);
-  // 7枚も4段
-  assert.equal(HK.hkLayout(hkBody({ photos: P8.slice(0, 7) })).photo.start, 25);
-  // 文の下に全部は入らないとき：写真は、ページをまたいで分けない。まとめて次のページへ送る（2026年12月26日の指示。大きさは全部同じ）
-  const b = HK.hkLayout(hkBody({ sagyo: Array.from({ length: 20 }, (_, n) => `作業${n + 1}を実施しました。`).join('\n'), photos: P8 }));
-  assert.equal(b.over, 0); assert.equal(b.pages.length, 2);
-  assert.equal(b.rows.filter(x => x.kind !== 'note').at(-1).r, 42);
-  assert.equal(b.photo.pitch, 12);
-  assert.deepEqual(b.photo.list.map(p => [p.p, p.row]), [[1, 8], [1, 8], [1, 20], [1, 20], [1, 32], [1, 32], [1, 44], [1, 44]]);
-  assert.deepEqual([...new Set(b.photo.list.map(p => `${p.w}x${p.h}`))], ['320x240']);
-  assert.ok(b.photo.list.every(p => p.row + b.photo.pitch - 1 <= 57 - 2));          // 最後の写真の下に2行
-  assert.deepEqual([b.rows.at(-1).p, b.rows.at(-1).r, b.rows.at(-1).kind], [0, 58, 'note']);
-  assert.ok(b.notes.some(w => /2ページ/.test(w)));
-  // 文が中くらい（32 行目まで）で8枚：これも、8枚とも2ページ目
-  const c = HK.hkLayout(hkBody({ sagyo: Array.from({ length: 10 }, (_, n) => `作業${n + 1}を実施しました。`).join('\n'), photos: P8 }));
-  assert.equal(c.rows.filter(x => x.kind !== 'note').at(-1).r, 32);
-  assert.deepEqual(c.photo.list.map(p => [p.p, p.row]), [[1, 8], [1, 8], [1, 20], [1, 20], [1, 32], [1, 32], [1, 44], [1, 44]]);
-  assert.equal(c.photo.pitch, 12);
-  // 1組 7 行（写真の高さ 120px）にすれば1ページに入るときも、そこまでは小さくしない（写真をまとめて2ページ目へ）
-  const d = HK.hkLayout(hkBody({ sagyo: Array.from({ length: 5 }, (_, n) => `作業${n + 1}を実施しました。`).join('\n'), photos: P8 }));
-  assert.equal(d.rows.filter(x => x.kind !== 'note').at(-1).r, 27);
-  assert.equal(d.pages.length, 2); assert.equal(d.photo.pitch, 12); assert.ok(d.photo.list.every(p => p.p === 1));
-  // 4枚で、文の下に1組しか入らないとき：2組とも次のページへ（幅いっぱいの大きさ）
-  const e4 = HK.hkLayout(hkBody({ sagyo: Array.from({ length: 22 }, (_, n) => `作業${n + 1}を実施しました。`).join('\n'), photos: P8.slice(0, 4) }));
-  assert.deepEqual(e4.photo.list.map(p => [p.p, p.row]), [[1, 8], [1, 8], [1, 23], [1, 23]]);
-  assert.deepEqual([...new Set(e4.photo.list.map(p => `${p.w}x${p.h}`))], ['405x303']);
-  // 文が2ページ目まで続いたあとの写真：2ページ目の文の下に全部入れば、そこへ。入らなければ、まとめて3ページ目へ
-  const h2 = HK.hkLayout(hkBody({ sagyo: Array.from({ length: 50 }, (_, n) => `作業${n + 1}を実施しました。`).join('\n'), photos: P8.slice(0, 4) }));
-  assert.equal(h2.pages.length, 2); assert.ok(h2.photo.list.every(p => p.p === 1));
-  const h3 = HK.hkLayout(hkBody({ sagyo: Array.from({ length: 50 }, (_, n) => `作業${n + 1}を実施しました。`).join('\n'), photos: P8 }));
-  assert.equal(h3.pages.length, 3); assert.ok(h3.photo.list.every(p => p.p === 2)); assert.equal(h3.photo.pitch, 12);
-  assert.deepEqual(h3.pages.map(x => x.more), [true, true, false]);
+  assert.equal(a.pages.length, 2); assert.deepEqual(rows(a), [[0, 31], [0, 45], [1, 6], [1, 20]]); assert.deepEqual(size(a), ['345x258']);
+  assert.equal(a.photo.list[7].cap, '状況写真⑧　写真8'); assert.deepEqual(a.warns, []);
+  // 7枚：最後の組の右は、空の枠
+  assert.deepEqual(HK.hkLayout(hkBody({ photos: P8.slice(0, 7) })).photo.list.at(-1), { id: '', cap: '', p: 1, row: 20, col: 20, w: 0, h: 0 });
+  // 文の下に1組だけ入るとき：1組を置いて、残りは次のページへ
+  const b = HK.hkLayout(hkBody({ sagyo: work(20), photos: P8 }));
+  assert.equal(b.rows.at(-1).r, 42); assert.deepEqual(rows(b), [[0, 44], [1, 6], [1, 20], [1, 34]]); assert.deepEqual(size(b), ['345x258']);
+  // 文が2ページ目まで続いたあと：その下から。入らない組は3ページ目へ
+  const h2 = HK.hkLayout(hkBody({ sagyo: work(50), photos: P8.slice(0, 4) }));
+  assert.equal(h2.pages.length, 2); assert.deepEqual(rows(h2), [[1, 23], [1, 37]]);
+  const h3 = HK.hkLayout(hkBody({ sagyo: work(50), photos: P8 }));
+  assert.equal(h3.pages.length, 3); assert.deepEqual(rows(h3), [[1, 23], [1, 37], [2, 6], [2, 20]]);
+  // どの組も、枠の下に1行あいている（ページの下の線にくっつかない）
+  for (const L of [s6, a, b, h2, h3]) assert.ok(L.photo.list.every(p => p.row + L.photo.rows <= L.pages[p.p].bottom - 1));
+  for (let n = 1; n <= 44; n++) { const L = HK.hkLayout(hkBody({ sagyo: work(n), photos: P8.slice(0, 1 + n % 8) })); assert.ok(L.photo.list.every(p => p.row + L.photo.rows <= L.pages[p.p].bottom - 1), `文 ${n} 行`); }
   // 9枚目からは出さない
   assert.equal(HK.hkLayout(hkBody({ photos: [...P8, P('q9', 4, 3, '')] })).photo.list.length, 8);
 });
 
-test('作業報告書：2ページに分けたときの帳票（1ページ目は原紙のまま。2ページ目は、題・顧客・設備・内容・作業日を上に置いて、詳細の続き）', () => {
+test('作業報告書：2ページに分けたときの帳票（1ページ目は原紙のまま。2ページ目からは、題・発行日・管理No の下に、詳細の続き）', () => {
   const site = hkSite();
   assert.deepEqual(HK.hkSheets(site, hkDoc()).map(x => x.name), ['1回ver']);
   const html1 = HK.houkokuHtml(site, hkDoc());
-  assert.ok(!html1.includes('--hk:')); assert.equal((html1.match(/class="sheet"/g) || []).length, 1);
+  assert.equal((html1.match(/class="sheet"/g) || []).length, 1);
   const doc = hkDoc({ sagyo: Array.from({ length: 60 }, (_, n) => `作業${n + 1}を実施しました。`).join('\n'), buhin: PARTS(6), photos: P3 });
   const sheets = HK.hkSheets(site, doc);
-  assert.deepEqual(sheets.map(x => [x.name, x.cls, x.bottom, x.scale]), [['1回ver', 'hk1', 58, 1], ['2ページ目', 'hkc', 57, 1], ['部品使用明細', 'hkp', 12, 1]]);
-  assert.deepEqual(sheets.map(x => (x.photos || []).length), [0, 3, 0]);
+  assert.deepEqual(sheets.map(x => [x.name, x.cls, x.bottom]), [['1回ver', 'hk1', 58], ['2ページ目', 'hkc', 58], ['3ページ目', 'hkc', 58]]);
+  assert.deepEqual(sheets.map(x => (x.photos || []).length), [0, 2, 1]);
   const html = HK.houkokuHtml(site, doc);
-  assert.ok(!html.includes('--hk:'));                                                // 縮めない
   const parts = html.split('<div class="sheet">').slice(1).map(x => x.replace(/<\/?nobr>/g, ''));   // 字のまとまり（途中で折り返さない印）は外して見る
   assert.equal(parts.length, 3);
   // どのページも、原紙を 70% で刷った高さ（1ページに入る）
@@ -2442,74 +2407,51 @@ test('作業報告書：2ページに分けたときの帳票（1ページ目は
   assert.ok(Math.abs(high(parts[0]) - 261.9) < 1, `1ページ目 ${high(parts[0])}mm`);
   assert.ok(high(parts[1]) > 255 && high(parts[1]) <= 266, `2ページ目 ${high(parts[1])}mm`);
   assert.match(parts[0], /class="r[^"]*"[^>]*>（次ページへ続く）</);
-  assert.match(parts[1], /作業報告書（2／2）/); assert.match(parts[1], /詳　　　細（続き）/); assert.match(parts[1], /作業内容（続き）/);
-  assert.match(parts[1], /顧客\/担当者[\s\S]*サンプル物流株式会社 御中[\s\S]*設備名称[\s\S]*内容[\s\S]*作業日[\s\S]*2026年12月22日/);
+  for (const x of parts.slice(1)) { for (const w of ['作業報告書', '発行日', '2026年12月26日', '管理No', 'E26-999', '詳　　　細']) assert.ok(x.includes(w), w); assert.doesNotMatch(x, /顧客|設備名称|作業者|作業日|ご確認印/); }
+  assert.match(parts[1], /作業内容（続き）/);
   assert.ok(!parts[1].includes('class="seal"') && parts[0].includes('class="seal"'));   // 印は1ページ目だけ
-  assert.equal((parts[1].match(/状況写真/g) || []).length, 3);
+  assert.deepEqual(parts.map(x => (x.match(/状況写真/g) || []).length), [0, 2, 1]);
+  parts.forEach((x, n) => assert.ok(x.includes(`<b>${n + 1}</b><i>株式会社　ＡＰＴ</i>`)));       // ページの下：番号と会社名
   assert.match(parts[2], /部品使用明細/);
-  // 渡す前の確認：何ページになるかを知らせる（別紙は、その次のページ）
+  // 渡す前の確認：何ページになるかと、表が何ページ目に付くかを知らせる
   const ck = HK.hkChecks(doc.cur.body, '施工 花子');
-  assert.ok(ck.some(x => x.lv === 'info' && /2ページに分けて/.test(x.text)));
-  assert.ok(ck.some(x => x.lv === 'info' && /3ページ目に別紙「部品使用明細」/.test(x.text)));
-  assert.ok(!ck.some(x => /縮めて/.test(x.text)));
-  assert.ok(HK.hkChecks(hkDoc({ buhin: PARTS(6) }).cur.body, '施工 花子').some(x => /2ページ目に別紙「部品使用明細」/.test(x.text)));
+  assert.ok(ck.some(x => x.lv === 'info' && /3ページに分けて/.test(x.text)));
+  assert.ok(ck.some(x => x.lv === 'info' && /3ページ目の下に表「部品使用明細」/.test(x.text)));
+  assert.ok(!ck.some(x => /縮めて|別紙/.test(x.text)));
+  assert.ok(HK.hkChecks(hkDoc({ buhin: PARTS(6) }).cur.body, '施工 花子').some(x => /1ページ目の下に表「部品使用明細」/.test(x.text)));
 });
 
-test('作業報告書：使用部品が5明細以上なら、詳細は「別紙参照」にして、別紙「部品使用明細」を付ける', () => {
+test('作業報告書：使用部品が5明細以上なら、詳細は1行だけにして、ページの下に表「部品使用明細」を付ける', () => {
   assert.equal(HK.HK_BESSHI_MIN, 5);
   const site = hkSite();
-  // 4明細まで：詳細に並べる（備考があれば、備考も）。別紙は付けない
+  // 4明細まで：詳細に並べる（備考があれば、備考も）。表は付けない
   const d4 = hkDoc({ buhin: PARTS(4) });
   const s4 = HK.hkSections(d4.cur.body).find(s => s.title === '使用部品');
   assert.equal(s4.items.length, 4);
   assert.deepEqual(s4.items[0].lines, ['部品1　／　型式：AB-100　／　メーカー：サンプル電機　／　数量：1　／　備考：予備']);
   assert.deepEqual(s4.items[1].lines, ['部品2　／　型式：AB-101　／　メーカー：サンプル電機　／　数量：2']);
-  assert.equal(HK.hkPartsSheet(site, d4), null);
-  assert.equal((HK.houkokuHtml(site, d4).match(/<div class="sheet">/g) || []).length, 1);
-  assert.equal(houkokuWorkbook(site, d4).worksheets.length, 1);
-  // 5明細：詳細は1行だけ。別紙が付く
-  const d5 = hkDoc({ buhin: [...PARTS(5), { name: '', kata: '', maker: '', qty: '', biko: '' }] });   // 空の行は数えない
-  const s5 = HK.hkSections(d5.cur.body).find(s => s.title === '使用部品');
-  assert.deepEqual(s5.items.map(i => i.lines), [['別紙「部品使用明細」をご参照ください。（計5明細）']]);
-  assert.deepEqual(HK.hkParts(d5.cur.body).map(p => p.name), ['部品1', '部品2', '部品3', '部品4', '部品5']);
-  const ps = HK.hkPartsSheet(site, d5);
-  assert.equal(ps.bottom, 11);                                                    // 題・発行日（2行）＋顧客・設備・内容（3行）＋表の見出し（1行）＋5明細
-  assert.equal(ps.scale, 1);
-  for (const [r, c] of [[3, 1], [11, 1], [3, 34], [11, 34]]) assert.equal(ps.vline(c === 1 ? 0 : 34, r), 'M');   // 外枠は太い実線
-  assert.equal(ps.hline(2, 10), 'M'); assert.equal(ps.hline(11, 10), 'M');
-  const html = HK.houkokuHtml(site, d5).replace(/<\/?nobr>/g, '');
-  const sheets = html.split('<div class="sheet">');
-  assert.equal(sheets.length, 3);
-  assert.ok(sheets[1].includes('別紙「部品使用明細」をご参照ください。（計5明細）'));
-  assert.ok(!sheets[1].includes('AB-104'));
-  for (const t of ['部品使用明細', '発行日', '2026年12月26日', '管理No', 'E26-999', '顧客/担当者', 'サンプル物流株式会社 御中', '設備名称', '内容', '作業日', '2026年12月22日', '№', '品名', '型式', 'メーカー', '数量', '備考', '部品1', 'AB-100', '予備', '部品5', 'AB-104'])
-    assert.ok(sheets[2].includes(t), t);
-  assert.ok(!sheets[2].includes('作業報告書'));
-  // Excel：2枚目のシート「部品使用明細」。割り付けは1枚目と同じ（列の幅・A4 縦・70%・改ページプレビュー）
-  const wb = houkokuWorkbook(site, d5);
-  assert.deepEqual(wb.worksheets.map(w => w.name), ['1回ver', '部品使用明細']);
-  const ws = wb.worksheets[1];
-  assert.equal(ws.pageSetup.printArea, 'A$1:AH$11'); assert.equal(ws.pageSetup.scale, 70); assert.equal(ws.pageSetup.orientation, 'portrait');
-  assert.equal(ws.views[0].style, 'pageBreakPreview');
-  assert.equal(ws.getColumn(1).width, 3.38);
-  assert.equal(ws.getCell('A1').value, '部品使用明細');
-  assert.equal(ws.getCell('A6').value, '№'); assert.equal(ws.getCell('C6').value, '品名');
-  assert.equal(ws.getCell('A7').value, '1'); assert.equal(ws.getCell('C7').value, '部品1'); assert.equal(ws.getCell('A11').value, '5');
-  assert.equal(ws.getCell('C7').alignment.horizontal, 'left'); assert.equal(ws.getCell('C7').alignment.wrapText, true);
-  assert.equal(ws.getCell('A3').border.left.style, 'medium'); assert.equal(ws.getCell('A3').border.top.style, 'medium');
-  assert.equal(ws.getCell('AH11').border.right.style, 'medium'); assert.equal(ws.getCell('A11').border.bottom.style, 'medium');
-  assert.equal(wb.worksheets[0].pageSetup.printArea, 'A$1:AH$58');
+  assert.deepEqual(HK.hkLayout(d4.cur.body).parts, []); assert.ok(!HK.houkokuHtml(site, d4).includes('部品使用明細'));
+  // 5明細：詳細は1行だけ。同じページのいちばん下に、表が付く（空の行は数えない）
+  const d5 = hkDoc({ buhin: [...PARTS(5), { name: '', kata: '', maker: '', qty: '', biko: '' }] }), L = HK.hkLayout(d5.cur.body);
+  assert.deepEqual(L.rows.filter(x => /部品/.test(x.text)).map(x => x.text), ['使用部品', '部品の種類・型式は、下部の「部品使用明細」をご確認ください。（計5明細）']);
+  assert.deepEqual(L.parts.map(x => [x.p, x.row, x.items.map(p => p.name)]), [[0, 52, ['部品1', '部品2', '部品3', '部品4', '部品5']]]);   // 題 52・見出し 53・明細 54〜58
+  const html = HK.houkokuHtml(site, d5).replace(/<\/?nobr>/g, ''), g = hkGrid(html);
+  assert.equal((html.match(/<div class="sheet">/g) || []).length, 1); assert.deepEqual([...new Set(g.fill)], [34]);
+  for (const t of ['>部品使用明細<', '>種別<', '>メーカー<', '>数量<', '>備考<', '>部品1<', '>AB-100<', '>予備<', '>部品5<', '>AB-104<']) assert.ok(html.includes(t), t);
+  // Excel も、同じシートの同じ場所
+  const wb = houkokuWorkbook(site, d5), ws = wb.worksheets[0], v = a => ws.getCell(a).value;
+  assert.equal(wb.worksheets.length, 1);
+  assert.deepEqual(['A52', 'A53', 'U53', 'Y53', 'AB53', 'A54', 'K54', 'U54', 'Y54', 'AB54', 'A58'].map(v), ['部品使用明細', '種別', 'メーカー', '数量', '備考', '部品1', 'AB-100', 'サンプル電機', '1', '予備', '部品5']);
+  assert.equal(ws.getCell('A54').alignment.shrinkToFit, true);
+  assert.equal(ws.getCell('A51').border.bottom.style, 'medium'); assert.equal(ws.getCell('A53').border.bottom.style, 'double'); assert.equal(ws.getCell('A58').border.bottom.style, 'medium'); assert.equal(ws.getCell('J54').border.right.style, 'dotted');
   // 渡す前の確認で知らせる
   assert.ok(HK.hkChecks(d5.cur.body, '施工 花子').some(x => x.lv === 'info' && /部品使用明細/.test(x.text) && /5 明細/.test(x.text)));
   assert.ok(!HK.hkChecks(d4.cur.body, '施工 花子').some(x => /部品使用明細/.test(x.text)));
-  // 保存：1つのファイル（PDF は2ページ、Excel は2シート）。1ページに縮める指定は使わない（別紙まで1ページに入れてしまうため）
+  // 保存：1つのファイル。1ページに縮める指定は使わない（2ページのときに、1ページへ入れてしまうため）
   site.docs.push(d5);
-  const j = bundleJobs(site).find(x => x.name.startsWith('【作業報告書】'));
-  assert.equal(j.fit, false);
-  assert.equal((j.html({}).match(/<div class="sheet">/g) || []).length, 2);
-  assert.equal(j.wb({}).worksheets.length, 2);
-  // 型：使用部品に「備考」の列
-  assert.deepEqual(TEMPLATES.houkoku.fields.find(f => f.k === 'buhin').cols.map(c => c.k), ['name', 'kata', 'maker', 'qty', 'biko']);
+  assert.equal(bundleJobs(site).find(x => x.name.startsWith('【作業報告書】')).fit, false);
+  // 型：先頭に「区分」、最後に「備考」の列
+  assert.deepEqual(TEMPLATES.houkoku.fields.find(f => f.k === 'buhin').cols.map(c => c.k), ['kubun', 'name', 'kata', 'maker', 'qty', 'biko']);
 });
 
 const draftSite = () => {
@@ -2570,7 +2512,7 @@ test('作業報告書の下書き：一覧（今の内容と下書きを並べ�
   assert.equal(body.naiyo, '地上盤タッチパネル　バックアップバッテリー交換');
   // 表（使用部品）：今の内容・下書きは、1行ずつの文にして見せる
   const r2 = HD.hkDraftRows(F, { buhin: [] }, { buhin: [{ name: 'バッテリー', kata: 'AB-100', maker: '', qty: '2', biko: '' }] });
-  assert.equal(r2[0].label, '使用部品'); assert.equal(r2[0].next, 'バッテリー／AB-100／2'); assert.equal(r2[0].on, true);
+  assert.equal(r2[0].label, '部品使用明細'); assert.equal(r2[0].next, 'バッテリー／AB-100／2'); assert.equal(r2[0].on, true);
 });
 
 test('作業報告書の下書き：メモ（入力フォーマット）を読み取る', () => {
@@ -2616,20 +2558,17 @@ test('作業報告書の下書き：メモ（入力フォーマット）を読�
   assert.deepEqual(HD.hkMemo('よろしくお願いします。', '2026-12-26').values, {});
 });
 
-test('部品使用明細：2行に入りきらない欄は、確認で知らせる。数量も折り返す', () => {
+test('部品使用明細：字を小さくしても入りきらない欄は、確認で知らせる', () => {
   const part = (n, over = {}) => ({ name: '部品' + n, kata: 'AB-' + n, maker: 'サンプル電機', qty: '1', biko: '', ...over });
-  const base = [1, 2, 3, 4].map(n => part(n));
-  const ok5 = hkDoc({ buhin: [...base, part(5, { name: 'あ'.repeat(32), biko: 'い'.repeat(24) })] });
-  assert.ok(!HK.hkChecks(ok5.cur.body, '施工 花子').some(x => /入りきりません/.test(x.text)));
-  const ng = hkDoc({ buhin: [...base, part(5, { name: 'あ'.repeat(33), biko: 'い'.repeat(25) })] });
-  const warns = HK.hkChecks(ng.cur.body, '施工 花子').filter(x => x.lv === 'warn' && /部品使用明細/.test(x.text)).map(x => x.text);
-  assert.equal(warns.length, 2);
-  assert.match(warns[0], /5 行目の「品名」.*入りきりません.*全角32文字まで/); assert.match(warns[1], /5 行目の「備考」.*全角24文字まで/);
+  const base = [1, 2, 3, 4].map(n => part(n)), say = p => HK.hkChecks(hkDoc({ buhin: [...base, part(5, p)] }).cur.body, '施工 花子').filter(x => x.lv === 'warn' && /部品使用明細/.test(x.text)).map(x => x.text);
+  const max = +/全角([\d.]+)文字/.exec(say({ name: 'あ'.repeat(60) })[0])[1], n = Math.floor(max);
+  assert.deepEqual(say({ name: 'あ'.repeat(n) }), []);
+  const ng = say({ name: 'あ'.repeat(n + 1), biko: 'い'.repeat(40) });
+  assert.equal(ng.length, 2); assert.match(ng[0], /5 行目の「名称」.*入りきりません/); assert.match(ng[1], /5 行目の「備考」/);
+  // 区分の欄があると、名称の欄はせまくなる
+  assert.equal(say({ name: 'あ'.repeat(n), kubun: '昇降部' }).length, 1);
   // 4明細まで（詳細に並べる）なら、この知らせは出さない
-  assert.ok(!HK.hkChecks(hkDoc({ buhin: [part(1, { name: 'あ'.repeat(40) })] }).cur.body, '施工 花子').some(x => /部品使用明細/.test(x.text)));
-  const sh = HK.hkPartsSheet(hkSite(), ok5);
-  assert.equal(sh.cells.find(x => x.r1 === 7 && x.c1 === 25).cls, 'wrap');
-  assert.equal(sh.cells.find(x => x.r1 === 7 && x.c1 === 3).cls, 'wrap l');
+  assert.ok(!HK.hkChecks(hkDoc({ buhin: [part(1, { name: 'あ'.repeat(60) })] }).cur.body, '施工 花子').some(x => /部品使用明細/.test(x.text)));
 });
 
 // ── Ver1.25：帳票と同じ見た目の Excel（方眼に置き直す）──
@@ -3222,7 +3161,7 @@ test('作業報告書：長い写真の説明・作業者名は、字を小さ�
   const doc = cap => hkDoc({ photos: [photo(cap)], sagyosha: '現場 太郎、協力会社 見本次郎左衛門' });
   const cellOf = (html, t) => new RegExp(`<td([^>]*)>${t}`).exec(html)[1];
   const html = HK.houkokuHtml({ info: {}, docs: [] }, doc(long), null, {});
-  const z = +/font-size:calc\(7\.7pt \* var\(--hk\) \* ([\d.]+)\)/.exec(cellOf(html, '状況写真①'))[1];
+  const z = +/font-size:([\d.]+)pt/.exec(cellOf(html, '状況写真①'))[1] / 7.7;
   assert.ok(z < 0.9 && z >= 0.55, `縮める割合 ${z}`);
   assert.match(cellOf(html, '協力会社 見本次郎左衛門'), /font-size/);
   assert.doesNotMatch(cellOf(html, '現場 太郎'), /font-size/);

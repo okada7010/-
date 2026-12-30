@@ -50,11 +50,8 @@ test('工事の様式：すべての行が 34 列ぶんあり、Excel も同じ�
   assert.ok(ws.model.merges.includes('V4:Z10')); assert.equal(ws.pageSetup.printArea.replace(/\$/g, ''), 'A1:AH58');
 });
 
-test('工事の様式：2ページ目・別紙の作業日は「開始～終了」。ファイル名は開始日', () => {
-  const sagyo = Array.from({ length: 60 }, (_, n) => `作業${n}`).join('\n');
-  const shs = HK.hkSheets(site(), doc({ sagyo, buhin: Array.from({ length: 5 }, (_, n) => ({ name: `部品${n}` })) }));
-  assert.equal(cell(shs[1], 5, 26).v, '2026年12月26日～2026年12月29日'); assert.equal(cell(shs.at(-1), 5, 26).v, '2026年12月26日～2026年12月29日');
-  assert.match(cell(shs[1], 4, 5).v, /^サンプル物流株式会社第一物流センター\(北棟\)　サンプル工業製/);
+test('工事の様式：作業日の文は「開始～終了」（同じ日なら1つ）。ファイル名は開始日', () => {
+  assert.equal(HK.hkSpan(body()), '2026年12月26日～2026年12月29日');
   assert.equal(HK.hkSpan(body({ dateTo: '2026-12-26' })), '2026年12月26日');
   assert.equal(HK.hkFileName(body()), '【作業報告書】サンプル物流株式会社_K261226_保全工事_20261226');
 });

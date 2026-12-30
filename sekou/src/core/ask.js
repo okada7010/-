@@ -23,11 +23,11 @@ export function hkPrompt(site, b, memo = '') {
   const d = hkDraft(site, b), v = k => S(b?.[k]).trim() || S(d[k]).trim();
   const span = n => (v(`start${n}`) || v(`end${n}`) ? `${v(`start${n}`).replace(/^0/, '')}〜${v(`end${n}`).replace(/^0/, '')}` : '');
   const kouji = hkForm(b) === 'kouji', two = !kouji && !!S(b?.date2).trim(), one = (x, y) => [x, two && y].filter(Boolean).join('、');
-  const parts = (b?.buhin || []).map(r => ['name', 'kata', 'maker', 'qty', 'biko'].map(k => S(r?.[k]).trim()).join('／')).filter(x => /[^／]/.test(x));
+  const parts = (b?.buhin || []).map(r => ['name', 'kata', 'maker', 'qty', 'biko', ...(S(r?.kubun).trim() ? ['kubun'] : [])].map(k => S(r?.[k]).trim()).join('／')).filter(x => /[^／]/.test(x));
   const caps = (b?.photos || []).map(p => S(p?.cap).trim()).filter(Boolean);
   const known = [['管理No', v('kanriNo')], ['顧客名・事業所', v('kokyaku')], ['担当者名', v('tanto')], ...(kouji ? [['設置場所', v('basho')]] : []), ['設備名称', v('setsubi')], ['内容', one(v('naiyo'), v('naiyo2'))],
     ...(kouji ? [['作業日', [...new Set([slash(b?.date1), slash(b?.dateTo)].filter(Boolean))].join('〜')]] : [['作業日', one(slash(b?.date1), slash(b?.date2))], ['作業時間', one(span(1), span(2))]]), ['作業者', v('sagyosha').replace(/\n/g, '、')], ['試運転', b?.shiunten],
-    ['作業内容', v('sagyo')], ['作業結果', v('kekka')], ['備考', v('biko')], ['使用部品（品名／型式／メーカー／数量／備考）', parts.join('\n')], ['写真の説明', caps.join('、')]];
+    ['作業内容', v('sagyo')], ['作業結果', v('kekka')], ['備考', v('biko')], ['使用部品（品名／型式／メーカー／数量／備考／区分）', parts.join('\n')], ['写真の説明', caps.join('、')]];
   return `お客様に出す「作業報告書」の文を書いてください。
 
 書き方
@@ -52,7 +52,7 @@ ${memoPart(memo)}
 ■ 作業内容　　：
 ■ 作業結果　　：
 ■ 備考　　　　：（経過観察、撤去品の扱いなど。あるときだけ）
-■ 使用部品　　：（1行に1点。品名／型式／メーカー／数量／備考。あるときだけ）
+■ 使用部品　　：（1行に1点。品名／型式／メーカー／数量／備考／区分。あるときだけ）
 `;
 }
 
