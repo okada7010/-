@@ -2,6 +2,7 @@
 // ここから送るものはない。文は画面に出し、使う人がコピーして貼る。答えも、画面で確かめてから入れる
 import { fmtDate, fmtMD, youbi } from './util.js';
 import { hkDraft } from './houkoku_draft.js';
+import { hkForm } from './houkoku.js';
 import { draftFromSchedule, nextFromSchedule } from './daily.js';
 import { dailyProgress } from './link.js';
 import { validDate } from './schedule.js';
@@ -21,16 +22,18 @@ const memoPart = memo => `【メモ】\n${orNone(memo)}\n`;
 export function hkPrompt(site, b, memo = '') {
   const d = hkDraft(site, b), v = k => S(b?.[k]).trim() || S(d[k]).trim();
   const span = n => (v(`start${n}`) || v(`end${n}`) ? `${v(`start${n}`).replace(/^0/, '')}〜${v(`end${n}`).replace(/^0/, '')}` : '');
-  const two = !!S(b?.date2).trim(), one = (x, y) => [x, two && y].filter(Boolean).join('、');
+  const kouji = hkForm(b) === 'kouji', two = !kouji && !!S(b?.date2).trim(), one = (x, y) => [x, two && y].filter(Boolean).join('、');
   const parts = (b?.buhin || []).map(r => ['name', 'kata', 'maker', 'qty', 'biko'].map(k => S(r?.[k]).trim()).join('／')).filter(x => /[^／]/.test(x));
   const caps = (b?.photos || []).map(p => S(p?.cap).trim()).filter(Boolean);
-  const known = [['管理No', v('kanriNo')], ['顧客名・事業所', v('kokyaku')], ['担当者名', v('tanto')], ['設備名称', v('setsubi')], ['内容', one(v('naiyo'), v('naiyo2'))],
-    ['作業日', one(slash(b?.date1), slash(b?.date2))], ['作業時間', one(span(1), span(2))], ['作業者', v('sagyosha').replace(/\n/g, '、')], ['試運転', b?.shiunten],
+  const known = [['管理No', v('kanriNo')], ['顧客名・事業所', v('kokyaku')], ['担当者名', v('tanto')], ...(kouji ? [['設置場所', v('basho')]] : []), ['設備名称', v('setsubi')], ['内容', one(v('naiyo'), v('naiyo2'))],
+    ...(kouji ? [['作業日', [...new Set([slash(b?.date1), slash(b?.dateTo)].filter(Boolean))].join('〜')]] : [['作業日', one(slash(b?.date1), slash(b?.date2))], ['作業時間', one(span(1), span(2))]]), ['作業者', v('sagyosha').replace(/\n/g, '、')], ['試運転', b?.shiunten],
     ['作業内容', v('sagyo')], ['作業結果', v('kekka')], ['備考', v('biko')], ['使用部品（品名／型式／メーカー／数量／備考）', parts.join('\n')], ['写真の説明', caps.join('、')]];
   return `お客様に出す「作業報告書」の文を書いてください。
 
 書き方
-・です・ます調で、短く書く。何を交換・施工し、どうなったかが分かるようにする。
+${kouji ? `・作業内容は、日報のように、1つの作業を1行で短く書く（です・ます調にしない）。「（完了）」「（90%）」などの進み具合は付けない。
+・内容は、工事の名前だけにする（会社名・工場名・「＋…」は入れない）。顧客は会社名だけ、担当者と作業者は姓だけにする。
+・作業結果・備考は、です・ます調で、短く書く。` : '・です・ます調で、短く書く。何を交換・施工し、どうなったかが分かるようにする。'}
 ・作業内容・作業結果・備考は、1行に1つ。頭に「・」は付けない。1行は、できれば全角45文字まで。
 ・故障の原因・経緯は書かない（予定した工事・部品交換・調整の報告のため）。社内向けの話も書かない。
 ・号機が2つ以上あるときは、「◎ 2号機」の行で分ける。英数字は半角にする。
@@ -45,7 +48,7 @@ ${known.filter(x => S(x[1]).trim()).map(([k, x]) => `${k}：${S(x).includes('\n'
 
 ${memoPart(memo)}
 【答えの形】
-■ 内容　　　　：（1行で。「対象　作業」の形）
+■ 内容　　　　：（1行で。${kouji ? '工事の名前だけ' : '「対象　作業」の形'}）
 ■ 作業内容　　：
 ■ 作業結果　　：
 ■ 備考　　　　：（経過観察、撤去品の扱いなど。あるときだけ）
@@ -62,7 +65,7 @@ export function dailyPrompt(site, d, memo = '') {
 
 書き方
 ・箇条書き（頭に「・」）で、1行に1つ、短く書く。です・ます調にはしなくてよい。
-・「本日の作業内容」には、行ったことだけを書く。予定に載っているだけのことは、書かない。
+・「本日の作業内容」には、行ったことだけを書く。「（完了）」「（90%）」などの進み具合は付けない（進捗の欄に出るため）。予定に載っているだけのことは、書かない。
 ・「次回作業」は、次の予定と、メモから書く。「課題等」は、困っていること・連絡すること・決めてもらうこと。無ければ空欄にする。
 
 決まり

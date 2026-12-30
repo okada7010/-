@@ -2341,7 +2341,7 @@ test('作業報告書：型から作る（現場情報と、その日の日報�
   assert.ok(DOC_TYPES.shiryo.includes('作業報告書'));
   const s = fixtureSite();
   const day = s.daily[0].date;
-  const b = newBody('houkoku', s, { date: day });
+  const b = newBody('houkoku', s, { date: day, yoshiki: 'jikan' });
   assert.equal(b.kokyaku, [s.info.kyaku, s.info.genba].filter(Boolean).join('　'));
   assert.equal(b.tanto, s.info.kyakuTanto || '');
   assert.equal(b.date1, day);
@@ -2523,7 +2523,7 @@ const draftSite = () => {
 
 test('作業報告書の下書き：現場情報と、作業日の日報に書いてあることだけを入れる', () => {
   const s = draftSite();
-  const a = HD.hkDraft(s, { date1: '2026-12-22' }, '2026-12-26');
+  const a = HD.hkDraft(s, { yoshiki: 'jikan', date1: '2026-12-22' }, '2026-12-26');
   assert.deepEqual(a, {
     hakko: '2026-12-26', kokyaku: 'サンプル物流株式会社　第一物流センター', tanto: '設備 次郎', setsubi: 'サンプル製　スタッカークレーン 1号機', naiyo: 'バッテリー交換',
     start1: '08:30', end1: '17:00', sagyosha: '現場 太郎\n協力 一郎', sagyo: 'バッテリーを交換しました。\n動作を確認しました。'
@@ -2531,21 +2531,21 @@ test('作業報告書の下書き：現場情報と、作業日の日報に書�
   // 入れないもの：管理No・作業結果・備考・使用部品（日報に、もとになる欄が無い。社内向けの連絡事項は、お客様に出す備考には入れない）
   for (const k of ['kanriNo', 'kekka', 'biko', 'buhin', 'shiunten']) assert.ok(!(k in a), k);
   // 発行日は、今日。作業日のほうが後なら、作業日
-  assert.equal(HD.hkDraft(s, { date1: '2026-12-22' }, '2026-12-20').hakko, '2026-12-22');
+  assert.equal(HD.hkDraft(s, { yoshiki: 'jikan', date1: '2026-12-22' }, '2026-12-20').hakko, '2026-12-22');
   // 日報が無い日：現場情報から分かることだけ（設備は現場情報のメーカー・機種、内容は工事名称、作業者は作業責任者）。時刻・作業内容は入れない
-  const b = HD.hkDraft(s, { date1: '2030-01-01' }, '2026-12-26');
+  const b = HD.hkDraft(s, { yoshiki: 'jikan', date1: '2030-01-01' }, '2026-12-26');
   assert.equal(b.setsubi, 'サンプル工業　スタッカークレーン'); assert.equal(b.naiyo, 'バッテリー交換'); assert.equal(b.sagyosha, '施工 花子');
   for (const k of ['start1', 'end1', 'sagyo']) assert.ok(!(k in b), k);
   // 2日：2日目の内容・時刻、作業者は2日分（同じ人は1回）、作業内容は2日分を続ける
-  const c = HD.hkDraft(s, { date1: '2026-12-22', date2: '2026-12-23' }, '2026-12-26');
+  const c = HD.hkDraft(s, { yoshiki: 'jikan', date1: '2026-12-22', date2: '2026-12-23' }, '2026-12-26');
   assert.equal(c.naiyo2, '動作確認'); assert.equal(c.start2, '13:00'); assert.equal(c.end2, '15:30');
   assert.equal(c.sagyosha, '現場 太郎\n協力 一郎\n検査 三郎');
   assert.equal(c.sagyo, 'バッテリーを交換しました。\n動作を確認しました。\n試運転を実施しました。');
   // 作業日が無い：現場情報だけ
-  const d = HD.hkDraft(s, {}, '2026-12-26');
+  const d = HD.hkDraft(s, { yoshiki: 'jikan' }, '2026-12-26');
   assert.equal(d.kokyaku, 'サンプル物流株式会社　第一物流センター'); assert.ok(!('sagyo' in d));
   // 型から作るときの下書きと同じもの
-  const nb = newBody('houkoku', s, { date: '2026-12-22' });
+  const nb = newBody('houkoku', s, { date: '2026-12-22', yoshiki: 'jikan' });
   for (const k of ['kokyaku', 'tanto', 'setsubi', 'naiyo', 'start1', 'end1', 'sagyosha', 'sagyo']) assert.equal(nb[k], a[k], k);
   assert.equal(nb.kanriNo, ''); assert.equal(nb.kekka, '');
 });
@@ -3165,12 +3165,12 @@ test('台帳の Excel：発行の記録があれば、2枚目に「発行の記�
 test('同じ日の日報が2件（昼・夜）：作業報告書の下書きは、両方を合わせる。夜間の終了は、翌日の時刻で比べる', () => {
   const s = draftSite();
   s.daily.push({ ...newDaily('2026-12-22'), work: '夜間に清掃しました。', workers: [{ name: '夜勤 三郎', from: '22:00', to: '05:00' }, { name: '現場 太郎', from: '21:00', to: '23:30' }] });
-  const a = HD.hkDraft(s, { date1: '2026-12-22' }, '2026-12-26');
+  const a = HD.hkDraft(s, { yoshiki: 'jikan', date1: '2026-12-22' }, '2026-12-26');
   assert.deepEqual([a.start1, a.end1], ['08:30', '05:00']);
   assert.equal(a.sagyosha, '現場 太郎\n協力 一郎\n夜勤 三郎');
   assert.equal(a.sagyo, 'バッテリーを交換しました。\n動作を確認しました。\n夜間に清掃しました。');
   s.daily = s.daily.slice(-1);
-  const b = HD.hkDraft(s, { date1: '2026-12-22' }, '2026-12-26');
+  const b = HD.hkDraft(s, { yoshiki: 'jikan', date1: '2026-12-22' }, '2026-12-26');
   assert.deepEqual([b.start1, b.end1], ['21:00', '05:00']);
 });
 

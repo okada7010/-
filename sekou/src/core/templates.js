@@ -1,6 +1,7 @@
 // 施工資料の型。項目は社内の実物（施工計画書・施工要領書・作業手順書・作業指示書・KYシート・作業報告書）の見出しに合わせた
 import { fmtDate, fmtTime, today, youbi } from './util.js';
 import { hkDraft } from './houkoku_draft.js';
+import { hkForm, hkSetForm } from './houkoku.js';
 import { tasksOnDate, scheduleDays } from './schedule.js';
 import { sekoshaOf } from './model.js';
 
@@ -99,13 +100,14 @@ export const TEMPLATES = {
     name: '作業報告書', type: '作業報告書', photos: true,   // 行が多ければ、項目の区切りで2ページ目に続く（houkoku.js）。使用部品が5明細以上なら、最後に別紙が付く
     fields: [
       { k: 'hakko', label: '発行日（作成した日。作業日より前にしない）', type: 'date' }, { k: 'kanriNo', label: '管理No（分からなければ空欄）', ph: '例：E26-001' },
-      { k: 'kokyaku', label: '顧客（会社名・事業所名。「御中」は自動で付く）' }, { k: 'tanto', label: '担当者（あれば。「様」は自動で付く）' },
-      { k: 'setsubi', label: '設備名称（メーカー名と号機）', ph: '例：○○製　スタッカークレーン 1号機' }, { k: 'naiyo', label: '内容（「対象　作業」を1行で）', ph: '例：地上盤タッチパネル　バックアップバッテリー交換' },
+      { k: 'kokyaku', label: '顧客（会社名だけ。「御中」は自動で付く）', ph: '例：○○株式会社' }, { k: 'tanto', label: '担当者（姓だけ。「様」は自動で付く）', ph: '例：山田' },
+      { k: 'basho', label: '設備名称の上の段（会社名＋工場名）', ph: '例：○○株式会社△△工場(第一倉庫)' }, { k: 'setsubi', label: '設備名称（○○製　機種(型式)）', ph: '例：○○製　スタッカークレーン(AB12)' }, { k: 'naiyo', label: '内容（工事の名前だけ。部品交換は「対象　作業」）', ph: '例：保全工事' },
+      { k: 'dateTo', label: '終了日（工事のとき）', type: 'date' },
       { k: 'date1', label: '作業日', type: 'date' }, { k: 'start1', label: '開始', type: 'time' }, { k: 'end1', label: '終了', type: 'time' },
       { k: 'date2', label: '作業日（2日目。入れると「2回ver」になる）', type: 'date' }, { k: 'start2', label: '開始（2日目）', type: 'time' }, { k: 'end2', label: '終了（2日目）', type: 'time' },
       { k: 'naiyo2', label: '内容（2日目。2回ver のときだけ出る）' },
       { k: 'shiunten', label: '試運転（したときだけ、作業結果を決まった文で締める）', type: 'select', opts: [['', 'していない'], ['した', 'した']] },
-      { k: 'sagyosha', label: '作業者（1行に1名。1日なら6名、2日なら8名まで。超えたら「他○名」）', type: 'area' },
+      { k: 'sagyosha', label: '作業者（姓だけ。1行に1名。工事は10名、部品交換は1日6名・2日8名まで。超えたら「他○名」）', type: 'area' },
       { k: 'sagyo', label: '■ 作業内容（1行に1つ。交換・補修した対象と部品。号機が複数なら「◎ 2号機」の行で分ける）', type: 'area', ph: '例：地上盤タッチパネルのバックアップバッテリーを交換しました。' },
       { k: 'kekka', label: '■ 作業結果（確認した方法と結果）', type: 'area', ph: '例：電源ON/OFFにて、バッテリーエラーが出ないことを確認しました。' },
       { k: 'biko', label: '■ 備考（経過観察、撤去品の扱い、追加の推奨など。あるときだけ）', type: 'area', ph: '例：経過観察の程お願い致します。' },
@@ -186,6 +188,8 @@ export function migrateBody(key, b) {
     if (b.chui === undefined) b.chui = SHIJI_CHUI;
   } else if (key === 'ky') {
     if (b.hiyari && !['有', '無'].includes(b.hiyari)) { b.hiyariMemo = [b.hiyariMemo, b.hiyari].filter(x => String(x || '').trim()).join('　'); b.hiyari = ''; }
+  } else if (key === 'houkoku' && b.yoshiki === undefined) {   // Ver1.65 より前の作業報告書：開いただけで、出す形を変えない（時刻か2日目が入っていれば「部品交換・調整」のまま）
+    hkSetForm(b, hkForm(b));
   }
   return b;
 }
@@ -232,7 +236,8 @@ export function newBody(key, site, opt = {}) {
     b.shikakusha = KY_GYOMU.map(g => ({ gyomu: g, name: '' }));
   } else if (key === 'houkoku') {
     // 現場情報と、その日の日報（書いてあること）だけを入れる。書いていないことは足さない。管理No は自動では入れない（画面の「一括下書き」と同じもの）
-    b.date1 = date;
+    Object.assign(b, { yoshiki: opt.yoshiki === 'jikan' ? 'jikan' : 'kouji', date1: date });
+    if (b.yoshiki === 'kouji') b.dateTo = opt.dateTo > date ? opt.dateTo : date;
     Object.assign(b, hkDraft(site, b));
   } else if (key === 'kanryo') {
     b.kanriNo = i.ankenNo || ''; b.setsubi = [i.maker, i.kata].filter(Boolean).join(' '); b.naiyo = i.koji || ''; b.sagyosha = i.sekinin || '';

@@ -1,7 +1,9 @@
 // 作業報告書（工事・部品交換）：社内の統一フォーマット（原紙の「1回ver」「2回ver」）と同じ割り付けで、A4 縦に出す。
 // 1ページに入るときは1ページ。入りきらないときは、縮めずに、項目（■見出しのまとまり）の区切りで2ページ目を作る。写真が入らないときは、写真をまとめて次のページへ（2026年12月26日の指示）。
 // 作り方は、社内の「作業報告書ルール（v2・2026年12月26日）」に合わせている。
-//   ・題名は「作業報告書」。作業日が1日なら 1回ver、2日なら 2回ver
+//   ・題名は「作業報告書」。様式は2つ（2026年12月30日の指示で「工事」を足した。hkForm）
+//       工事：作業日は期間（開始日～終了日）だけ。時刻・作業時間は出さない。設備名称は2段（上：場所、下：メーカーと機種）、作業者は10名まで
+//       部品交換・調整：原紙のまま、時刻と作業時間を出す。作業日が1日なら 1回ver、2日なら 2回ver
 //   ・詳細は「■ 作業内容 → ■ 作業結果 → ■ 備考 → ■ 使用部品」の順（記入が無い見出しは作らない）。
 //     B列「■」＋C列 見出し／C列「・」＋D列 本文。見出しの間は1行空ける。続きの行に「・」は付けない
 //   ・1行は全角45文字まで（長い文は、句読点などの切れ目で次の行へ送る）。英数字は半角
@@ -21,6 +23,7 @@ export const HK_BESSHI_MIN = 5;                                                /
 export const HK_SHIME = '試運転にて正常動作を確認した為、作業完了としております。';
 // 原紙の行：top〜bottom が詳細、photo が写真の始まり（文が短いとき）、workers が作業者の欄（行・列）
 const LAY = {
+  kouji: { top: 13, bottom: 58, photo: 31, workers: [6, 7, 8, 9, 10].flatMap(r => [[r, 27], [r, 31]]) },
   1: { top: 13, bottom: 58, photo: 31, workers: [[6, 27], [6, 31], [7, 27], [7, 31], [8, 27], [8, 31]] },
   2: { top: 17, bottom: 59, photo: 33, workers: [[7, 27], [7, 31], [8, 27], [8, 31], [9, 27], [9, 31], [10, 27], [10, 31]] }
 };
@@ -77,8 +80,27 @@ export function wrapZen(text, max = 45) {
   return out;
 }
 
-// 作業日（1日か2日）。min：作業時間（分。開始・終了から計算。どちらかが無ければ null）
+// 様式：'kouji'（工事。期間だけ）／'jikan'（部品交換・調整。時刻と作業時間を出す）。印の無い前の資料は、時刻か2日目が入っていれば、前の形のまま出す
+export const HK_FORMS = [['kouji', '工事（期間だけ。時刻は出さない）'], ['jikan', '部品交換・調整（開始・終了の時刻と、作業時間を出す）']];
+export const hkForm = b => (['kouji', 'jikan'].includes(b?.yoshiki) ? b.yoshiki : ['start1', 'end1', 'date2', 'start2', 'end2'].some(k => S(b?.[k]).trim()) ? 'jikan' : 'kouji');
+// 様式を切り替える。前に入れた時刻・2日目は消さない（戻せば、また出る）。工事にするとき、終了日が空なら、2日目か開始日を入れる
+export function hkSetForm(b, form) {
+  b.yoshiki = form;
+  if (form === 'kouji' && !S(b.dateTo).trim()) b.dateTo = S(b.date2).trim() || S(b.date1).trim();
+  return b;
+}
+const layKey = b => (hkForm(b) === 'kouji' ? 'kouji' : hkDays(b).length >= 2 ? 2 : 1);
+// 作業日の文：工事は「開始日～終了日」（同じ日なら1つ）、部品交換・調整は「、」で並べる
+export function hkSpan(b) {
+  const d = hkDays(b);
+  return hkForm(b) === 'kouji' ? [...new Set([d[0].date, d[0].end].map(x => fmtDate(x)).filter(Boolean))].join('～') : d.map(x => fmtDate(x.date)).filter(Boolean).join('、');
+}
+// 設備名称：上の段（場所）と下の段（メーカーと機種）を、1行に並べたもの（2ページ目・別紙）
+const setsubiLine = b => [b?.basho, b?.setsubi].map(x => toHan(S(x).trim())).filter(Boolean).join('　');
+
+// 作業日（1日か2日。工事は、期間を1つ：date〜end）。min：作業時間（分。開始・終了から計算。どちらかが無ければ null）
 export function hkDays(b) {
+  if (hkForm(b) === 'kouji') return [{ date: S(b?.date1), end: S(b?.dateTo), min: null }];
   const day = (date, start, end) => {
     const a = toMin(S(start)), z = toMin(S(end));
     return { date: S(date), start: S(start), end: S(end), min: Number.isNaN(a) || Number.isNaN(z) ? null : ((z - a) % 1440 + 1440) % 1440 };
@@ -94,7 +116,7 @@ export function hkTime(hm) {
 }
 
 const names = v => S(v).split(/[\r\n、,，]+/).map(x => x.trim()).filter(Boolean);
-// 作業者：欄の数（1回ver 6・2回ver 8）を超えたら、最後を「他○名」にする
+// 作業者：欄の数（工事 10・1回ver 6・2回ver 8）を超えたら、最後を「他○名」にする
 export function hkWorkers(b, ver = 1) {
   const cap = LAY[ver].workers.length, w = names(b?.sagyosha);
   return w.length > cap ? [...w.slice(0, cap - 1), `他${w.length - (cap - 1)}名`] : w;
@@ -159,7 +181,7 @@ const ratioOf = p => (+p.w > 0 && +p.h > 0 ? p.w / p.h : 4 / 3);
 //   ・2行以上の文は、途中で分けない（1ページより長い文だけ、行で分ける）。区分の見出しを、ページの最後に残さない
 // 写真：大きさは全部同じ。1組 8 行以上で入れば、文の下に全部置く。入らなければ、ページをまたいで分けずに、まとめて次のページへ送る
 export function hkLayout(b, photos = b?.photos) {
-  const ver = hkDays(b).length >= 2 ? 2 : 1, lay = LAY[ver], rows = [], warns = [], notes = [];
+  const key = layKey(b), ver = key === 2 ? 2 : 1, lay = LAY[key], rows = [], warns = [], notes = [];
   const pages = [{ n: 1, top: lay.top, bottom: lay.bottom, more: false }];
   const secs = hkSections(b), size = sec => 1 + sec.items.reduce((n, it) => n + it.lines.length, 0);
   const ph = (Array.isArray(photos) ? photos : []).filter(p => p && p.id).slice(0, HK_PHOTO_MAX);
@@ -231,7 +253,7 @@ export function hkLayout(b, photos = b?.photos) {
     photo = { start: list[0].row, pitch, same, base, cropped, list };
   }
   if (pages.length > 1) notes.push(`詳細${pairs ? 'と写真' : ''}が1ページに入りきらないため、縮めずに、${pages.length}ページに分けて出します（ページは、項目〔■の見出しのまとまり〕の区切りで替えます。写真が文の下に入りきらないときは、写真をまとめて次のページへ送ります。2ページ目からは、上に題・顧客・設備名称・内容・作業日が付きます。1ページにするときは、文を短くするか、写真を減らします）。`);
-  return { ver, top: lay.top, bottom: lay.bottom, over: 0, rows, photo, warns, notes, pages };
+  return { ver, form: hkForm(b), top: lay.top, bottom: lay.bottom, over: 0, rows, photo, warns, notes, pages };
 }
 
 // ファイル名：【作業報告書】顧客名_K＋作業日 yyMMdd＋管理No_内容_作業日 yyyyMMdd（使えない文字は「・」。Excel と PDF は同じ名前）
@@ -246,21 +268,29 @@ const WORDS = [['様子見', '「経過観察の程お願い致します。」']
 const TROUBLE = ['事前情報', '現地確認状況', '結果・要因'];
 export function hkChecks(b, by = '') {
   const out = [], add = (lv, text) => out.push({ lv, text });
-  const days = hkDays(b), ver = days.length >= 2 ? 2 : 1, k = hkKokyaku(b);
+  const days = hkDays(b), key = layKey(b), kouji = key === 'kouji', ver = key === 2 ? 2 : 1, k = hkKokyaku(b);
   const lack = [['顧客', k.name], ['設備名称', S(b?.setsubi).trim()], ['内容', S(b?.naiyo).trim()], ['作業日', isYmd(b?.date1) ? '1' : ''], ['作業内容', S(b?.sagyo).trim()]].filter(([, v]) => !v).map(([n]) => n);
   if (lack.length) add('err', `まだ入っていない項目：${lack.join('・')}`);
   if (/御中[\s　]*$/.test(S(b?.kokyaku)) || /様[\s　]*$/.test(S(b?.tanto))) add('info', '「御中」は、自動で付きます（「様」も同じ）。入力には付けなくてかまいません。');
-  const last = days.map(d => d.date).filter(isYmd).sort().at(-1);
+  const last = days.flatMap(d => (kouji ? [d.date, d.end] : [d.date])).filter(isYmd).sort().at(-1);
   if (isYmd(b?.hakko) && last && b.hakko < last) add('warn', `発行日が、作業日より前になっています（発行日 ${fmtDate(b.hakko)}／作業日 ${fmtDate(last)}）。発行日は、作成した日にします。`);
   if (!isYmd(b?.hakko)) add('warn', '発行日が空欄です（作成した日を入れます）。');
-  days.forEach((d, n) => { if (d.min == null) add('warn', `${days.length > 1 ? `${n + 1}日目の` : ''}作業時間が空欄です（開始・終了を入れると、分で計算します）。`); });
+  if (kouji) {
+    if (!isYmd(b?.dateTo)) add('warn', '終了日が空欄です（1日で終わった工事は、開始日と同じ日を入れます）。');
+    else if (isYmd(b?.date1) && b.dateTo < b.date1) add('warn', `終了日が、開始日より前になっています（開始 ${fmtDate(b.date1)}／終了 ${fmtDate(b.dateTo)}）。`);
+    if (['start1', 'end1', 'start2', 'end2'].some(x => S(b?.[x]).trim())) add('info', '前に入れた開始・終了の時刻は、この様式では出ません（値は残っています。出すときは、様式を「部品交換・調整」にします）。');
+    if (/(工場|センター|事業所|営業所|支店|倉庫)$/.test(k.name)) add('warn', '顧客は会社名だけにします（工場・センターの名前は、設備名称の上の段に入れます）。');
+    if (/[\s　（(]/.test(k.tanto)) add('info', '担当者は姓だけにします（部署・名は入れません）。');
+    if (S(b?.sagyo).split('\n').some(x => /[（(]\s*(完了|\d{1,3}\s*[%％])\s*[）)]\s*$/.test(x))) add('info', '作業内容に「（完了）」「（90%）」などの進み具合が付いています。作業内容には、作業だけを書きます（進み具合は、工程表・日報の進捗の欄にあります）。');
+    if (/[＋+]/.test(S(b?.naiyo))) add('info', '内容は、工事の名前だけにします（「＋…」の細かい作業は、作業内容に書きます）。');
+  } else days.forEach((d, n) => { if (d.min == null) add('warn', `${days.length > 1 ? `${n + 1}日目の` : ''}作業時間が空欄です（開始・終了を入れると、分で計算します）。`); });
   const no = hkKanriNo(b?.kanriNo);
   if (!no) add('info', '管理No が空欄です（分からないときは、空欄のまま出します）。');
   else if (!/^[A-Z]\d{2}-\d+$/.test(no)) add('warn', `管理No「${no}」は、「E26-001」の形になっているか確かめてください。`);
-  const w = names(b?.sagyosha), cap = LAY[ver].workers.length;
+  const w = names(b?.sagyosha), cap = LAY[key].workers.length;
   if (w.length > cap) add('info', `作業者が ${w.length} 名です。欄は ${cap} 名までなので、${cap} つめを「他${w.length - (cap - 1)}名」にして出します。`);
-  for (const n of hkWorkers(b, ver)) if (zenWidth(n) > fitMax(4)) add('warn', `作業者「${n}」は、字を小さくしても欄からはみ出します（全角${fitMax(4)}文字まで）。`);
-  for (const [label, v, max] of [['顧客/担当者', k.text, 60], ['設備名称', b?.setsubi, 60], ['内容', b?.naiyo, 60], ...(ver === 2 ? [['内容（2日目）', b?.naiyo2, 60]] : [])]) if (zenWidth(S(v)) > max) add('warn', `${label}が長く、欄からはみ出すおそれがあります（全角${max}文字まで）。`);
+  for (const n of hkWorkers(b, key)) if (zenWidth(n) > fitMax(4)) add('warn', `作業者「${n}」は、字を小さくしても欄からはみ出します（全角${fitMax(4)}文字まで）。`);
+  for (const [label, v, max] of [['顧客/担当者', k.text, 60], ...(S(b?.basho).trim() ? [['設備名称（上の段）', b.basho, 30], ['設備名称（下の段）', b?.setsubi, 30]] : [['設備名称', b?.setsubi, 60]]), ['内容', b?.naiyo, 60], ...(ver === 2 ? [['内容（2日目）', b?.naiyo2, 60]] : [])]) if (zenWidth(S(v)) > max) add('warn', `${label}が長く、欄からはみ出すおそれがあります（全角${max}文字まで）。`);
   if (!S(by).trim()) add('warn', '作成者が入っていません（「項目」の「作成・改訂した人」か、現場情報の「当社担当（作成者）」に入れると、作成欄に印が入ります）。');
   const text = [b?.naiyo, b?.naiyo2, b?.sagyo, b?.kekka, b?.biko, ...(Array.isArray(b?.photos) ? b.photos.map(p => p?.cap) : [])].map(S).join('\n');
   const typo = TYPOS.filter(([x]) => text.includes(x));
@@ -308,25 +338,30 @@ const maker = () => {
   return { cells, H, V, cell: (r1, c1, r2, c2, v = '', o = {}) => cells.push({ r1, c1, r2, c2, v: S(v), ...o }), h: (r, c1, c2, s) => H.push({ r, c1, c2, s }), v: (c, r1, r2, s) => V.push({ c, r1, r2, s }) };
 };
 
-// 1ページ目（原紙の「1回ver」「2回ver」）
+// 1ページ目（工事／原紙の「1回ver」「2回ver」）
 function firstSheet(b, by, L) {
-  const ver = L.ver, two = ver === 2, bottom = L.bottom, hd = two ? 14 : 10;
+  const ver = L.ver, two = ver === 2, kouji = L.form === 'kouji', bottom = L.bottom, hd = two ? 14 : 10;
   const { cells, H, V, cell, h, v } = maker();
-  const k = hkKokyaku(b), ws = hkWorkers(b, ver), days = hkDays(b);
+  const k = hkKokyaku(b), ws = hkWorkers(b, layKey(b)), days = hkDays(b);
 
   cell(1, 1, 2, 26, '作業報告書', { cls: 'ttl' });
   cell(1, 27, 1, 29, '発行日'); cell(1, 30, 1, 34, fmtDate(b.hakko), { x: { t: 'date', iso: S(b.hakko) } });
   cell(2, 27, 2, 29, '管理No'); cell(2, 30, 2, 34, hkKanriNo(b.kanriNo));
   cell(3, 1, 4, 4, '顧客/担当者'); cell(3, 5, 4, 21, kokyakuCell(k, 28), { cls: 'wrap', x: k.name && !k.tanto ? { t: 'onchu', name: k.name } : null });
-  cell(3, 22, 3, 26, 'ご確認印'); cell(4, 22, two ? 10 : 8, 26, '');
+  cell(3, 22, 3, 26, 'ご確認印'); cell(4, 22, two || kouji ? 10 : 8, 26, '');
   cell(3, 27, two ? 5 : 4, 28, '作成'); cell(3, 29, two ? 5 : 4, 34, '', { seal: by });
-  cell(5, 1, 6, 4, '設備名称'); cell(5, 5, 6, 21, toHan(S(b.setsubi).trim()), { cls: 'wrap' });
+  cell(5, 1, 6, 4, '設備名称'); const basho = toHan(S(b.basho).trim());
+  if (basho) { cell(5, 5, 5, 21, basho, { cls: 'fit' }); cell(6, 5, 6, 21, toHan(S(b.setsubi).trim()), { cls: 'fit' }); }   // 上の段：場所、下の段：メーカーと機種
+  else cell(5, 5, 6, 21, toHan(S(b.setsubi).trim()), { cls: 'wrap' });
   cell(two ? 6 : 5, 27, two ? 6 : 5, 34, '作業者');
-  LAY[ver].workers.forEach(([r, c], n) => cell(r, c, r, c + 3, ws[n] || '', { cls: 'fit' }));
+  LAY[layKey(b)].workers.forEach(([r, c], n) => cell(r, c, r, c + 3, ws[n] || '', { cls: 'fit' }));
   cell(7, 1, two ? 10 : 8, 4, '内容'); cell(7, 5, 8, 21, toHan(S(b.naiyo).trim()), { cls: 'wrap' });
   if (two) cell(9, 5, 10, 21, toHan(S(b.naiyo2).trim()), { cls: 'wrap' });
   cell(hd - (two ? 3 : 1), 1, hd, 4, '作業日');
-  days.forEach((d, n) => {
+  if (kouji) {
+    const o = { ui: true }, date = iso => ({ ...o, x: { t: 'date', iso } });
+    cell(9, 5, 10, 6, '開始：', o); cell(9, 7, 10, 11, fmtDate(b.date1), date(S(b.date1))); cell(9, 12, 10, 14, '～', o); cell(9, 15, 10, 16, '終了：', o); cell(9, 17, 10, 21, fmtDate(b.dateTo), date(S(b.dateTo)));
+  } else days.forEach((d, n) => {
     const r = hd - (two ? 3 : 1) + n * 2, o = { ui: true };
     cell(r, 5, r + 1, 9, fmtDate(d.date), { ...o, x: { t: 'date', iso: d.date } });
     cell(r, 10, r + 1, 11, '開始：', o); cell(r, 12, r + 1, 14, hkTime(d.start), { ...o, x: { t: 'time', min: toMin(d.start) } });
@@ -340,14 +375,15 @@ function firstSheet(b, by, L) {
   // 外枠：上・左・右・下とも太い実線（原紙は、作業者欄の右端が点線・上の表の外枠が細い線）
   h(2, 1, 34, 'M'); h(bottom, 1, 34, 'M'); v(0, 3, bottom, 'M'); v(34, 3, bottom, 'M');
   // 内側の線は、原紙のまま
-  h(4, 1, 21, 't'); h(3, 22, 26, 't'); h(6, 1, 21, 't');
+  h(4, 1, 21, 't'); h(3, 22, 26, 't'); h(6, 1, 21, 't'); if (basho) h(5, 5, 21, 't');
   if (two) { h(5, 27, 34, 't'); h(6, 27, 34, 't'); for (const r of [7, 8, 9]) h(r, 27, 34, 'd'); h(8, 5, 21, 'd'); h(10, 1, 34, 't'); h(12, 5, 34, 'd'); h(14, 1, 34, 't'); }
+  else if (kouji) { h(4, 27, 34, 't'); h(5, 27, 34, 't'); for (const r of [6, 7, 8, 9]) h(r, 27, 34, 'd'); h(8, 1, 21, 't'); h(10, 1, 34, 't'); }
   else { h(4, 27, 34, 't'); h(5, 27, 34, 't'); h(6, 27, 34, 'd'); h(7, 27, 34, 'd'); h(8, 1, 34, 't'); h(10, 1, 34, 't'); }
-  v(4, 3, hd, 't'); v(21, 3, hd, 't'); v(26, 3, two ? 10 : 8, 't'); v(28, 3, two ? 5 : 4, 't'); v(30, two ? 7 : 6, two ? 10 : 8, 'd'); v(9, hd - (two ? 3 : 1), hd, 'd');
+  v(4, 3, hd, 't'); v(21, 3, hd, 't'); v(26, 3, two || kouji ? 10 : 8, 't'); v(28, 3, two ? 5 : 4, 't'); v(30, two ? 7 : 6, two || kouji ? 10 : 8, 'd'); if (!kouji) v(9, hd - (two ? 3 : 1), hd, 'd');
   h(hd + 2, 1, 34, 'W');
   for (let r = hd + 3; r < bottom; r++) h(r, 1, 34, 'h');
   const rowPx = r => (!two && r >= 3 && r <= 10 ? 26.8 : ROW_PX);               // 原紙の行の高さ：18pt（1回ver の 3〜10 行目は 20.1pt）
-  return { ver, name: `${ver}回ver`, cls: `hk${ver}`, bottom, over: 0, scale: 1, layout: L, photos, by, cells, ...linesOf(H, V), rowPx };
+  return { ver, name: kouji ? '工事' : `${ver}回ver`, cls: `hk${ver}`, bottom, over: 0, scale: 1, layout: L, photos, by, cells, ...linesOf(H, V), rowPx };
 }
 
 // 2ページ目から：上に、題（何ページ目か）・発行日・管理No・顧客・設備名称・内容・作業日。その下に、詳細の続き。
@@ -359,9 +395,9 @@ function contSheet(b, L, pi) {
   cell(1, 27, 1, 29, '発行日'); cell(1, 30, 1, 34, fmtDate(b.hakko), { x: { t: 'date', iso: S(b.hakko) } });
   cell(2, 27, 2, 29, '管理No'); cell(2, 30, 2, 34, hkKanriNo(b.kanriNo));
   cell(3, 1, 3, 4, '顧客/担当者'); cell(3, 5, 3, 34, kokyakuCell(k, 50), { cls: 'wrap', x: k.name && !k.tanto ? { t: 'onchu', name: k.name } : null });
-  cell(4, 1, 4, 4, '設備名称'); cell(4, 5, 4, 34, toHan(S(b.setsubi).trim()), { cls: 'wrap' });
+  cell(4, 1, 4, 4, '設備名称'); cell(4, 5, 4, 34, setsubiLine(b), { cls: 'wrap' });
   cell(5, 1, 5, 4, '内容'); cell(5, 5, 5, 21, [b.naiyo, days.length > 1 ? b.naiyo2 : ''].map(x => toHan(S(x).trim())).filter(Boolean).join('　／　'), { cls: 'wrap' });
-  cell(5, 22, 5, 25, '作業日'); cell(5, 26, 5, 34, days.map(d => fmtDate(d.date)).filter(Boolean).join('、'), { cls: 'wrap' });
+  cell(5, 22, 5, 25, '作業日'); cell(5, 26, 5, 34, hkSpan(b), { cls: 'wrap' });
   cell(6, 1, 7, 34, '詳　　　細（続き）');
   const photos = detail(cell, L, pi);
   h(2, 1, 34, 'M'); h(bottom, 1, 34, 'M'); v(0, 3, bottom, 'M'); v(34, 3, bottom, 'M');
@@ -402,9 +438,9 @@ export function hkPartsSheet(site, doc, rev) {
   cell(1, 27, 1, 29, '発行日'); cell(1, 30, 1, 34, fmtDate(b.hakko), { x: { t: 'date', iso: S(b.hakko) } });
   cell(2, 27, 2, 29, '管理No'); cell(2, 30, 2, 34, hkKanriNo(b.kanriNo));
   cell(3, 1, 3, 4, '顧客/担当者'); cell(3, 5, 3, 34, kokyakuCell(k, 50), { cls: 'wrap' });
-  cell(4, 1, 4, 4, '設備名称'); cell(4, 5, 4, 34, toHan(S(b.setsubi).trim()), { cls: 'wrap' });
+  cell(4, 1, 4, 4, '設備名称'); cell(4, 5, 4, 34, setsubiLine(b), { cls: 'wrap' });
   cell(5, 1, 5, 4, '内容'); cell(5, 5, 5, 21, [b.naiyo, days.length > 1 ? b.naiyo2 : ''].map(x => toHan(S(x).trim())).filter(Boolean).join('　／　'), { cls: 'wrap' });
-  cell(5, 22, 5, 25, '作業日'); cell(5, 26, 5, 34, days.map(d => fmtDate(d.date)).filter(Boolean).join('、'), { cls: 'wrap' });
+  cell(5, 22, 5, 25, '作業日'); cell(5, 26, 5, 34, hkSpan(b), { cls: 'wrap' });
   for (const [label, c1, c2] of PARTS_COLS) cell(top, c1, top, c2, label);
   parts.forEach((p, n) => { for (const [, c1, c2, key] of PARTS_COLS) cell(top + 1 + n, c1, top + 1 + n, c2, key ? p[key] : String(n + 1), key ? { cls: key === 'qty' ? 'wrap' : 'wrap l' } : {}); });
   h(2, 1, 34, 'M'); h(bottom, 1, 34, 'M'); v(0, 3, bottom, 'M'); v(34, 3, bottom, 'M');   // 外枠は太い実線

@@ -1400,6 +1400,7 @@ if (part(4)) {
   await w.click('#view [data-act="docTpl"]');
   assert.match(await wd().locator('select').first().innerText(), /KYシート[\s\S]*作業報告書[\s\S]*作業完了報告書/);
   await wd().locator('select').first().selectOption('houkoku');
+  await wd().locator('[aria-label^="様式"]').selectOption('jikan');                       // 時刻・作業時間を出す様式（工事の様式は Ver1.65 の確認で見る）
   assert.match(await wd().locator('#hkKind').innerText(), /予定した工事・部品交換・調整[\s\S]*トラブル報告書[\s\S]*点検報告書/);   // 報告書の種類のちがい（最初に種類を決める）
   await wd().locator('input[type=date]').fill('2026-12-22');
   await wd().locator('.foot button', { hasText: '作る' }).click();
@@ -1417,10 +1418,10 @@ if (part(4)) {
   assert.equal(await fld('担当者').inputValue(), (await ws()).info.kyakuTanto);            // 現場情報の「顧客担当者」が入る
   await fld('担当者').fill('');
   await fld('設備名称').fill('サンプル製　スタッカークレーン 1号機');
-  await fld('内容（「対象').fill('地上盤タッチパネル　バックアップバッテリー交換');
+  await fld('内容（').fill('地上盤タッチパネル　バックアップバッテリー交換');
   await fld('開始').fill('12:00'); await fld('終了').fill('12:40');
   await fld('試運転').selectOption('した');
-  await fld('作業者').fill('現場 太郎\n協力 一郎');
+  await fld('作業者 1').fill('現場 太郎'); await fld('作業者 2').fill('協力 一郎');
   await fld('■ 作業内容').fill('地上盤タッチパネルの基盤とバックアップバッテリーを交換しました。');
   await fld('■ 作業結果').fill('電源ＯＮ／ＯＦＦにて、バッテリーエラーが出ないことを確認しました。');
   await fld('■ 備考').fill('経過観察の程お願い致します。');
@@ -1574,6 +1575,68 @@ if (part(4)) {
 }
 
 
+// ── Ver1.65：作業報告書の「工事」の様式（期間だけ）、書式の形の入力画面、引用（作業内容・使用部品・写真）──
+if (part(4)) {
+  const c = await browser.newContext({ viewport: { width: 1440, height: 900 }, acceptDownloads: true, locale: 'ja-JP', timezoneId: 'Asia/Tokyo' }), g = await c.newPage();
+  g.setDefaultTimeout(8000); g.on('pageerror', e => errors.push('v165: ' + e.message)); g.on('console', m => { if (m.type() === 'error') errors.push(m.text()); });
+  await g.goto(url); await g.waitForFunction(() => window.__sekou); await g.click('#side [data-act="sample"]');
+  await g.evaluate(async () => {
+    const { ctx } = window.__sekou, s = ctx.site, d0 = s.daily[0];
+    Object.assign(s.info, { kyakuTanto: '設備課　設備 次郎', maker: 'サンプル工業株式会社', kata: 'スタッカークレーン AB12' });
+    const D = (date, work, names) => ({ ...JSON.parse(JSON.stringify(d0)), id: 'd' + date, date, work, photos: [], prog: {}, workers: names.map(n => ({ ...d0.workers[0], id: n + date, name: n })) });
+    s.daily = [D('2026-12-26', '・工具類の受け取り（現地直送）\n・レール搬入（完了）\n・走行レール SR-30 2本 交換', ['現場 太郎', '協力 一郎']), D('2026-12-29', '・駆動側盤解線（90%）', ['現場 太郎', '施工 花子'])];
+    const v = document.createElement('canvas'); v.width = 400; v.height = 300; v.getContext('2d').fillRect(0, 0, 400, 300);
+    const f = await ctx.files.add(new File([await new Promise(r => v.toBlob(r))], 'p.png', { type: 'image/png' })); s.daily[0].photos.push({ id: f.id, name: 'p.png', cap: '搬入', w: 400, h: 300 }); ctx.save();
+  });
+  const wd = () => g.locator('.modal').last(), body = () => g.evaluate(() => JSON.parse(JSON.stringify(window.__sekou.ctx.site.docs.at(-1).cur.body))), press = t => wd().locator('.foot button', { hasText: t }).click(), vis = k => g.locator(`#hkSheet [aria-label^="${k}"]`).first();
+  await g.click('#tabs [data-tab="shiryo"]'); await g.click('#view [data-act="docTpl"]'); await wd().locator('select').first().selectOption('houkoku');
+  assert.equal(await wd().locator('[aria-label^="様式"]').inputValue(), 'kouji');                       // 新しく作るときは「工事」
+  await wd().locator('input[type=date]').nth(0).fill('2026-12-26'); await wd().locator('input[type=date]').nth(1).fill('2026-12-29'); await press('作る'); await g.waitForSelector('#hkSheet');
+  const b = await body();
+  // 期間の全部の日報から。会社名だけ・姓だけ・作業だけ（進み具合は付けない）
+  assert.deepEqual([b.date1, b.dateTo, b.kokyaku, b.tanto, b.setsubi, b.sagyosha, b.sagyo], ['2026-12-26', '2026-12-29', 'サンプル物流株式会社', '設備', 'サンプル工業製　スタッカークレーン(AB12)', '現場\n協力\n施工', '工具類の受け取り（現地直送）\nレール搬入\n走行レール SR-30 2本 交換\n駆動側盤解線']);
+  // 入力画面は、紙と同じ並び（左：顧客→設備→内容→作業日、右：発行日→管理No→作成→作業者、下：詳細）。時刻の欄は無い
+  const box = async k => vis(k).boundingBox(), [ko, se, na, da, ha, sg] = await Promise.all(['顧客', '設備名称（○○製', '内容（', '作業日', '発行日', '作業者 1'].map(box));
+  assert.ok(ko.y < se.y && se.y < na.y && na.y < da.y && ha.y < ko.y && ha.x > ko.x + 300 && sg.x > ko.x + 300 && sg.y > ko.y, JSON.stringify([ko, se, na, da, ha, sg]));
+  assert.equal(await g.locator('#hkSheet input[type=time]').count(), 0); assert.equal(await g.locator('#hkSheet [aria-label^="作業者 "]').count(), 10);
+  assert.doesNotMatch(await g.locator('#hkCheck').innerText(), /作業時間/);
+
+  // 引用：作業内容・使用部品・写真を選んで、まとめて入れる。始まっていない予定は出さない
+  await g.click('[data-act="hkQuoteAll"]'); await g.waitForSelector('#hkQuote');
+  const q = g.locator('#hkQuote'); assert.match(await q.innerText(), /日報 2026年12月26日[\s\S]*レール搬入[\s\S]*完了[\s\S]*もう入っています[\s\S]*月報 2026年12月[\s\S]*工程表[\s\S]*まだ始まっていない作業/);
+  await q.locator('.chk', { hasText: '従動側盤解線' }).locator('input').check();
+  await g.click('#hkQuoteTabs [data-k=parts]'); await g.locator('#hkQuoteParts tr', { hasText: 'SR-30' }).locator('input').check();
+  await g.fill('#hkQuotePaste', '品名\t型式\tメーカー\t数量\t備考\n車輪\tWH-250\tサンプル電機\t4\t'); await g.click('[data-act="hkQuotePasteRead"]');
+  await g.click('#hkQuoteTabs [data-k=photos]'); await g.locator('.pickcell img').first().waitFor(); await g.locator('.pickcell input').first().check();
+  assert.deepEqual(await g.locator('#hkQuoteTabs button').allInnerTexts(), ['作業内容（1）', '使用部品（2）', '写真（1）']);
+  await press('チェックしたものを入れる'); await g.waitForFunction(() => !document.querySelector('#hkQuote') && document.querySelector('#hkPhotos figure img'));
+  const b2 = await body();
+  assert.equal(b2.sagyo, b.sagyo + '\n従動側盤解線'); assert.deepEqual(b2.buhin.map(x => [x.name, x.kata, x.qty]), [['走行レール', 'SR-30', '2本'], ['車輪', 'WH-250', '4']]); assert.deepEqual(b2.photos.map(x => x.cap), ['搬入']);
+  assert.match(await vis('■ 作業内容').inputValue(), /従動側盤解線$/);                                  // 画面も書き換わる
+
+  // 印刷：期間だけ。時刻・作業時間・（完了）は出ない。Excel のシート名は「工事」
+  await press('印刷・PDF'); await g.waitForSelector('.modal .paper .hk img');
+  const t = (await wd().locator('.paper').innerText()).replace(/\s+/g, ' ');
+  for (const x of ['サンプル物流株式会社 御中／設備 様', 'サンプル工業製 スタッカークレーン(AB12)', '開始： 2026年12月26日 ～ 終了： 2026年12月29日', '現場', '施工', '状況写真① 搬入']) assert.ok(t.replace(/〜/g, '～').includes(x), `${x}：${t.slice(0, 400)}`);
+  assert.doesNotMatch(t, /作業時間|\d+時\d+分|完了）|90%/);
+  assert.deepEqual(await wd().locator('.paper td').evaluateAll(els => els.filter(e => e.textContent.trim() && e.scrollWidth > e.clientWidth + 1).map(e => e.textContent)), []);
+  await wd().locator('.head .x').click();
+  const [dl] = await Promise.all([g.waitForEvent('download', { timeout: 20000 }), press('Excel')]), xp = join(tmp, 'v165.xlsx'); await dl.saveAs(xp);
+  const wb = new (createRequire(import.meta.url)('exceljs').Workbook)(); await wb.xlsx.load(readFileSync(xp)); assert.equal(wb.worksheets[0].name, '工事'); assert.equal(wb.worksheets[0].getCell('E6').value, 'サンプル工業製　スタッカークレーン(AB12)');
+
+  // 様式の切り替え：時刻の欄が出る。戻しても、書いたものは残る
+  await g.click('#hkForm [data-k=jikan]'); await g.waitForSelector('#hkSheet input[type=time]'); assert.match(await g.locator('#hkCheck').innerText(), /作業時間が空欄/);
+  await g.click('#hkForm [data-k=kouji]'); await g.waitForFunction(() => !document.querySelector('#hkSheet input[type=time]')); assert.deepEqual(await body(), { ...b2, ...(await body()), sagyo: b2.sagyo, dateTo: '2026-12-29', basho: b2.basho });
+  // スマホの幅：縦に1列。横にはみ出さない
+  for (const width of [390, 360]) { await g.setViewportSize({ width, height: 800 }); const [sw, cw] = await wd().locator('.body').evaluate(e => [e.scrollWidth, e.clientWidth]); assert.ok(sw <= cw + 1, `${width}: ${sw}/${cw}`); }
+  await g.setViewportSize({ width: 1440, height: 900 });
+  // 前の版で作った作業報告書（様式の記録が無い・時刻がある）は、開いても様式を変えない
+  await press('閉じる'); await g.evaluate(() => { const x = window.__sekou.ctx.site.docs.at(-1).cur.body; delete x.yoshiki; x.start1 = '09:00'; x.end1 = '17:00'; });
+  await g.locator('#view table.docs tbody tr', { hasText: '作-001' }).first().locator('[data-act="docEdit"]').click(); await g.waitForSelector('#hkSheet input[type=time]'); assert.equal((await body()).yoshiki, 'jikan');
+  ok('作業報告書：工事の様式（期間だけ）、紙と同じ並びの入力画面、引用（作業内容・部品・写真）、様式の切り替え、前の版の資料は様式を変えない');
+  await c.close();
+}
+
 // ── Ver1.24：作業報告書の下書き（一括・1項目ずつ・メモから）、写真8枚、別紙「部品使用明細」（使用部品が5明細以上）──
 if (part(4)) {
   const JSZip = createRequire(import.meta.url)('jszip');
@@ -1595,6 +1658,7 @@ if (part(4)) {
   await w.click('#tabs [data-tab="shiryo"]');
   await w.click('#view [data-act="docTpl"]');
   await wd().locator('select').first().selectOption('houkoku');
+  await wd().locator('[aria-label^="様式"]').selectOption('jikan');
   await wd().locator('input[type=date]').fill('2026-12-26');
   await wd().locator('.foot button', { hasText: '作る' }).click();
   await w.waitForSelector('.docedit');
@@ -1615,7 +1679,7 @@ if (part(4)) {
   assert.equal(await fld('■ 作業内容').inputValue(), WORK);
   await wd().locator('[data-act="hkDraftOne"][data-k="sagyo"]').click();
   await toastHas(/下書きと同じです/);
-  await fld('内容（「対象').fill('手で書いた内容');
+  await fld('内容（').fill('手で書いた内容');
   await w.locator('.modal .docedit [data-act="hkDraftOne"][data-k="naiyo"]').click();
   await w.waitForFunction(() => /置き換えますか/.test([...document.querySelectorAll('.modal')].at(-1).textContent));
   assert.match(await wd().innerText(), /今：手で書いた内容[\s\S]*下書き：走行レール交換（1日目）/);
@@ -1626,7 +1690,7 @@ if (part(4)) {
   await toastHas(/入れられる内容がありません/);
 
   // 一括下書き：今の内容とちがう項目だけを並べる。チェックは、空の項目だけ
-  await fld('作業者').fill(''); await fld('担当者').fill('');
+  for (const n of [1, 2, 3]) await fld(`作業者 ${n}`).fill(''); await fld('担当者').fill('');
   await w.waitForFunction(() => { const x = window.__sekou.ctx.site.docs.at(-1).cur.body; return x.sagyosha === '' && x.tanto === ''; });
   await wd().locator('[data-act="hkDraftAll"]').click();
   await w.waitForSelector('#hkDraftList');
@@ -1638,7 +1702,7 @@ if (part(4)) {
   await w.waitForFunction(() => document.querySelectorAll('.modal').length === 1 && !document.querySelector('#hkDraftList'));
   b = await body();
   assert.equal(b.sagyosha, '現場 太郎\n施工 花子\n協力 一郎'); assert.ok(b.tanto); assert.equal(b.naiyo, '手で書いた内容');
-  assert.equal(await fld('作業者').inputValue(), '現場 太郎\n施工 花子\n協力 一郎');     // 画面も書き換わっている
+  assert.deepEqual(await Promise.all([1, 2, 3, 4].map(n => fld(`作業者 ${n}`).inputValue())), ['現場 太郎', '施工 花子', '協力 一郎', '']);     // 画面も書き換わっている
   await toastHas(/2 項目に、下書きを入れました/);
   // もう入れるものが無い（「内容」だけがちがう）：チェックを付けなければ、入らない
   await wd().locator('[data-act="hkDraftAll"]').click();
