@@ -1,7 +1,7 @@
 // 工程表：作業の表とガント、備考、入場人数、取り込み、出力
 import { h, clear, tableEdit, confirmDlg, dialog, toast, preview } from './ui.js';
 import { importTable } from './importer.js';
-import { newSchedule, newTask, taskStatus, actualRange, noActual, actualFromPlan, fillActual, dayKind, dayName, isMilestone, validDate, scheduleDays, scheduleWarnings, scheduleFileName, importTasks, TASK_TARGETS, readGanttExtras, applyGanttExtras, baseDate, pickedBase, setBase, sortTasks, dragDates } from '../core/schedule.js';
+import { newSchedule, newTask, taskStatus, actualRange, noActual, actualFromPlan, fillActual, dayKind, dayName, isMilestone, validDate, scheduleDays, scheduleWarnings, scheduleFileName, importTasks, compareTasks, TASK_TARGETS, readGanttExtras, applyGanttExtras, baseDate, pickedBase, setBase, sortTasks, dragDates } from '../core/schedule.js';
 import { ganttTable, scheduleHtml, kpiHtml, ganttLegend } from '../core/report.js';
 import { scheduleWorkbook } from '../core/xlsx.js';
 import { scheduleXl } from '../core/report_xlsx.js';
@@ -187,7 +187,7 @@ export function render(root, ctx) {
   // Excel：1日刻みは「施工管理工程表」の様式（作成者の印つき）。時間刻みは、印刷・PDF と同じ見た目（2枚目に、取り込み用の表）
   const toXlsx = async () => { const xl = scheduleXl(site, s); return ctx.xlsx(scheduleFileName(site, s), xl ? await reportWorkbook(xl) : scheduleWorkbook(site, s, { seal: await sealPng(String(s.author || '').trim() || site.info.tanto) })); };
   const doImport = () => importTable({
-    title: '工程表の取り込み', targets: TASK_TARGETS, note: IMPORT_NOTE,
+    title: '工程表の取り込み', targets: TASK_TARGETS, note: IMPORT_NOTE, have: s.tasks.length, compare: recs => compareTasks(s, recs),
     countOf: recs => { const t = newSchedule('', s.unit); return importTasks(t, recs, 'replace'); },
     onDone: (recs, mode, src) => {
       // 作業が1件も読めない表（シート・列の対応の選び間違い）は取り込まない。置き換えると、いまの作業と、日報に入れた進捗率が消えてしまう
@@ -198,7 +198,8 @@ export function render(root, ctx) {
       const x = readGanttExtras(src.sheets, src.si, src.head);
       applyGanttExtras(site, s, x, fresh ? 'replace' : mode);
       touch(); ctx.refreshTop?.(); ctx.render();
-      toast(x.isGantt ? `${n} 件の作業を取り込みました（実績人員・天候 ${x.crew.length} 日、休工日 ${x.holidays.length} 日）。` : `${n} 件の作業を取り込みました。`);
+      if (mode === 'new' && !n) toast('いまの工程表に無い作業は、ありませんでした（作業は足していません）。');
+      else toast(x.isGantt ? `${n} 件の作業を取り込みました（実績人員・天候 ${x.crew.length} 日、休工日 ${x.holidays.length} 日）。` : `${n} 件の作業を取り込みました。`);
     }
   });
   const gantt = h('div', { class: 'paper land rp', id: 'gantt' });

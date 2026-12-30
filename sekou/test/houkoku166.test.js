@@ -110,6 +110,6 @@ test('区分：部品表（結合したセル）・部品使用明細の表・�
   // メモ・頼み文
   assert.equal(HD.hkMemo('■ 部品使用明細：\nセンサー／AB-1／サンプル電機／6／予備／昇降部', '2026-12-30').values.buhin[0].kubun, '昇降部');
   assert.match(HD.HK_MEMO_FORMAT, /備考／区分/); assert.match(JSON.stringify(hkPrompt(s, body({ buhin: PARTS }), '')), /昇降部/);
-  // 4明細まで（詳細に並べる）でも、区分が出る
-  assert.match(HK.hkSections(body({ buhin: PARTS.slice(0, 1) })).at(-1).items[0].lines[0], /^昇降部　部品1　／/);
+  // 1明細でも、表に区分が出る（Ver1.67）
+  assert.ok(HK.hkSheets(newSite(), { cur: { body: body({ buhin: PARTS.slice(0, 1) }) } })[0].cells.some(x => x.v === '昇降部'));
 });

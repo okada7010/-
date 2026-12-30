@@ -9,7 +9,7 @@
 //   ・1行は全角45文字まで（長い文は、句読点などの切れ目で次の行へ送る）。英数字は半角
 //   ・外枠（3行目〜最終行）は、上・左・右・下とも太い実線。内側の線（作業者欄の点線など）は原紙のまま
 //   ・写真は、詳細の下に2枚1組（8枚まで）。見出しの下に細い線の枠を置き、その中に入れる（大きさは全部同じ）。枚数が奇数なら、空いた枠に斜線を引く。最後の枠の下に1行あける
-//   ・使用部品が5明細以上のときは、最後のページの下に表「部品使用明細」（区分・名称・型式・メーカー・数量・備考）を付ける（2026年12月30日の見本。それまでは別紙）
+//   ・使用部品は1つでも、最後のページの下に表「部品使用明細」（区分・名称・型式・メーカー・数量・備考）を付ける（2026年12月30日の見本。それまでは別紙）
 //   ・2ページ目から：上に題・発行日・管理No、その下に「詳細」。写真・写真の下の文・部品使用明細が続く。押印欄・顧客などは1ページ目だけ（同上）
 //   ・ページの下に、ページの番号と会社名
 //   ・印刷は A4 縦・70%。原紙のマス（列 27px・行 24px）を、そのまま 0.7 倍して出す
@@ -20,7 +20,7 @@ import { keepWhole } from './nobreak.js';
 
 export const HK_COLS = 34, COL_PX = 27, ROW_PX = 24;
 export const HK_PHOTO_MAX = 8;
-export const HK_BESSHI_MIN = 5;                                                // 使用部品がこの数以上なら、表「部品使用明細」にする
+const PART_ROWS = 6, PART_ZOOM = 0.7;                                           // 部品使用明細：欄の字は 0.7 倍まで縮める。それでも入らなければ、折り返して行を増やす（6行まで）
 export const HK_SHIME = '試運転にて正常動作を確認した為、作業完了としております。';
 // 原紙の行：top〜bottom が詳細、photo が写真の始まり（文が短いとき）、workers が作業者の欄（行・列）
 const LAY = {
@@ -161,10 +161,8 @@ export function hkSections(b) {
   if (b?.shiunten === 'した' && !S(b?.kekka).includes('試運転にて正常動作を確認')) kekka.push({ sub: false, lines: [HK_SHIME] }); // 試運転をしたときだけ、この文で締める
   add('作業結果', kekka);
   add('備考', itemsOf(b?.biko));
-  const parts = hkParts(b);
-  add('使用部品', parts.length >= HK_BESSHI_MIN
-    ? [{ sub: false, lines: [partsRef(parts.length)] }]
-    : parts.map(p => ({ sub: false, lines: wrapZen([[p.kubun, p.name].filter(Boolean).join('　'), ...[['型式', p.kata], ['メーカー', p.maker], ['数量', p.qty], ['備考', p.biko]].filter(([, v]) => v).map(([k, v]) => `${k}：${v}`)].filter(Boolean).join('　／　')) })));
+  const n = hkParts(b).length;                                                 // 使用部品は、1明細でも、ページの下の表「部品使用明細」にする（2026年12月30日の指示）
+  add('使用部品', n ? [{ sub: false, lines: [partsRef(n)] }] : []);
   return secs;
 }
 
@@ -178,7 +176,7 @@ const shitaLines = b => S(b?.shita).split(/\r?\n/).map(x => toHan(x.trim())).fil
 //   rows：[{ p（ページ。0 から）, r（行）, kind：head 見出し／sub 号機などの見出し／item 文の1行目／cont 続きの行／note「次ページへ続く」, text }]
 //   photo：{ rows（枠の行数）, same（同じ縦横比にそろえたか）, base（そろえた縦横比）, cropped（端を切ったか）,
 //            list：[{ id, cap, p（ページ）, row（見出しの行。枠はその下）, col（枠の左端の列）, w, h（px）}]。奇数枚のときは、最後に空の枠 { id: '' } }
-//   parts：[{ p, row（題の行）, items, more（2つに分けた続き）}]
+//   parts：[{ p, row（題の行）, items（rows：その明細の行数）, more（2つに分けた続き）}]
 //   warns：確かめること　notes：知らせ（ページを分けた、など）
 // 文の区切り方（2026年12月26日の指示）：ページは、項目（■見出しのまとまり）の区切りで替える。
 //   ・次の項目が、ページの残りに入りきらない → 項目の手前で区切る（項目の途中では分けない）
@@ -226,7 +224,7 @@ export function hkLayout(b, photos = b?.photos) {
   }
   // ここから下（写真・写真の下の文・部品使用明細）は、枠の行数と始まりの行を変えて試し、ページの数がいちばん少なく、写真がいちばん大きいものにする
   let last = '';
-  const parts = hkParts(b), table = parts.length >= HK_BESSHI_MIN ? parts.map(x => ({ ...x, kubun: last = x.kubun || last })) : [], under = shitaLines(b), pairs = Math.ceil(ph.length / 2), p0 = p, r0 = r;
+  const parts = hkParts(b), cols = partCols(kubunOf(parts)), table = parts.map(x => ({ ...x, kubun: last = x.kubun || last, rows: Math.min(PART_ROWS, partLines(x, cols)) })), under = shitaLines(b), pairs = Math.ceil(ph.length / 2), p0 = p, r0 = r;
   const rs = ph.map(ratioOf).sort((x, y) => x - y), base = rs[Math.floor(rs.length / 2)];
   const same = rs.every(x => Math.min(x, base) / Math.max(x, base) >= 0.88);     // 近い縦横比なら、端を少し切ってそろえる（引き伸ばさない）
   const full = Math.min(BOX.max * ROW_PX - 6, ...(same ? [base] : rs).filter(Boolean).map(x => BOX_W / x));   // 枠の幅いっぱいに置いたときの高さ
@@ -239,8 +237,13 @@ export function hkLayout(b, photos = b?.photos) {
     for (const text of under) { if (y > bottomOf(q)) turn(); foot.push({ p: q, r: y++, kind: 'sub', text }); }
     if (under.length) y++;
     if (table.length) {
-      if (y + table.length + 1 <= bottomOf(q)) tables.push({ p: q, row: bottomOf(q) - table.length - 1, items: table });   // ページのいちばん下に付ける
-      else for (let n = 0, cap = CONT.bottom - CONT.top - 1; n < table.length; n += cap) { turn(); tables.push({ p: q, row: CONT.top, items: table.slice(n, n + cap), more: n > 0 }); }
+      const all = rowsOf(table), cap = CONT.bottom - CONT.top - 1;
+      if (y + all + 1 <= bottomOf(q)) tables.push({ p: q, row: bottomOf(q) - all - 1, items: table });   // ページのいちばん下に付ける
+      else for (let n = 0; n < table.length;) {
+        let e = n + 1;
+        while (e < table.length && rowsOf(table.slice(n, e + 1)) <= cap) e++;
+        turn(); tables.push({ p: q, row: CONT.top, items: table.slice(n, e), more: n > 0 }); n = e;
+      }
     }
     return { box, at, foot, tables, last: q };
   };
@@ -316,9 +319,9 @@ export function hkChecks(b, by = '') {
   for (const x of L.warns) add('warn', x);
   for (const x of L.notes) add('info', x);
   if (L.parts.length) {
-    add('info', `使用部品が ${hkParts(b).length} 明細あります。${HK_BESSHI_MIN} 明細以上のため、詳細には並べず、${L.parts[0].p + 1}ページ目${L.pages[L.parts[0].p].bottom === L.parts[0].row + L.parts[0].items.length + 1 ? 'の下' : ''}に表「部品使用明細」を付けます。`);
+    add('info', `使用部品が ${hkParts(b).length} 明細あります。詳細には並べず、${L.parts[0].p + 1}ページ目${L.pages[L.parts[0].p].bottom === L.parts[0].row + rowsOf(L.parts[0].items) + 1 ? 'の下' : ''}に表「部品使用明細」を付けます。`);
     const cols = partCols(kubunOf(hkParts(b)));
-    hkParts(b).forEach((part, n) => { for (const [label, c1, c2, key] of cols) if (zenWidth(part[key]) > fitMax(c2 - c1 + 1)) add('warn', `部品使用明細の ${n + 1} 行目の「${label}」が長く、字を小さくしても欄に入りきりません（全角${fitMax(c2 - c1 + 1)}文字まで）。`); });
+    hkParts(b).forEach((part, n) => { for (const [label, c1, c2, key] of cols) if (cellLines(part[key], c2 - c1 + 1) > PART_ROWS) add('warn', `部品使用明細の ${n + 1} 行目の「${label}」が長く、折り返しても欄に入りきりません（${PART_ROWS}行、全角${Math.floor(zenRoom(c2 - c1 + 1)) * PART_ROWS}文字くらいまで）。`); });
   }
   const caps = (Array.isArray(b?.photos) ? b.photos : []).filter(p => p && p.id).slice(0, HK_PHOTO_MAX);
   if (caps.some(p => !S(p.cap).trim())) add('warn', '説明の入っていない写真があります（「作業前」「新旧部品」「作業後」のように入れます）。');
@@ -338,7 +341,7 @@ const maker = () => {
 function detail(K, L, pi, from) {
   const { cell, h, v } = K, bottom = L.pages[pi].bottom, line = L.form === 'kouji' ? 't' : 'h', tables = L.parts.filter(x => x.p === pi);
   h(2, 1, 34, 'M'); h(bottom, 1, 34, 'M'); v(0, 3, bottom, 'M'); v(34, 3, bottom, 'M');   // 外枠：上・左・右・下とも太い実線
-  for (let r = from; r < bottom; r++) if (!tables.some(t => r >= t.row && r <= t.row + t.items.length + 1)) h(r, 1, 34, line);
+  for (let r = from; r < bottom; r++) if (!tables.some(t => r >= t.row && r <= t.row + rowsOf(t.items) + 1)) h(r, 1, 34, line);
   for (const row of L.rows.filter(x => x.p === pi)) {
     if (row.kind === 'head') { cell(row.r, 2, row.r, 2, '■'); cell(row.r, 3, row.r, 34, row.text, { cls: 'l' }); }
     else if (row.kind === 'sub') cell(row.r, 3, row.r, 34, row.text, { cls: 'l' });
@@ -359,16 +362,22 @@ function detail(K, L, pi, from) {
 // 表「部品使用明細」：題 → 見出し（種別・メーカー・数量・備考）→ 明細。区分が同じ行は、左の欄を1つにまとめる（区分の空欄は、上の行と同じ）。区分を1つも書いていなければ、区分の欄を作らない
 const partCols = kubun => [['名称', kubun ? 4 : 1, 10, 'name'], ['型式', 11, 20, 'kata'], ['メーカー', 21, 24, 'maker'], ['数量', 25, 27, 'qty'], ['備考', 28, 34, 'biko']];
 const kubunOf = list => list.some(p => p.kubun);
+// 欄の行数：0.7 倍までの字で1行に入れば 1。入らなければ、もとの大きさの字で折り返した行の数
+const cellLines = (text, cols) => (zenWidth(text) * PART_ZOOM <= zenRoom(cols) ? 1 : wrapZen(text, Math.floor(zenRoom(cols))).length);
+const partLines = (p, cols) => Math.max(...cols.map(([, c1, c2, k]) => cellLines(p[k], c2 - c1 + 1)));
+const rowsOf = items => items.reduce((n, p) => n + p.rows, 0);
 function partsTable({ cell, h, v }, { row, items, more }) {
-  const top = row + 2, last = row + 1 + items.length, kubun = kubunOf(items);
+  const top = row + 2, last = row + 1 + rowsOf(items), kubun = kubunOf(items);
   cell(row, 1, row, 34, `部品使用明細${more ? '（続き）' : ''}`);
   for (const [t, c1, c2] of [['種別', 1, 20], ['メーカー', 21, 24], ['数量', 25, 27], ['備考', 28, 34]]) cell(row + 1, c1, row + 1, c2, t);
   h(row - 1, 1, 34, 'M'); h(row, 1, 34, 't'); h(row + 1, 1, 34, 'W');
-  items.forEach((p, n) => { for (const [, c1, c2, k] of partCols(kubun)) cell(top + n, c1, top + n, c2, p[k], { cls: 'fit' }); h(top + n, kubun ? 4 : 1, 34, 't'); });
+  const at = items.map((_, n) => top + rowsOf(items.slice(0, n)));               // 明細の始まりの行
+  items.forEach((p, n) => { const e = at[n] + p.rows - 1; for (const [, c1, c2, k] of partCols(kubun)) cell(at[n], c1, e, c2, p[k], { cls: cellLines(p[k], c2 - c1 + 1) > 1 ? 'wrap' : 'fit' }); h(e, kubun ? 4 : 1, 34, 't'); });
   if (kubun) for (let n = 0; n < items.length;) {
     let e = n;
     while (e + 1 < items.length && items[e + 1].kubun === items[n].kubun) e++;
-    cell(top + n, 1, top + e, 3, items[n].kubun, { cls: e > n && zenWidth(items[n].kubun) > 5 ? 'wrap' : 'fit' }); h(top + e, 1, 34, 't');
+    const end = at[e] + items[e].rows - 1;
+    cell(at[n], 1, end, 3, items[n].kubun, { cls: end > at[n] && zenWidth(items[n].kubun) > 5 ? 'wrap' : 'fit' }); h(end, 1, 34, 't');
     n = e + 1;
   }
   for (const c of [20, 24, 27]) v(c, row + 1, last, 't');
@@ -498,7 +507,7 @@ function gridHtml(sh, opt = {}) {
   };
   const td = x => {
     const cls = [x.cls, bc('bb', sh.hline(x.r2, x.c1)), bc('br', sh.vline(x.c2, x.r1)), x.c1 === 1 ? bc('bl', sh.vline(0, x.r1)) : '', x.r1 === 1 ? bc('bt', sh.hline(0, x.c1)) : ''].filter(Boolean).join(' ');
-    const inner = x.seal != null ? sealSvg(x.seal) : x.photo ? picture(x.photo) : /\bwrap\b/.test(x.cls || '') ? `<div>${esc(x.v)}</div>` : esc(x.v);
+    const inner = x.seal != null ? sealSvg(x.seal) : x.photo ? picture(x.photo) : /\bwrap\b/.test(x.cls || '') ? `<div${x.r2 > x.r1 + 1 ? ` style="max-height:${+((x.r2 - x.r1 + 1) * 1.5).toFixed(1)}em"` : ''}>${esc(x.v)}</div>` : esc(x.v);
     const z = /\bfit\b/.test(x.cls || '') ? fitZoom(x.v, x.c2 - x.c1 + 1) : 1;
     return `<td${cls ? ` class="${cls}"` : ''}${z < 1 ? ` style="font-size:${+(7.7 * z).toFixed(3)}pt"` : ''}${x.r2 > x.r1 ? ` rowspan="${x.r2 - x.r1 + 1}"` : ''}${x.c2 > x.c1 ? ` colspan="${x.c2 - x.c1 + 1}"` : ''}>${inner}</td>`;
   };

@@ -97,7 +97,7 @@ export const TEMPLATES = {
   },
   // 作業報告書は、社内の統一フォーマット（原紙の 1回ver／2回ver）で出す（1ページ。入りきらないときは、2ページ目に続ける。houkoku.js / houkoku_xlsx.js）。作り方は「作業報告書ルール」
   houkoku: {
-    name: '作業報告書', type: '作業報告書', photos: true,   // 行が多ければ、項目の区切りで2ページ目に続く（houkoku.js）。使用部品が5明細以上なら、最後のページに表「部品使用明細」が付く
+    name: '作業報告書', type: '作業報告書', photos: true,   // 行が多ければ、項目の区切りで2ページ目に続く（houkoku.js）。使用部品があれば、最後のページに表「部品使用明細」が付く
     fields: [
       { k: 'hakko', label: '発行日（作成した日。作業日より前にしない）', type: 'date' }, { k: 'kanriNo', label: '管理No（分からなければ空欄）', ph: '例：E26-001' },
       { k: 'kokyaku', label: '顧客（会社名だけ。「御中」は自動で付く）', ph: '例：○○株式会社' }, { k: 'tanto', label: '担当者（姓だけ。「様」は自動で付く）', ph: '例：山田' },
@@ -112,7 +112,7 @@ export const TEMPLATES = {
       { k: 'kekka', label: '■ 作業結果（確認した方法と結果）', type: 'area', ph: '例：電源ON/OFFにて、バッテリーエラーが出ないことを確認しました。' },
       { k: 'biko', label: '■ 備考（経過観察、撤去品の扱い、追加の推奨など。あるときだけ）', type: 'area', ph: '例：経過観察の程お願い致します。' },
       { k: 'shita', label: '写真の下の文（撤去品の扱いなど。「※」は自動で付く。あるときだけ）', type: 'area', ph: '例：撤去品については、緊急予備品として保管願います。' },
-      { k: 'buhin', label: '部品使用明細（使っていなければ、空のまま。5明細以上は、最後のページの下の表になる）', type: 'table', cols: [{ k: 'kubun', label: '区分', w: 100, ph: '例：走行部' }, { k: 'name', label: '品名', w: 190 }, { k: 'kata', label: '型式', w: 170 }, { k: 'maker', label: 'メーカー', w: 130 }, { k: 'qty', label: '数量', w: 70 }, { k: 'biko', label: '備考', w: 150 }] }
+      { k: 'buhin', label: '部品使用明細（使っていなければ、空のまま。1つでも、最後のページの下の表になる）', type: 'table', cols: [{ k: 'kubun', label: '区分', w: 100, ph: '例：走行部' }, { k: 'name', label: '品名', w: 190 }, { k: 'kata', label: '型式', w: 170 }, { k: 'maker', label: 'メーカー', w: 130 }, { k: 'qty', label: '数量', w: 70 }, { k: 'biko', label: '備考', w: 150 }] }
     ]
   },
   kanryo: {

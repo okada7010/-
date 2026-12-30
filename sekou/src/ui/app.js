@@ -7,6 +7,8 @@ import { uid, today, safeName, clone } from '../core/util.js';
 import { fileIdsOf, fileRefs } from '../core/docs.js';
 import { packSite, unpackAny, packAll, siteFromJson, zipNameOf } from '../core/archive.js';
 import { createSaver } from '../core/saver.js';
+import { mergePlan, applyMerge, pickSite } from '../core/merge.js';
+import { mergeDlg } from './merge.js';
 import { adoptDailyMarks, pruneDailyProgress } from '../core/link.js';
 import { toBuffer } from '../core/xlsx.js';
 import { sampleSite } from '../core/sample.js';
@@ -90,6 +92,7 @@ const ctx = {
   // 別の現場を開いて、その画面を出す
   openSite(id, k, ui) { saveNow(); resetBase(); store.cur = id; tab = k; ctx.ui = { ...ui }; ctx.saveApp(); renderAll(); view().scrollTop = 0; },
   addSite(s) { pushSite(s); },
+  pickMissing: (kinds, what) => pickMissing(kinds, what),
   copy: t => copyText(t),
   report() { reportDlg(); },
   out() { outDlg(ctx, saveLock); },
@@ -452,21 +455,30 @@ const keepOld = s => { undo.open(s); undo.note(s); undo.cut(s.id); };
 const lostNote = a => (a.length ? `取り込んだファイルのうち ${a.length} 件は、壊れていて読めませんでした：${a.slice(0, 3).join('、')}` : '');
 
 // 全部の現場のファイルを開く：同じ現場は、ファイルの内容で置き換える。ファイルに無い現場は、そのまま残す
+// （「無いものだけを足す」を選ぶと、同じ現場は置き換えず、いまの内容を残して、無いものだけを足す）
 async function openAll(items, failed = [], app = {}) {
   const same = items.filter(it => store.sites.some(x => x.id === it.site.id)).length;
   const msg = `全部の現場のファイルです（${items.length} 現場）。`
     + (failed.length ? `\nほかに ${failed.length} 現場は、壊れていて読めません（読める現場だけを読み込みます）。` : '')
-    + (same ? `\nこのうち ${same} 現場は、すでにこのブラウザにあります。その現場は、いまの内容を、ファイルの内容で置き換えます。` : '')
+    + (same ? `\nこのうち ${same} 現場は、すでにこのブラウザにあります。「無いものだけを足す」は、いまの内容を残して、いまの現場に無い日報・作業・TODO・図面などだけを足します。「置き換えて読み込む」は、その現場のいまの内容を消して、ファイルの内容にします。` : '')
     + '\nファイルに入っていない現場は、そのまま残ります。設定は、この PC でまだ決めていないものだけ入ります。';
-  if (!await confirmDlg(msg, '読み込む', same > 0)) return;
-  let n = 0;
+  const how = !same ? (await confirmDlg(msg, '読み込む') ? 'put' : '') : await new Promise(ok => {
+    dialog({ title: '全部の現場のファイル', closable: false, body: h('p', { class: 'msg' }, msg), buttons: [{ label: 'やめる', onClick: () => ok('') }, { label: '置き換えて読み込む', danger: true, onClick: () => ok('put') }, { label: '無いものだけを足す', primary: true, onClick: () => ok('merge') }] });
+  });
+  if (!how) return;
+  let n = 0, more = 0;
   const drop = [];
   try {
     for (const { site, files } of items) {
       tidy(site);
       // 先に新しいファイルを書いてから、要らなくなったものだけを消す（途中で失敗しても、元の現場が残る）
-      for (const f of files) await db.putFile(f.id, new Blob([f.data]));
       const k = store.sites.findIndex(x => x.id === site.id);
+      if (k >= 0 && how === 'merge') {
+        const cur = store.sites[k], picks = mergePlan(cur, site).rows.filter(r => r.on);
+        if (picks.length) { keepOld(cur); for (const f of files) if (!await db.getFile(f.id)) await db.putFile(f.id, new Blob([f.data])); applyMerge(cur, site, picks); ctx.mark([cur]); more += picks.length; }
+        n++; continue;
+      }
+      for (const f of files) await db.putFile(f.id, new Blob([f.data]));
       if (k >= 0) {
         keepOld(store.sites[k]); drop.push(...fileIdsOf(store.sites[k]));
         store.sites[k] = site; ctx.mark([site]);   // 置き換えも「元に戻す」で戻せる。あとの変更と混ざらない
@@ -480,7 +492,7 @@ async function openAll(items, failed = [], app = {}) {
   tab = 'home'; ctx.ui = {};
   renderAll(); view().scrollTop = 0;
   if (!await saveThenDrop(drop)) toast(`${n} 現場を画面に読み込みましたが、${NOT_SAVED}`, 'err');
-  else if (n === items.length) { const lost = items.flatMap(x => x.lost || []); toast((failed.length ? `${n} 現場を読み込みました（${failed.length} 現場は、壊れていて読めませんでした）。` : `${n} 現場を読み込みました。`) + lostNote(lost), failed.length || lost.length ? 'err' : undefined); }
+  else if (n === items.length) { const lost = items.flatMap(x => x.lost || []); toast((failed.length ? `${n} 現場を読み込みました（${failed.length} 現場は、壊れていて読めませんでした）。` : `${n} 現場を読み込みました。`) + (how === 'merge' ? `もうある現場には、無いもの ${more} 件を足しました。` : '') + lostNote(lost), failed.length || lost.length ? 'err' : undefined); }
 }
 
 const saveSite = saveLock(async () => {
@@ -554,9 +566,22 @@ async function openSite() {
     dialog({
       title: '同じ現場があります',
       body: h('p', { class: 'msg' }, `この現場「${siteLabel(site)}」は、すでにこのブラウザにあります。どうしますか。`),
-      buttons: [{ label: 'やめる' }, { label: '別の現場として追加する', onClick: () => put(true) }, { label: 'いまの内容を、読み込んだ内容で置き換える', danger: true, onClick: () => put(false) }]
+      buttons: [{ label: 'やめる' }, { label: '別の現場として追加する', onClick: () => put(true) }, { label: 'いまの内容を、読み込んだ内容で置き換える', danger: true, onClick: () => put(false) },
+        { label: '照合して、無いものだけを足す', primary: true, onClick: () => { store.cur = site.id; ctx.ui = {}; renderAll(); mergeDlg(ctx, ctx.site, site, files, { done: () => renderAll() }); } }]
     });
   } else await put(false);
+}
+
+// 保存した現場ファイルから、いまの現場に無い日報だけを足す（日報の画面のボタン）
+async function pickMissing(kinds, what) {
+  const [file] = await pickFiles('.zip,.json');
+  if (!file) return;
+  let items;
+  try { items = /\.json$/i.test(file.name) ? [{ site: siteFromJson(await file.text()), files: [] }] : (await unpackAny(await file.arrayBuffer())).items; }
+  catch (e) { toast(e.message || 'ファイルを読めませんでした。', 'err'); return; }
+  const from = pickSite(ctx.site, items.map(x => x.site));
+  if (!from) { toast('このファイルに、いまの現場が見つかりません。別のファイルを選んでください。', 'err'); return; }
+  mergeDlg(ctx, ctx.site, tidy(from), items.find(x => x.site === from).files, { kinds, what, done: () => renderAll() });
 }
 
 async function boot() {

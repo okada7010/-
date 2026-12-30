@@ -1,4 +1,4 @@
-// 表（Excel・CSV）の取り込み：ファイルを選ぶ → シートと見出しの行を確かめる → 列の対応を選ぶ → 追加か置き換え
+// 表（Excel・CSV）の取り込み：ファイルを選ぶ → シートと見出しの行を確かめる → 列の対応を選ぶ → 照合して無いものだけ追加・全部追加・置き換え
 import { h, clear, dialog, pickFiles, toast } from './ui.js';
 import { parseCSV, findHeaderRow, guessMapping, mapRows } from '../core/table.js';
 import { readWorkbook } from '../core/xlsx.js';
@@ -20,8 +20,9 @@ export async function readTableFile(file) {
 
 const colName = i => { let s = ''; for (let n = i; n >= 0; n = Math.floor(n / 26) - 1) s = String.fromCharCode(65 + n % 26) + s; return s; };
 
+// have：いまある件数　compare(recs)：いまの内容との照合 { fresh: [無いもの], diff: [あるが中身が違うもの], same: 同じものの数 }
 // countOf(recs)：実際に取り込まれる件数（見出しの行などを除いた数）を返す。なければ行の数
-export async function importTable({ title, targets, onDone, note, countOf }) {
+export async function importTable({ title, targets, onDone, note, countOf, have = 0, compare }) {
   const [file] = await pickFiles('.xlsx,.csv');
   if (!file) return;
   let sheets;
@@ -36,16 +37,26 @@ export async function importTable({ title, targets, onDone, note, countOf }) {
   if (own >= 0 && score(sheets[own]) > 0) si = own;
   let head = findHeaderRow(sheets[si].rows, targets);
   let map = guessMapping(sheets[si].rows[head] || [], targets);
-  let mode = 'add';
+  let mode = have && compare ? 'new' : 'add';   // もう入っているときは、照合して、無いものだけを足す
   const body = h('div', { class: 'imp' });
+  const pick = (v, label) => h('label', {}, h('input', { type: 'radio', name: 'impMode', value: v, checked: mode === v, onchange: () => { mode = v; draw(); } }), ` ${label}`);
+  const list = (cap, xs) => (xs.length ? h('div', {}, h('b', { class: 'cap' }, cap), h('ul', {}, xs.map(x => h('li', {}, x)))) : null);
+  const diffBox = c => h('div', { id: 'impDiff', class: 'matchbox' },
+    h('p', { class: 'msg' }, `照合の結果：追加する ${c.fresh.length} 件　／　もうある ${c.same + c.diff.length} 件（取り込みません。いまの内容のまま）`),
+    list('追加するもの', c.fresh), list('もうあるが、日付が違うもの（いまの日付のまま）', c.diff));
 
   function draw() {
     clear(body);
     const rows = sheets[si].rows, hdr = rows[head] || [];
     const width = Math.max(...rows.slice(0, 200).map(r => r.length), 1);
     const recs = mapRows(rows, head, map);
-    body.append(
+    body.append(...[
       h('p', { class: 'msg' }, `「${file.name}」を読みました。列の対応を確かめてください。`, note ? h('br') : null, note || null),
+      h('div', { class: 'radios' },
+        have && compare ? pick('new', '照合して、無いものだけを追加する') : null,
+        pick('add', have && compare ? '照合しないで、全部を追加する' : 'いまの内容に追加する'),
+        pick('replace', 'いまの内容を消して、置き換える')),
+      have && compare && mode === 'new' ? diffBox(compare(recs)) : null,
       h('div', { class: 'form' },
         h('label', { class: 'fld' }, h('span', { class: 'cap' }, 'シート'),
           h('select', { onchange: e => { si = +e.target.value; head = findHeaderRow(sheets[si].rows, targets); map = guessMapping(sheets[si].rows[head] || [], targets); draw(); } },
@@ -58,13 +69,10 @@ export async function importTable({ title, targets, onDone, note, countOf }) {
           h('td', {}, h('select', { 'aria-label': `${t.label} の列`, onchange: e => { map[t.k] = +e.target.value; draw(); } },
             h('option', { value: -1, selected: map[t.k] < 0 }, '（取り込まない）'),
             Array.from({ length: width }, (_, i) => h('option', { value: i, selected: map[t.k] === i }, `${colName(i)}列：${String(hdr[i] ?? '').slice(0, 24)}`)))))))),
-      h('p', { class: 'cap', id: 'impCount' }, `取り込む件数：${countOf ? countOf(recs) : recs.length} 件（表の ${recs.length} 行から。下は先頭の 5 行）`),
+      h('p', { class: 'cap', id: 'impCount' }, `読み取った件数：${countOf ? countOf(recs) : recs.length} 件（表の ${recs.length} 行から。下は先頭の 5 行）`),
       h('div', { class: 'scroll' }, h('table', { class: 'edit' },
         h('thead', {}, h('tr', {}, targets.filter(t => map[t.k] >= 0).map(t => h('th', {}, t.label)))),
-        h('tbody', {}, recs.slice(0, 5).map(r => h('tr', {}, targets.filter(t => map[t.k] >= 0).map(t => h('td', {}, String(r[t.k] ?? '').slice(0, 60)))))))),
-      h('div', { class: 'radios' },
-        h('label', {}, h('input', { type: 'radio', name: 'impMode', checked: mode === 'add', onchange: () => { mode = 'add'; } }), ' いまの内容に追加する'),
-        h('label', {}, h('input', { type: 'radio', name: 'impMode', checked: mode === 'replace', onchange: () => { mode = 'replace'; } }), ' いまの内容を消して、置き換える')));
+        h('tbody', {}, recs.slice(0, 5).map(r => h('tr', {}, targets.filter(t => map[t.k] >= 0).map(t => h('td', {}, String(r[t.k] ?? '').slice(0, 60))))))))].filter(Boolean));
   }
   draw();
   dialog({

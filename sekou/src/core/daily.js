@@ -68,6 +68,10 @@ export function dailyDaysOf(site, iso) {
   if (from) for (let n = 0, d = iso; n < 400 && d >= from; n++, d = addDays(d, -1)) if (!by.has(d) && site.schedules.some(s => tasksOnDate(s, d).some(t => String(t.name || '').trim() && !restOn(s, t, d)))) by.set(d, []);
   return [...by].sort((a, b) => a[0].localeCompare(b[0])).map(([date, ids]) => ({ date, ids }));
 }
+// 日報の画面の一覧：作った日報（全部。新しい日から。日付の無いものは最後）と、まだ日報の無い日（今日と、工程表に作業がある過去の日）
+export function dailyBook(site, iso) {
+  return { made: [...(site?.daily || [])].sort((a, b) => (b.date || '').localeCompare(a.date || '')), yet: dailyDaysOf(site, iso).filter(x => !x.ids.length).map(x => x.date).reverse() };
+}
 // その日の日報を作るときの、引き継ぎ元：その日以前で、いちばん近い日報。無ければ、その後の、いちばん近い日報
 export function nearestDaily(list, date) {
   const xs = (list || []).filter(d => validDate(d.date)).sort((a, b) => a.date.localeCompare(b.date));

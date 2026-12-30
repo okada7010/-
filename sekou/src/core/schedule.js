@@ -1,4 +1,5 @@
 // 工程表：日の並び、棒の位置、警告、取り込み
+import { splitRows, taskSame, taskText, spanText } from './same.js';
 import { uid, today, addDays, dayDiff, toMin, safeName, parseYmd } from './util.js';
 import { parseDateCell, parseDateNear, parseTimeCell, endNear } from './table.js';
 import { holidayName } from './holidays.js';
@@ -156,7 +157,23 @@ export function scheduleFileName(site, s, ext = 'xlsx') {
 // 取り込み：表の行（セルの値のまま）を作業にする。mode は 'add'（追加）か 'replace'（置き換え）
 // 開始・終了の列に日時が入っていれば、日付と時刻の両方を読む。
 // 区分の列が無く、作業内容だけの行が日付つきの行の前にあれば、その行を区分の見出しとみなす
+// 　'new'（照合して、いまの表に無い作業だけを、並びの所に足す。いまの作業は変えない）
 export function importTasks(s, records, mode) {
+  const tasks = readTasks(s, records);
+  s.updated = today();
+  if (mode === 'replace') { s.tasks = tasks; return tasks.length; }
+  if (mode !== 'new') { s.tasks.push(...tasks); return tasks.length; }
+  const r = splitRows(s.tasks, tasks, taskSame), mate = new Map(r.pairs.map(x => [x.row, x.cur]));
+  let at = -1;                                                         // 前の行の作業の次に入れる（前の行が無ければ、最後）
+  for (const t of tasks) if (mate.has(t)) at = s.tasks.indexOf(mate.get(t)); else { at = at < 0 ? s.tasks.length : at + 1; s.tasks.splice(at, 0, t); }
+  return r.fresh.length;
+}
+// 照合の結果（画面に出す文）：{ fresh: [無い作業], diff: [あるが、日付などが違う作業], same: 同じ作業の数 }
+export function compareTasks(s, records) {
+  const r = splitRows(s.tasks, readTasks(s, records), taskSame);
+  return { fresh: r.fresh.map(taskText), diff: r.diff.map(({ row, cur }) => `${row.name}（いま ${spanText(cur)}／取り込む表 ${spanText(row)}）`), same: r.same };
+}
+function readTasks(s, records) {
   // 年のない日付（12/28）は、前の行の開始日（最初は、いまの作業か今日）にいちばん近い年にする
   let ref = s.tasks.find(t => validDate(t.sd))?.sd || today();
   const baseYear = +ref.slice(0, 4);
@@ -199,9 +216,7 @@ export function importTasks(s, records, mode) {
     prev = newTask({ kubun, name, sd, st, ed, et, tanto: String(r.tanto ?? '').trim(), memo: String(r.memo ?? '').trim(), nin: readNumber(r.nin), prog: readProgress(r.prog, progMode) });
     tasks.push(prev);
   }
-  if (mode === 'replace') s.tasks = tasks; else s.tasks.push(...tasks);
-  s.updated = today();
-  return tasks.length;
+  return tasks;
 }
 
 // 日付だけのセル（時刻が 0:00）から時刻を読まないようにする
@@ -421,7 +436,8 @@ export function applyGanttExtras(site, s, x, mode = 'add') {
   s.crew = s.crew || []; s.holidays = s.holidays || [];
   for (const c of x.crew) {
     const have = s.crew.find(e => e.date === c.date);
-    if (have) { have.people = c.people === '' ? have.people : c.people; have.weather = c.weather || have.weather || ''; }
+    if (have && mode === 'new') { if (have.people === '' || have.people == null) have.people = c.people; have.weather = have.weather || c.weather || ''; }
+    else if (have) { have.people = c.people === '' ? have.people : c.people; have.weather = c.weather || have.weather || ''; }
     else s.crew.push({ date: c.date, people: c.people, cars: '', memo: '', weather: c.weather });
   }
   s.crew.sort((a, b) => (a.date || '').localeCompare(b.date || ''));

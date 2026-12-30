@@ -2,7 +2,7 @@
 import { h, clear, once, control, formGrid, tableEdit, dialog, confirmDlg, toast, download, pickFiles, preview } from './ui.js';
 import * as db from './db.js';
 import { DOC_GROUPS, DOC_TYPES, DOC_STATUS, ISSUE_PURPOSE, siteLabel } from '../core/model.js';
-import { newDoc, autoDocNo, revUp, allRevs, revLabel, revFiles, newIssue, issueGroup, docFolder, exportName, waitingDoc, srcKind } from '../core/docs.js';
+import { newDoc, autoDocNo, revUp, allRevs, revLabel, revFiles, newIssue, issueGroup, docFolder, exportName, waitingDoc, haveFile, srcKind } from '../core/docs.js';
 import { TEMPLATES, newBody, migrateBody } from '../core/templates.js';
 import { ledgerHtml, issueHtml, docHtml } from '../core/report.js';
 import { docWorkbook } from '../core/forms_xlsx.js';
@@ -120,23 +120,29 @@ async function importFiles(ctx, group) {
     return /計画/.test(n) ? '施工計画書' : /要領/.test(n) ? '施工要領書' : /手順/.test(n) ? '作業手順書' : /指示/.test(n) ? '作業指示書' : /KY|危険予知/i.test(n) ? 'KYシート' : /工程/.test(n) ? '工程表' : /写真|\.(jpe?g|png|heic)$/i.test(n) ? '工事写真' : 'その他';
   };
   const rows = files.map(f => ({ file: f, type: guess(f.name), title: f.name.replace(/\.[A-Za-z0-9]{1,8}$/, ''), to: waitingDoc(site.docs, group, f.name) }));
+  // 照合：もう台帳にあるファイル（同じ名前・同じ大きさ）は、はじめはチェックを付けない
+  for (const r of rows) { r.have = r.to ? null : haveFile(site.docs, r.file); r.on = !r.have?.same; }
+  const again = rows.filter(r => !r.on).length;
   // 同じ文書に2つのファイルは入れない（2つ目からは、新しい文書にする）
   rows.forEach((r, n) => { if (r.to && rows.slice(0, n).some(x => x.to === r.to)) r.to = undefined; });
   const fit = rows.filter(r => r.to).length;
   dialog({
     title: `${DOC_GROUPS[group]}の取り込み`, wide: true,
     body: h('div', {},
-      h('p', { class: 'msg' }, `${files.length} 件のファイルを取り込みます。種別と名称を確かめてください（番号は、種別ごとに自動で付きます。あとで直せます）。${fit ? `うち ${fit} 件は、台帳の「ファイル待ち」と同じ名前なので、その文書に入れます。` : ''}`),
+      h('p', { class: 'msg' }, `${files.length} 件のファイルを取り込みます。種別と名称を確かめてください（番号は、種別ごとに自動で付きます。あとで直せます）。${fit ? `うち ${fit} 件は、台帳の「ファイル待ち」と同じ名前なので、その文書に入れます。` : ''}${again ? `うち ${again} 件は、もう台帳にあるファイルなので、チェックを外してあります（無いものだけを追加します）。` : ''}`),
       h('table', { class: 'edit map' },
-        h('thead', {}, h('tr', {}, ['ファイル', '種別', '名称'].map(x => h('th', {}, x)))),
+        h('thead', {}, h('tr', {}, ['', 'ファイル', '種別', '名称'].map(x => h('th', {}, x)))),
         h('tbody', {}, rows.map(r => h('tr', {},
-          h('td', { class: 'cap' }, `${r.file.name}（${kb(r.file.size)}）`),
+          h('td', {}, h('input', { type: 'checkbox', checked: r.on, 'aria-label': `${r.file.name} を取り込む`, onchange: e => { r.on = e.target.checked; } })),
+          h('td', { class: 'cap' }, `${r.file.name}（${kb(r.file.size)}）`, r.have ? h('div', { class: 'warnline' }, r.have.same ? `もうあります（${r.have.doc.no} ${r.have.doc.title}）` : `同じ名前で、大きさが違うファイルがあります（${r.have.doc.no} ${r.have.doc.title}）。新しい版なら、台帳の「改訂」で入れてください。`) : null),
           ...(r.to ? [h('td', { class: 'nw' }, r.to.type), h('td', {}, `${r.to.no} ${r.to.title}（ファイル待ち）に入れる`)] : [
             h('td', {}, control({ type: 'select', opts: DOC_TYPES[group], aria: '種別' }, r.type, v => { r.type = v; })),
             h('td', {}, control({ type: 'text', aria: '名称' }, r.title, v => { r.title = v; }))])))))),
     buttons: [{ label: 'やめる' }, {
       label: '取り込む', primary: true, onClick: async () => {
-        for (const r of rows) {
+        const take = rows.filter(r => r.on);
+        if (!take.length) { toast('取り込むファイルに、チェックを付けてください。', 'err'); return false; }
+        for (const r of take) {
           if (r.to) { await putFile(ctx, r.to, r.file); continue; }
           const file = await ctx.files.add(r.file);
           const d = newDoc({ group, type: r.type, title: r.title, file, by: site.info.tanto });
@@ -144,7 +150,7 @@ async function importFiles(ctx, group) {
           site.docs.push(d);
         }
         ctx.save(); ctx.render();
-        toast(`${rows.length} 件を取り込みました。`);
+        toast(`${take.length} 件を取り込みました。`);
       }
     }]
   });

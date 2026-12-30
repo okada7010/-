@@ -83,7 +83,8 @@ function partsFromMeisai(rows) {
   const key = v => S(v).replace(/[\s　]/g, ''), at = rows.findIndex(r => ['種別', 'メーカー', '数量'].every(t => (r || []).some(v => key(v) === t)));
   if (at < 0) return [];
   const col = t => rows[at].findIndex(v => key(v) === t), [a, m, q, b] = ['種別', 'メーカー', '数量', '備考'].map(col), body = [];
-  for (const r of rows.slice(at + 1)) { if (!(r || []).some(v => S(v))) break; body.push(r); }
+  let gap = 0;                                                                   // 長い欄を折り返した明細は、下に空の行が続く（6行まで）
+  for (const r of rows.slice(at + 1)) { if ((r || []).some(v => S(v))) { body.push(r); gap = 0; } else if (++gap > 5) break; }
   const used = []; for (let c = a; c < m; c++) if (body.some(r => S(r[c]))) used.push(c);   // 結合したセルは、左端の列にだけ字がある
   const [k, n, t] = used.length > 2 ? used : [-1, ...used];
   let kubun = '';

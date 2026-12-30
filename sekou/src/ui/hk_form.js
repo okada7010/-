@@ -54,7 +54,7 @@ export function hkSheetForm({ fields, b, save, act, quote, by, photos, setForm }
     sec('■ 作業結果', '確認した方法と結果', h('label', { class: 'hkf-try' }, h('span', { class: 'cap' }, '試運転'), control({ ...F.shiunten, aria: F.shiunten.label }, b.shiunten, put('shiunten'))), area('kekka', 3)),
     sec('■ 備考', '経過観察、撤去品の扱いなど。あるときだけ', null, area('biko', 2)),
     sec(`状況写真（${HK_PHOTO_MAX}枚まで）`, '', quoteBtn('photos', '写真を引用'), photos, h('label', { class: 'hkf-sita' }, h('span', { class: 'cap' }, '写真の下の文（「※」は自動で付く。あるときだけ）'), area('shita', 1))),
-    sec('部品使用明細', '使っていなければ、空のまま。5明細以上は、最後のページの下の表になる（4明細までは、詳細に「■ 使用部品」として並ぶ）。区分の空欄は、上の行と同じ', quoteBtn('parts', '部品を引用'), tableEdit({ cols: F.buhin.cols, rows: b.buhin, onChange: save, newRow: () => Object.fromEntries(F.buhin.cols.map(c => [c.k, ''])), addLabel: '行を追加' })));
+    sec('部品使用明細', '使っていなければ、空のまま。1つでも、最後のページの下の表になる。部品1つを1行に書く（型式・メーカーも、それぞれの欄に）。区分の空欄は、上の行と同じ', quoteBtn('parts', '部品を引用'), tableEdit({ cols: F.buhin.cols, rows: b.buhin, onChange: save, newRow: () => Object.fromEntries(F.buhin.cols.map(c => [c.k, ''])), addLabel: '行を追加' })));
 }
 
 // 作業者：紙と同じ2列の枠に、1名ずつ。枠が足りなければ増やす（紙では「他○名」になる）。まとめて貼り付けると、1名ずつに分ける

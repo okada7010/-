@@ -1,4 +1,5 @@
 // 現場情報：入力、取り込み（Excel・CSV・JSON）、出力
+import { splitRows, taskSame } from '../core/same.js';
 import { h, once, formGrid, tableEdit, dialog, toast, pickFiles, preview } from './ui.js';
 import { readTableFile } from './importer.js';
 import { INFO_FIELDS, EQUIP_COLS, KEIKA_COLS, siteLabel, newSite, infoValue, equipFromRows, equipFromJson } from '../core/model.js';
@@ -81,23 +82,26 @@ async function importInfo(ctx) {
   } catch (e) { toast(e.message || 'ファイルを読めませんでした。', 'err'); return; }
   const keys = INFO_FIELDS.filter(f => f.k in found);
   if (!keys.length && !equip.length) { toast('現場情報の見出し（客先名称・工事名称・住所など）が見つかりませんでした。', 'err'); return; }
-  const pick = new Set(keys.map(f => f.k));
-  let takeEquip = equip.length > 0; // 設備概要の表（名称・数量・号機）も、見つかれば取り込む
+  // 照合：はじめは、いま空の項目だけにチェックを付ける（もう入っている項目は、選んだものだけを置き換える）
+  const same = k => String(info[k] || '').trim() === String(found[k]).trim(), pick = new Set(keys.map(f => f.k).filter(k => !String(info[k] || '').trim()));
+  let takeEquip = equip.length > 0 && !info.equip.length; // 設備概要の表（名称・数量・号機）も、見つかれば取り込む
   dialog({
     title: '現場情報の取り込み', wide: true,
     body: h('div', {},
-      h('p', { class: 'msg' }, `「${file.name}」から、次の項目が見つかりました。取り込む項目にチェックを付けてください（いまの内容は、取り込んだ内容で置き換わります）。`),
+      h('p', { class: 'msg' }, `「${file.name}」を、いまの現場情報と照合しました。まだ空の項目にだけ、チェックを付けてあります。もう入っている項目は、チェックを付けると、取り込んだ内容で置き換わります。`),
       h('table', { class: 'edit map' },
         h('thead', {}, h('tr', {}, h('th', {}, ''), h('th', {}, '項目'), h('th', {}, '取り込む内容'), h('th', {}, 'いまの内容'))),
         h('tbody', {}, keys.map(f => h('tr', {},
-          h('td', {}, h('input', { type: 'checkbox', checked: true, 'aria-label': `${f.label} を取り込む`, onchange: e => { e.target.checked ? pick.add(f.k) : pick.delete(f.k); } })),
-          h('td', {}, f.label), h('td', {}, found[f.k]), h('td', { class: 'cap' }, info[f.k] || '（空）'))),
+          h('td', {}, h('input', { type: 'checkbox', checked: pick.has(f.k), 'aria-label': `${f.label} を取り込む`, onchange: e => { e.target.checked ? pick.add(f.k) : pick.delete(f.k); } })),
+          h('td', {}, f.label), h('td', {}, found[f.k]), h('td', { class: 'cap' }, info[f.k] ? `${info[f.k]}${same(f.k) ? '（同じ）' : ''}` : '（空）'))),
         equip.length ? h('tr', {},
-          h('td', {}, h('input', { type: 'checkbox', checked: true, 'aria-label': '設備概要 を取り込む', onchange: e => { takeEquip = e.target.checked; } })),
+          h('td', {}, h('input', { type: 'checkbox', checked: takeEquip, 'aria-label': '設備概要 を取り込む', onchange: e => { takeEquip = e.target.checked; } })),
           h('td', {}, '設備概要（名称・数量・号機）'), h('td', {}, `${equip.length} 行（${equip.map(e => e.name).filter(Boolean).slice(0, 4).join('、')}${equip.length > 4 ? ' ほか' : ''}）`),
           h('td', { class: 'cap' }, info.equip.length ? `${info.equip.length} 行` : '（空）')) : null))),
     buttons: [{ label: 'やめる' }, {
       label: '取り込む', primary: true, onClick: () => {
+        if (!pick.size && !takeEquip) { toast('取り込む項目に、チェックを付けてください（いま空の項目は、ファイルにありませんでした）。', 'err'); return false; }
+        ctx.step();
         for (const k of pick) info[k] = found[k];
         if (takeEquip) info.equip = equip;
         ctx.save(); ctx.refreshTop(); ctx.render();
@@ -141,10 +145,13 @@ export function inboxDlg(ctx, only) {
 // 読み取った内容を確かめて、いまの現場か、新しい現場に入れる。r.zac があれば、その案件と紐づける
 export function inboxPickDlg(ctx, r, done) {
   const none = !ctx.site, site = ctx.site || newSite(), info = site.info, body = h('div', {}), zumen = site.docs.filter(d => d.group === 'zumen').length;
+  // 工程は、いまの工程表と照合して、無い作業だけを足す（新しい現場なら、全部）
+  const say = ts => ts.map(t => [t.name, [...new Set([t.sd, t.ed])].filter(Boolean).map(fmtDate).join('〜'), t.tanto].filter(Boolean).join('　')).join('\n');
+  const had = site.schedules.flatMap(s => s.tasks), more = splitRows(had, r.tasks, taskSame).fresh;
   const rows = [
     ...INFO_FIELDS.filter(f => f.k in r.found && !(r.zac && f.k === 'jobNo')).map(f => ({ k: f.k, label: f.label, next: f.type === 'date' ? fmtDate(r.found[f.k]) : r.found[f.k], cur: f.type === 'date' ? fmtDate(info[f.k]) : info[f.k] })),
     r.equip.length && { k: 'equip', label: '設備概要', next: r.equip.map(e => [e.name, e.qty, e.goki, e.memo].filter(Boolean).join('　')).join('\n'), cur: info.equip.length ? `${info.equip.length} 行` : '' },
-    r.tasks.length && { k: 'tasks', label: '工程', next: r.tasks.map(t => [t.name, [...new Set([t.sd, t.ed])].filter(Boolean).map(fmtDate).join('〜'), t.tanto].filter(Boolean).join('　')).join('\n'), cur: '' },
+    r.tasks.length && { k: 'tasks', label: '工程', next: say(r.tasks), now: say(more) || '（無い作業はありません）', none: had.length > 0 && !more.length, cur: had.length ? `${had.length} 件（残して、無い ${more.length} 件を足します）` : '', add: true },
     r.keika.length && { k: 'keika', label: 'これまでの経過', add: true, next: r.keika.map(x => [fmtDate(x.date), x.text, x.src && `（${x.src}）`].filter(Boolean).join('　')).join('\n'), cur: info.keika.length ? `${info.keika.length} 件（残して、足します）` : '' },
     r.todos.length && { k: 'todos', label: 'やること（TODO）', add: true, next: r.todos.map(t => [t.content, t.due && `期限 ${fmtDate(t.due)}`, t.memo, t.tanto].filter(Boolean).join('　')).join('\n'), cur: site.todos.length ? `${site.todos.length} 件（残して、足します）` : '' },
     r.docs.length && { k: 'docs', label: '図面・仕様書', add: true, next: r.docs.map(d => [d.type, d.no, d.title || d.file, d.rev, d.date && fmtDate(d.date)].filter(Boolean).join('　')).join('\n'), cur: zumen ? `${zumen} 件（残して足す）` : '' },
@@ -154,7 +161,7 @@ export function inboxPickDlg(ctx, r, done) {
   let to = none ? 'new' : other ? 'add' : 'now', on;
   const isNew = () => to === 'new';
   // いまの現場に入れるときは、まだ空の項目と、足すだけの項目に、はじめからチェックを付ける
-  const reset = () => { on = new Set(rows.filter(x => isNew() || x.add || !x.cur).map(x => x.k)); };
+  const reset = () => { on = new Set(rows.filter(x => isNew() || (!x.none && (x.add || !x.cur))).map(x => x.k)); };
   const list = (title, items) => (items.length ? [h('h4', {}, title), h('ul', { class: 'msg' }, items.map(t => h('li', {}, t)))] : []);
   const where = (label, val) => h('label', {}, h('input', { type: 'radio', name: 'inboxTo', value: val, checked: to === val, onchange: () => { to = val; reset(); draw(); } }), ' ' + label);
   function draw() {
@@ -167,9 +174,9 @@ export function inboxPickDlg(ctx, r, done) {
         h('thead', {}, h('tr', {}, h('th', {}, ''), h('th', {}, '項目'), h('th', {}, '取り込む内容'), fresh ? null : h('th', {}, 'いまの内容'))),
         h('tbody', {}, rows.map(x => h('tr', { 'data-k': x.k },
           h('td', { class: 'ck' }, h('input', { type: 'checkbox', 'aria-label': `${x.label} を取り込む`, checked: on.has(x.k), onchange: e => { e.target.checked ? on.add(x.k) : on.delete(x.k); } })),
-          h('td', { class: 'nm' }, x.label), h('td', {}, x.next), fresh ? null : h('td', { class: 'now' }, x.cur || '（空欄）'))))),
+          h('td', { class: 'nm' }, x.label), h('td', {}, fresh ? x.next : x.now ?? x.next), fresh ? null : h('td', { class: 'now' }, x.cur || '（空欄）'))))),
       ...list('確認すること', [...r.checks, ...r.notes]), ...list('出どころ', r.sources),
-      r.zac ? null : h('p', { class: 'cap' }, `${r.tasks.length ? '工程は、新しい工程表として入ります（いまある工程表は変わりません）。' : ''}取り込む前に、元のメール・Teams・資料と見比べてください。「確認すること」と「出どころ」は、保存されません。`)
+      r.zac ? null : h('p', { class: 'cap' }, `${r.tasks.length ? fresh || !had.length ? '工程は、新しい工程表として入ります。' : '工程は、いまの工程表に無い作業だけを足します（いまの作業は変わりません）。' : ''}取り込む前に、元のメール・Teams・資料と見比べてください。「確認すること」と「出どころ」は、保存されません。`)
     ].filter(Boolean));
   }
   reset(); draw();
@@ -182,7 +189,7 @@ export function inboxPickDlg(ctx, r, done) {
       if (r.zac) (to === 'add' ? addZac : linkZac)(dst, r.zac);
       for (const k of on) {
         if (k === 'equip') dst.info.equip = r.equip;
-        else if (k === 'tasks') dst.schedules.push(inboxTasks(r.tasks));
+        else if (k === 'tasks') { const to = !fresh && had.length && (dst.schedules.find(s => s.unit === 'day') || dst.schedules[0]); if (to) { to.tasks.push(...inboxTasks(more).tasks); to.updated = today(); } else dst.schedules.push(inboxTasks(r.tasks)); }
         else if (k === 'keika') addKeika(dst, r.keika);
         else if (k === 'todos') addTodos(dst, r.todos);
         else if (k === 'docs') addDocs(dst, r.docs, dst.info.tanto);
