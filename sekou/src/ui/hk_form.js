@@ -20,13 +20,14 @@ export function hkSheetForm({ fields, b, save, act, quote, by, photos, setForm }
   };
   const lab = (t, area, sub) => h('div', { class: 'hkf-l', style: { gridArea: area } }, t, sub ? h('small', {}, sub) : null);
   const cel = (area, cls, ...kids) => h('div', { class: `hkf-c ${cls}`.trim(), style: { gridArea: area } }, kids);
+  const mark = h('span', { html: by ? sealSvg(by) : '' });
   const time = n => [box(`start${n}`, { cls: 'tm' }), h('b', {}, '～'), box(`end${n}`, { cls: 'tm' })];
   const head = h('div', { class: `hkf-head ${form}` },
     h('div', { class: 'hkf-t', style: { gridArea: 't' } }, '作業報告書'),
     lab('発行日', 'l1'), cel('c1', '', box('hakko')), lab('管理No', 'l2'), cel('c2', '', box('kanriNo', { ph: '例：E26-001' })),
     lab('顧客／担当者', 'l3'), cel('c3', 'pair', box('kokyaku', { after: '御中', ph: kouji ? '会社名だけ' : '会社名　事業所名', cls: 'gr' }), box('tanto', { after: '様', ph: kouji ? '姓だけ' : '担当者' })),
     h('div', { class: 'hkf-c hkf-ok', style: { gridArea: 'ok' } }, h('span', {}, 'ご確認印'), h('small', {}, '（お客様が押す欄）')),
-    lab('作成', 'l7'), cel('c7', 'hkf-seal', h('span', { html: sealSvg(by) }), h('small', {}, by ? '' : '現場情報の「当社担当」から入ります')),
+    lab('作成', 'l7'), cel('c7', 'hkf-seal', mark, h('small', {}, '上の「押印欄」の名前')),
     lab('設備名称', 'l4'), kouji ? cel('c4', 'hkf-two', box('basho', { ph: '上の段：会社名＋工場名(建屋)　例：○○株式会社△△工場(第一倉庫)' }), box('setsubi', { ph: '下の段：○○製　スタッカークレーン(AB12)' })) : cel('c4', '', box('setsubi', { ph: '例：○○製　スタッカークレーン 1号機' })),
     lab('内容', 'l5'), cel('c5', '', box('naiyo', { ph: kouji ? '工事の名前だけ　例：保全工事' : '例：地上盤タッチパネル　バックアップバッテリー交換' })),
     lab('作業日', 'l6', kouji ? '' : '1日目'),
@@ -46,7 +47,7 @@ export function hkSheetForm({ fields, b, save, act, quote, by, photos, setForm }
   };
   const sagyo = area('sagyo', 6); sagyo.placeholder = kouji ? '例：\nレール搬入\n駆動側盤解線' : F.sagyo.ph;
   b.buhin = Array.isArray(b.buhin) ? b.buhin : [];
-  return h('div', { class: 'hkf', id: 'hkSheet' },
+  const root = h('div', { class: 'hkf', id: 'hkSheet' },
     h('div', { class: 'hkf-f', id: 'hkForm', role: 'group', 'aria-label': '様式' }, h('span', { class: 'cap' }, '様式'), HK_FORMS.map(([v, t]) => h('button', { type: 'button', 'data-k': v, 'aria-pressed': v === form ? 'true' : 'false', onclick: () => { if (v !== form) setForm(v); } }, t))),
     head,
     h('div', { class: 'hkf-d' }, '詳　細'),
@@ -55,6 +56,8 @@ export function hkSheetForm({ fields, b, save, act, quote, by, photos, setForm }
     sec('■ 備考', '経過観察、撤去品の扱いなど。あるときだけ', null, area('biko', 2)),
     sec(`状況写真（${HK_PHOTO_MAX}枚まで）`, '', quoteBtn('photos', '写真を引用'), photos, h('label', { class: 'hkf-sita' }, h('span', { class: 'cap' }, '写真の下の文（「※」は自動で付く。あるときだけ）'), area('shita', 1))),
     sec('部品使用明細', '使っていなければ、空のまま。1つでも、最後のページの下の表になる。部品1つを1行に書く（型式・メーカーも、それぞれの欄に）。区分の空欄は、上の行と同じ', quoteBtn('parts', '部品を引用'), tableEdit({ cols: F.buhin.cols, rows: b.buhin, onChange: save, newRow: () => Object.fromEntries(F.buhin.cols.map(c => [c.k, ''])), addLabel: '行を追加' })));
+  root.redrawSeal = who => { mark.innerHTML = who ? sealSvg(who) : ''; };
+  return root;
 }
 
 // 作業者：紙と同じ2列の枠に、1名ずつ。枠が足りなければ増やす（紙では「他○名」になる）。まとめて貼り付けると、1名ずつに分ける

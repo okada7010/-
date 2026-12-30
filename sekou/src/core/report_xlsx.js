@@ -2,6 +2,7 @@
 //   印刷・PDF と同じ帳票（HTML）を、そのまま Excel の方眼に置く（ui/html_xlsx.js → core/grid_xlsx.js）。押印欄・作成者の印・写真も、帳票と同じ位置に入る。
 //   返す値：{ sheets: [{ name, html, landscape }], data(wb)：取り込み用のシートを足す（出した Excel を読み戻せるように）, plain()：帳票を絵にできないブラウザで出す、表だけの Excel }
 //   施工管理工程表（1日刻み）・作業指示書・KYシート・作業報告書は、様式どおりの Excel が別にある（null を返す）
+import { TAISEI_TPL } from './taisei_fields.js';
 import { DOC_GROUPS } from './model.js';
 import { TEMPLATES } from './templates.js';
 import { infoHtml, scheduleHtml, dailyHtml, monthlyHtml, todoHtml, ledgerHtml, issuesHtml, docHtml } from './report.js';
@@ -10,7 +11,8 @@ import { docWorkbook } from './forms_xlsx.js';
 import { albumHtml, albumRanges } from './album.js';
 
 export const IMPORT_SHEET = '取り込み用';
-const OWN_FORM = ['shiji', 'ky', 'houkoku'];
+const OWN_FORM = ['shiji', 'ky', 'houkoku', 'meisai', ...Object.keys(TAISEI_TPL)];
+
 
 export const infoXl = site => ({ sheets: [{ name: '現場情報', html: infoHtml(site) }], data: wb => infoWorkbook(site, wb, IMPORT_SHEET), plain: () => infoWorkbook(site) });
 // 工程表：時間刻みは、帳票と同じ見た目（A4 横）＋取り込み用の表。1日刻み（施工管理工程表）は、様式どおりの Excel（null）

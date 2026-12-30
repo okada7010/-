@@ -90,7 +90,7 @@ test('いろいろな量で：欄が重ならず、どの行も 34 列ぶんあ�
     }
     const all = shs.flatMap(s => s.cells.map(x => x.v));
     assert.equal(all.filter(v => /^作業\d+を実施$/.test(v)).length, w, name); assert.equal(all.filter(v => /^部品\d+(　|$)/.test(v) || /^区\d+　部品/.test(v)).length, n, name); assert.equal(shs.flatMap(s => s.photos).length, p, name);
-    const wb = houkokuWorkbook(site(), d, null, {}); assert.deepEqual(wb.worksheets.map(x => [x.name, x.headerFooter.oddFooter]), shs.map((s, i) => [s.name, `&C${i + 1}&R株式会社　ＡＰＴ`]), name);
+    const wb = houkokuWorkbook(site(), d, null, {}); assert.deepEqual(wb.worksheets.filter(x => x.state !== 'hidden').map(x => [x.name, x.headerFooter.oddFooter]), shs.map((s, i) => [s.name, `&C${i + 1}&R株式会社　ＡＰＴ`]), name);
     const texts = wb.worksheets.flatMap(x => { const o = []; x.eachRow(r => r.eachCell(c => { if (c.master === c && typeof c.value === 'string') o.push(c.value); })); return o; });
     assert.equal(texts.filter(v => /^作業\d+を実施$/.test(v)).length, w, name);
   }

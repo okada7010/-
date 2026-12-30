@@ -72,6 +72,8 @@ export function dailyDaysOf(site, iso) {
 export function dailyBook(site, iso) {
   return { made: [...(site?.daily || [])].sort((a, b) => (b.date || '').localeCompare(a.date || '')), yet: dailyDaysOf(site, iso).filter(x => !x.ids.length).map(x => x.date).reverse() };
 }
+// 左から古い順に並べ替える（同じ日は、いまの順のまま。日付の無いものは最後）
+export const oldFirst = (xs, dateOf) => [...xs].sort((a, b) => (dateOf(a) || '9999').localeCompare(dateOf(b) || '9999'));
 // その日の日報を作るときの、引き継ぎ元：その日以前で、いちばん近い日報。無ければ、その後の、いちばん近い日報
 export function nearestDaily(list, date) {
   const xs = (list || []).filter(d => validDate(d.date)).sort((a, b) => a.date.localeCompare(b.date));

@@ -16,6 +16,7 @@
 // ここは画面を使わない（割り付け・帳票の HTML）。Excel は houkoku_xlsx.js
 import { esc, fmtDate, toMin } from './util.js';
 import { sealSvg } from './seal.js';
+import { authorOf } from './stamps.js';
 import { keepWhole } from './nobreak.js';
 
 export const HK_COLS = 34, COL_PX = 27, ROW_PX = 24;
@@ -54,7 +55,7 @@ const isWord = ch => /[0-9A-Za-z.\-/%]/.test(ch || '');
 // 折り返さない欄（作業者・写真の説明。cls: 'fit'）：長い文は、字を小さくして収める（Excel の「縮小して全体を表示」と同じ）。
 //   fitZoom：字の大きさの割合。FIT_MIN より小さくはしない　fitMax：FIT_MIN まで縮めたときに入る、全角の文字数。cols：欄の列の数
 const FIT_MIN = 0.55, ZEN_PX = 11 * 96 / 72;                                     // 原紙の字は 11pt
-const zenRoom = cols => (cols * COL_PX - 8) / ZEN_PX;
+export const zenRoom = cols => (cols * COL_PX - 8) / ZEN_PX;
 const fitMax = cols => Math.floor(zenRoom(cols) / FIT_MIN);
 const fitZoom = (text, cols) => Math.max(FIT_MIN, Math.min(1, Math.floor(zenRoom(cols) / (zenWidth(text) || 1) * 100) / 100));
 
@@ -128,7 +129,7 @@ export function hkKokyaku(b) {
   return { name, tanto, text: !name ? '' : tanto ? `${name}　御中／${tanto}　様` : `${name} 御中` };
 }
 // 帳票の欄の文字：1行に入らないときは、「／」で行を分ける（「様」だけが次の行に落ちないように）。max：欄の1行に入る全角の数
-function kokyakuCell(k, max) {
+export function kokyakuCell(k, max) {
   const two = k.text.replace('　御中／', '　御中／\n');
   return zenWidth(k.text) > max && two.split('\n').every(t => zenWidth(t) <= max) ? two : k.text;
 }
@@ -223,8 +224,7 @@ export function hkLayout(b, photos = b?.photos) {
     r++;                                                                       // 見出しの間は1行空ける
   }
   // ここから下（写真・写真の下の文・部品使用明細）は、枠の行数と始まりの行を変えて試し、ページの数がいちばん少なく、写真がいちばん大きいものにする
-  let last = '';
-  const parts = hkParts(b), cols = partCols(kubunOf(parts)), table = parts.map(x => ({ ...x, kubun: last = x.kubun || last, rows: Math.min(PART_ROWS, partLines(x, cols)) })), under = shitaLines(b), pairs = Math.ceil(ph.length / 2), p0 = p, r0 = r;
+  const table = partTable(b), under = shitaLines(b), pairs = Math.ceil(ph.length / 2), p0 = p, r0 = r;
   const rs = ph.map(ratioOf).sort((x, y) => x - y), base = rs[Math.floor(rs.length / 2)];
   const same = rs.every(x => Math.min(x, base) / Math.max(x, base) >= 0.88);     // 近い縦横比なら、端を少し切ってそろえる（引き伸ばさない）
   const full = Math.min(BOX.max * ROW_PX - 6, ...(same ? [base] : rs).filter(Boolean).map(x => BOX_W / x));   // 枠の幅いっぱいに置いたときの高さ
@@ -320,8 +320,7 @@ export function hkChecks(b, by = '') {
   for (const x of L.notes) add('info', x);
   if (L.parts.length) {
     add('info', `使用部品が ${hkParts(b).length} 明細あります。詳細には並べず、${L.parts[0].p + 1}ページ目${L.pages[L.parts[0].p].bottom === L.parts[0].row + rowsOf(L.parts[0].items) + 1 ? 'の下' : ''}に表「部品使用明細」を付けます。`);
-    const cols = partCols(kubunOf(hkParts(b)));
-    hkParts(b).forEach((part, n) => { for (const [label, c1, c2, key] of cols) if (cellLines(part[key], c2 - c1 + 1) > PART_ROWS) add('warn', `部品使用明細の ${n + 1} 行目の「${label}」が長く、折り返しても欄に入りきりません（${PART_ROWS}行、全角${Math.floor(zenRoom(c2 - c1 + 1)) * PART_ROWS}文字くらいまで）。`); });
+    for (const x of partWarns(b)) add('warn', x);
   }
   const caps = (Array.isArray(b?.photos) ? b.photos : []).filter(p => p && p.id).slice(0, HK_PHOTO_MAX);
   if (caps.some(p => !S(p.cap).trim())) add('warn', '説明の入っていない写真があります（「作業前」「新旧部品」「作業後」のように入れます）。');
@@ -333,7 +332,7 @@ export function hkChecks(b, by = '') {
 // cells：[{ r1, c1, r2, c2, v（文字）, cls（ttl 題／l 左寄せの文／wrap 折り返す欄／fit 字を小さくして収める欄）, x（Excel に入れる値の種類）, seal（作成者）, photo（写真の枠。id が空なら、斜線）, ui（原紙で MS UI Gothic の欄）}]
 // hline(r, c)：r 行目の下の線（M 太い実線／t 細い実線／d 点線／h ごく細い線／W 二重線。無ければ ''。r＝0 は上端）　vline(c, r)：c 列目の右の線（c＝0 は左端）
 const RANK = 'hdtWM';
-const maker = () => {
+export const maker = () => {
   const cells = [], H = [], V = [];
   return { cells, H, V, cell: (r1, c1, r2, c2, v = '', o = {}) => cells.push({ r1, c1, r2, c2, v: S(v), ...o }), h: (r, c1, c2, s) => H.push({ r, c1, c2, s }), v: (c, r1, r2, s) => V.push({ c, r1, r2, s }) };
 };
@@ -365,10 +364,20 @@ const kubunOf = list => list.some(p => p.kubun);
 // 欄の行数：0.7 倍までの字で1行に入れば 1。入らなければ、もとの大きさの字で折り返した行の数
 const cellLines = (text, cols) => (zenWidth(text) * PART_ZOOM <= zenRoom(cols) ? 1 : wrapZen(text, Math.floor(zenRoom(cols))).length);
 const partLines = (p, cols) => Math.max(...cols.map(([, c1, c2, k]) => cellLines(p[k], c2 - c1 + 1)));
-const rowsOf = items => items.reduce((n, p) => n + p.rows, 0);
-function partsTable({ cell, h, v }, { row, items, more }) {
+// 表に並べる明細（区分の空欄は、上の行と同じ。rows：その明細の行数）と、欄に入りきらないものの知らせ
+export function partTable(b) {
+  let last = '';
+  const parts = hkParts(b), cols = partCols(kubunOf(parts));
+  return parts.map(x => ({ ...x, kubun: last = x.kubun || last, rows: Math.min(PART_ROWS, partLines(x, cols)) }));
+}
+export function partWarns(b) {
+  const parts = hkParts(b), cols = partCols(kubunOf(parts));
+  return parts.flatMap((part, n) => cols.filter(([, c1, c2, key]) => cellLines(part[key], c2 - c1 + 1) > PART_ROWS).map(([label, c1, c2]) => `部品使用明細の ${n + 1} 行目の「${label}」が長く、折り返しても欄に入りきりません（${PART_ROWS}行、全角${Math.floor(zenRoom(c2 - c1 + 1)) * PART_ROWS}文字くらいまで）。`));
+}
+export const rowsOf = items => items.reduce((n, p) => n + p.rows, 0);
+export function partsTable({ cell, h, v }, { row, items, more, title = '部品使用明細' }) {
   const top = row + 2, last = row + 1 + rowsOf(items), kubun = kubunOf(items);
-  cell(row, 1, row, 34, `部品使用明細${more ? '（続き）' : ''}`);
+  cell(row, 1, row, 34, `${title}${more ? '（続き）' : ''}`);
   for (const [t, c1, c2] of [['種別', 1, 20], ['メーカー', 21, 24], ['数量', 25, 27], ['備考', 28, 34]]) cell(row + 1, c1, row + 1, c2, t);
   h(row - 1, 1, 34, 'M'); h(row, 1, 34, 't'); h(row + 1, 1, 34, 'W');
   const at = items.map((_, n) => top + rowsOf(items.slice(0, n)));               // 明細の始まりの行
@@ -385,10 +394,10 @@ function partsTable({ cell, h, v }, { row, items, more }) {
 }
 
 // 題の行（1・2 行目）：題、右に発行日と管理No。どのページも同じ
-function titleRows({ cell }, b) {
-  cell(1, 1, 2, 26, '作業報告書', { cls: 'ttl' });
-  cell(1, 27, 1, 29, '発行日'); cell(1, 30, 1, 34, fmtDate(b.hakko), { x: { t: 'date', iso: S(b.hakko) } });
-  cell(2, 27, 2, 29, '管理No'); cell(2, 30, 2, 34, hkKanriNo(b.kanriNo));
+export function titleRows({ cell }, b, title = '作業報告書') {
+  cell(1, 1, 2, 26, title, { cls: 'ttl' });
+  cell(1, 27, 1, 29, '発行日'); cell(1, 30, 1, 34, fmtDate(b.hakko), { k: 'hakko', x: { t: 'date', iso: S(b.hakko) } });   // k：項目の名前（Excel の読み戻しで使う）
+  cell(2, 27, 2, 29, '管理No'); cell(2, 30, 2, 34, hkKanriNo(b.kanriNo), { k: 'kanriNo' });
 }
 const sheetOf = (K, L, pi, o) => ({ n: pi + 1, bottom: L.pages[pi].bottom, cells: K.cells, ...linesOf(K), rowPx: () => ROW_PX, ...o });
 
@@ -399,26 +408,26 @@ function firstSheet(b, by, L) {
   const k = hkKokyaku(b), ws = hkWorkers(b, layKey(b)), days = hkDays(b);
 
   titleRows(K, b);
-  cell(3, 1, 4, 4, '顧客/担当者'); cell(3, 5, 4, 21, kokyakuCell(k, 28), { cls: 'wrap', x: k.name && !k.tanto ? { t: 'onchu', name: k.name } : null });
+  cell(3, 1, 4, 4, '顧客/担当者'); cell(3, 5, 4, 21, kokyakuCell(k, 28), { k: 'kokyaku', cls: 'wrap', x: k.name && !k.tanto ? { t: 'onchu', name: k.name } : null });
   cell(3, 22, 3, 26, 'ご確認印'); cell(4, 22, two || kouji ? 10 : 8, 26, '');
   cell(3, 27, two ? 5 : 4, 28, '作成'); cell(3, 29, two ? 5 : 4, 34, '', { seal: by });
   cell(5, 1, 6, 4, '設備名称'); const basho = toHan(S(b.basho).trim());
-  if (basho) { cell(5, 5, 5, 21, basho, { cls: 'fit' }); cell(6, 5, 6, 21, toHan(S(b.setsubi).trim()), { cls: 'fit' }); }   // 上の段：場所、下の段：メーカーと機種
-  else cell(5, 5, 6, 21, toHan(S(b.setsubi).trim()), { cls: 'wrap' });
+  if (basho) { cell(5, 5, 5, 21, basho, { k: 'basho', cls: 'fit' }); cell(6, 5, 6, 21, toHan(S(b.setsubi).trim()), { k: 'setsubi', cls: 'fit' }); }   // 上の段：場所、下の段：メーカーと機種
+  else cell(5, 5, 6, 21, toHan(S(b.setsubi).trim()), { k: 'setsubi', cls: 'wrap' });
   cell(two ? 6 : 5, 27, two ? 6 : 5, 34, '作業者');
-  LAY[layKey(b)].workers.forEach(([r, c], n) => cell(r, c, r, c + 3, ws[n] || '', { cls: 'fit' }));
-  cell(7, 1, two ? 10 : 8, 4, '内容'); cell(7, 5, 8, 21, toHan(S(b.naiyo).trim()), { cls: 'wrap' });
-  if (two) cell(9, 5, 10, 21, toHan(S(b.naiyo2).trim()), { cls: 'wrap' });
+  LAY[layKey(b)].workers.forEach(([r, c], n) => cell(r, c, r, c + 3, ws[n] || '', { k: 'sagyosha', cls: 'fit' }));
+  cell(7, 1, two ? 10 : 8, 4, '内容'); cell(7, 5, 8, 21, toHan(S(b.naiyo).trim()), { k: 'naiyo', cls: 'wrap' });
+  if (two) cell(9, 5, 10, 21, toHan(S(b.naiyo2).trim()), { k: 'naiyo2', cls: 'wrap' });
   cell(hd - (two ? 3 : 1), 1, hd, 4, '作業日');
   if (kouji) {
-    const o = { ui: true }, date = iso => ({ ...o, x: { t: 'date', iso } });
-    cell(9, 5, 10, 6, '開始：', o); cell(9, 7, 10, 11, fmtDate(b.date1), date(S(b.date1))); cell(9, 12, 10, 14, '～', o); cell(9, 15, 10, 16, '終了：', o); cell(9, 17, 10, 21, fmtDate(b.dateTo), date(S(b.dateTo)));
+    const o = { ui: true }, date = (iso, k) => ({ ...o, k, x: { t: 'date', iso } });
+    cell(9, 5, 10, 6, '開始：', o); cell(9, 7, 10, 11, fmtDate(b.date1), date(S(b.date1), 'date1')); cell(9, 12, 10, 14, '～', o); cell(9, 15, 10, 16, '終了：', o); cell(9, 17, 10, 21, fmtDate(b.dateTo), date(S(b.dateTo), 'dateTo'));
   } else days.forEach((d, n) => {
     const r = hd - (two ? 3 : 1) + n * 2, o = { ui: true };
-    cell(r, 5, r + 1, 9, fmtDate(d.date), { ...o, x: { t: 'date', iso: d.date } });
-    cell(r, 10, r + 1, 11, '開始：', o); cell(r, 12, r + 1, 14, hkTime(d.start), { ...o, x: { t: 'time', min: toMin(d.start) } });
+    cell(r, 5, r + 1, 9, fmtDate(d.date), { ...o, k: `date${n + 1}`, x: { t: 'date', iso: d.date } });
+    cell(r, 10, r + 1, 11, '開始：', o); cell(r, 12, r + 1, 14, hkTime(d.start), { ...o, k: `start${n + 1}`, x: { t: 'time', min: toMin(d.start) } });
     cell(r, 15, r + 1, 16, '～', o);
-    cell(r, 17, r + 1, 18, '終了：', o); cell(r, 19, r + 1, 21, hkTime(d.end), { ...o, x: { t: 'time', min: toMin(d.end) } });
+    cell(r, 17, r + 1, 18, '終了：', o); cell(r, 19, r + 1, 21, hkTime(d.end), { ...o, k: `end${n + 1}`, x: { t: 'time', min: toMin(d.end) } });
     cell(r, 22, r + 1, 26, '作業時間', o); cell(r, 27, r + 1, 32, d.min == null ? '' : String(d.min), { ...o, x: { t: 'dur', min: d.min } }); cell(r, 33, r + 1, 34, '分', o);
   });
   cell(hd + 1, 1, hd + 2, 34, '詳　　　細');
@@ -431,7 +440,8 @@ function firstSheet(b, by, L) {
   h(hd + 2, 1, 34, 'W');
   const photos = detail(K, L, 0, hd + 3);
   const rowPx = r => (!two && r >= 3 && r <= 10 ? 26.8 : ROW_PX);               // 原紙の行の高さ：18pt（1回ver の 3〜10 行目は 20.1pt）
-  return sheetOf(K, L, 0, { name: kouji ? '工事' : `${ver}回ver`, cls: `hk${ver}`, photos, rowPx });
+  const meta = [['yoshiki', kouji ? 'kouji' : 'jikan'], ['shiunten', S(b.shiunten)], ['_shime', b.shiunten === 'した' && !S(b.kekka).includes(HK_SHIME) ? '1' : ''], ['_more', names(b.sagyosha).length > LAY[layKey(b)].workers.length ? '1' : '']];
+  return sheetOf(K, L, 0, { name: kouji ? '工事' : `${ver}回ver`, cls: `hk${ver}`, photos, rowPx, meta });
 }
 
 // 2ページ目から：題の行（1ページ目と同じ）と「詳細」。その下に、文の続き・写真・写真の下の文・部品使用明細
@@ -445,13 +455,13 @@ function contSheet(b, L, pi) {
 
 // 帳票の全部のページ
 export function hkSheets(site, doc, rev) {
-  const r0 = rev || doc.cur, b = r0?.body || {}, by = S(r0?.by || site?.info?.tanto).trim(), L = hkLayout(b);
+  const r0 = rev || doc.cur, b = r0?.body || {}, by = authorOf(r0, r0?.by || site?.info?.tanto), L = hkLayout(b);
   return [firstSheet(b, by, L), ...L.pages.slice(1).map((_, n) => contSheet(b, L, n + 1))];
 }
 export const HK_FOOT = '株式会社　ＡＰＴ';                                      // ページの下：中央にページの番号、右に会社名
 
 // 写真の枠の中には、行の線を引かない
-const linesOf = ({ cells, H, V }) => {
+export const linesOf = ({ cells, H, V }) => {
   const best = list => list.reduce((a, x) => (!a || RANK.indexOf(x.s) > RANK.indexOf(a) ? x.s : a), ''), boxes = cells.filter(x => x.photo);
   return {
     hline: (r, c) => (boxes.some(x => x.r1 <= r && r < x.r2 && x.c1 <= c && c <= x.c2) ? '' : best(H.filter(x => x.r === r && x.c1 <= c && c <= x.c2))),
@@ -496,7 +506,7 @@ export const HOUKOKU_CSS = `
 `;
 
 // 帳票の1枚（表）。sh：hkSheets の返す値の1つ。列は、原紙の 34 列（27px ずつ）
-function gridHtml(sh, opt = {}) {
+export function gridHtml(sh, opt = {}) {
   const at = new Map(), used = new Set();
   for (const x of sh.cells) { at.set(`${x.r1},${x.c1}`, x); for (let r = x.r1; r <= x.r2; r++) for (let c = x.c1; c <= x.c2; c++) used.add(`${r},${c}`); }
   const bc = (side, s) => (s ? `${side}-${s}` : '');

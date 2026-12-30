@@ -23,3 +23,10 @@ export async function sealPng(name, px = 220) {
     return null;
   }
 }
+
+// 名前ごとの印の絵：{ 氏名: PNG }（絵にできない名前は、入れない）
+export async function sealPngs(names) {
+  const o = {};
+  for (const n of names || []) { const p = await sealPng(n); if (p) o[n] = p; }
+  return o;
+}

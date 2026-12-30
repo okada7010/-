@@ -105,7 +105,7 @@ export function shijiHtml(site, doc, rev) {
     + `<div class="fs-top"><table class="fs-meta">`
     + `<tr><th>現場名</th><td>${esc([i.kyaku, i.genba].filter(Boolean).join('　'))}</td><th>作業名</th><td>${esc(b.sagyo)}</td></tr>`
     + `<tr><th>作業日</th><td>${esc(dayW(b.date))}</td><th>作成日</th><td>${esc(fmtDate(r.date))}</td></tr></table>`
-    + `<table class="fs-stamp"><tr><th>現場責任者</th><th>作 成 者</th></tr><tr>${stampCells(['現場責任者', '作 成 者'], r.by || i.tanto)}</tr></table></div>`
+    + `<table class="fs-stamp"><tr><th>現場責任者</th><th>作 成 者</th></tr><tr>${stampCells(['現場責任者', '作 成 者'], r.by || i.tanto, r.stamps)}</tr></table></div>`
     + `<table class="fs-main"><colgroup><col style="width:11%"><col style="width:7%"><col style="width:30%"><col style="width:22%"><col></colgroup>`
     + `<thead><tr><th colspan="2">作　業　時　間</th><th rowspan="2">場所、作業内容 等</th><th rowspan="2">作　　業　　者</th><th rowspan="2">特記事項、安全対策</th></tr>`
     + `<tr><th>作業責任者</th><th>人　員</th></tr></thead>${rows.map(block).join('')}</table>`
@@ -130,7 +130,7 @@ export function kyHtml(site, doc, rev) {
   const tai = '<td class="t"><span>良</span><span>悪</span></td>'; // 直筆の欄：丸は付けない
 
   const cols = (...w) => `<colgroup>${w.map(x => `<col style="width:${x}%">`).join('')}</colgroup>`; // 左半分・右半分とも、合わせて 50% ずつ
-  const st = stampCells(['確認', '現場責任者', '作業責任者'], r.by || i.tanto).replace(/<td>/g, '<td class="st" rowspan="2">');
+  const st = stampCells(['確認', '現場責任者', '作業責任者'], r.by || i.tanto, r.stamps).replace(/<td>/g, '<td class="st" rowspan="2">');
   const t1 = `<table class="ky-t1">${cols(9.5, 18, 8.5, 14, 26.9, 7.7, 7.7, 7.7)}`
     + `<tr><th class="j">客先名</th><td class="c" colspan="3">${esc(i.kyaku)}</td><td class="gap" rowspan="3"></td><th class="sh j">確認</th><th class="sh">現場責任者</th><th class="sh">作業責任者</th></tr>`
     + `<tr><th class="j">工事名称</th><td class="c" colspan="3">${esc(i.koji)}</td>${st}</tr>`

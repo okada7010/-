@@ -9,7 +9,8 @@ import { addDays, dayDiff, youbi } from './util.js';
 import { skyMark } from './daily.js';
 import { crewWithDaily } from './link.js';
 import { sekoshaOf } from './model.js';
-import { stampImage } from './seal.js';
+import { stampAll } from './seal.js';
+import { STAMP_LABELS } from './stamps.js';
 import { issueLine } from './report.js';
 
 const FONT = 'Meiryo UI';
@@ -99,7 +100,7 @@ export function buildGanttSheets(wb, site, s, opt = {}) {
     merge(2, c1, 4, c1 + 3, undefined, { border: BOX });
   });
   for (let r = 2; r <= 4; r++) ws.getRow(r).height = 20;
-  stampImage(wb, ws, opt.seal, 2, last - 3, 4, last, 54); // 押印欄の右端（作成）に、作成者の印
+  stampAll(wb, ws, STAMP_LABELS.schedule, String(s.author || '').trim() || site.info.tanto, s.stamps, opt, [0, 1, 2].map(n => [2, last - 11 + n * 4, 4, last - 8 + n * 4]), 54); // 押印欄
   // 2〜4行め：工事の項目
   // 日付の列が何列でも、右端は題の帯（押印欄の左どなり）にそろえる。広がったぶんは、発注者の欄と作成日の欄で半分ずつにする
   const c3 = D0 + Math.max(0, Math.floor(((nD - 13) * 2.7 - 51.5) / 5.4));   // 51.5：発注者の欄（F〜K）の幅

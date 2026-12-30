@@ -4,6 +4,7 @@
 //   1ページに入りきらないときは、縮めずに、続きを次のシート「2ページ目」に出す（A4 縦・70%・A1:AH58）。ページの番号と会社名は、フッターに入れる
 //   外枠は太い実線、内側の線は原紙のまま。セルの中身・線は houkoku.js の hkSheet（帳票の HTML と同じもの）から作る
 import { book } from './xlsx.js';
+import { addMap, colName } from './mapsheet.js';
 import { hkSheets, HK_COLS, COL_PX, HK_FOOT, ROW_PX, BOX_PX } from './houkoku.js';
 
 const EMU = 9525;                                                              // 1px
@@ -78,7 +79,14 @@ function addSheet(wb, sh, opt) {
 
 // opt.seal：作成者の印（PNG）。無ければ、作成欄に氏名を入れる　opt.photos：{ 写真の id: Uint8Array（JPEG。大きさをそろえるときは、端を切ったもの）}
 export function houkokuWorkbook(site, doc, rev, opt = {}) {
+  return sheetsWorkbook(hkSheets(site, doc, rev), opt, 'houkoku');
+}
+const LABELS = ['作業報告書', '部品使用明細', '発行日', '管理No', '顧客/担当者', '作成', '設備名称', '内容', '作業日', '作業者', '詳　　　細'];
+export function sheetsWorkbook(sheets, opt = {}, tpl = 'meisai') {
   const wb = book();
-  for (const sh of hkSheets(site, doc, rev)) addSheet(wb, sh, opt);
+  for (const sh of sheets) addSheet(wb, sh, opt);
+  // 1ページ目の上の欄だけを、対応表に書く（詳細の文・部品の表は、行が増えるので、見出しで読む）
+  const top = sheets[0], at = x => `${colName(x.c1 - 1)}${x.r1}`, kind = x => (x.k === 'kokyaku' ? 'kokyaku' : x.k === 'sagyosha' ? 'line' : x.k === 'date1' && tpl === 'meisai' ? 'span' : x.x?.t === 'date' || x.x?.t === 'time' ? x.x.t : 'text');
+  addMap(wb, tpl, [...top.cells.filter(x => x.k).map(x => [top.name, at(x), x.k, kind(x), '']), ...top.cells.filter(x => !x.k && x.r1 < 18 && LABELS.includes(x.v)).map(x => [top.name, at(x), '', 'label', x.v]), ...(top.meta || []).map(([k, v]) => [top.name, '', k, 'fixed', v])]);
   return wb;
 }

@@ -12,7 +12,7 @@ import { mergeDlg } from './merge.js';
 import { adoptDailyMarks, pruneDailyProgress } from '../core/link.js';
 import { toBuffer } from '../core/xlsx.js';
 import { sampleSite } from '../core/sample.js';
-import { swapLines, reportMail, reportDates, mailtoUrl, mailEml } from '../core/mail.js';
+import { swapLines, swapSign, cleanSign, reportMail, reportDates, mailtoUrl, mailEml } from '../core/mail.js';
 import { mailPrompt, readMail } from '../core/ask.js';
 import { askDlg } from './ask.js';
 import { navMarks } from '../core/home.js';
@@ -35,6 +35,7 @@ import { renderHelp } from './help.js';
 import * as tabSet from './tab_set.js';
 import { prefs, prefsSaved, setPrefs, watchPrefs } from './theme.js';
 import { appOf, fillApp } from '../core/appset.js';
+import { SIGN_PH } from './tab_set.js';
 import { resetBase } from '../core/schedule.js';
 import { buildDocs } from './bundle.js';
 
@@ -284,7 +285,7 @@ function senderDlg() {
 function reportDlg() {
   const site = ctx.site;
   if (!site) return;
-  const v = { date: reportDates(site)[0] || today(), kind: 'naibu', to: '', from: senderOf(site) };
+  const v = { date: reportDates(site)[0] || today(), kind: 'naibu', to: '', from: senderOf(site), sign: store.sign };
   const subject = h('input', { type: 'text', 'aria-label': '報告の件名' });
   const body = h('textarea', { 'aria-label': '報告の本文', rows: 20, class: 'mailbody' });
   const toIn = h('input', { type: 'text', 'aria-label': '報告の宛先', oninput: e => { v.to = e.target.value; draw(true); } });
@@ -299,10 +300,21 @@ function reportDlg() {
     else { subject.value = m.subject; body.value = m.body; made = m; }
     toIn.placeholder = v.kind === 'kyaku' ? `空なら、現場情報の客先担当（${site.info.kyakuTanto || 'ご担当者'}）` : '空なら「関係者各位」（例：○○部長）';
     hint.textContent = site.daily.some(d => d.date === v.date)
-      ? '件名と本文は、ここで直せます。対象日・向きを変えると、文を作り直します（直した内容は消えます）。宛先・送信者を変えると、あいさつと署名だけが替わります。'
+      ? '件名と本文は、ここで直せます。対象日・向きを変えると、文を作り直します（直した内容は消えます）。宛先・送信者を変えると、あいさつと署名だけが替わります（署名を登録してあるときは、署名はそのままです）。'
       : 'この日の日報がありません。先に「日報・月報」で日報を入れると、作業内容・次回の作業・課題が入ります。';
   };
-  draw();
+  // 署名：ここで登録・直すと、このブラウザが覚えて、本文の終わりに入る。本文を直してあれば、終わりの署名だけを入れ替える
+  const signCap = h('summary', {}), signMsg = h('p', { class: 'warnline', hidden: true }, '⚠ 本文の終わりに前の署名が見つからないので、入れ替えられませんでした（登録はできています）。本文の終わりを、直接直してください。');
+  const drawSign = () => { signCap.textContent = `署名（${cleanSign(store.sign) ? '登録済み。押すと直せます' : 'まだ登録していません。押すと登録できます'}）`; };
+  const signIn = h('textarea', { rows: 5, 'aria-label': '報告の署名', placeholder: SIGN_PH, oninput: e => {
+    v.sign = store.sign = e.target.value; ctx.saveApp(); drawSign();
+    const m = reportMail(site, v), t = body.value === made.body ? m.body : swapSign(body.value, made.sign, m.sign);
+    if (t !== null) body.value = t;
+    signMsg.hidden = t !== null; made = m;
+  } });
+  signIn.value = store.sign || '';
+  const signBox = h('details', { id: 'mailSign' }, signCap, signIn, signMsg, h('p', { class: 'cap' }, '本文の終わりに、このまま入ります。このブラウザが覚えます（左のメニューの「設定」でも直せます）。空にすると、会社名と送信者の2行に戻ります。'));
+  drawSign(); draw();
   // 報告メールを作った時刻を、その日の日報に残す（ホームの「今日の流れ」の印）。送信したかどうかは、このツールでは分からない
   const mark = () => { const ds = site.daily.filter(x => x.date === v.date); if (ds.length) { for (const d of ds) d.mailed = new Date().toISOString(); ctx.save(); if (tab === 'home') ctx.render(); } };
   const copy = async (el, name) => { toast(await copyText(el.value) ? `${name}をコピーしました。メールに貼り付けてください。` : `${name}をコピーできませんでした。欄の中を選んで、コピーしてください。`, undefined); return false; };
@@ -354,6 +366,7 @@ function reportDlg() {
         h('span', { class: 'grp grow' }, h('span', { class: 'cap' }, '送信者'), fromIn)),
       h('div', { class: 'bar' }, h('span', { class: 'grp grow' }, h('span', { class: 'cap' }, '送り先のメールアドレス'), addrIn),
         h('span', { class: 'grp' }, h('span', { class: 'cap' }, '本文が長いとき'), longIn)),
+      signBox,
       h('label', { class: 'cap' }, '件名'), subject,
       h('label', { class: 'cap' }, '本文'), body,
       h('div', { class: 'bar' }, h('button', { 'data-act': 'mailAsk', title: '頼む文を作って、Claude にメールの文を直してもらう', onclick: ask }, 'Claude に頼む'),

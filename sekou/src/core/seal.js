@@ -1,6 +1,7 @@
 // 作成者の印（丸い認印の形）。名前から印の文字を決めて、SVG で描く。
 //   帳票（印刷・PDF）には SVG をそのまま置く。Excel には、画面の側で PNG にしたものを貼る（ui/seal.js）
 import { esc } from './util.js';
+import { stampNames } from './stamps.js';
 
 export const SEAL_COLOR = '#d2302c';
 
@@ -45,8 +46,13 @@ export const SEAL_CSS = `
 .rp .gf .gf-stamp svg.seal { width: 11mm; height: 11mm; }
 `;
 
-// 押印欄の1行：右端の欄に、作成者の印を置く（どの帳票も同じ。ほかの欄は、押す人が別なので空欄のまま）
-export const stampCells = (labels, by) => labels.map((l, n) => `<td>${n === labels.length - 1 ? sealSvg(by) : ''}</td>`).join('');
+// 押印欄の1行：名前を入れた欄に、その人の印を置く。右端は、空なら作成者の印（st：{ 欄の名前: 氏名 }）
+export const stampCells = (labels, by, st) => stampNames(labels, by, st).map(n => `<td>${sealSvg(n)}</td>`).join('');
+
+// Excel の押印欄：欄ごとに、その人の印の絵を貼る。opt.seals：{ 氏名: PNG }（opt.seal だけのときは、右端に貼る）　cells：欄ごとの [行1, 列1, 行2, 列2]
+export function stampAll(wb, ws, labels, by, st, opt, cells, size) {
+  stampNames(labels, by, st).forEach((n, k) => { const png = (n && opt.seals?.[n]) || (k === labels.length - 1 ? opt.seal : null); if (png) stampImage(wb, ws, png, ...cells[k], size); });
+}
 
 // Excel：印の絵（PNG）を、セルの範囲のまん中に置く。
 //   位置は EMU（1px = 9525）でじかに指定する（ExcelJS の小数の指定は、列の幅が正しく入らないため）

@@ -1,8 +1,10 @@
 // 日報・月報：日報の入力と出力（日報・現場用日報）、月報（工事月報）
 import { h, clear, once, formGrid, tableEdit, confirmDlg, toast, preview } from './ui.js';
 import { addPhotos, photoNote, thumb, photoUrls, photoBytes } from './photo.js';
-import { WORKER_COLS, PHOTO_MAX, WEATHER, workerLists, newDaily, newWorker, dailyTotals, draftFromSchedule, nextFromSchedule, freshNextHead, addLines, monthlyReport, carryDaily, dailyBook, nearestDaily, workerHours, isOvernight } from '../core/daily.js';
+import { WORKER_COLS, PHOTO_MAX, WEATHER, workerLists, newDaily, newWorker, dailyTotals, draftFromSchedule, nextFromSchedule, freshNextHead, addLines, monthlyReport, carryDaily, dailyBook, oldFirst, nearestDaily, workerHours, isOvernight } from '../core/daily.js';
 import { dailyHtml, monthlyHtml } from '../core/report.js';
+import { STAMP_LABELS } from '../core/stamps.js';
+import { stampPart } from './stamp_form.js';
 import { dailyXl, monthlyXl } from '../core/report_xlsx.js';
 import { reportWorkbook } from './html_xlsx.js';
 import { siteLabel, sekoshaOf } from '../core/model.js';
@@ -66,15 +68,21 @@ function daily(root, ctx) {
   const days = h('div', { id: 'dailyDays' });
   const chip = (o, date, small) => h('button', { 'data-day': date, ...o }, h('b', {}, date ? fmtMD(date) : '日付なし'), date ? h('i', {}, `（${youbi(date)}）`) : null, h('small', {}, small));
   const fold = (xs, max, key, pick) => { const all = ctx.ui[key] || xs.length <= max, cut = all ? xs : xs.filter((x, n) => n < max || pick(x)); return [cut, xs.length - cut.length]; };
+  // 並び：はじめは、左から古い順。選んだ並びは、このブラウザが覚える。多いときは、どちらの並びでも、古い方をたたむ
+  const isOld = () => ctx.store.dayOrder !== 'new';
+  const orderIn = h('select', { 'aria-label': '日報の並び', onchange: e => { ctx.store.dayOrder = e.target.value; ctx.saveApp(); drawDays(); orderIn.focus(); } }, h('option', { value: 'old' }, '左から古い順'), h('option', { value: 'new' }, '左から新しい順'));
+  orderIn.value = isOld() ? 'old' : 'new';
   const drawDays = () => {
     const { made, yet } = dailyBook(site, today()), year = today().slice(0, 4);
+    const old = isOld(), ord = (xs, dateOf) => (old ? oldFirst(xs, dateOf) : xs), put = (btns, m) => (old ? [m, ...btns] : [...btns, m]);
     const [a, an] = fold(made, innerWidth < 900 ? 6 : 14, 'dailyAll', x => x === d), [b, bn] = fold(yet, 7, 'dailyYet', () => false);
     const more = (key, n, what) => (n ? h('button', { class: 'more', 'data-act': key, onclick: () => { ctx.ui[key] = true; drawDays(); } }, `ほか ${n} ${what}も見せる`) : null);
     const row = (id, cap, ...xs) => h('div', { class: 'dayrow', id, role: 'group', 'aria-label': cap }, h('b', { class: 'cap' }, cap), h('div', { class: 'daystrip' }, xs.filter(Boolean)));
+    const withOrder = el => { if (made.length > 1) { el.classList.add('ord'); el.append(orderIn); } return el; };
     clear(days).append(...[
-      made.length ? row('dailyMade', `作った日報（${made.length} 件）`, ...a.map(x => chip({ 'data-id': x.id, class: 'has', 'aria-pressed': x === d ? 'true' : 'false', title: '開いて直す', onclick: () => { ctx.ui.dailyId = x.id; ctx.render(); } }, validDate(x.date) ? x.date : '',
-        x === d ? '表示中' : validDate(x.date) && x.date.slice(0, 4) !== year ? `${x.date.slice(0, 4)}年` : '直す')), more('dailyAll', an, '件')) : null,
-      yet.length ? row('dailyNone', 'まだ無い日', ...b.map(x => chip({ class: 'yet', title: 'この日の日報を作る', onclick: () => openDay(x) }, x, '＋ 作る')), more('dailyYet', bn, '日')) : null].filter(Boolean));
+      made.length ? withOrder(row('dailyMade', `作った日報（${made.length} 件）`, ...put(ord(a, x => x.date).map(x => chip({ 'data-id': x.id, class: 'has', 'aria-pressed': x === d ? 'true' : 'false', title: '開いて直す', onclick: () => { ctx.ui.dailyId = x.id; ctx.render(); } }, validDate(x.date) ? x.date : '',
+        x === d ? '表示中' : validDate(x.date) && x.date.slice(0, 4) !== year ? `${x.date.slice(0, 4)}年` : '直す')), more('dailyAll', an, '件')))) : null,
+      yet.length ? row('dailyNone', 'まだ無い日', ...put(ord(b, x => x).map(x => chip({ class: 'yet', title: 'この日の日報を作る', onclick: () => openDay(x) }, x, '＋ 作る')), more('dailyYet', bn, '日'))) : null].filter(Boolean));
   };
   const pickDay = h('input', { type: 'date', id: 'dailyPick', 'aria-label': '日報を開く日', title: '一覧に無い日（休みの日など）も選べます' });
   const dayCard = h('div', { class: 'daycard' }, days,
@@ -253,7 +261,7 @@ function daily(root, ctx) {
     h('section', { class: 'card', id: 'dailyWorkers' }, h('h3', {}, '作業者'),
       Object.entries(workerLists(site)).map(([k, xs]) => h('datalist', { id: `dl-${k}` }, xs.map(x => h('option', { value: x })))),
       tableEdit({ cols: WORKER_VIEW_COLS, rows: d.workers, onChange: () => { ctx.save(); drawSum(); }, newRow: () => { const last = d.workers[d.workers.length - 1]; return newWorker(last ? { company: last.company, from: last.from, to: last.to, rest: last.rest } : { company: sekoshaOf(site.info) }); }, addLabel: '作業者を追加', empty: '作業者はまだいません。' }),
-      sum));
+      h('div', { class: 'stamprow' }, stampPart(ctx, { labels: STAMP_LABELS.daily, holder: d, author: site.info.tanto || '', onChange: () => ctx.save(), title: '現場用日報の押印欄', flat: true, lead: '名前を入れると、印が入ります。' }), sum)));
   drawSum(); drawLink(); drawPlan(); drawDup(); drawPhotos();
   // ホームの「今日の流れ」から来たとき：写真・進捗の所まで送る
   const focus = ctx.ui.dailyFocus; ctx.ui.dailyFocus = '';
@@ -285,6 +293,7 @@ function monthly(root, ctx) {
       r.byPerson.length ? h('div', { class: 'scroll' }, h('table', { class: 'edit view' },
         h('thead', {}, h('tr', {}, ['会社', '氏名', '日数', '時間(h)', '時間外(h)', '交通費'].map(x => h('th', {}, x)))),
         h('tbody', {}, r.byPerson.map(p => h('tr', {}, [p.company, p.name, p.days, p.hours, p.overtime, p.fare].map((x, n) => h('td', { class: ['co', 'nw'][n] || '' }, x))))))) : null),
+    stampPart(ctx, { labels: STAMP_LABELS.monthly, holder: m, author: site.info.tanto || '', onChange: () => ctx.save() }),
     h('section', { class: 'card' }, h('h3', {}, '所見・翌月の予定（月報に載せる文）'),
       formGrid([{ k: 'shoken', label: '所見・進み具合', type: 'area', rows: 4 }, { k: 'yotei', label: '翌月の予定', type: 'area', rows: 3 }], m, () => ctx.save())));
 }

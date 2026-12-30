@@ -402,7 +402,7 @@ export async function readWorkbook(buf) {
       for (let c = 0; c < width; c++) if (a[c] != null) full[c] = a[c];
       rows[r] = full;
     }
-    out.push({ name: ws.name, rows });
+    out.push({ name: ws.name, rows, merges: ws.model?.merges || [] });
   });
   return out;
 }

@@ -6,7 +6,9 @@ import { ganttTable, scheduleHtml, kpiHtml, ganttLegend } from '../core/report.j
 import { scheduleWorkbook } from '../core/xlsx.js';
 import { scheduleXl } from '../core/report_xlsx.js';
 import { reportWorkbook } from './html_xlsx.js';
-import { sealPng } from './seal.js';
+import { sealPngs } from './seal.js';
+import { scheduleSeals, STAMP_LABELS } from '../core/stamps.js';
+import { stampPart } from './stamp_form.js';
 import { today, clone, uid, addDays, dayDiff, fmtMD, youbi } from '../core/util.js';
 import { pruneDailyProgress } from '../core/link.js';
 import { slidePlan, applySlide, slideSkipDefault } from '../core/slide.js';
@@ -178,6 +180,7 @@ export function render(root, ctx) {
   if (!Array.isArray(s.holidays)) s.holidays = [];
   function add(unit, from) {
     const n = from ? { ...clone(from), id: uid(), name: `${from.name}（写し）`, created: today(), updated: today() } : newSchedule(site.schedules.length ? `工程表${site.schedules.length + 1}` : '工程表', unit);
+    if (n.stamps) n.stamps = n.stamps.作成 ? { 作成: n.stamps.作成 } : {};                 // 写しは、あらためて承認・確認する
     if (from) n.tasks.forEach(t => { t.id = uid(); delete t.byDaily; delete t.byPlan; }); // 写しは、日報とつながっていない
     site.schedules.push(n); ctx.ui.schedId = n.id; ctx.save(); ctx.render();
   }
@@ -185,7 +188,7 @@ export function render(root, ctx) {
   const day = s.unit === 'day';
   const more = ctx.ui.schedMore ?? moreOn();   // 人員・実績・備考の列も出すか
   // Excel：1日刻みは「施工管理工程表」の様式（作成者の印つき）。時間刻みは、印刷・PDF と同じ見た目（2枚目に、取り込み用の表）
-  const toXlsx = async () => { const xl = scheduleXl(site, s); return ctx.xlsx(scheduleFileName(site, s), xl ? await reportWorkbook(xl) : scheduleWorkbook(site, s, { seal: await sealPng(String(s.author || '').trim() || site.info.tanto) })); };
+  const toXlsx = async () => { const xl = scheduleXl(site, s); return ctx.xlsx(scheduleFileName(site, s), xl ? await reportWorkbook(xl) : scheduleWorkbook(site, s, { seals: await sealPngs(scheduleSeals(site, s)) })); };
   const doImport = () => importTable({
     title: '工程表の取り込み', targets: TASK_TARGETS, note: IMPORT_NOTE, have: s.tasks.length, compare: recs => compareTasks(s, recs),
     countOf: recs => { const t = newSchedule('', s.unit); return importTasks(t, recs, 'replace'); },
@@ -257,7 +260,9 @@ export function render(root, ctx) {
         h('input', { type: 'date', id: 'schedBase', 'aria-label': '基準日', value: baseDate(s), title: '進み具合を見る日。いつも今日です。別の日を選べるのは見るあいだだけで、画面を開き直すと今日に戻ります', onchange: e => { setBase(s, e.target.value); e.target.value = baseDate(s); drawGantt(); drawHint(); } }),
         baseHint),
         h('span', { class: 'grp' }, h('span', { class: 'cap' }, '改訂'),
-        h('input', { type: 'text', id: 'schedRev', 'aria-label': '改訂', value: s.rev || '', placeholder: '第1版', style: { width: '70px' }, oninput: e => { s.rev = e.target.value; touch(); } })),
+        h('input', { type: 'text', id: 'schedRev', 'aria-label': '改訂', value: s.rev || '', placeholder: '第1版', style: { width: '70px' }, onfocus: e => { e.target.dataset.was = s.rev || ''; }, oninput: e => { s.rev = e.target.value; touch(); },
+          // 改訂を変えたら、前の版の承認・確認の印は外す（あらためて承認・確認する）
+          onchange: e => { const v = x => String(x || '').trim() || '第1版', st = s.stamps || {}; if (v(e.target.dataset.was) === v(s.rev) || !Object.keys(st).some(k => k !== '作成')) return; if (st.作成) s.stamps = { 作成: st.作成 }; else delete s.stamps; touch(); ctx.render(); toast('改訂を変えたので、承認・確認の印を外しました。あらためて名前を入れてください。'); } })),
         h('span', { class: 'grp' }, h('span', { class: 'cap' }, '作成者'),
         h('input', { type: 'text', id: 'schedAuthor', 'aria-label': '作成者', value: s.author || '', placeholder: site.info.tanto || '部署・氏名', title: '空欄なら、現場情報の担当者', style: { width: '120px' }, oninput: e => { s.author = e.target.value; touch(); } }))] : null,
       s.unit === 'hour' ? h('span', { class: 'grp' }, h('span', { class: 'cap' }, '時間帯'), hourOpt(s.hourFrom, '表示を始める時刻', 0, 23), '〜', hourOpt(s.hourTo, '表示を終える時刻', s.hourFrom + 1, 24)) : null,
@@ -265,6 +270,7 @@ export function render(root, ctx) {
       h('button', { 'data-act': 'schedImport', onclick: doImport }, '取り込み（Excel・CSV）'),
       h('button', { 'data-act': 'schedXlsx', onclick: toXlsx }, 'Excel'),
       h('button', { class: 'primary', 'data-act': 'schedPrint', onclick: () => preview('工程表', scheduleHtml(site, s), { landscape: true, papers: day ? ['A3', 'A4'] : undefined, fit: day, buttons: [{ label: 'Excel', onClick: toXlsx }] }) }, '印刷・PDF'))),
+    stampPart(ctx, { labels: STAMP_LABELS.schedule, holder: s, author: String(s.author || '').trim() || site.info.tanto || '', onChange: touch }),
     day ? kpi : null,
     h('section', { class: `card ${day ? 'gcard' : 'hcard'}` }, h('h3', {}, '作業'), day ? h('div', { class: 'h3sub' }, h('span', { class: 'lg bp' }), '予定', h('span', { class: 'lg ba' }), '実績',
       sort, slide, h('button', { 'data-act': 'schedMore', 'aria-pressed': more ? 'true' : 'false', onclick: () => { try { localStorage.setItem(MORE_KEY, more ? '' : '1'); } catch { /* 覚えられなくても切り替える */ } ctx.ui.schedMore = !more; ctx.render(); } }, more ? '人員・実績・備考の列を隠す' : '人員・実績・備考の列も出す')) : h('div', { class: 'h3sub' }, sort, slide),
