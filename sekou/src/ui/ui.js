@@ -1,5 +1,8 @@
 // 画面の部品：要素を作る、入力欄、編集できる表、ダイアログ、ファイルの出し入れ、印刷
 import { leave } from './motion.js';
+import { markBusy, markDone, topsOf, glide, checkSvg } from './micro.js';
+import { icon } from './icons.js';
+import { toastMark } from '../core/micro.js';
 import { PRINT_CSS, fitRows, fitTables } from '../core/report.js';
 import { flat } from './pdfout.js';
 
@@ -31,7 +34,8 @@ export function once(fn) {
   return async e => {
     if (busy) return;
     busy = true;
-    try { await fn(e); } catch (err) { toast(err?.message || String(err), 'err'); } finally { busy = false; }
+    const free = markBusy(e?.currentTarget);
+    try { await fn(e); } catch (err) { toast(err?.message || String(err), 'err'); } finally { busy = false; free(); }
   };
 }
 export function clear(el) { el.replaceChildren(); return el; }
@@ -85,6 +89,14 @@ export function formGrid(defs, obj, onChange) {
   return h('div', { class: 'form' }, defs.map(d => { const el = field(d, obj, onChange); if (d.cls) el.classList.add(d.cls); return el; }));
 }
 
+// 進みの帯。set(0〜1)
+export function progBar() {
+  const fill = h('span', {}), el = h('div', { class: 'meter steps', role: 'progressbar', 'aria-valuemin': 0, 'aria-valuemax': 100, 'aria-label': '進み' }, fill);
+  const set = k => { const v = Math.round(Math.min(1, Math.max(0, +k || 0)) * 100); fill.style.width = `${v}%`; el.setAttribute('aria-valuenow', v); };
+  set(0);
+  return { el, set };
+}
+
 // 縦に送られる、いちばん近い入れ物（無ければ、画面全体）
 function scrollBox(el) {
   for (let p = el.parentElement; p; p = p.parentElement) if (/auto|scroll/.test(getComputedStyle(p).overflowY) && p.scrollHeight > p.clientHeight + 1) return p;
@@ -102,12 +114,14 @@ export function tableEdit({ cols, rows, onChange, newRow, filter, rowClass, addL
   let allCalcs = [];
   let tails = [];   // 右に足した欄：[td, 行]（見出しは、行が null）
   const fire = kind => onChange && onChange(kind);
+  let trs = new Map();   // 行（データ）→ 画面の行
+  const slide = (fn, focusRow) => { const was = topsOf(trs); fn(); draw(focusRow); glide(was, trs); };   // 行の場所が変わる操作：前の場所から滑らせる
   const added = new WeakSet(); // この画面で足した行は、絞り込みに合わなくても見せる（足した行が隠れて、別の行に入力してしまうのを防ぐ）
   function draw(focusRow) {
     clear(root);
     const shown = rows.map((r, i) => [r, i]).filter(([r]) => !filter || added.has(r) || filter(r));
-    const swap = (a, b) => { [rows[a], rows[b]] = [rows[b], rows[a]]; draw(); fire('rows'); };
-    const trs = new Map();   // 行（データ）→ 画面の行
+    const swap = (a, b) => { slide(() => { [rows[a], rows[b]] = [rows[b], rows[a]]; }); fire('rows'); };
+    trs = new Map();
     let focusTr = null;
     tails = []; allCalcs = [];
     const tailCell = (tag, r) => { if (!tail) return null; const el = h(tag, { class: 'tail' }); tails.push([el, r]); return el; };
@@ -117,6 +131,10 @@ export function tableEdit({ cols, rows, onChange, newRow, filter, rowClass, addL
       e.preventDefault();
       const me = trs.get(r), list = shown.map(([x]) => x), grab = e.currentTarget;
       let y = e.clientY, at = null, raf = 0;
+      // つかんでいる行の名前を、指・マウスのそばに出す
+      const held = h('div', { class: 'held', 'aria-hidden': 'true' }, String(r.name || r.content || r.text || `${list.indexOf(r) + 1} 行目`).slice(0, 40));
+      const hold = m => { held.style.transform = `translate(${m.clientX + 14}px, ${m.clientY - 18}px)`; };
+      hold(e); document.body.append(held);
       const mark = () => { for (const t of trs.values()) t.classList.remove('dropA', 'dropB'); };
       const move = () => {
         mark();
@@ -125,19 +143,21 @@ export function tableEdit({ cols, rows, onChange, newRow, filter, rowClass, addL
       };
       const tick = () => { const d = y < 90 ? -10 : y > innerHeight - 60 ? 10 : 0; if (d) { scrollBox(root).scrollBy(0, d); move(); } raf = requestAnimationFrame(tick); };
       const end = ok => {
-        cancelAnimationFrame(raf); mark(); me.classList.remove('dragging'); document.body.classList.remove('rowdrag');
+        cancelAnimationFrame(raf); mark(); held.remove(); me.classList.remove('dragging'); document.body.classList.remove('rowdrag');
         for (const [n, f] of on) grab.removeEventListener(n, f);
         document.removeEventListener('keydown', esc, true);
         if (!ok || at === null) return;
         const before = at < 0 ? null : list[at], i = rows.indexOf(r);
         if (before === r || list.indexOf(r) + 1 === (at < 0 ? list.length : at)) return;       // 動いていない
         drag();
-        rows.splice(i, 1);
-        rows.splice(before ? rows.indexOf(before) : rows.indexOf(list.at(-1)) + 1, 0, r);
-        draw(); fire('rows');
+        slide(() => {
+          rows.splice(i, 1);
+          rows.splice(before ? rows.indexOf(before) : rows.indexOf(list.at(-1)) + 1, 0, r);
+        });
+        fire('rows');
       };
       const esc = k => { if (k.key === 'Escape') { k.stopPropagation(); k.preventDefault(); end(false); } };
-      const on = [['pointermove', m => { y = m.clientY; move(); }], ['pointerup', () => end(true)], ['pointercancel', () => end(false)]];
+      const on = [['pointermove', m => { y = m.clientY; hold(m); move(); }], ['pointerup', () => end(true)], ['pointercancel', () => end(false)]];
       for (const [n, f] of on) grab.addEventListener(n, f);
       document.addEventListener('keydown', esc, true);
       grab.setPointerCapture(e.pointerId);
@@ -170,7 +190,7 @@ export function tableEdit({ cols, rows, onChange, newRow, filter, rowClass, addL
             actions ? actions(r, i) : null,
             h('button', { title: '上へ', 'aria-label': '上へ', disabled: prev == null, onclick: () => swap(prev, i) }, '↑'),
             h('button', { title: '下へ', 'aria-label': '下へ', disabled: next == null, onclick: () => swap(next, i) }, '↓'),
-            h('button', { class: 'danger', title: 'この行を削除', 'aria-label': 'この行を削除', onclick: () => { rows.splice(i, 1); draw(); fire('rows'); } }, '×')),
+            h('button', { class: 'danger', title: 'この行を削除', 'aria-label': 'この行を削除', onclick: () => { slide(() => rows.splice(i, 1)); fire('rows'); } }, icon('trash'))),
           tailCell('td', r));
         trs.set(r, tr);
         if (r === focusRow) focusTr = tr;
@@ -179,7 +199,7 @@ export function tableEdit({ cols, rows, onChange, newRow, filter, rowClass, addL
     root.append(h('div', { class: 'scroll' }, table));
     drawTail();
     if (!shown.length) root.append(h('div', { class: 'empty' }, rows.length ? '条件に合う行がありません。' : empty));
-    if (newRow) root.append(h('div', { class: 'bar' }, h('button', { onclick: () => { const r = newRow(); added.add(r); rows.push(r); draw(r); fire('rows'); } }, '＋ ' + addLabel)));
+    if (newRow) root.append(h('div', { class: 'bar' }, h('button', { onclick: () => { const r = newRow(); slide(() => { added.add(r); rows.push(r); }, r); fire('rows'); } }, '＋ ' + addLabel)));
     (focusTr?.querySelector('input[type=text], textarea') || focusTr?.querySelector('input, select'))?.focus();
   }
   function drawTail() { for (const [el, r] of tails) clear(el).append(...[r ? tail.cell(r) : tail.head()].filter(Boolean)); }
@@ -209,12 +229,13 @@ export function dialog({ title, body, buttons = [{ label: '閉じる' }], wide, 
   let busy = false; // 処理の途中でもう一度押されても、二重に実行しない
   const foot = h('div', { class: 'foot' }, buttons.map(b => h('button', {
     class: b.primary ? 'primary' : b.danger ? 'danger' : '',
-    onclick: async () => {
+    onclick: async e => {
       if (busy) return;
       busy = true;
+      const free = markBusy(e.currentTarget);
       try { if ((await b.onClick?.()) !== false) close(); }
       catch (e) { toast(e.message || String(e), 'err'); }
-      finally { busy = false; }
+      finally { busy = false; free(); }
     }
   }, b.label)));
   const dlg = h('div', { class: 'dlg' + (wide ? ' wide' : ''), role: 'dialog', 'aria-modal': 'true', 'aria-label': title },
@@ -244,7 +265,9 @@ export function confirmDlg(message, okLabel = 'OK', danger = false) {
 export function toast(msg, kind, action) {
   let box = document.getElementById('toasts');
   if (!box) { box = h('div', { id: 'toasts', 'aria-live': 'polite' }); document.body.append(box); }
-  const t = h('div', { class: 'toast' + (kind === 'err' ? ' err' : '') }, msg, action ? h('button', { onclick: () => { t.remove(); action.onClick(); } }, action.label) : null);
+  const k = toastMark(msg, kind), mark = icon(k === 'err' ? 'alert' : 'note', `tm-${k}`);
+  if (k === 'ok') mark.innerHTML = checkSvg;
+  const t = h('div', { class: 'toast' + (kind === 'err' ? ' err' : '') }, mark, h('span', {}, msg), action ? h('button', { onclick: () => { t.remove(); action.onClick(); } }, action.label) : null);
   box.append(t);
   while (box.children.length > 3) box.firstChild.remove();
   setTimeout(() => leave(t), kind === 'err' || action ? 8000 : 3500);
@@ -256,6 +279,7 @@ export function download(name, data, mime = 'application/octet-stream') {
   const a = h('a', { href: url, download: name });
   document.body.append(a); a.click(); a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 10000);
+  markDone();
 }
 
 export function pickFiles(accept, multiple) {

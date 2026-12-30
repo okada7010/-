@@ -1,5 +1,5 @@
 // まとめて出す：客先へ出す資料を選んで、1つの PDF、または1件ずつの Excel・PDF（zip）にする
-import { h, clear, dialog, toast, download } from './ui.js';
+import { h, clear, dialog, toast, download, progBar } from './ui.js';
 import { buildDocs } from './bundle.js';
 import { bundleJobs, outSets } from '../core/bundle.js';
 import { zipFiles } from '../core/archive.js';
@@ -31,10 +31,10 @@ export function outDlg(ctx, lock) {
 }
 
 async function run(ctx, v, label, ids) {
-  const site = ctx.site, prog = h('p', { id: 'outProg', class: 'msg' }, '資料を作っています…'), name = safeName(`${label}_${siteLabel(site)}_${today().replace(/-/g, '')}`);
-  const dlg = dialog({ title: 'まとめて出す', body: prog, buttons: [], closable: false });
+  const site = ctx.site, prog = h('p', { id: 'outProg', class: 'msg' }, '資料を作っています…'), bar = progBar(), name = safeName(`${label}_${siteLabel(site)}_${today().replace(/-/g, '')}`);
+  const dlg = dialog({ title: 'まとめて出す', body: h('div', {}, prog, bar.el), buttons: [], closable: false });
   try {
-    const r = await buildDocs(ctx, site, (n, all, t) => { prog.textContent = t ? `資料を作っています… ${n + 1} ／ ${all}　${t}` : 'ファイルにまとめています…'; }, { ids, merge: v.how === 'pdf', title: `${label}　${siteLabel(site)}` });
+    const r = await buildDocs(ctx, site, (n, all, t) => { prog.textContent = t ? `資料を作っています… ${n + 1} ／ ${all}　${t}` : 'ファイルにまとめています…'; bar.set(t ? n / all : 1); }, { ids, merge: v.how === 'pdf', title: `${label}　${siteLabel(site)}` });
     if (!r.docs.length) throw new Error('資料を作れませんでした。各画面の「印刷・PDF」「Excel」から出してください。');
     if (v.how === 'pdf') download(`${name}.pdf`, r.docs[0].data, 'application/pdf');
     else download(`${name}.zip`, await zipFiles(r.docs.map(d => { const k = d.path.indexOf('/'); return { folder: d.path.slice(0, k), name: d.path.slice(k + 1), data: d.data }; })), 'application/zip');

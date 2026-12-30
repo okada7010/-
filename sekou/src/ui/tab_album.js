@@ -59,7 +59,7 @@ export function render(root, ctx) {
     h('section', { class: 'card' }, h('h3', {}, '台帳の形'),
       h('div', { class: 'bar' }, h('span', { class: 'grp' }, h('span', { class: 'cap' }, '紙1枚に'),
         h('select', { 'aria-label': '紙1枚に並べる写真の数', onchange: e => { a.per = +e.target.value; ctx.save(); redraw(); } }, [[3, '3枚（右に説明）'], [2, '2枚（大きめ。下に説明）']].map(([v, t]) => h('option', { value: v, selected: a.per === v }, t)))),
-        h('label', { class: 'chk' }, h('input', { type: 'checkbox', 'aria-label': '黒板の欄を重ねる', checked: a.board, onchange: e => { a.board = e.target.checked; ctx.save(); } }), h('span', {}, '写真の左下に、黒板の欄（工事名・工種・場所・撮影日・施工者）を重ねる'))),
+        h('label', { class: 'chk sw' }, h('input', { type: 'checkbox', 'aria-label': '黒板の欄を重ねる', checked: a.board, onchange: e => { a.board = e.target.checked; ctx.save(); } }), h('span', {}, '写真の左下に、黒板の欄（工事名・工種・場所・撮影日・施工者）を重ねる'))),
       h('p', { class: 'cap' }, '黒板の欄は、印刷・PDF・Excel に出す絵にだけ重ねます（取り込んだ写真は変わりません）。電子納品で求められる「改ざん検知つきの電子小黒板」ではないので、発注者の指定があるときは、対応した撮影アプリを使ってください。')),
     h('section', { class: 'card' }, h('h3', {}, '写真'), lists, list));
   redraw();

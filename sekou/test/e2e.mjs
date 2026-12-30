@@ -2203,7 +2203,7 @@ if (part(2)) {
   const c = await browser.newContext({ viewport: { width: 1366, height: 860 }, colorScheme: 'light', reducedMotion: 'no-preference', acceptDownloads: true, locale: 'ja-JP', timezoneId: 'Asia/Tokyo' });
   const g = await c.newPage(); g.setDefaultTimeout(6000); g.on('pageerror', e => errors.push('pageerror: ' + e.message));
   const root = () => g.evaluate(() => { const d = document.documentElement; return { ...d.dataset }; });
-  const pick = (k, v) => g.locator(`#view input[name="${k}"][value="${v}"]`).check({ force: true });
+  const pick = async (k, v) => { await g.locator(`#view input[name="${k}"][value="${v}"]`).check({ force: true }); if (k === 'theme') { await g.waitForFunction(v => document.documentElement.dataset.theme === v, v); await g.waitForTimeout(560); } };   // 明るさは、丸く広がって替わる
   const css = (q, p) => g.evaluate(([q, p]) => getComputedStyle(document.querySelector(q)).getPropertyValue(p), [q, p]);
   const goTab = k => g.click(`#tabs [data-tab="${k}"]`);
   await g.goto(url); await g.waitForFunction(() => window.__sekou);
@@ -2896,6 +2896,69 @@ if (part(4)) {
   // 実績の列も出したとき：見出しの組は、そのまま
   await g.click('[data-act="schedMore"]'); assert.equal(await g.locator('.gcard thead th.gh').count(), 2); assert.equal(await g.locator('td.actd').count(), 0); await g.click('[data-act="schedMore"]');
   await c.close(); ok('工程表の画面：予定と実績を見出しと段で分け、実績の日付が無い作業を知らせて、予定の日付で入れられる');
+}
+
+// ── Ver1.70：小さな動き ──
+if (part(3)) {
+  const boot = async (reducedMotion, viewport = { width: 1366, height: 900 }) => {
+    const c = await browser.newContext({ reducedMotion, viewport, colorScheme: 'light', acceptDownloads: true, locale: 'ja-JP', timezoneId: 'Asia/Tokyo', permissions: ['clipboard-read', 'clipboard-write'] }), g = await c.newPage(); g.setDefaultTimeout(8000);
+    g.on('pageerror', e => errors.push(`v170 ${reducedMotion}: ` + e.message)); await g.goto(url); await g.waitForFunction(() => window.__sekou); await g.evaluate(s => window.__sekou.addSite(s, 'todo'), FIX); await g.waitForTimeout(900);
+    return [c, g];
+  };
+  const n = (g, q) => g.locator(q).count(), shot = async (g, name) => { if (process.env.SHOT) await g.screenshot({ path: join(process.env.SHOT, `${name}.png`) }); };
+  const down = async (g, q) => { const b = await g.locator(q).first().boundingBox(); await g.mouse.move(b.x + b.width / 2, b.y + b.height / 2); await g.mouse.down(); return b; };
+  const [c, g] = await boot('no-preference');
+  // 波紋：ボタンの形の中で広がって、消える。ボタンの中身・大きさは変わらない
+  const size = q => g.locator(q).evaluate(b => { const r = b.getBoundingClientRect(); return [r.width, r.height, b.childNodes.length]; }), was = await size('[data-act="todoCsv"]');
+  const box = await down(g, '[data-act="todoCsv"]'); await g.waitForSelector('.rip', { state: 'attached' });
+  const rip = await g.locator('.rip').boundingBox(); assert.ok(Math.abs(rip.x - box.x) < 1.5 && Math.abs(rip.width - box.width) < 3, JSON.stringify([rip, box]));
+  // 済んだ印：書き出したボタンに出て、消える
+  const [dl] = await Promise.all([g.waitForEvent('download'), g.mouse.up()]); assert.match(dl.suggestedFilename(), /\.csv$/);
+  await g.waitForSelector('[data-act="todoCsv"] > .okmark'); assert.equal((await g.locator('[data-act="todoCsv"]').textContent()).trim(), 'CSV'); await shot(g, 'ok');
+  await g.waitForSelector('.okmark', { state: 'detached' }); assert.equal(await n(g, '.rip'), 0); assert.deepEqual(await size('[data-act="todoCsv"]'), was);
+  // 行の入れ替え：前の場所から滑る。終わると、正しい場所にある
+  await g.locator('#todoStatus').selectOption(''); const rows = '#view table.edit tbody tr', ids = () => g.evaluate(() => window.__sekou.ctx.site.todos.map(t => t.id)), o1 = await ids(); assert.ok(o1.length >= 2);
+  const moving = await g.evaluate(q => { document.querySelector(`${q} button[aria-label="下へ"]`).click(); return [...document.querySelectorAll(q)].slice(0, 2).map(tr => tr.getAnimations().length); }, rows); assert.deepEqual(moving, [1, 1]);
+  assert.deepEqual((await ids()).slice(0, 2), [o1[1], o1[0]]); await g.waitForFunction(q => ![...document.querySelectorAll(q)].some(tr => tr.getAnimations().length), rows);
+  // つかんでいる間は、行の名前が付いてくる。Esc で消える
+  await g.click('#tabs [data-tab="sched"]'); await g.waitForSelector('.grab'); await g.waitForTimeout(700); const gb = await down(g, '.grab'), names = () => g.evaluate(() => window.__sekou.ctx.site.schedules.map(s => s.tasks.map(t => t.name))), nm = await names();
+  await g.mouse.move(gb.x + 40, gb.y + 60, { steps: 3 }); const held = await g.locator('.held').textContent(); assert.ok(nm.flat().includes(held), held); await shot(g, 'held'); await g.keyboard.press('Escape'); assert.equal(await n(g, '.held'), 0); await g.mouse.up(); assert.deepEqual(await names(), nm);
+  await down(g, '.grab'); await g.mouse.move(gb.x + 8, gb.y + 60, { steps: 3 }); await g.mouse.up(); assert.equal(await n(g, '.held'), 0); assert.notDeepEqual(await names(), nm);
+  await g.click('#tabs [data-tab="todo"]'); await g.waitForTimeout(700);
+  // 削除：ごみ箱の絵。名前は、読み上げ用に残っている
+  assert.equal(await g.locator(`${rows} button[aria-label="この行を削除"] .lid`).count(), await n(g, rows));
+  // 完了にすると、そこから線が散って、すぐ消える。もう一度、完了のまま直しても、散らない
+  const st = g.locator(`${rows} select[aria-label="状態"]`).first(); if (await st.inputValue() === '完了') await st.selectOption('未着手'); await st.focus(); await st.selectOption('完了');
+  assert.equal(await n(g, '.burst'), 1); await g.waitForFunction(() => !document.querySelector('.burst')); assert.equal(await n(g, 'body > span'), 0);
+  // 探す欄：入れるときに広がる
+  const w0 = (await g.locator('input[type=search]').boundingBox()).width; await g.locator('input[type=search]').focus(); await g.waitForFunction(w => document.querySelector('input[type=search]').getBoundingClientRect().width > w + 50, w0);
+  // 知らせ：済んだことは、チェック。できなかったことには付けない
+  await g.evaluate(() => { window.__sekou.ctx.go('daily', { dailyMode: 'daily' }); }); await g.waitForTimeout(500);
+  // 進捗の帯：動かしている間、つまみの上に値。100% にすると、線が散る
+  const bar = g.locator('input.prog-bar').first();
+  if (await bar.count()) {
+    await bar.scrollIntoViewIfNeeded(); const r = await bar.boundingBox(); await g.mouse.move(r.x + 12, r.y + r.height / 2); await g.mouse.down(); await g.mouse.move(r.x + r.width / 2, r.y + r.height / 2, { steps: 4 });
+    const bub = await g.locator('.bub').boundingBox(), v = await bar.inputValue(); assert.equal(await g.locator('.bub').textContent(), `${v}%`); assert.ok(Math.abs(bub.x + bub.width / 2 - (r.x + 9 + v / 100 * (r.width - 18))) < 3 && bub.y + bub.height < r.y + 2, JSON.stringify([bub, r, v])); await shot(g, 'bubble');
+    await g.mouse.move(r.x + r.width + 4, r.y + r.height / 2, { steps: 4 }); await g.mouse.up(); await g.waitForSelector('.burst', { state: 'attached' }); await shot(g, 'burst');
+    await g.waitForFunction(() => !document.querySelector('.bub, .burst'));
+  } else assert.fail('進捗の帯が無い');
+  // 印：名前を入れて欄を離れると、降りてきて押される
+  const seal = g.locator('[data-stamp]').first(); await seal.scrollIntoViewIfNeeded(); await seal.fill('検査 三郎');
+  assert.equal(await seal.evaluate(i => { i.dispatchEvent(new Event('change', { bubbles: true })); const m = i.closest('label').querySelector('.seal30'); return m.getAnimations().length + (m.querySelector('svg') ? 10 : 0); }), 11);
+  // 明るさ：選んだ所から広がって替わる。終わると、ふつうに押せる
+  await g.click('#tabs [data-tab="set"]'); assert.equal(await n(g, 'input[name="theme"] + span .ic'), 2); await g.locator('input[name="theme"][value="dark"]').check({ force: true });
+  await g.waitForFunction(() => document.documentElement.dataset.theme === 'dark'); await g.waitForTimeout(200); await shot(g, 'reveal'); await g.waitForTimeout(500); await shot(g, 'set_dark'); await g.click('#tabs [data-tab="home"]'); assert.equal(await g.locator('#pageName').textContent(), 'ホーム');
+  // 「画面の動き：なし」：動かない。済んだ印だけは出る
+  await g.click('#tabs [data-tab="set"]'); await g.locator('input[name="motion"][value="off"]').check({ force: true }); await g.click('#tabs [data-tab="todo"]'); await g.waitForFunction(() => !document.querySelector('.rip')); await down(g, '[data-act="todoCsv"]'); assert.equal(await n(g, '.rip'), 0);
+  await Promise.all([g.waitForEvent('download'), g.mouse.up()]); await g.waitForSelector('[data-act="todoCsv"] > .okmark'); assert.deepEqual(await g.evaluate(() => document.getAnimations().map(a => `${a.constructor.name} ${a.animationName || a.transitionProperty || ""} ${a.effect.target.className} ${a.effect.pseudoElement || ""}`)), []);
+  await c.close();
+  // OS の「視覚効果を減らす」でも、同じ
+  const [c2, g2] = await boot('reduce'); await down(g2, '[data-act="todoCsv"]'); assert.equal(await n(g2, '.rip'), 0); await Promise.all([g2.waitForEvent('download'), g2.mouse.up()]); await g2.waitForSelector('.okmark'); assert.deepEqual(await g2.evaluate(() => document.getAnimations().map(a => `${a.constructor.name} ${a.animationName || a.transitionProperty || ""} ${a.effect.target.className} ${a.effect.pseudoElement || ""}`)), []); await c2.close();
+  // スマホの幅：「メニュー」が × になって、押すと戻る
+  const [c3, g3] = await boot('no-preference', { width: 390, height: 844 }), mid = () => g3.locator('#menuBtn path').nth(1).evaluate(p => +getComputedStyle(p).opacity);
+  assert.equal(await mid(), 1); await g3.click('#menuBtn'); await g3.waitForTimeout(350); assert.equal(await mid(), 0); await shot(g3, 'menu'); await g3.click('#menuBtn'); await g3.waitForTimeout(350); assert.equal(await mid(), 1);
+  assert.ok(await g3.evaluate(() => document.documentElement.scrollWidth - innerWidth) <= 1); await c3.close();
+  ok('小さな動き：波紋・済んだ印・行の滑り・完了の線・値の吹き出し・印を押す・明るさ・メニューの×。動かさない設定では、済んだ印だけ');
 }
 
 // ── Ver1.69：部品使用明細・国の様式・押印欄・様式の読み込み ──

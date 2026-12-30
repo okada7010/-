@@ -1,5 +1,6 @@
 // 日報・月報：日報の入力と出力（日報・現場用日報）、月報（工事月報）
 import { h, clear, once, formGrid, tableEdit, confirmDlg, toast, preview } from './ui.js';
+import { burst } from './micro.js';
 import { addPhotos, photoNote, thumb, photoUrls, photoBytes } from './photo.js';
 import { WORKER_COLS, PHOTO_MAX, WEATHER, workerLists, newDaily, newWorker, dailyTotals, draftFromSchedule, nextFromSchedule, freshNextHead, addLines, monthlyReport, carryDaily, dailyBook, oldFirst, nearestDaily, workerHours, isOvernight } from '../core/daily.js';
 import { dailyHtml, monthlyHtml } from '../core/report.js';
@@ -160,10 +161,12 @@ function daily(root, ctx) {
               inp.value = has ? String(d.prog[t.id]) : '';
             };
             const commit = val => {
+              const was = +d.prog?.[t.id] || 0;
               setDailyProgress(site, d, t.id, val);
               s.updated = today();
               ctx.save();
               show();
+              if (was < 100 && +d.prog?.[t.id] >= 100) burst(st);   // この作業が、完了になった
             };
             bar = h('input', {
               type: 'range', class: 'prog-bar', min: 0, max: 100, step: 5,

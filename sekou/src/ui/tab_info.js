@@ -44,7 +44,7 @@ export function render(root, ctx) {
 // この現場をひな型にして、新しい現場を作る
 function copyDlg(ctx) {
   const site = ctx.site, docs = copyDocs(site), v = { kyaku: '', koji: site.info.koji, from: '', scheds: site.schedules.length > 0, docs: docs.length > 0 };
-  const check = (k, label, note, off) => h('label', { class: 'chk' }, h('input', { type: 'checkbox', checked: v[k], disabled: off, onchange: e => { v[k] = e.target.checked; } }), h('span', {}, label, h('small', {}, note)));
+  const check = (k, label, note, off) => h('label', { class: 'chk sw' }, h('input', { type: 'checkbox', checked: v[k], disabled: off, onchange: e => { v[k] = e.target.checked; } }), h('span', {}, label, h('small', {}, note)));
   dialog({
     title: 'この現場をひな型にする',
     body: h('div', {},

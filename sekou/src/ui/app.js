@@ -1,6 +1,7 @@
 // 施工管理資料ツール：画面の土台（現場の切り替え、タブ、保存と読み込み）
-import { enter, slidePill } from './motion.js';
-import { h, clear, dialog, confirmDlg, toast, download, pickFiles, installPrintCss } from './ui.js';
+import { enter, slidePill, still } from './motion.js';
+import { installMicro, markDone, morphMenu } from './micro.js';
+import { h, clear, dialog, confirmDlg, toast, download, pickFiles, installPrintCss, progBar } from './ui.js';
 import * as db from './db.js';
 import { newStore, newSite, normalizeSite, siteLabel } from '../core/model.js';
 import { uid, today, safeName, clone } from '../core/util.js';
@@ -94,7 +95,7 @@ const ctx = {
   openSite(id, k, ui) { saveNow(); resetBase(); store.cur = id; tab = k; ctx.ui = { ...ui }; ctx.saveApp(); renderAll(); view().scrollTop = 0; },
   addSite(s) { pushSite(s); },
   pickMissing: (kinds, what) => pickMissing(kinds, what),
-  copy: t => copyText(t),
+  copy: async t => { const ok = await copyText(t); if (ok) markDone(); return ok; },
   report() { reportDlg(); },
   out() { outDlg(ctx, saveLock); },
   refreshTop() { renderTop(); },
@@ -178,7 +179,7 @@ function renderTop() {
     h('button', { 'data-act': 'open', title: '保存した現場ファイル（zip）を読み込む', onclick: openSite }, '開く'),
     h('button', { 'data-act': 'saveAll', disabled: !store.sites.length, title: 'このブラウザにある全部の現場を、取り込んだファイル・資料の Excel と PDF・設定ごと、1つの zip に書き出す（バックアップ用）。「開く」で元に戻せます', onclick: saveAll }, '全現場を保存'),
     h('button', { 'data-act': 'sample', onclick: addSample }, 'サンプル'),
-    h('button', { 'data-act': 'delSite', class: 'danger', disabled: !site, onclick: removeSite }, '現場を削除'));
+    h('button', { 'data-act': 'delSite', class: 'danger', disabled: !site, onclick: removeSite }, icon('trash'), '現場を削除'));
   clear(document.getElementById('top')).append(
     h('h1', { id: 'pageName' }, TABS.find(x => x[0] === tab)[1]),
     h('button', { id: 'bkBadge', hidden: true, onclick: () => (store.sites.length > 1 ? saveAll() : saveSite()) }),
@@ -187,28 +188,34 @@ function renderTop() {
     h('button', { 'data-act': 'report', disabled: !site, title: 'この現場の報告メールの文（件名・本文）を、日報と工程表から作って出す（送信はしません）', onclick: reportDlg }, '報告'),
     h('button', { 'data-act': 'save', class: 'primary', disabled: !site, title: 'この現場を、取り込んだファイルごと1つの zip に書き出す', onclick: saveSite }, '保存'),
     // 狭い画面だけ：現場の切り替え・現場ファイルのボタンを出し入れする
-    h('button', { id: 'menuBtn', 'aria-expanded': menuOpen ? 'true' : 'false', 'aria-controls': 'side', onclick: () => { menuOpen = !menuOpen; renderTop(); document.getElementById('menuBtn').focus(); } }, icon('menu'), h('span', {}, 'メニュー')));
+    h('button', { id: 'menuBtn', 'aria-expanded': menuOpen ? 'true' : 'false', 'aria-controls': 'side', onclick: () => { menuOpen = !menuOpen; renderTop(); const b = document.getElementById('menuBtn'); b.focus(); morphMenu(b); } }, icon('menu'), h('span', {}, 'メニュー')));
   drawMarks();
 }
 // 右上の知らせ：ファイルに保存していない変更が、設定の日数を過ぎている現場があるとき。押すと、保存する
+let bellRung = false;
 function drawBackup() {
   const el = document.getElementById('bkBadge');
   if (!el) return;
   const late = store.sites.map(s => backupState(store, s.id, new Date(), +prefs().backup)).filter(b => b.alert), days = Math.max(0, ...late.map(b => b.days));
-  el.hidden = !late.length;
-  clear(el).append(h('span', { class: 'lw' }, `未バックアップ ${days}日`), h('span', { class: 'ln', 'aria-hidden': 'true' }, '要保存'));   // 狭い画面では短く
+  const rung = el.hidden && late.length && !bellRung;   // 知らせが出たときに、1回だけ鳴らす
+  el.hidden = !late.length; bellRung = !!late.length;
+  clear(el).append(icon('bell', rung ? 'ring' : ''), h('span', { class: 'lw' }, `未バックアップ ${days}日`), h('span', { class: 'ln', 'aria-hidden': 'true' }, '要保存'));   // 狭い画面では短く
   el.title = `ファイルに保存していない変更が、${days}日前からあります${store.sites.length > 1 ? `（${late.length} 現場）。押すと、全現場を1つのファイルに保存します` : '。押すと、この現場をファイルに保存します'}`;
   document.body.classList.toggle('bklate', !!late.length);
 }
 // 項目の横の印（まだの日報・遅れ・期限切れ・件数）。入力のたびの保存のあとにも、書き直す
+let markWas = {};
 function drawMarks() {
   drawBackup();
   for (const [k, on] of [['undo', undo.canUndo(store.cur)], ['redo', undo.canRedo(store.cur)]]) { const b = document.getElementById(`${k}Btn`); if (b) b.disabled = !on; }
+  const site = store.cur, was = markWas; markWas = { site };
   let marks = {};
   try { marks = navMarks(ctx.site); } catch (e) { console.warn(e); }   // 印が出せなくても、画面は使える
   for (const b of document.querySelectorAll('#tabs [data-tab]')) {
     const el = b.querySelector('.mark'), m = marks[b.dataset.tab];
     el.hidden = !m; el.textContent = m ? m.text : ''; el.className = `mark${m && m.level ? ` m-${m.level}` : ''}`; el.title = m ? m.title : '';
+    const t = markWas[b.dataset.tab] = m ? m.text : '';
+    if (t && was.site === site && was[b.dataset.tab] !== t && !still()) el.animate([{ scale: '.5' }, { scale: '1' }], { duration: 340, easing: 'cubic-bezier(.3, 1.8, .5, 1)' });   // 数が変わったときだけ、はねる
   }
 }
 function setFold(v) {
@@ -317,7 +324,7 @@ function reportDlg() {
   drawSign(); draw();
   // 報告メールを作った時刻を、その日の日報に残す（ホームの「今日の流れ」の印）。送信したかどうかは、このツールでは分からない
   const mark = () => { const ds = site.daily.filter(x => x.date === v.date); if (ds.length) { for (const d of ds) d.mailed = new Date().toISOString(); ctx.save(); if (tab === 'home') ctx.render(); } };
-  const copy = async (el, name) => { toast(await copyText(el.value) ? `${name}をコピーしました。メールに貼り付けてください。` : `${name}をコピーできませんでした。欄の中を選んで、コピーしてください。`, undefined); return false; };
+  const copy = async (el, name) => { toast(await ctx.copy(el.value) ? `${name}をコピーしました。メールに貼り付けてください。` : `${name}をコピーできませんでした。欄の中を選んで、コピーしてください。`, undefined); return false; };
   // 既定のメールアプリ（Outlook など）で、新しいメールを開く。送るのは、メールアプリの「送信」
   // 本文が長いと、リンク（mailto:）では渡せない。そのときは、下書きファイル（.eml）にして渡す（開くと、宛先・件名・本文の入ったメールが開く）
   const longIn = h('select', { 'aria-label': '本文が長いときの開き方', onchange: e => { store.mailLong = e.target.value; ctx.saveApp(); } },
@@ -413,7 +420,7 @@ const saveLock = fn => async () => {
 // できたファイルを、設定で決めたフォルダに書く。フォルダが無い・書けないときは、いつものダウンロード。返す値：書いたフォルダの呼び名（ダウンロードなら ''）
 async function saveOut(dir, name, buf) {
   if (dir) {
-    try { await writeTo(dir, name, buf); return `「${dir.name}」フォルダ`; }
+    try { await writeTo(dir, name, buf); markDone(); return `「${dir.name}」フォルダ`; }
     catch (e) { console.warn(e); toast(`「${dir.name}」フォルダに書けなかったので、ダウンロードに出します。`, 'err'); }
   }
   download(name, buf, 'application/zip');
@@ -422,13 +429,13 @@ async function saveOut(dir, name, buf) {
 
 // 資料（Excel・PDF）を作っている間の画面。閉じるまで、ほかの操作はできない
 function progDlg(text) {
-  const prog = h('p', { id: 'saveProg', class: 'msg' }, '資料（Excel・PDF）を作っています…');
-  const dlg = dialog({ title: '保存', body: h('div', {}, prog, h('p', { class: 'cap' }, text)), buttons: [], closable: false });
-  return { close: () => dlg.close(), say: t => { prog.textContent = t; } };
+  const prog = h('p', { id: 'saveProg', class: 'msg' }, '資料（Excel・PDF）を作っています…'), bar = progBar();
+  const dlg = dialog({ title: '保存', body: h('div', {}, prog, bar.el, h('p', { class: 'cap' }, text)), buttons: [], closable: false });
+  return { close: () => dlg.close(), say: (t, k) => { prog.textContent = t; bar.set(k); } };
 }
 // これまでに作った資料を、Excel と PDF にする（作れなかったものは failed。保存は止めない）
 async function docsOf(s, prog, head = '') {
-  try { return await buildDocs(ctx, s, (n, all, name) => prog.say(`${head}${name ? `資料（Excel・PDF）を作っています… ${n + 1} ／ ${all}　${name}` : 'ファイルにまとめています…'}`)); }
+  try { return await buildDocs(ctx, s, (n, all, name) => prog.say(`${head}${name ? `資料（Excel・PDF）を作っています… ${n + 1} ／ ${all}　${name}` : 'ファイルにまとめています…'}`, name ? n / all : 1)); }
   catch (e) { console.warn(e); return { docs: [], failed: ['資料（Excel・PDF）'] }; }
 }
 const some = (a, n) => `${a.slice(0, n).join('、')}${a.length > n ? ' ほか' : ''}`;
@@ -598,7 +605,7 @@ async function pickMissing(kinds, what) {
 }
 
 async function boot() {
-  installPrintCss();
+  installPrintCss(); installMicro();
   tab = prefs().start;
   watchPrefs(() => { if (tab === 'set') renderTab(); });
   try {
