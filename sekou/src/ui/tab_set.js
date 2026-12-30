@@ -20,6 +20,8 @@ const row = k => {
       h('span', {}, color ? h('i', { style: { background: color } }) : null, label)))),
     d.note ? h('p', { class: 'cap' }, d.note) : null);
 };
+// 署名の書き方の例（入力欄が空のときに、薄く出す）
+export const SIGN_PH = '例：\n――――――――――――\n株式会社APT　○○部\n氏名\nTEL 00-0000-0000 ／ メールアドレス\n――――――――――――';
 const card = (title, ...kids) => h('section', { class: 'card' }, h('h3', {}, title), kids);
 
 const mb = n => (n < 1024 * 1024 * 1024 ? `${(n / 1024 / 1024).toFixed(1)} MB` : `${(n / 1024 / 1024 / 1024).toFixed(1)} GB`);
@@ -66,14 +68,16 @@ function zacField(ctx) {
 }
 
 export function render(root, ctx) {
-  const mail = { sender: ctx.store.sender || '', long: ctx.store.mailLong === 'paste' ? 'paste' : 'eml' };
+  const mail = { sender: ctx.store.sender || '', sign: ctx.store.sign || '', long: ctx.store.mailLong === 'paste' ? 'paste' : 'eml' };
   root.append(h('div', { class: 'set' },
     card('画面の見た目', ['theme', 'tone', 'bg', 'size', 'motion'].map(row)),
     card('開いたとき', row('start')),
     card('報告メール',
       h('div', { class: 'form' },
         field({ k: 'sender', label: '送信者', ph: '空なら、現場情報の当社担当' }, mail, () => { ctx.store.sender = mail.sender.trim(); ctx.saveApp(); }),
-        field({ k: 'long', label: '本文が長いとき', type: 'select', opts: [['eml', '下書きファイルで開く（本文も入る）'], ['paste', '宛先と件名だけ開く（本文は貼り付け）']] }, mail, () => { ctx.store.mailLong = mail.long; ctx.saveApp(); })),
+        field({ k: 'long', label: '本文が長いとき', type: 'select', opts: [['eml', '下書きファイルで開く（本文も入る）'], ['paste', '宛先と件名だけ開く（本文は貼り付け）']] }, mail, () => { ctx.store.mailLong = mail.long; ctx.saveApp(); }),
+        field({ k: 'sign', label: '署名', type: 'area', rows: 6, ph: SIGN_PH }, mail, () => { ctx.store.sign = mail.sign; ctx.saveApp(); })),
+      h('p', { class: 'cap' }, '署名は、報告メールの本文の終わりに、このまま入ります。空なら、会社名と送信者の2行が入ります。'),
       row('ask')),
     card('ZAC', zacField(ctx)),
     card('バックアップ', row('backup'),
@@ -82,6 +86,6 @@ export function render(root, ctx) {
       h('h4', {}, 'ブラウザの保存場所'), storageCard()),
     card('アプリとして使う', appCard()),
     card('設定の保存', h('div', { class: 'bar' },
-      h('button', { 'data-act': 'prefsReset', onclick: () => { change(Object.fromEntries(PREFS.map(d => [d.k, stdOf(d)]))); ctx.render(); toast('設定を標準に戻しました（報告メールの送信者と「本文が長いとき」は、そのままです）。'); } }, '標準に戻す'),
+      h('button', { 'data-act': 'prefsReset', onclick: () => { change(Object.fromEntries(PREFS.map(d => [d.k, stdOf(d)]))); ctx.render(); toast('設定を標準に戻しました（報告メールの送信者・署名と「本文が長いとき」は、そのままです）。'); } }, '標準に戻す'),
       h('span', { class: 'cap' }, '設定は、このブラウザだけに覚えます。印刷・PDF・Excel の見た目は、変わりません。')))));
 }

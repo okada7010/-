@@ -273,6 +273,7 @@ table.edit td.calc { padding: 5px 8px; white-space: nowrap; color: var(--sub); t
 table.edit td.calc.warn { color: var(--warn); font-weight: 700; }
 /* 報告メールのダイアログ */
 .mail { display: flex; flex-direction: column; gap: 6px; }
+#mailSign summary { cursor: pointer; font-size: 13px; padding: 4px 0; } #mailSign textarea { width: 100%; box-sizing: border-box; line-height: 1.5; }
 .mail > input[type=text], .mail > textarea { width: 100%; box-sizing: border-box; }
 .mail textarea.mailbody { min-height: 46vh; line-height: 1.55; resize: vertical; white-space: pre-wrap; }
 .mail .grp.grow { flex: 1 1 260px; }
@@ -492,8 +493,9 @@ dl.zac dt { color: var(--sub); } dl.zac dd { margin: 0; overflow-wrap: anywhere;
 /* 日報：日付から開く（あり＝実線、無い日＝点線） */
 .daystrip { display: flex; flex-wrap: wrap; gap: 6px; } .daystrip button { flex: none; min-width: 74px; min-height: 28px; padding: 1px 8px; border-radius: 8px; line-height: 1.35; text-align: center; } .daystrip i { font-style: normal; font-size: 12px; } .daystrip small { margin-left: 4px; font-size: 11px; color: var(--ok); }
 .daycard { display: grid; gap: 6px; flex: 1 0 100%; min-width: 0; border-top: 1px solid var(--line); padding-top: 8px; } #dailyDays { display: grid; gap: 6px; } .dayrow { display: grid; grid-template-columns: 128px minmax(0, 1fr); gap: 8px; align-items: center; } .dayrow > b { line-height: 1.4; } .dayany { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; } .dayany button, .dayany input { min-height: 28px; padding-block: 1px; } .dayany input { width: 150px; } .daystrip .more { border-style: none; background: none; text-decoration: underline; }
+.dayrow.ord { grid-template-columns: 128px minmax(0, 1fr) auto; } .dayrow.ord select { min-height: 28px; padding-top: 1px; padding-bottom: 1px; font-size: 13px; }
 @media (min-width: 1600px) { .daycard { grid-template-columns: minmax(0, 1fr) auto; } #dailyDays { display: contents; } #dailyMade { grid-column: 1 / -1; } }
-@media (max-width: 899px) { .dayrow { grid-template-columns: minmax(0, 1fr); gap: 4px; } .daystrip button, .dayany button, .dayany input { min-height: 36px; } }
+@media (max-width: 899px) { .dayrow.ord { grid-template-columns: minmax(0, 1fr) auto; } .dayrow.ord .daystrip { grid-column: 1 / -1; grid-row: 2; } .dayrow.ord select { min-height: 36px; } .dayrow { grid-template-columns: minmax(0, 1fr); gap: 4px; } .daystrip button, .dayany button, .dayany input { min-height: 36px; } }
 .daystrip .yet { border-style: dashed; background: none; } .daystrip .yet small { color: var(--warn); } .daystrip button[aria-pressed=true] { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); } .daystrip button[aria-pressed=true] small { color: inherit; }
 /* 取り込みのときの照合：無いもの・もうあるものの一覧 */
 .matchbox { max-height: 260px; overflow: auto; border: 1px solid var(--line); border-radius: 8px; padding: 8px 12px; margin: 6px 0; } .matchbox ul { margin: 2px 0 8px; padding-left: 20px; } .mergerow { display: flex; gap: 8px; align-items: flex-start; padding: 4px 0; } .mergerow input { flex: none; margin-top: 4px; } .mergerow small { display: block; }

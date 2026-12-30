@@ -1,7 +1,7 @@
 // 日報・月報：日報の入力と出力（日報・現場用日報）、月報（工事月報）
 import { h, clear, once, formGrid, tableEdit, confirmDlg, toast, preview } from './ui.js';
 import { addPhotos, photoNote, thumb, photoUrls, photoBytes } from './photo.js';
-import { WORKER_COLS, PHOTO_MAX, WEATHER, workerLists, newDaily, newWorker, dailyTotals, draftFromSchedule, nextFromSchedule, freshNextHead, addLines, monthlyReport, carryDaily, dailyBook, nearestDaily, workerHours, isOvernight } from '../core/daily.js';
+import { WORKER_COLS, PHOTO_MAX, WEATHER, workerLists, newDaily, newWorker, dailyTotals, draftFromSchedule, nextFromSchedule, freshNextHead, addLines, monthlyReport, carryDaily, dailyBook, oldFirst, nearestDaily, workerHours, isOvernight } from '../core/daily.js';
 import { dailyHtml, monthlyHtml } from '../core/report.js';
 import { dailyXl, monthlyXl } from '../core/report_xlsx.js';
 import { reportWorkbook } from './html_xlsx.js';
@@ -66,15 +66,21 @@ function daily(root, ctx) {
   const days = h('div', { id: 'dailyDays' });
   const chip = (o, date, small) => h('button', { 'data-day': date, ...o }, h('b', {}, date ? fmtMD(date) : '日付なし'), date ? h('i', {}, `（${youbi(date)}）`) : null, h('small', {}, small));
   const fold = (xs, max, key, pick) => { const all = ctx.ui[key] || xs.length <= max, cut = all ? xs : xs.filter((x, n) => n < max || pick(x)); return [cut, xs.length - cut.length]; };
+  // 並び：はじめは、左から古い順。選んだ並びは、このブラウザが覚える。多いときは、どちらの並びでも、古い方をたたむ
+  const isOld = () => ctx.store.dayOrder !== 'new';
+  const orderIn = h('select', { 'aria-label': '日報の並び', onchange: e => { ctx.store.dayOrder = e.target.value; ctx.saveApp(); drawDays(); orderIn.focus(); } }, h('option', { value: 'old' }, '左から古い順'), h('option', { value: 'new' }, '左から新しい順'));
+  orderIn.value = isOld() ? 'old' : 'new';
   const drawDays = () => {
     const { made, yet } = dailyBook(site, today()), year = today().slice(0, 4);
+    const old = isOld(), ord = (xs, dateOf) => (old ? oldFirst(xs, dateOf) : xs), put = (btns, m) => (old ? [m, ...btns] : [...btns, m]);
     const [a, an] = fold(made, innerWidth < 900 ? 6 : 14, 'dailyAll', x => x === d), [b, bn] = fold(yet, 7, 'dailyYet', () => false);
     const more = (key, n, what) => (n ? h('button', { class: 'more', 'data-act': key, onclick: () => { ctx.ui[key] = true; drawDays(); } }, `ほか ${n} ${what}も見せる`) : null);
     const row = (id, cap, ...xs) => h('div', { class: 'dayrow', id, role: 'group', 'aria-label': cap }, h('b', { class: 'cap' }, cap), h('div', { class: 'daystrip' }, xs.filter(Boolean)));
+    const withOrder = el => { if (made.length > 1) { el.classList.add('ord'); el.append(orderIn); } return el; };
     clear(days).append(...[
-      made.length ? row('dailyMade', `作った日報（${made.length} 件）`, ...a.map(x => chip({ 'data-id': x.id, class: 'has', 'aria-pressed': x === d ? 'true' : 'false', title: '開いて直す', onclick: () => { ctx.ui.dailyId = x.id; ctx.render(); } }, validDate(x.date) ? x.date : '',
-        x === d ? '表示中' : validDate(x.date) && x.date.slice(0, 4) !== year ? `${x.date.slice(0, 4)}年` : '直す')), more('dailyAll', an, '件')) : null,
-      yet.length ? row('dailyNone', 'まだ無い日', ...b.map(x => chip({ class: 'yet', title: 'この日の日報を作る', onclick: () => openDay(x) }, x, '＋ 作る')), more('dailyYet', bn, '日')) : null].filter(Boolean));
+      made.length ? withOrder(row('dailyMade', `作った日報（${made.length} 件）`, ...put(ord(a, x => x.date).map(x => chip({ 'data-id': x.id, class: 'has', 'aria-pressed': x === d ? 'true' : 'false', title: '開いて直す', onclick: () => { ctx.ui.dailyId = x.id; ctx.render(); } }, validDate(x.date) ? x.date : '',
+        x === d ? '表示中' : validDate(x.date) && x.date.slice(0, 4) !== year ? `${x.date.slice(0, 4)}年` : '直す')), more('dailyAll', an, '件')))) : null,
+      yet.length ? row('dailyNone', 'まだ無い日', ...put(ord(b, x => x).map(x => chip({ class: 'yet', title: 'この日の日報を作る', onclick: () => openDay(x) }, x, '＋ 作る')), more('dailyYet', bn, '日'))) : null].filter(Boolean));
   };
   const pickDay = h('input', { type: 'date', id: 'dailyPick', 'aria-label': '日報を開く日', title: '一覧に無い日（休みの日など）も選べます' });
   const dayCard = h('div', { class: 'daycard' }, days,

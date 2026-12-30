@@ -2898,6 +2898,40 @@ if (part(4)) {
   await c.close(); ok('工程表の画面：予定と実績を見出しと段で分け、実績の日付が無い作業を知らせて、予定の日付で入れられる');
 }
 
+// ── Ver1.68：日報は左から古い順。報告メールの署名を登録する ──
+if (part(3)) {
+  const c = await browser.newContext({ reducedMotion: 'reduce', acceptDownloads: true, locale: 'ja-JP', timezoneId: 'Asia/Tokyo', viewport: { width: 1680, height: 950 } }), g = await c.newPage(); g.setDefaultTimeout(20000);
+  g.on('pageerror', e => errors.push('v168: ' + e.message)); await g.clock.setFixedTime(new Date('2026-12-30T10:00:00+09:00')); await g.goto(url); await g.waitForFunction(() => window.__sekou);
+  const shot = n => (process.env.SHOT ? g.screenshot({ path: `${process.env.SHOT}/${n}.png` }) : null);
+  const s = JSON.parse(JSON.stringify(FIX)), d0 = s.daily[0]; s.info.tanto = '施工 花子';
+  const D = n => ({ ...d0, id: 'x' + n, date: `2026-12-${String(n).padStart(2, '0')}`, work: `作業${n}`, prog: {}, photos: [] });
+  s.daily = Array.from({ length: 5 }, (_, n) => D(26 + n));
+  await g.evaluate(x => window.__sekou.addSite(x, 'daily'), s); await g.click('#tabs [data-tab="daily"]'); await g.waitForSelector('#dailyMade');
+  const days = () => g.locator('#dailyMade button[data-id]').evaluateAll(a => a.map(x => x.dataset.id));
+  assert.deepEqual(await days(), ['x26', 'x27', 'x28', 'x29', 'x30']); assert.equal(await g.locator('#dailyMade [aria-pressed="true"]').getAttribute('data-id'), 'x30'); await shot('v168_daily'); if (process.env.SHOT) { for (const [w, n] of [[1280, 'pc'], [390, 'sp']]) { await g.setViewportSize({ width: w, height: 850 }); await g.evaluate(() => window.__sekou.ctx.render()); await shot('v168_' + n); } await g.setViewportSize({ width: 1680, height: 950 }); await g.evaluate(() => window.__sekou.ctx.render()); }
+  await g.selectOption('[aria-label="日報の並び"]', 'new'); assert.deepEqual(await days(), ['x30', 'x29', 'x28', 'x27', 'x26']);
+  await g.evaluate(() => window.__sekou.flush()); await g.reload(); await g.waitForFunction(() => window.__sekou); await g.click('#tabs [data-tab="daily"]'); await g.waitForSelector('#dailyMade'); assert.equal((await days())[0], 'x30');   // 選んだ並びは覚えている
+  await g.selectOption('[aria-label="日報の並び"]', 'old');
+  // 多いとき：新しい14件を古い順に出し、たたんだ古い日は、左の「ほか n 件」から
+  await g.evaluate(ds => { const k = window.__sekou.ctx; k.site.daily.push(...ds); k.save(); k.render(); }, Array.from({ length: 15 }, (_, n) => D(1 + n)));
+  const fr = await days(); assert.equal(fr.length, 14); assert.equal(fr[13], 'x30'); assert.equal(fr[0], 'x7');
+  assert.equal(await g.locator('#dailyMade .daystrip > button').first().getAttribute('data-act'), 'dailyAll'); await g.click('[data-act="dailyAll"]'); assert.equal((await days()).length, 20); assert.equal((await days())[0], 'x1');
+  // 署名：報告メールの画面で登録 → 本文の終わりに入る。覚えていて、設定にも出る
+  const body = () => g.inputValue('[aria-label="報告の本文"]'), SIGN = '----------\n株式会社APT　施工管理部\n施工 花子\nTEL 00-0000-0000\n----------';
+  await g.click('#top [data-act="report"]'); await g.waitForSelector('[aria-label="報告の本文"]'); assert.match(await body(), /-- \n株式会社APT\n施工 花子$/);
+  await g.click('#mailSign summary'); await g.fill('[aria-label="報告の署名"]', SIGN); assert.ok((await body()).endsWith('\n\n' + SIGN)); assert.ok(!(await body()).includes('-- \n')); assert.match(await g.locator('#mailSign summary').innerText(), /登録済み/); await shot('v168_mail');
+  // 本文を直したあとに署名を直しても、直した所は残る
+  await g.fill('[aria-label="報告の本文"]', (await body()).replace('以上、', '追記です。\n以上、')); await g.fill('[aria-label="報告の署名"]', SIGN + '\nFAX 00-0000-0001');
+  assert.match(await body(), /追記です。[\s\S]*FAX 00-0000-0001$/); assert.equal((await body()).split('TEL').length, 2);
+  // 署名を消した本文には、勝手に足さずに知らせる
+  await g.fill('[aria-label="報告の本文"]', '署名なし'); await g.fill('[aria-label="報告の署名"]', SIGN); assert.equal(await body(), '署名なし'); assert.match(await g.locator('#mailSign').innerText(), /入れ替えられませんでした/);
+  await g.locator('.modal').last().locator('.foot button', { hasText: '閉じる' }).click(); await g.evaluate(() => window.__sekou.flush()); await g.reload(); await g.waitForFunction(() => window.__sekou);
+  await g.click('#tabs [data-tab="set"]'); assert.equal(await g.inputValue('[aria-label="署名"]'), SIGN); await g.locator('[aria-label="署名"]').scrollIntoViewIfNeeded(); await shot('v168_set');
+  await g.fill('[aria-label="署名"]', ''); await g.click('#top [data-act="report"]'); await g.waitForSelector('[aria-label="報告の本文"]'); assert.match(await body(), /-- \n株式会社APT\n施工 花子$/);
+  ok('日報は左から古い順（切り替えられる）。報告メールの署名を登録すると、本文の終わりに入る');
+  await c.close();
+}
+
 // Ver1.67：作った日報が全部見える。保存したファイルと照合して、無いものだけを足せる
 if (part(3)) {
   const c = await browser.newContext({ reducedMotion: 'reduce', acceptDownloads: true, locale: 'ja-JP', timezoneId: 'Asia/Tokyo', viewport: { width: 1280, height: 900 } }), g = await c.newPage(); g.setDefaultTimeout(20000);

@@ -33,6 +33,14 @@ export function swapLines(text, a, b) {
   return out.join('\n');
 }
 
+// 署名：前後の空の行と、終わりの空白を落とす（行の頭の字下げは残す）
+export const cleanSign = v => String(v ?? '').replace(/\r\n?/g, '\n').replace(/^(?:[^\S\n]*\n)+/, '').trimEnd();
+// 直してある文の終わりの署名（old）を、新しい署名（next）に入れ替える。終わりが old でなければ null
+export function swapSign(text, old, next) {
+  const t = String(text).trimEnd();
+  return old && t.endsWith(old) ? t.slice(0, -old.length) + next : null;
+}
+
 export function mailtoUrl({ to = '', subject = '', body = '' } = {}, max = 2000) {
   const { good: addrs, bad } = readAddrs(to);
   const enc = encodeURIComponent;
@@ -68,7 +76,8 @@ export function reportDates(site) {
 }
 
 // opt: { date: 対象日, kind: 'naibu'（社内向け）|'kyaku'（客先向け）, to: 宛先（空なら、社内は「関係者各位」、客先は現場情報の客先担当）,
-//        from: 送信者（空なら、現場情報の当社担当）, todayIso }
+//        from: 送信者（空なら、現場情報の当社担当）, sign: 登録した署名（空なら、会社名と送信者の2行）, todayIso }
+// 返す値の sign：本文の終わりに入れた署名（あとで、署名だけを入れ替えるときに使う）
 export function reportMail(site, opt = {}) {
   const i = site?.info || {};
   const date = validDate(opt.date) ? opt.date : today();
@@ -160,10 +169,11 @@ export function reportMail(site, opt = {}) {
     out.push('');
   }
 
-  out.push(kyaku ? '以上、よろしくお願いいたします。' : '以上、よろしくお願いします。', '', '-- ', sekosha, ...lines([tanto]));
+  const sign = cleanSign(opt.sign) || ['-- ', sekosha, ...lines([tanto])].join('\n').trimEnd();
+  out.push(kyaku ? '以上、よろしくお願いいたします。' : '以上、よろしくお願いします。', '', sign);
   // 件名：会社名（客先名）＋現場名、そのあとに工事名称（物件名）。現場名が工事名称に入っているときは、重ねない
   const site1 = String(i.genba || '').trim();
   const where = lines([i.kyaku, kojiName.includes(site1) ? '' : site1]).join(' ');
   const title = lines([where, kojiName]).join('　');
-  return { subject: `【作業報告】${title || '（工事名称なし）'}　${day}`, body: out.join('\n') };
+  return { subject: `【作業報告】${title || '（工事名称なし）'}　${day}`, body: out.join('\n'), sign };
 }
