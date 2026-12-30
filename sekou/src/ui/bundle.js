@@ -4,7 +4,7 @@ import { toBuffer } from '../core/xlsx.js';
 import { htmlToPages } from './pdfout.js';
 import { imagesToPdf } from '../core/pdf.js';
 import { photoUrls, photoBytes, hkPhotoBytes, albumUrls } from './photo.js';
-import { sealPng } from './seal.js';
+import { sealPng, sealPngs } from './seal.js';
 import { reportWorkbook } from './html_xlsx.js';
 
 // onStep(済んだ数, 全部の数, いま作っている資料の名前)
@@ -18,6 +18,7 @@ export async function buildDocs(ctx, site, onStep = () => {}, { ids = null, merg
     let opt = j.daily && (j.daily.photos || []).length ? { urls: await photoUrls(ctx, j.daily), bytes: await photoBytes(ctx, j.daily) } : {};
     if (j.kind !== 'album' && j.photos && j.photos.length) opt = { urls: await photoUrls(ctx, { photos: j.photos }), bytes: j.crop ? await hkPhotoBytes(ctx, j.body).catch(() => ({})) : await photoBytes(ctx, { photos: j.photos }) }; // 作業報告書の写真
     if (j.kind === 'album') opt = { urls: await albumUrls(ctx, site) };
+    if (j.seals?.length) opt.seals = await sealPngs(j.seals);
     if (j.seal) opt.seal = await sealPng(j.seal);
     if (j.wb && !merge) {
       onStep(done, total, `${j.title}（Excel）`);

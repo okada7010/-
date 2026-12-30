@@ -84,21 +84,26 @@ function partsFromMeisai(rows) {
   if (at < 0) return [];
   const col = t => rows[at].findIndex(v => key(v) === t), [a, m, q, b] = ['種別', 'メーカー', '数量', '備考'].map(col), body = [];
   let gap = 0;                                                                   // 長い欄を折り返した明細は、下に空の行が続く（6行まで）
-  for (const r of rows.slice(at + 1)) { if ((r || []).some(v => S(v))) { body.push(r); gap = 0; } else if (++gap > 5) break; }
+  for (const r of rows.slice(at + 1)) { if (key(r?.[a]) === '備考') break; if ((r || []).some(v => S(v))) { body.push(r); gap = 0; } else if (++gap > 5) break; }
   const used = []; for (let c = a; c < m; c++) if (body.some(r => S(r[c]))) used.push(c);   // 結合したセルは、左端の列にだけ字がある
   const [k, n, t] = used.length > 2 ? used : [-1, ...used];
   let kubun = '';
   return body.map(r => { if (k >= 0) kubun = S(r[k]).replace(/\s+/g, '') || kubun; return { ...blank(), name: S(r[n]), kata: S(r[t]), maker: S(r[m]), qty: S(r[q]), biko: b < 0 ? '' : S(r[b]), ...(kubun ? { kubun } : {}) }; }).filter(p => p.name);
 }
-// 表（Excel のシート・CSV）から。見出しに「品名」と、型式・メーカー・数量のどれかがある表だけを読む
+// 表（Excel のシート・CSV）から。見出しに「品名」と、型式・メーカー・数量のどれかがある表だけを読む（1つのシートに表がいくつあっても読む。区分は、見出しの上の「○○関係」「1号機」）
+const HEADS = /^(品名|名称|部品名|部品名称|品目|機器名|機器名称)$/;
+const above = (rows, at) => { const t = rows.slice(Math.max(0, at - 2), at).reverse().map(r => (r || []).map(S).filter(Boolean)).find(r => r.length); return (t?.length === 1 && /([^\s　【】■●・]{1,12}関係|[^\s　]{0,8}\d+号機)/.exec(t[0])?.[0]) || ''; };
 export function partsFromRows(rows) {
   const own = partsFromMeisai(rows);
   if (own.length) return own;
-  const at = findHeaderRow(rows, TARGETS), m = guessMapping(rows[at] || [], TARGETS), out = [];
-  if (m.name < 0 || Math.max(m.kata, m.maker, m.qty) < 0) return out;
-  let gap = false, kubun = '';
+  const map = row => { const m = guessMapping(row || [], TARGETS); return m.name >= 0 && Math.max(m.kata, m.maker, m.qty) >= 0 ? m : null; }, out = [];
+  const at = findHeaderRow(rows, TARGETS);
+  let m = map(rows[at]), gap = false, kubun = '';
+  if (!m) return out;
+  kubun = above(rows, at);
   for (let r = at + 1; r < rows.length; r++) {
-    const row = rows[r] || [];
+    const row = rows[r] || [], isHead = row.some(v => HEADS.test(S(v).replace(/[\s　]/g, ''))) && map(row);   // 次の表の見出し
+    if (isHead) { m = isHead; gap = false; kubun = above(rows, r); continue; }
     if (row.every(v => S(v) === '')) { gap = true; continue; }
     const p = blank(); for (const k of Object.keys(p)) p[k] = m[k] >= 0 ? S(row[m[k]]) : '';
     kubun = (m.kubun >= 0 && S(row[m.kubun])) || kubun; if (kubun) p.kubun = kubun;                       // 結合したセル・空欄は、上の行と同じ区分
@@ -119,14 +124,19 @@ export function partsFromPaste(text) {
 }
 
 const partKey = p => [p.name, p.kata].map(x => S(x).normalize('NFKC').replace(/[\s　]/g, '').toLowerCase()).join('|');
-// [{ id, group, from, src（文から読んだときの、元の文）, part }]。同じ部品（品名と型式が同じ）は、はじめのものだけ。表に書いてあるものを、文から読んだものより先にする
+// 同じ部品：品名と型式が同じで、区分も同じか、どちらかの区分が空欄（区分が違えば、別に使った部品）
+const samePart = (a, b) => partKey(a) === partKey(b) && (!S(a.kubun) || !S(b.kubun) || S(a.kubun) === S(b.kubun));
+const sameRow = (a, b) => ['kubun', 'name', 'kata', 'maker', 'qty', 'biko'].every(k => S(a[k]) === S(b[k]));
+const partRow = r => ({ ...blank(), name: S(r?.name), kata: S(r?.kata), maker: S(r?.maker), qty: S(r?.qty), biko: S(r?.biko), ...(S(r?.kubun) ? { kubun: S(r.kubun) } : {}) });
+// [{ id, group, from, src（文から読んだときの、元の文）, part }]。はじめは、施工資料の「部品使用明細」。同じ部品は、はじめのものだけ（1つの資料の中では、全部の欄が同じ行だけを重ねない）。表に書いてあるものを、文から読んだものより先にする
 export function quoteParts(site, me) {
-  const out = [], seen = new Set();
-  const add = (group, from, part, src = '') => { if (!part?.name || seen.has(partKey(part))) return; seen.add(partKey(part)); out.push({ id: `p${out.length}`, group, from, src, part }); };
-  for (const d of site.docs || []) {
+  const out = [];
+  const add = (group, from, part, src = '', doc = '') => { if (!part?.name || out.some(x => (doc && x.doc === doc ? sameRow(x.part, part) : samePart(x.part, part)))) return; out.push({ id: `p${out.length}`, group, from, src, part, ...(doc ? { doc } : {}) }); };
+  for (const d of [...(site.docs || [])].sort((x, y) => (y.tpl === 'meisai') - (x.tpl === 'meisai'))) {
     if (d.id === me?.id) continue;
     const b = d.cur?.body || {};
-    for (const r of Array.isArray(b.buhin) ? b.buhin : []) add('施工資料', docName(d), { ...blank(), name: S(r?.name), kata: S(r?.kata), maker: S(r?.maker), qty: S(r?.qty), biko: S(r?.biko), ...(S(r?.kubun) ? { kubun: S(r.kubun) } : {}) });
+    let kubun = '';                                                              // 区分の空欄は、上の行と同じ
+    for (const r of Array.isArray(b.buhin) ? b.buhin : []) { kubun = S(r?.kubun) || kubun; add(d.tpl === 'meisai' ? '部品使用明細' : '施工資料', docName(d), partRow({ ...r, kubun }), '', d.id); }
     for (const r of Array.isArray(b.kizai) ? b.kizai : []) add('施工資料', docName(d), { ...blank(), name: S(r?.name), kata: S(r?.spec), qty: S(r?.qty), biko: S(r?.memo) });
   }
   for (const e of site.info?.equip || []) add('現場情報', '現場情報（設備概要）', { ...blank(), name: S(e?.name), qty: S(e?.qty), biko: [e?.goki, e?.memo].map(S).filter(Boolean).join('　') });
@@ -138,9 +148,10 @@ export function quoteParts(site, me) {
 }
 export function applyParts(b, parts) {
   b.buhin = (Array.isArray(b.buhin) ? b.buhin : []).filter(r => Object.values(r || {}).some(v => S(v)));
-  const have = new Set(b.buhin.map(partKey));
+  let last = '';
+  const old = b.buhin.map(r => partRow({ ...r, kubun: last = S(r.kubun) || last })), now = [];
   let added = 0, same = 0;
-  for (const p of parts) { if (have.has(partKey(p))) { same++; continue; } have.add(partKey(p)); b.buhin.push({ ...blank(), ...p }); added++; }
+  for (const p of parts) { if (old.some(x => samePart(x, p)) || now.some(x => sameRow(x, p))) { same++; continue; } now.push(p); b.buhin.push({ ...blank(), ...p }); added++; }
   return { added, same };
 }
 // 取り込んだファイル（図面・仕様書・施工資料）。read：表として読めるもの、other：このツールでは中の表を読めないもの（PDF など）

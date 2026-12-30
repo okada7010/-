@@ -20,6 +20,8 @@ import * as L from '../src/core/link.js';
 import { packSite, unpackSite, zipFiles } from '../src/core/archive.js';
 import { sampleSite } from '../src/core/sample.js';
 
+const visible = wb => wb.worksheets.filter(w => w.state !== 'hidden');                 // 隠しシートの「取り込み用の対応表」（読み戻し用。値は書かない）を除く
+
 test('util：日付', () => {
   assert.equal(fmtDate('2026-12-25'), '2026年12月25日');
   assert.equal(fmtDate(''), '');
@@ -202,7 +204,7 @@ test('施工資料の型：下書き', () => {
   const s = sampleSite();
   for (const k of Object.keys(TEMPLATES)) {
     const b = newBody(k, s, { date: '2026-12-27' });
-    for (const f of TEMPLATES[k].fields) assert.ok(f.type === 'table' ? Array.isArray(b[f.k]) : typeof b[f.k] === 'string', `${k}.${f.k}`);
+    for (const f of TEMPLATES[k].fields) assert.ok(['table', 'list'].includes(f.type) ? Array.isArray(b[f.k]) : typeof b[f.k] === 'string', `${k}.${f.k}`);
   }
   const y = newBody('youryou', s);
   assert.ok(y.gaiyo.includes('サンプル物流株式会社') && y.gaiyo.includes('走行レール・車輪・昇降装置交換工事') && y.gaiyo.includes('2026年12月26日'));
@@ -1519,7 +1521,7 @@ test('KYシート：下書き（作業場所・指揮者・協力会社・その
 
 test('施工資料（Excel）：作業指示書・KYシートは様式の並び。そのほかの型は、項目を上から順に', async () => {
   const s = sampleSite();
-  const text = async d => { const sh = await X.readWorkbook(await X.toBuffer(FX.docWorkbook(s, d))); return [sh.map(x => x.name), sh[0].rows.map(r => r.join('|')).join('\n')]; };
+  const text = async d => { const sh = (await X.readWorkbook(await X.toBuffer(FX.docWorkbook(s, d)))).filter(x => x.name !== '取り込み用の対応表'); return [sh.map(x => x.name), sh[0].rows.map(r => r.join('|')).join('\n')]; };
   const [n1, a] = await text(s.docs.find(x => x.tpl === 'shiji'));
   assert.deepEqual(n1, ['作業指示書']);
   for (const w of ['【　作　業　指　示　書　】', '現場名', '作業名', '作業日', '作成日', '現場責任者', '作 成 者', '作　業　時　間', '作業責任者', '人　員', '場所、作業内容 等', '特記事項、安全対策', '9：00 ～ 10：00', '5　名', 'レール搬入（フォークリフト）', SHIJI_CHUI]) assert.ok(a.includes(w), w);
@@ -1720,7 +1722,7 @@ test('印：どの帳票も、押印欄の右端の欄にだけ入る（ほか�
   assert.deepEqual(cells(R.docHtml(s, s.docs.find(x => x.tpl === 'ky'))), [['確認', '現場責任者', '作業責任者'], ['', '', '現場']]);   // KYシートも、右端の欄（サンプルの KYシートは、現場 太郎が作成）
   // 作業報告書は、統一フォーマットの「作成」欄に入る（1つだけ）
   assert.deepEqual([...R.docHtml(s, tplDoc(s, 'houkoku', { date: '2026-12-27' })).matchAll(/aria-label="印：([^"]+)"/g)].map(m => m[1]), ['施工']);
-  for (const k of Object.keys(TEMPLATES).filter(x => x !== 'houkoku')) { const c = cells(R.docHtml(s, tplDoc(s, k, { date: '2026-12-27' })))[1]; assert.deepEqual([c.slice(0, -1).join(''), c.at(-1)], ['', '施工'], k); }
+  for (const k of Object.keys(TEMPLATES).filter(x => !['houkoku', 'meisai', 'daicho', 'taikeizu', 'saishita', 'meibo', 'taiseichk', 'keiji'].includes(x))) { const c = cells(R.docHtml(s, tplDoc(s, k, { date: '2026-12-27' })))[1]; assert.deepEqual([c.slice(0, -1).join(''), c.at(-1)], ['', '施工'], k); }
   for (const h of [R.infoHtml(s), R.todoHtml(s, s.todos), R.ledgerHtml(s, 'shiryo')]) assert.ok(!h.includes('class="seal"'));   // 押印欄のない帳票には出ない
   // 作成者：工程表は「作成者」の欄（空なら当社担当）、施工資料はその版の担当（空なら当社担当）
   s.schedules[0].author = '現場 太郎';
@@ -2239,7 +2241,7 @@ test('作業報告書：Excel は原紙と同じ割り付け（A4 縦・70%・�
   const jpg = new Uint8Array([0xff, 0xd8, 0xff, 0xd9]);
   const wb = houkokuWorkbook(site, doc, null, { ...NOPART, photos: { p1: jpg, p2: jpg, p3: jpg }, seal: new Uint8Array([0x89, 0x50, 0x4e, 0x47]) });
   const ws = wb.worksheets[0];
-  assert.equal(wb.worksheets.length, 1);
+  assert.equal(visible(wb).length, 1);
   assert.equal(ws.name, '1回ver');
   assert.equal(ws.pageSetup.scale, 70); assert.equal(ws.pageSetup.orientation, 'portrait'); assert.equal(ws.pageSetup.paperSize, 9);
   assert.equal(ws.pageSetup.fitToPage, false); assert.equal(ws.pageSetup.printArea, 'A$1:AH$58'); assert.equal(ws.pageSetup.horizontalCentered, true);
@@ -2295,7 +2297,7 @@ test('作業報告書：Excel は原紙と同じ割り付け（A4 縦・70%・�
   assert.equal(w3.getCell('E12').border.bottom.style, 'dotted'); assert.equal(w3.getCell('E8').border.bottom.style, 'dotted');
   // 入りきらないとき：1枚目は原紙のまま（70%・58 行）。続きは、2枚目のシート「2ページ目」
   const wb4 = houkokuWorkbook(site, hkDoc({ sagyo: Array.from({ length: 50 }, (_, n) => `作業${n + 1}を実施しました。`).join('\n'), photos: [...P3, P('p4', 1600, 1200, '完了')] }), null, { seal: new Uint8Array([137, 80, 78, 71]), photos: Object.fromEntries(['p1', 'p2', 'p3', 'p4'].map(k => [k, new Uint8Array([255, 216, 255])])) });
-  assert.deepEqual(wb4.worksheets.map(w => w.name), ['1回ver', '2ページ目']);
+  assert.deepEqual(visible(wb4).map(w => w.name), ['1回ver', '2ページ目']);
   const [w4, w5] = wb4.worksheets;
   assert.deepEqual([w4.pageSetup.fitToPage, w4.pageSetup.scale, w4.pageSetup.printArea], [false, 70, 'A$1:AH$58']);
   assert.deepEqual([w5.pageSetup.fitToPage, w5.pageSetup.scale, w5.pageSetup.printArea, w5.pageSetup.orientation], [false, 70, 'A$1:AH$58', 'portrait']);
@@ -2437,7 +2439,7 @@ test('作業報告書：使用部品は1つでも、詳細は1行だけにして
   for (const t of ['>部品使用明細<', '>種別<', '>メーカー<', '>数量<', '>備考<', '>部品1<', '>AB-100<', '>予備<', '>部品5<', '>AB-104<']) assert.ok(html.includes(t), t);
   // Excel も、同じシートの同じ場所
   const wb = houkokuWorkbook(site, d5), ws = wb.worksheets[0], v = a => ws.getCell(a).value;
-  assert.equal(wb.worksheets.length, 1);
+  assert.equal(visible(wb).length, 1);
   assert.deepEqual(['A52', 'A53', 'U53', 'Y53', 'AB53', 'A54', 'K54', 'U54', 'Y54', 'AB54', 'A58'].map(v), ['部品使用明細', '種別', 'メーカー', '数量', '備考', '部品1', 'AB-100', 'サンプル電機', '1', '予備', '部品5']);
   assert.equal(ws.getCell('A54').alignment.shrinkToFit, true);
   assert.equal(ws.getCell('A51').border.bottom.style, 'medium'); assert.equal(ws.getCell('A53').border.bottom.style, 'double'); assert.equal(ws.getCell('A58').border.bottom.style, 'medium'); assert.equal(ws.getCell('J54').border.right.style, 'dotted');

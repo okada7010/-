@@ -1815,7 +1815,7 @@ if (part(4)) {
   assert.equal(hx.name, fname + '.xlsx');
   const hwb = new (createRequire(import.meta.url)('exceljs').Workbook)();
   await hwb.xlsx.load(readFileSync(hx.path));
-  assert.deepEqual(hwb.worksheets.map(x => x.name), ['1回ver', '2ページ目']);
+  assert.deepEqual(hwb.worksheets.filter(x => x.state !== 'hidden').map(x => x.name), ['1回ver', '2ページ目']);
   const sc = hwb.worksheets[1];
   assert.equal(sc.getCell('A1').value, '作業報告書'); assert.equal(sc.getCell('AD2').value, 'E26-999'); assert.equal(sc.getCell('A3').value, '詳　　　細');
   assert.equal(sc.pageSetup.scale, 70); assert.equal(sc.getCell('A58').border.bottom.style, 'medium'); assert.equal(sc.getCell('AH30').border.right.style, 'medium');
@@ -1889,7 +1889,7 @@ if (part(4)) {
   if (out) { writeFileSync(join(out, 'v125_houkoku_saved.pdf'), zpdf); writeFileSync(join(out, 'v125_houkoku_saved.xlsx'), Buffer.from(await zz.file(`資料/07_施工資料/${fname}.xlsx`).async('uint8array'))); }
   const zwb = new (createRequire(import.meta.url)('exceljs').Workbook)();
   await zwb.xlsx.load(Buffer.from(await zz.file(`資料/07_施工資料/${fname}.xlsx`).async('uint8array')));
-  assert.deepEqual(zwb.worksheets.map(x => x.name), ['1回ver', ...Array.from({ length: nL - 1 }, (_, n) => `${n + 2}ページ目`)]);
+  assert.deepEqual(zwb.worksheets.filter(x => x.state !== 'hidden').map(x => x.name), ['1回ver', ...Array.from({ length: nL - 1 }, (_, n) => `${n + 2}ページ目`)]);
   ok('作業報告書：下書き（一括・1項目ずつ・メモから）、写真8枚、使用部品は、ページの下の表「部品使用明細」（印刷・PDF・Excel・保存）。1ページに入りきらないときは、縮めずに2ページ目へ続ける');
   await cD.close();
 }
@@ -2896,6 +2896,71 @@ if (part(4)) {
   // 実績の列も出したとき：見出しの組は、そのまま
   await g.click('[data-act="schedMore"]'); assert.equal(await g.locator('.gcard thead th.gh').count(), 2); assert.equal(await g.locator('td.actd').count(), 0); await g.click('[data-act="schedMore"]');
   await c.close(); ok('工程表の画面：予定と実績を見出しと段で分け、実績の日付が無い作業を知らせて、予定の日付で入れられる');
+}
+
+// ── Ver1.69：部品使用明細・国の様式・押印欄・様式の読み込み ──
+if (part(3)) {
+  const c = await browser.newContext({ reducedMotion: 'reduce', acceptDownloads: true, locale: 'ja-JP', timezoneId: 'Asia/Tokyo', viewport: { width: 1500, height: 950 } }), g = await c.newPage();
+  g.on('pageerror', e => errors.push('v169: ' + e.message)); g.setDefaultTimeout(10000); await g.clock.setFixedTime(new Date('2026-12-30T10:00:00+09:00')); await g.goto(url); await g.waitForFunction(() => window.__sekou);
+  const shot = n => (process.env.SHOT ? g.screenshot({ path: `${process.env.SHOT}/${n}.png` }) : null), dir = mkdtempSync(join(tmpdir(), 'v169-'));
+  const s = JSON.parse(JSON.stringify(FIX)); Object.assign(s.info, { tanto: '施工 花子', sekinin: '現場 太郎', kyoryoku: '' }); s.docs = [];
+  await g.evaluate(x => window.__sekou.addSite(x, 'shiryo'), s); await g.click('#tabs [data-tab="shiryo"]'); await g.waitForSelector('[data-act="docRead"]');
+  const docs = () => g.evaluate(() => window.__sekou.ctx.site.docs.map(d => ({ no: d.no, tpl: d.tpl, title: d.title, cur: d.cur })));
+  const dlg = () => g.locator('.modal .dlg').last(), make = async tpl => { await g.click('[data-act="docTpl"]'); await dlg().locator('select').first().selectOption(tpl); await dlg().getByRole('button', { name: '作る', exact: true }).click(); await g.waitForSelector('.docedit'); };
+  const save = async () => { const [dl] = await Promise.all([g.waitForEvent('download'), dlg().locator('.foot').getByRole('button', { name: 'Excel' }).click()]); const f = join(dir, dl.suggestedFilename()); await dl.saveAs(f); return f; };
+  const choose = async (act, f) => { const [fc] = await Promise.all([g.waitForEvent('filechooser'), g.locator(`[data-act="${act}"]`).last().click()]); await fc.setFiles(f); };
+  const shut = async () => { await dlg().locator('.foot').getByRole('button', { name: '閉じる' }).click(); };
+
+  // 1) 部品使用明細を単独で作る → 印刷 → 作業報告書を新しく作って引用 → もう一度引用しても重ねない
+  await make('meisai');
+  const cell = (r, c) => g.locator('.docedit table').last().locator('tbody tr').nth(r).locator('td input, td textarea').nth(c);
+  await g.locator('.docedit').getByRole('button', { name: '行を追加' }).click(); for (const [n, v] of ['駆動側盤', 'リレー', 'AB-100', 'サンプル電機', '2', ''].entries()) await cell(0, n).fill(v);
+  await shot('v169_meisai');
+  await dlg().locator('.foot').getByRole('button', { name: '印刷・PDF' }).click(); assert.match(await g.locator('.paper').last().innerText(), /部品使用明細[\s\S]*AB-100/); await dlg().locator('.x').click();
+  await g.click('[data-act="meisaiToHk"]'); await dlg().getByRole('button', { name: '引用する' }).click(); await g.waitForSelector('#hkSheet');
+  let D = await docs(); assert.deepEqual(D.map(x => x.tpl), ['meisai', 'houkoku']); assert.equal(D[1].cur.body.buhin.find(p => p.kata === 'AB-100').kubun, '駆動側盤');
+  // 作業報告書の側の「引用」：資料ごとの「全部」
+  await g.evaluate(() => { const k = window.__sekou.ctx; k.site.docs[1].cur.body.buhin = []; }); await g.click('[data-act="hkQuoteAll"]'); await g.click('#hkQuoteTabs [data-k=parts]');
+  await g.locator('#hkQuoteParts tr.qgrp', { hasText: '部品使用明細' }).locator('button').click(); assert.equal(await g.locator('#hkQuoteParts tr', { hasText: 'AB-100' }).locator('input').isChecked(), true); await shot('v169_quote');
+  await dlg().getByRole('button', { name: 'チェックしたものを入れる' }).click(); D = await docs(); assert.equal(D[1].cur.body.buhin.filter(p => p.kata === 'AB-100').length, 1);
+
+  // 2) 押印欄：はじめは作成者。名前を入れると、その人の印に変わる
+  assert.match(await g.locator('.hkf-seal svg').innerHTML(), /施/); await g.fill('[data-stamp="作成"]', '検査 三郎'); assert.match(await g.locator('.hkf-seal svg').innerHTML(), /検/); assert.deepEqual((await docs())[1].cur.stamps, { 作成: '検査 三郎' }); await shot('v169_stamp'); await shut();
+  await make('youryou'); await g.fill('[data-stamp="承認"]', '営業 四郎'); await dlg().locator('.foot').getByRole('button', { name: '印刷・PDF' }).click(); assert.equal(await g.locator('.paper').last().locator('.gf-stamp svg').count(), 2); await dlg().locator('.x').click(); await shut();
+  await g.click('#tabs [data-tab="sched"]'); await g.fill('[data-stamp="確認"]', '現場 太郎'); assert.deepEqual(await g.evaluate(() => window.__sekou.ctx.site.schedules[0].stamps), { 確認: '現場 太郎' }); await shot('v169_sched');
+  await g.click('[data-act="schedDup"]'); assert.deepEqual(await g.evaluate(() => window.__sekou.ctx.site.schedules.at(-1).stamps), {}); await g.evaluate(() => window.__sekou.ctx.site.schedules.pop());
+  // 改訂を変えると、前の版の承認・確認の印は外れる（作成は残る）
+  await g.evaluate(() => { window.__sekou.ctx.site.schedules[0].unit = 'day'; }); await g.click('#tabs [data-tab="shiryo"]'); await g.click('#tabs [data-tab="sched"]'); await g.fill('[data-stamp="確認"]', '現場 太郎'); await g.fill('[data-stamp="作成"]', '施工 花子'); await g.fill('#schedRev', '第2版'); await g.press('#schedRev', 'Tab'); await g.locator('.toast', { hasText: '印を外しました' }).waitFor();
+  assert.deepEqual(await g.evaluate(() => window.__sekou.ctx.site.schedules[0].stamps), { 作成: '施工 花子' });
+
+  // 3) 国の様式：下請負人を足して、体系図を出す。Excel を読み戻して、新しい資料にする
+  await g.click('#tabs [data-tab="shiryo"]'); await make('taikeizu');
+  for (const [n, name] of ['サンプル工業', '見本搬送'].entries()) { if (n) await g.click('[data-act="cardAdd"]'); const card = g.locator('.cards details').nth(n); await card.getByLabel('会社名・事業者ID').fill(name); if (n) await card.getByLabel('請負次数').selectOption('2'); }
+  assert.match(await g.locator('.cards summary').nth(1).innerText(), /2次　見本搬送/); await shot('v169_taikeizu'); const f1 = await save();
+  await dlg().locator('.foot').getByRole('button', { name: '印刷・PDF' }).click(); assert.equal(await g.inputValue('#paperSel'), 'A3'); assert.match(await g.locator('.paper').last().innerText(), /見本搬送/); await shot('v169_taikeizu_pv'); await dlg().locator('.x').click(); await shut();
+  await g.click('[data-act="docRead"]'); await shot('v169_read'); await choose('docReadExcel', f1); await g.waitForSelector('#docReadList'); await shot('v169_read_list'); await dlg().getByRole('button', { name: 'この内容で作る' }).click(); await g.waitForSelector('.cards');
+  D = await docs(); assert.equal(D.at(-1).tpl, 'taikeizu'); assert.deepEqual(D.at(-1).cur.body.subs.map(x => [x.jisu, x.name]), [['1', 'サンプル工業'], ['2', '見本搬送']]); assert.equal(await g.locator('.modal').count(), 1);
+  // このツールの Excel を、今の資料に読み戻す：様式に無い欄（許可番号2・住所など）は残る。同じ内容なら、変わるものは出ない
+  await g.evaluate(() => { const b = window.__sekou.ctx.site.docs.at(-1).cur.body; b.subs[1].k2no = '333'; b.subs[0].daihyo = '協力 一郎'; b.koji = '前の工事'; });
+  await choose('docReadHere', f1); await g.waitForSelector('#docReadList'); assert.equal(await g.locator('#docReadList tr[data-k="subs"]').count(), 1); assert.match(await g.locator('#docReadList tr[data-k="subs"] .nx').innerText(), /変わる：サンプル工業（代表者/); await shot('v169_read_own');
+  await dlg().getByRole('button', { name: 'チェックした項目に入れる' }).click(); D = await docs(); assert.deepEqual(D.at(-1).cur.body.subs.map(x => [x.name, x.daihyo || '', x.k2no || '']), [['サンプル工業', '', ''], ['見本搬送', '', '333']]); await shut();
+
+  // 4) 並びの違う会社の様式：編集の画面から読み込む。書いてある項目は、はじめはチェックが付かない。元に戻せる
+  await make('daicho'); await g.getByLabel('会社名・事業者ID').first().fill('株式会社見本');
+  const wb = new ExcelJS.Workbook(), ws = wb.addWorksheet('台帳'); for (const [r, c, r2, c2, v] of [[1, 1, 1, 12, '施　工　体　制　台　帳'], [3, 1, 3, 3, '［会社名］'], [3, 4, 3, 12, '株式会社ＡＰＴ'], [5, 1, 5, 3, '工事名称\n及び\n工事内容'], [5, 4, 5, 12, '自動倉庫　更新工事'], [7, 1, 7, 3, '監督員名'], [7, 4, 7, 12, '検査　三郎']]) { ws.mergeCells(r, c, r2, c2); ws.getCell(r, c).value = v; }
+  const f2 = join(dir, '会社の様式.xlsx'); await wb.xlsx.writeFile(f2); await choose('docReadHere', f2); await g.waitForSelector('#docReadList'); await shot('v169_read_here');
+  assert.equal(await g.locator('#docReadList tr[data-k="kaisha"] input').isChecked(), false); await g.locator('#docReadList tr[data-k="koji"] input').check(); await dlg().getByRole('button', { name: 'チェックした項目に入れる' }).click();
+  D = await docs(); assert.equal(D.at(-1).cur.body.kaisha, '株式会社見本'); assert.equal(D.at(-1).cur.body.koji, '自動倉庫　更新工事');
+  // 別の資料の Excel は、断る
+  await choose('docReadHere', f1); await g.waitForFunction(() => /「施工体系図」の様式です/.test(document.body.innerText)); await shut();
+
+  // 5) Claude に頼む：答えを貼って、新しい資料にする。形の違う答えは、入れない
+  await g.click('[data-act="docRead"]'); await dlg().locator('select').selectOption('meibo'); await g.click('[data-act="docReadAsk"]'); assert.match(await dlg().innerText(), /個人情報/);
+  await g.fill('#askText', '読めませんでした'); await dlg().getByRole('button', { name: '読み取る' }).click(); assert.equal(await g.locator('#docReadList').count(), 0);
+  await g.fill('#askText', '```json\n{"型":"meibo","jigyosho":"第一物流センター","people":[{"name":"協力 一郎","birth":"1980-04-01","shoku":"据付工"}]}\n```'); await dlg().getByRole('button', { name: '読み取る' }).click(); await g.waitForSelector('#docReadList');
+  await dlg().getByRole('button', { name: 'この内容で作る' }).click(); await g.waitForSelector('.cards'); D = await docs(); assert.equal(D.at(-1).cur.body.people[0].name, '協力 一郎'); assert.equal(D.at(-1).cur.body.shocho, ''); assert.equal(await g.locator('.modal').count(), 1); await shot('v169_meibo'); await shut();
+  assert.equal((await g.evaluate(() => document.documentElement.scrollWidth - innerWidth)) <= 0, true);
+  ok('施工資料：部品使用明細を単独で作り、作業報告書に引用。押印欄は名前で印が入る。国の様式を作り、Excel・会社の様式・Claude の答えから読み込める'); await c.close();
 }
 
 // ── Ver1.68：日報は左から古い順。報告メールの署名を登録する ──

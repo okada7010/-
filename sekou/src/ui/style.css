@@ -361,6 +361,15 @@ button.hkf-dr { flex: none; min-height: 0; padding: 0 7px; font-size: 11px; line
   .hkf-c.pair { flex-wrap: wrap; } .hkf-c.pair .hkf-in, .hkf-c.pair .gr { flex: 1 1 100%; } .hkf-c.dates .hkf-in { flex: 1 1 100%; } .hkf-c.dates .hkf-in input { width: 100%; } .hkf-c.dates b { display: none; }
 }
 
+/* 押印欄（名前を入れると、印が入る） */
+.stampbar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; margin: 0 0 12px; padding: 8px 12px; border: 1px solid var(--line); border-radius: var(--r-s); background: var(--panel); }
+.stampbar.flat input { min-height: 26px; padding: 2px 8px; } .stampbar.flat .seal30, .stampbar.flat .seal30 svg { width: 24px; height: 24px; } .stamprow { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 20px; } .stamprow > :last-child { order: -1; } .stampbar.flat > .cap { flex: 0 1 auto; } .stampbar.flat { margin: 0; padding: 0; border: 0; background: none; } .stampbar b { font-size: 13px; } .stampbar label { display: flex; align-items: center; gap: 6px; } .stampbar label .cap { margin: 0; } .stampbar input { width: 120px; }
+.stampbar .seal30 { display: block; width: 30px; height: 30px; flex: none; } .stampbar .seal30 svg { display: block; width: 30px; height: 30px; } .stampbar > .cap { flex: 1 1 260px; margin: 0; }
+/* 会社・作業員を1件ずつ開いて書く */
+.cards details { border: 1px solid var(--line); border-radius: var(--r-s); margin: 0 0 8px; background: var(--panel); } .cards summary { padding: 9px 12px; cursor: pointer; font-weight: 600; } .cards details[open] summary { border-bottom: 1px solid var(--line); }
+.cards details > div { padding: 10px 12px 0; } .cards details > .bar { padding: 8px 12px; margin: 0; }
+#hkQuoteParts tr.qgrp td { background: var(--head); }
+
 /* 作業報告書：渡す前の確認 */
 .fld .cap.act { display: flex; align-items: flex-end; justify-content: space-between; gap: 8px; }
 .fld .cap.act button { flex: none; min-height: 0; padding: 0 8px; font-size: 11px; line-height: 1.7; color: var(--ink, inherit); }

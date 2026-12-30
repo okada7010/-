@@ -1,4 +1,6 @@
 // 施工資料の型。項目は社内の実物（施工計画書・施工要領書・作業手順書・作業指示書・KYシート・作業報告書）の見出しに合わせた
+import { TAISEI_TPL } from './taisei_fields.js';
+import { isTaisei, taiseiBody } from './taisei.js';
 import { fmtDate, fmtTime, today, youbi } from './util.js';
 import { hkDraft } from './houkoku_draft.js';
 import { hkForm, hkSetForm } from './houkoku.js';
@@ -14,6 +16,8 @@ const RISK_COLS = [
   { k: 'taisaku', label: '低減対策', type: 'area', w: 240 }
 ];
 
+// 使用部品の表の列（作業報告書と部品使用明細で同じ）
+const PART_COLS = [{ k: 'kubun', label: '区分', w: 100, ph: '例：走行部' }, { k: 'name', label: '品名', w: 190 }, { k: 'kata', label: '型式', w: 170 }, { k: 'maker', label: 'メーカー', w: 130 }, { k: 'qty', label: '数量', w: 70 }, { k: 'biko', label: '備考', w: 150 }];
 export const TEMPLATES = {
   keikaku: {
     name: '施工計画書', type: '施工計画書',
@@ -112,7 +116,17 @@ export const TEMPLATES = {
       { k: 'kekka', label: '■ 作業結果（確認した方法と結果）', type: 'area', ph: '例：電源ON/OFFにて、バッテリーエラーが出ないことを確認しました。' },
       { k: 'biko', label: '■ 備考（経過観察、撤去品の扱い、追加の推奨など。あるときだけ）', type: 'area', ph: '例：経過観察の程お願い致します。' },
       { k: 'shita', label: '写真の下の文（撤去品の扱いなど。「※」は自動で付く。あるときだけ）', type: 'area', ph: '例：撤去品については、緊急予備品として保管願います。' },
-      { k: 'buhin', label: '部品使用明細（使っていなければ、空のまま。1つでも、最後のページの下の表になる）', type: 'table', cols: [{ k: 'kubun', label: '区分', w: 100, ph: '例：走行部' }, { k: 'name', label: '品名', w: 190 }, { k: 'kata', label: '型式', w: 170 }, { k: 'maker', label: 'メーカー', w: 130 }, { k: 'qty', label: '数量', w: 70 }, { k: 'biko', label: '備考', w: 150 }] }
+      { k: 'buhin', label: '部品使用明細（使っていなければ、空のまま。1つでも、最後のページの下の表になる）', type: 'table', cols: PART_COLS }
+    ]
+  },
+  meisai: {
+    name: '部品使用明細', type: '部品使用明細', fields: [
+      { k: 'hakko', label: '発行日', type: 'date' }, { k: 'kanriNo', label: '管理No', type: 'text' },
+      { k: 'kokyaku', label: '顧客', type: 'text' }, { k: 'tanto', label: '担当者', type: 'text' },
+      { k: 'basho', label: '設備名称（上の段：工場・センター）', type: 'text' }, { k: 'setsubi', label: '設備名称（下の段：メーカーと機種）', type: 'text' },
+      { k: 'naiyo', label: '内容（工事の名前）', type: 'text' }, { k: 'date1', label: '作業日（開始）', type: 'date' }, { k: 'dateTo', label: '作業日（終了）', type: 'date' },
+      { k: 'buhin', label: '使用部品（区分の空欄は、上の行と同じ区分になります）', type: 'table', cols: PART_COLS },
+      { k: 'biko', label: '備考', type: 'area' }
     ]
   },
   kanryo: {
@@ -124,7 +138,8 @@ export const TEMPLATES = {
       { k: 'buhin', label: '使用部品', type: 'table', cols: [{ k: 'name', label: '品名', w: 200 }, { k: 'kata', label: '型式', w: 190 }, { k: 'maker', label: 'メーカー', w: 150 }, { k: 'qty', label: '数量', w: 70 }] },
       { k: 'biko', label: '備考', type: 'area' }
     ]
-  }
+  },
+  ...TAISEI_TPL                                                               // 施工体制台帳・施工体系図・再下請負通知書・作業員名簿・チェックリスト・掲示文（taisei_fields.js・taisei.js）
 };
 
 const YOUBOU = [
@@ -201,8 +216,9 @@ export function newBody(key, site, opt = {}) {
   if (!tpl) throw new Error(`施工資料の型がありません：${key}`);
   const i = site.info || {};
   const b = {};
-  for (const f of tpl.fields) b[f.k] = f.type === 'table' ? [] : '';
+  for (const f of tpl.fields) b[f.k] = f.type === 'table' || f.type === 'list' ? [] : '';
   if (tpl.photos) b.photos = [];
+  if (isTaisei(key)) return taiseiBody(key, site, b);
   const taisei = () => [
     { role: '現場責任者', company: sekoshaOf(i), name: i.sekinin || '', memo: '' },
     { role: '施工管理', company: sekoshaOf(i), name: i.tanto || '', memo: '' },
@@ -240,6 +256,11 @@ export function newBody(key, site, opt = {}) {
     Object.assign(b, { yoshiki: opt.yoshiki === 'jikan' ? 'jikan' : 'kouji', date1: date });
     if (b.yoshiki === 'kouji') b.dateTo = opt.dateTo > date ? opt.dateTo : date;
     Object.assign(b, hkDraft(site, b));
+  } else if (key === 'meisai') {   // 顧客・設備・内容は、作業報告書の下書きと同じ読み方
+    Object.assign(b, { date1: date, dateTo: opt.dateTo > date ? opt.dateTo : !opt.date && i.to > date ? i.to : date });
+    const w = hkDraft(site, { yoshiki: 'kouji', date1: b.date1, dateTo: b.dateTo });
+    for (const k of ['kokyaku', 'tanto', 'basho', 'setsubi', 'naiyo']) b[k] = w[k] || '';
+    b.hakko = today();
   } else if (key === 'kanryo') {
     b.kanriNo = i.ankenNo || ''; b.setsubi = [i.maker, i.kata].filter(Boolean).join(' '); b.naiyo = i.koji || ''; b.sagyosha = i.sekinin || '';
   }

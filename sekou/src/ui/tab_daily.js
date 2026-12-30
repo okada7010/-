@@ -3,6 +3,8 @@ import { h, clear, once, formGrid, tableEdit, confirmDlg, toast, preview } from 
 import { addPhotos, photoNote, thumb, photoUrls, photoBytes } from './photo.js';
 import { WORKER_COLS, PHOTO_MAX, WEATHER, workerLists, newDaily, newWorker, dailyTotals, draftFromSchedule, nextFromSchedule, freshNextHead, addLines, monthlyReport, carryDaily, dailyBook, oldFirst, nearestDaily, workerHours, isOvernight } from '../core/daily.js';
 import { dailyHtml, monthlyHtml } from '../core/report.js';
+import { STAMP_LABELS } from '../core/stamps.js';
+import { stampPart } from './stamp_form.js';
 import { dailyXl, monthlyXl } from '../core/report_xlsx.js';
 import { reportWorkbook } from './html_xlsx.js';
 import { siteLabel, sekoshaOf } from '../core/model.js';
@@ -259,7 +261,7 @@ function daily(root, ctx) {
     h('section', { class: 'card', id: 'dailyWorkers' }, h('h3', {}, '作業者'),
       Object.entries(workerLists(site)).map(([k, xs]) => h('datalist', { id: `dl-${k}` }, xs.map(x => h('option', { value: x })))),
       tableEdit({ cols: WORKER_VIEW_COLS, rows: d.workers, onChange: () => { ctx.save(); drawSum(); }, newRow: () => { const last = d.workers[d.workers.length - 1]; return newWorker(last ? { company: last.company, from: last.from, to: last.to, rest: last.rest } : { company: sekoshaOf(site.info) }); }, addLabel: '作業者を追加', empty: '作業者はまだいません。' }),
-      sum));
+      h('div', { class: 'stamprow' }, stampPart(ctx, { labels: STAMP_LABELS.daily, holder: d, author: site.info.tanto || '', onChange: () => ctx.save(), title: '現場用日報の押印欄', flat: true, lead: '名前を入れると、印が入ります。' }), sum)));
   drawSum(); drawLink(); drawPlan(); drawDup(); drawPhotos();
   // ホームの「今日の流れ」から来たとき：写真・進捗の所まで送る
   const focus = ctx.ui.dailyFocus; ctx.ui.dailyFocus = '';
@@ -291,6 +293,7 @@ function monthly(root, ctx) {
       r.byPerson.length ? h('div', { class: 'scroll' }, h('table', { class: 'edit view' },
         h('thead', {}, h('tr', {}, ['会社', '氏名', '日数', '時間(h)', '時間外(h)', '交通費'].map(x => h('th', {}, x)))),
         h('tbody', {}, r.byPerson.map(p => h('tr', {}, [p.company, p.name, p.days, p.hours, p.overtime, p.fare].map((x, n) => h('td', { class: ['co', 'nw'][n] || '' }, x))))))) : null),
+    stampPart(ctx, { labels: STAMP_LABELS.monthly, holder: m, author: site.info.tanto || '', onChange: () => ctx.save() }),
     h('section', { class: 'card' }, h('h3', {}, '所見・翌月の予定（月報に載せる文）'),
       formGrid([{ k: 'shoken', label: '所見・進み具合', type: 'area', rows: 4 }, { k: 'yotei', label: '翌月の予定', type: 'area', rows: 3 }], m, () => ctx.save())));
 }

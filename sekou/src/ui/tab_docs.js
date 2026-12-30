@@ -6,13 +6,19 @@ import { newDoc, autoDocNo, revUp, allRevs, revLabel, revFiles, newIssue, issueG
 import { TEMPLATES, newBody, migrateBody } from '../core/templates.js';
 import { ledgerHtml, issueHtml, docHtml } from '../core/report.js';
 import { docWorkbook } from '../core/forms_xlsx.js';
-import { sealPng } from './seal.js';
+import { sealPngs } from './seal.js';
 import { hkForm, hkSetForm, HK_FORMS, hkChecks, hkLayout, hkFileName, HK_PHOTO_MAX } from '../core/houkoku.js';
 import { hkDraft, hkMemo, hkMemoFormat } from '../core/houkoku_draft.js';
 import { hkPrompt, unfence } from '../core/ask.js';
 import { askDlg, draftDlg } from './ask.js';
 import { hkSheetForm } from './hk_form.js';
 import { quoteDlg } from './quote.js';
+import { stampPart } from './stamp_form.js';
+import { fieldsPart, checkPart } from './doc_form.js';
+import { readInto, readNewDlg } from './doc_read.js';
+import { docStamps, authorLabel, authorOf, docSeals } from '../core/stamps.js';
+import { meisaiFileName, meisaiChecks, meisaiToHoukoku } from '../core/meisai.js';
+import { isTaisei, taiseiChecks } from '../core/taisei.js';
 import { inboxDlg } from './tab_info.js';
 import { addPhotos, photoNote, thumb, rotatePhoto, photoUrls, hkPhotoBytes } from './photo.js';
 import { ledgerXl, docXl } from '../core/report_xlsx.js';
@@ -34,7 +40,8 @@ export function renderDocs(root, ctx, group) {
     h('div', { class: 'bar' },
       h('button', { class: 'primary', 'data-act': 'docImport', onclick: () => importFiles(ctx, group) }, 'ファイルを取り込む'),
       group === 'zumen' ? h('button', { 'data-act': 'docInbox', title: 'メール・Teams・Box などにある図面と仕様書を Claude に探してもらい、台帳に入れる', onclick: () => inboxDlg(ctx, 'docs') }, 'メール・Box などから探す') : null,
-      group === 'shiryo' ? h('button', { 'data-act': 'docTpl', onclick: () => createFromTemplate(ctx) }, '型から作る（計画書・要領書・手順書など）') : null,
+      group === 'shiryo' ? h('button', { 'data-act': 'docTpl', onclick: () => createFromTemplate(ctx) }, '型から作る（計画書・報告書・体制台帳など）') : null,
+      group === 'shiryo' ? h('button', { 'data-act': 'docRead', title: '会社の様式（Excel など）の中身を読み取って、このツールの資料にする', onclick: () => readNewDlg(ctx, (tpl, body) => addDoc(ctx, tpl, body), d => editBody(ctx, d)) }, '様式を読み込む') : null,
       h('button', { 'data-act': 'docIssue', title: 'チェックを付けた文書を発行する（発行の記録と、図書発行通知書を作る）', onclick: () => issue(ctx, group, sel) }, '発行'),
       group === 'shiryo' ? h('button', { 'data-act': 'outSet', title: '着工前の提出・完了の提出など、出す資料を選んで、1つの PDF か zip にする', onclick: () => ctx.out() }, 'まとめて出す') : null,
       h('div', { class: 'spacer' }),
@@ -157,9 +164,10 @@ async function importFiles(ctx, group) {
 }
 
 // 型から資料を1つ作って、一覧に足す（ホームの「今日の流れ」からも使う）
-export function addFromTemplate(ctx, { tpl, title, date, schedId, yoshiki, dateTo }) {
+export const addFromTemplate = (ctx, { tpl, title, date, schedId, yoshiki, dateTo }) => addDoc(ctx, tpl, newBody(tpl, ctx.site, { date, schedId, yoshiki, dateTo }), title);
+function addDoc(ctx, tpl, body, title) {
   const site = ctx.site, t = TEMPLATES[tpl];
-  const d = newDoc({ group: 'shiryo', type: t.type, title: title || t.name, tpl, body: newBody(tpl, site, { date, schedId, yoshiki, dateTo }), by: site.info.tanto });
+  const d = newDoc({ group: 'shiryo', type: t.type, title: title || `${site.info.koji || ''} ${t.name}`.trim(), tpl, body, by: site.info.tanto });
   d.no = autoDocNo(site.docs, d.type);
   site.docs.push(d);
   ctx.save(); ctx.render();
@@ -197,17 +205,19 @@ function createFromTemplate(ctx) {
 
 // 型から作った資料を Excel にする。作業報告書は、決まりのファイル名（PDF と同じ名前）で、写真と印も入れる
 const docXlsx = async (ctx, d) => {
-  const by = d.cur.by || ctx.site.info.tanto;
-  if (d.tpl === 'houkoku') return ctx.xlsx(`${hkFileName(d.cur.body || {})}.xlsx`, docWorkbook(ctx.site, d, null, { seal: await sealPng(by), photos: await hkPhotoBytes(ctx, d.cur.body) }));
-  const xl = docXl(ctx.site, d); // 型から作った文書（施工要領書など）は、印刷・PDF と同じ見た目の Excel。作業指示書・KYシートは、様式の Excel
-  return ctx.xlsx(`${safeName([d.no, d.title || d.type].filter(Boolean).join('_'))}.xlsx`, xl ? await reportWorkbook(xl) : docWorkbook(ctx.site, d, null, { seal: await sealPng(by) }));
+  const site = ctx.site, seals = await sealPngs(docSeals(site, d)), own = ownName(d);
+  if (d.tpl === 'houkoku') return ctx.xlsx(`${own}.xlsx`, docWorkbook(site, d, null, { seals, photos: await hkPhotoBytes(ctx, d.cur.body) }));
+  const xl = docXl(site, d); // 型から作った文書（施工要領書など）は、印刷・PDF と同じ見た目の Excel。様式の決まった資料は、様式の Excel
+  return ctx.xlsx(`${own || safeName([d.no, d.title || d.type].filter(Boolean).join('_'))}.xlsx`, xl ? await reportWorkbook(xl) : docWorkbook(site, d, null, { seals }));
 };
+// ファイル名が決まっている資料（Excel と PDF は同じ名前）
+const ownName = (d, body = d.cur.body || {}) => (d.tpl === 'houkoku' ? hkFileName(body) : d.tpl === 'meisai' ? meisaiFileName(body) : '');
 
 // 型から作った資料の確認画面（作業指示書・KYシートは A4 横。作業報告書は、写真つき）
 async function showDoc(ctx, d, r) {
   const site = ctx.site, tpl = TEMPLATES[d.tpl], body = (r || d.cur).body || {};
   const opt = tpl?.photos ? { photos: await photoUrls(ctx, body) } : {};
-  preview(r ? `${d.title}（${revLabel(r.rev)}）` : d.title || tpl?.name || d.type, docHtml(site, d, r, opt), { landscape: !!tpl?.landscape, fit: !!tpl?.onePage, name: d.tpl === 'houkoku' ? hkFileName(body) : '' });
+  preview(r ? `${d.title}（${revLabel(r.rev)}）` : d.title || tpl?.name || d.type, docHtml(site, d, r, opt), { landscape: !!tpl?.landscape, fit: !!tpl?.onePage, papers: tpl?.papers, name: ownName(d, body) });
 }
 
 // 作業報告書：写真（詳細の下に、2枚1組で出る）
@@ -253,7 +263,7 @@ function hkCheckPart(ctx, d, b) {
   const box = h('div', { id: 'hkCheck', class: 'hkcheck' });
   const MARK = { err: '未記入', warn: '確認', info: 'お知らせ' };
   const draw = () => {
-    const list = hkChecks(b, d.cur.by || ctx.site.info.tanto || ''), L = hkLayout(b);
+    const list = hkChecks(b, authorOf(d.cur, d.cur.by || ctx.site.info.tanto)), L = hkLayout(b);
     clear(box).append(
       h('h4', {}, '渡す前の確認'),
       h('p', {}, `様式：${L.form === 'kouji' ? '工事（作業日は期間だけ）' : `${L.ver}回ver（作業日が ${L.ver} 日）`}　A4 縦・${L.pages.length}ページ${L.parts.length ? `（部品使用明細は${L.parts[0].p + 1}ページ目）` : ''}`),
@@ -330,22 +340,57 @@ function hkDraftBar(ctx, b, reopen, quote) {
     h('span', { class: 'cap' }, '一括下書き：現場情報と、作業日の日報から、まとめて入れます（1項目ずつは、欄の右の「下書き」）。引用：日報・月報・工程表・工事写真・図面・仕様書から、作業・部品・写真を選んで入れます。'));
 }
 
+// 部品使用明細：部品の引用と、作業報告書への引用
+function meisaiBar(ctx, d, b, reopen, close) {
+  const toHk = () => {
+    const list = ctx.site.docs.filter(x => x.tpl === 'houkoku'), v = { to: list.at(-1)?.id || '' };
+    if (!b.buhin?.some(p => String(p.name || p.kata || '').trim())) { toast('先に、部品を入れてください。', 'err'); return; }
+    dialog({
+      title: '作業報告書に引用', body: h('div', {}, h('p', { class: 'msg' }, 'この明細の部品を、作業報告書の「使用部品」に入れます。もう入っている部品は、重ねません。新しく作るときは、管理No・顧客・設備・内容・作業日も写します。'),
+        formGrid([{ k: 'to', label: '入れる作業報告書', type: 'select', opts: [...list.map(x => [x.id, `${x.no}　${x.title}`]), ['', '新しく作る']] }], v)),
+      buttons: [{ label: 'やめる' }, { label: '引用する', primary: true, onClick: () => {
+        ctx.step();
+        const hk = list.find(x => x.id === v.to) || addFromTemplate(ctx, { tpl: 'houkoku', date: b.date1 || today(), dateTo: b.dateTo || '', yoshiki: 'kouji', title: '' });
+        hk.cur.body = migrateBody('houkoku', hk.cur.body || {});
+        const r = meisaiToHoukoku(b, hk.cur.body, !v.to);
+        ctx.save(); close(); ctx.render(); editBody(ctx, hk);
+        toast(r.added ? `作業報告書「${hk.no}」に、部品を ${r.added} 件入れました。${r.same ? `（もう入っていた ${r.same} 件は、重ねていません）` : ''}` : 'この明細の部品は、もう全部入っていました。');
+      } }]
+    });
+  };
+  return h('div', { class: 'bar hkdraft' },
+    h('button', { 'data-act': 'meisaiQuote', onclick: () => quoteDlg(ctx, d, b, 'parts', reopen, ['parts']) }, '部品を引用'),
+    h('button', { 'data-act': 'meisaiToHk', onclick: toHk }, '作業報告書に引用'),
+    h('span', { class: 'cap' }, '部品を引用：日報・工程表・図面・仕様書・ほかの資料の部品表から選んで入れます。作業報告書に引用：この明細を、作業報告書の使用部品に入れます（作業報告書の「引用」からも選べます）。'));
+}
+
 export function editBody(ctx, d) {
   const tpl = TEMPLATES[d.tpl];
   if (!tpl) { toast('この資料の型が見つかりません。', 'err'); return; }
   const b = d.cur.body = migrateBody(d.tpl, d.cur.body || {}); // 前の版で作った資料は、いまの型に合わせる
-  const check = d.tpl === 'houkoku' ? hkCheckPart(ctx, d, b) : null;
+  const by = d.cur.by || ctx.site.info.tanto || '';
+  const check = d.tpl === 'houkoku' ? hkCheckPart(ctx, d, b) : isTaisei(d.tpl) ? checkPart(() => taiseiChecks(d.tpl, b)) : d.tpl === 'meisai' ? checkPart(() => meisaiChecks(b, authorOf(d.cur, by))) : null;
   const save = () => { ctx.save(); check?.draw(); };
   const parts = [h('p', { class: 'cap' }, `${d.no}　${revLabel(d.cur.rev)}　入れた内容は、すぐに保存されます。版を上げるときは、一覧の「改訂」を使います。`)];
-  let dlg = null;
+  let dlg = null, sheet = null;
   const reopen = () => { const top = dlg?.el.querySelector('.body').scrollTop || 0; dlg?.close(); dlg = null; const el = editBody(ctx, d); if (el) el.querySelector('.body').scrollTop = top; };   // 下書き・引用を入れたあとは、画面を作り直す（見ていた所に戻す）
-  if (check) {
+  const read = readInto(ctx, d, () => reopen());
+  const readBar = h('div', { class: 'bar' },
+    h('button', { 'data-act': 'docReadHere', title: '会社の様式や、このツールで出した Excel を読み取って、この資料に入れる', onclick: read.excel }, 'Excel から読み込む'),
+    h('button', { 'data-act': 'docAskHere', title: '読めない様式・PDF・写真を、Claude に読み込める形へ変えてもらう', onclick: read.ask }, 'ファイルを Claude に変えてもらう'));
+  const stamps = stampPart(ctx, { labels: docStamps(d.tpl), holder: d.cur, author: authorLabel(d.tpl) ? by : '', onChange: () => { save(); sheet?.redrawSeal?.(authorOf(d.cur, by)); } });
+  parts.push(...[readBar, stamps].filter(Boolean));
+  if (d.tpl === 'houkoku') {
     const quote = tab => quoteDlg(ctx, d, b, tab, reopen);
-    parts.push(hkDraftBar(ctx, b, reopen, quote), hkSheetForm({
-      fields: tpl.fields, b, save, quote, by: d.cur.by || ctx.site.info.tanto || '', act: k => (HK_DRAFT_KEYS.includes(k) ? hkDraftAct(ctx, b, k) : null),
+    sheet = hkSheetForm({
+      fields: tpl.fields, b, save, quote, by: authorOf(d.cur, by), act: k => (HK_DRAFT_KEYS.includes(k) ? hkDraftAct(ctx, b, k) : null),
       photos: hkPhotoPart(ctx, b, () => check.draw()), setForm: v => { ctx.step(); hkSetForm(b, v); ctx.save(); reopen(); }
-    }), check.box);
+    });
+    parts.push(hkDraftBar(ctx, b, reopen, quote), sheet, check.box);
+  } else if (isTaisei(d.tpl)) {
+    parts.push(h('p', { class: 'msg' }, '国土交通省の作成例の並びに合わせた様式です。どの様式で、いつ出すか・記載の内容は、元請・発注者の指示と、担当部署に確かめてください。'), ...fieldsPart(ctx, tpl.fields, b, save), check.box);
   } else {
+    if (d.tpl === 'meisai') parts.push(meisaiBar(ctx, d, b, reopen, () => dlg?.close()));
     const simple = tpl.fields.filter(f => f.type !== 'table' && f.type !== 'area');
     if (simple.length) parts.push(formGrid(simple, b, save));
     for (const f of tpl.fields) {
@@ -355,6 +400,7 @@ export function editBody(ctx, d) {
         parts.push(h('h4', {}, f.label), tableEdit({ cols: f.cols, rows: b[f.k], onChange: save, newRow: () => Object.fromEntries(f.cols.map(c => [c.k, ''])), addLabel: '行を追加' }));
       }
     }
+    if (check) parts.push(check.box);
   }
   dlg = dialog({
     title: `${d.title || tpl.name}`, wide: true, body: h('div', { class: 'docedit' }, parts),
