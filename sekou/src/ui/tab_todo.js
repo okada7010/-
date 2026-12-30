@@ -1,5 +1,6 @@
 // TODO（課題管理表）：入力、絞り込み、取り込み、出力
 import { h, once, tableEdit, toast, preview, download } from './ui.js';
+import { burst } from './micro.js';
 import { importTable } from './importer.js';
 import { TODO_COLS, TODO_TARGETS, newTodo, isOverdue, matchTodo, filterTodos, todoStats, importTodos, compareTodos } from '../core/todo.js';
 import { TODO_STATUS, TODO_BUNRUI, siteLabel } from '../core/model.js';
@@ -43,14 +44,16 @@ export function render(root, ctx) {
     rowClass: t => t.status === '完了' ? 'done' : isOverdue(t, today()) ? 'overdue' : '',
     onChange: () => {
       // 状態を「完了」に変えたときだけ、完了日に今日を入れて、欄にも出す（完了日を消したあとに、勝手に戻さない）
-      let filled = false;
+      let filled = false, fin = false;
       for (const t of site.todos) {
         const now = t.status === '完了';
+        if (now && !wasDone.get(t)) fin = true;
         if (now && !wasDone.get(t) && !t.done) { t.done = today(); filled = true; }
         if (!now && wasDone.get(t) && t.done) { t.done = ''; filled = true; }   // 完了から戻したとき：前の完了日は残さない（もう一度完了にした日が入るように）
         wasDone.set(t, now);
       }
       ctx.save(); drawStats(); drawTantos();
+      if (fin) burst(document.activeElement?.closest('td'));   // 描き直す前に、その場所で
       if (filled) table.redraw();
     },
     newRow: () => newTodo(site.todos, { date: today(), kihyo: site.info.tanto || '' }),

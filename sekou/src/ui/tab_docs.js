@@ -1,4 +1,5 @@
 // 図面・仕様書／施工資料：取り込み、型から作成、修正、改訂（版）、発行、台帳、取り出し
+import { icon } from './icons.js';
 import { h, clear, once, control, formGrid, tableEdit, dialog, confirmDlg, toast, download, pickFiles, preview } from './ui.js';
 import * as db from './db.js';
 import { DOC_GROUPS, DOC_TYPES, DOC_STATUS, ISSUE_PURPOSE, siteLabel } from '../core/model.js';
@@ -69,7 +70,7 @@ export function renderDocs(root, ctx, group) {
             h('button', { 'data-act': 'docMeta', onclick: () => editMeta(ctx, d) }, '項目'),
             h('button', { 'data-act': 'docRev', onclick: () => revise(ctx, d) }, '改訂'),
             h('button', { 'data-act': 'docHist', onclick: () => history(ctx, d) }, '履歴'),
-            h('button', { class: 'danger', 'aria-label': '削除', title: '削除', onclick: () => remove(ctx, d) }, '×')))))))
+            h('button', { class: 'danger', 'aria-label': '削除', title: '削除', onclick: () => remove(ctx, d) }, icon('trash'))))))))
         : h('div', { class: 'empty' }, `${label}はまだありません。「ファイルを取り込む」${group === 'shiryo' ? 'か「型から作る」' : ''}で入れてください。`)),
     h('section', { class: 'card' }, h('h3', {}, '発行の記録'),
       issues.length ? h('div', { class: 'scroll' }, h('table', { class: 'edit view' },
@@ -79,7 +80,7 @@ export function renderDocs(root, ctx, group) {
           h('td', { class: 'cap' }, x.items.map(it => `${it.no} ${it.title}（${revLabel(it.rev)}）`).join('、')),
           h('td', { class: 'ops' },
             h('button', { 'data-act': 'issuePrint', onclick: () => preview('図書発行通知書', issueHtml(site, x)) }, '通知書'),
-            h('button', { class: 'danger', 'aria-label': 'この記録を削除', title: 'この記録を削除', onclick: async () => { if (await confirmDlg(`発行の記録 ${x.no} を削除します（文書は消えません）。`, '削除する', true)) { site.issues = site.issues.filter(y => y.id !== x.id); ctx.save(); ctx.render(); } } }, '×')))))))
+            h('button', { class: 'danger', 'aria-label': 'この記録を削除', title: 'この記録を削除', onclick: async () => { if (await confirmDlg(`発行の記録 ${x.no} を削除します（文書は消えません）。`, '削除する', true)) { site.issues = site.issues.filter(y => y.id !== x.id); ctx.save(); ctx.render(); } } }, icon('trash'))))))))
         : h('div', { class: 'empty' }, '発行の記録はまだありません。文書にチェックを付けて「発行」を押すと、記録と通知書ができます。')));
 }
 

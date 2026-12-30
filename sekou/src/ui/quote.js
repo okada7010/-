@@ -38,7 +38,7 @@ export function quoteDlg(ctx, d, b, tab, done, use = TABS.map(x => x[0])) {
       };
       draw();
       return h('div', {}, h('p', { class: 'msg' }, '作業内容に足す行を選びます。右の「完了」「90%」は、選ぶときの目安です（作業内容には入りません）。同じ作業がもう入っているときは、重ねません。'),
-        hasIn && items.some(x => !x.inside) ? h('label', { class: 'chk' }, h('input', { type: 'checkbox', checked: only, 'aria-label': '作業日の期間だけ', onchange: e => { only = e.target.checked; draw(); } }), h('span', {}, '作業日の期間のものだけを出す')) : null,
+        hasIn && items.some(x => !x.inside) ? h('label', { class: 'chk sw' }, h('input', { type: 'checkbox', checked: only, 'aria-label': '作業日の期間だけ', onchange: e => { only = e.target.checked; draw(); } }), h('span', {}, '作業日の期間のものだけを出す')) : null,
         list, skipped ? h('p', { class: 'cap' }, `工程表の、まだ始まっていない作業（実績・進捗が無いもの）${skipped} 件は、出していません（予定を、行ったこととして書かないため）。`) : null);
     },
     parts: () => {

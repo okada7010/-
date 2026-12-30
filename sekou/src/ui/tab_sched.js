@@ -154,7 +154,7 @@ function slideDlg(site, s, done) {
         h('span', { class: 'grp' }, h('input', { type: 'date', 'aria-label': 'ずらしはじめる日', value: v.from, onchange: e => { v.from = e.target.value; draw(); } }), 'から後の、終わっていない作業を'),
         h('span', { class: 'grp' }, h('input', { type: 'number', min: 1, max: 365, 'aria-label': 'ずらす日数', value: v.days, style: { width: '72px' }, oninput: e => { v.days = Math.min(365, Math.max(0, Math.trunc(+e.target.value) || 0)); draw(); } }), '日',
           h('select', { 'aria-label': 'ずらす向き', onchange: e => { v.dir = +e.target.value; draw(); } }, h('option', { value: 1 }, 'あとにずらす'), h('option', { value: -1 }, '前にずらす')))),
-      h('label', { class: 'chk' }, h('input', { type: 'checkbox', 'aria-label': '休みを飛ばす', checked: v.skip, onchange: e => { v.skip = e.target.checked; draw(); } }), h('span', {}, '土日・祝日・休工日を飛ばす', h('small', {}, '休みの日には作業を置かず、作業日の数を変えません。'))),
+      h('label', { class: 'chk sw' }, h('input', { type: 'checkbox', 'aria-label': '休みを飛ばす', checked: v.skip, onchange: e => { v.skip = e.target.checked; draw(); } }), h('span', {}, '土日・祝日・休工日を飛ばす', h('small', {}, '休みの日には作業を置かず、作業日の数を変えません。'))),
       list, crew ? h('p', { class: 'cap' }, '入場人数・車両台数（日別）の日付は、動きません。下の表で直してください。') : null),
     buttons: [{ label: 'やめる' }, { label: 'ずらす', primary: true, onClick: () => {
       const n = applySlide(plan, new Set(plan.filter(x => !off.has(x.t.id)).map(x => x.t.id)));

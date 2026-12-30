@@ -2,6 +2,8 @@
 import { canPick, savedDir, pickDir, clearDir } from './savedir.js';
 import { canPwa, onInstall, install } from './pwa.js';
 import { h, field, toast } from './ui.js';
+import { reveal } from './micro.js';
+import { icon } from './icons.js';
 import { PREFS, stdOf } from '../core/prefs.js';
 import { prefs, setPrefs } from './theme.js';
 import { usage } from './db.js';
@@ -12,12 +14,13 @@ import { zacUrl } from '../core/zac.js';
 import { urlBox } from './zac.js';
 
 const change = part => { if (!setPrefs(part)) toast('画面に反映しましたが、このブラウザは設定を覚えられません（閉じると、元に戻ります）。', 'err'); };
+const FACE = { light: 'sun', dark: 'moon' };
 const row = k => {
   const d = PREFS.find(x => x.k === k), now = prefs()[k];
   return h('fieldset', { class: 'optrow' }, h('legend', {}, d.label),
     h('div', { class: 'opts' }, d.opts.map(([v, label, color]) => h('label', { class: 'opt' },
-      h('input', { type: 'radio', name: k, value: v, checked: v === now, onchange: () => change({ [k]: v }) }),
-      h('span', {}, color ? h('i', { style: { background: color } }) : null, label)))),
+      h('input', { type: 'radio', name: k, value: v, checked: v === now, onchange: e => (k === 'theme' ? reveal(e.target.parentElement, () => change({ [k]: v })) : change({ [k]: v })) }),
+      h('span', {}, color ? h('i', { style: { background: color } }) : k === 'theme' && FACE[v] ? icon(FACE[v]) : null, label)))),
     d.note ? h('p', { class: 'cap' }, d.note) : null);
 };
 // 署名の書き方の例（入力欄が空のときに、薄く出す）
