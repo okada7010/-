@@ -1,11 +1,10 @@
-// 作業報告書の Excel：社内の統一フォーマット（原紙の「1回ver」「2回ver」）と同じ割り付け。
+// 作業報告書の Excel：社内の統一フォーマット（「工事」と、原紙の「1回ver」「2回ver」）と同じ割り付け。
 //   A4 縦・70%、印刷範囲 A1:AH58（2回ver は 59 行目まで）、列の幅・行の高さは原紙のまま。目盛線を表示し、改ページプレビューで開く。
 //   上下の余白だけは 15mm（原紙は 19mm。そのままだと、70% では最下行が次のページへ送られる）
-//   1ページに入りきらないときは、縮めずに、続きを次のシート「2ページ目」に出す（上に題・顧客・設備名称・内容・作業日。A4 縦・70%・A1:AH57）
+//   1ページに入りきらないときは、縮めずに、続きを次のシート「2ページ目」に出す（A4 縦・70%・A1:AH58）。ページの番号と会社名は、フッターに入れる
 //   外枠は太い実線、内側の線は原紙のまま。セルの中身・線は houkoku.js の hkSheet（帳票の HTML と同じもの）から作る
-//   使用部品が5明細以上のときは、最後にシート「部品使用明細」を付ける（割り付けの決まりは1枚目と同じ）
 import { book } from './xlsx.js';
-import { hkSheets, HK_COLS, COL_PX } from './houkoku.js';
+import { hkSheets, HK_COLS, COL_PX, HK_FOOT, ROW_PX, BOX_PX } from './houkoku.js';
 
 const EMU = 9525;                                                              // 1px
 const SIDE = { M: 'medium', t: 'thin', d: 'dotted', h: 'hair', W: 'double' };
@@ -20,9 +19,9 @@ function addSheet(wb, sh, opt) {
   const ws = wb.addWorksheet(sh.name, {
     pageSetup: {
       paperSize: 9, orientation: 'portrait', horizontalCentered: true, margins: MARGIN, printArea: `A$1:AH$${sh.bottom}`,     // ブックには $A$1:$AH$58 の形で入る（原紙と同じ）
-      // 70%（原紙のまま）。別紙の明細が1ページより多いときだけ、1ページに縮める
-      ...(sh.over ? { fitToPage: true, fitToWidth: 1, fitToHeight: 1 } : { fitToPage: false, scale: 70 })
+      fitToPage: false, scale: 70
     },
+    headerFooter: { oddFooter: `&C${sh.n}&R${HK_FOOT}` },
     views: [{ style: 'pageBreakPreview', showGridLines: true, zoomScale: 100, zoomScaleNormal: 100 }]
   });
   for (let c = 1; c <= HK_COLS; c++) ws.getColumn(c).width = 3.38;             // 原紙の列の幅（27px）
@@ -30,10 +29,10 @@ function addSheet(wb, sh, opt) {
 
   const master = new Map();                                                    // 結合の左上 → その範囲
   for (const x of sh.cells) {
-    if (x.photo) continue;                                                     // 写真は、絵として上に置く
     const has = c => (x.cls || '').split(' ').includes(c);
     const text = x.cls === 'l';                                                // 詳細の文：結合しない（原紙と同じ。文字は右の空きセルへ続けて見える）
     if (!text && (x.r2 > x.r1 || x.c2 > x.c1)) { ws.mergeCells(x.r1, x.c1, x.r2, x.c2); master.set(`${x.r1},${x.c1}`, x); }
+    if (x.photo) continue;                                                     // 写真の枠：結合だけ（写真は、絵として上に置く）
     const cell = ws.getCell(x.r1, x.c1), t = x.x;
     if (t?.t === 'date') { const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(t.iso || ''); if (m) cell.value = new Date(Date.UTC(+m[1], +m[2] - 1, +m[3])); }
     else if (t?.t === 'time') { if (Number.isFinite(t.min)) cell.value = t.min / 1440; }
@@ -52,19 +51,18 @@ function addSheet(wb, sh, opt) {
     const m = master.get(`${r},${c}`), r2 = m ? m.r2 : r, c2 = m ? m.c2 : c;
     const border = {};
     for (const [k, s] of [['top', sh.hline(r - 1, c)], ['bottom', sh.hline(r2, c)], ['left', sh.vline(c - 1, r)], ['right', sh.vline(c2, r)]]) if (s) border[k] = line(s);
+    if (m?.photo && !m.photo.id) border.diagonal = { down: true, ...line('t') };   // 写真の無い枠：斜線
     const cell = ws.getCell(r, c);
     cell.style = { ...cell.style, border };                                    // 結合したセルは見た目を共有しているので、セルごとに作り直す
   }
 
-  // 絵を、シートの (x, y) px に置く（列は 27px、行は原紙の高さ）
-  const put = (bytes, extension, x, y, w, h) => {
+  // 絵を、シートの (x, y) px に置く（列は 27px、行は原紙の高さ）。fit：右下のセルも決める（列の幅が PC の設定で少し変わっても、枠の外に出ない）
+  const at = (x, y) => {
     let row = 1, top = 0;
     while (row < sh.bottom && top + sh.rowPx(row) <= y) top += sh.rowPx(row++);
-    ws.addImage(wb.addImage({ buffer: bytes, extension }), {
-      tl: { nativeCol: Math.floor(x / COL_PX), nativeColOff: Math.round(x % COL_PX) * EMU, nativeRow: row - 1, nativeRowOff: Math.round(y - top) * EMU },
-      ext: { width: w, height: h }, editAs: 'oneCell'
-    });
+    return { nativeCol: Math.floor(x / COL_PX), nativeColOff: Math.round(x % COL_PX) * EMU, nativeRow: row - 1, nativeRowOff: Math.round(y - top) * EMU };
   };
+  const put = (bytes, extension, x, y, w, h, fit) => ws.addImage(wb.addImage({ buffer: bytes, extension }), { tl: at(x, y), ...(fit ? { br: at(x + w, y + h) } : { ext: { width: w, height: h } }), editAs: 'oneCell' });
   const rowTop = r => { let y = 0; for (let k = 1; k < r; k++) y += sh.rowPx(k); return y; };
   const seal = sh.cells.find(x => x.seal != null);
   if (opt.seal && opt.seal.length && seal) {
@@ -73,7 +71,7 @@ function addSheet(wb, sh, opt) {
   }
   for (const p of sh.photos || []) {
     const bytes = opt.photos?.[p.id];
-    if (bytes && bytes.length) put(bytes, 'jpeg', (p.col - 1) * COL_PX + p.x, rowTop(p.row + 1) + 6, p.w, p.h);   // 見出しの次の行から。6px 下げる
+    if (bytes && bytes.length) put(bytes, 'jpeg', (p.col - 1) * COL_PX + (BOX_PX - p.w) / 2, rowTop(p.row + 1) + (p.rows * ROW_PX - p.h) / 2, p.w, p.h, true);   // 枠のまん中
   }
   return ws;
 }

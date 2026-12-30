@@ -31,6 +31,19 @@ export function waitingDoc(docs, group, fileName) {
   return docs.find(d => d.group === group && !d.tpl && !d.cur.file && d.cur.want && fileKey(d.cur.want) === fileKey(fileName));
 }
 
+// 取り込むファイルと同じ名前のファイルが、もう台帳にあるか（過去の版も見る）：{ doc, same }。same は、大きさも同じ（同じファイルとみなす）。無ければ null
+export function haveFile(docs, { name, size }) {
+  const hits = docs.flatMap(d => allRevs(d).filter(r => r?.file && fileKey(r.file.name) === fileKey(name)).map(r => ({ doc: d, same: r.file.size === size })));
+  return hits.find(x => x.same) || hits[0] || null;
+}
+
+// 置いてある所の種類：mail（Outlook のメールを開くリンク）・url（ほかのリンク）・mailtext（「メール 日付 差出人」の文）・text・''（なし）
+export function srcKind(src) {
+  const v = String(src || '').trim();
+  if (/^https?:\/\/[^\s]+$/i.test(v)) return /^https:\/\/outlook\.(office\.com|office365\.com|live\.com|cloud\.microsoft)\//i.test(v) ? 'mail' : 'url';
+  return !v ? '' : /^(メール|mail|outlook)/i.test(v) ? 'mailtext' : 'text';
+}
+
 // 改訂：いまの版を履歴へ移し、版を 1 上げる。前の版のファイル・本文は残る
 export function revUp(doc, { date, note, by, file } = {}) {
   doc.history.push(clone(doc.cur));

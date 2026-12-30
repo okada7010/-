@@ -17,7 +17,7 @@ const make = () => {
 };
 
 test('作業報告書を頼む文：分かっている事実・メモ・書き方の決まりが入る。社内の課題と電話番号は入れない', () => {
-  const { s } = make(), b = { date1: D, kekka: '', buhin: [{ name: 'バッテリー', kata: 'BT-1', maker: 'サンプル電機', qty: '1', biko: '' }], photos: [{ id: 'a', cap: '作業前' }] };
+  const { s } = make(), b = { yoshiki: 'jikan', date1: D, kekka: '', buhin: [{ name: 'バッテリー', kata: 'BT-1', maker: 'サンプル電機', qty: '1', biko: '' }], photos: [{ id: 'a', cap: '作業前' }] };
   const p = hkPrompt(s, b, 'エラーが出ないことを確認した');
   for (const t of ['サンプル物流株式会社', '2026/12/22', '9:00', '12:30', '施工 花子', 'バッテリー交換', 'BT-1', '作業前', 'エラーが出ないことを確認した', '推測しない', '原因', '■ 作業結果', '■ 使用部品']) assert.ok(p.includes(t), t);
   for (const t of ['社内だけの課題', '000-0000-0000', '据付調整']) assert.ok(!p.includes(t), t);        // 工程表の予定は、行ったこととして渡さない

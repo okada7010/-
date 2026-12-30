@@ -144,8 +144,13 @@ export function tableEdit({ cols, rows, onChange, newRow, filter, rowClass, addL
       me.classList.add('dragging'); document.body.classList.add('rowdrag');
       raf = requestAnimationFrame(tick);
     };
+    // 見出し。grp（組の名前）のある列は、上に組の見出しを付けて2段にする
+    const two = cols.some(c => c.grp), span = two ? { rowspan: 2 } : {};
+    const th = (c, more) => h('th', { ...more, class: [c.stick && 'stick', c.gcls].filter(Boolean).join(' '), style: c.w ? { minWidth: c.w + 'px' } : null }, c.head || c.label);
+    const heads = [drag ? h('th', { ...span, class: 'grip', 'aria-label': '並べ替え' }) : null, cols.map((c, n) => (!c.grp ? th(c, span) : cols[n - 1]?.grp === c.grp ? null : h('th', { class: `gh ${c.gcls || ''}`, colspan: cols.filter(x => x.grp === c.grp).length }, c.grp.split(/(?=（)/).map((x, i) => [i ? h('wbr') : null, x])))), h('th', { ...span, class: 'ops' }, ''), tailCell('th', null)];
+    if (two && tail) tails[0][0].rowSpan = 2;
     const table = h('table', { class: 'edit' },
-      h('thead', {}, h('tr', {}, drag ? h('th', { class: 'grip', 'aria-label': '並べ替え' }) : null, cols.map(c => h('th', { class: c.stick ? 'stick' : '', style: c.w ? { minWidth: c.w + 'px' } : null }, c.head || c.label)), h('th', { class: 'ops' }, ''), tailCell('th', null))),
+      h('thead', {}, h('tr', {}, heads), two ? h('tr', {}, cols.filter(c => c.grp).map(c => th(c))) : null),
       h('tbody', {}, shown.map(([r, i], n) => {
         // 上下の入れ替えは、見えている前後の行と行う（絞り込み中に、隠れた行と入れ替わって動かないように見えるのを防ぐ）
         const prev = shown[n - 1]?.[1], next = shown[n + 1]?.[1];
@@ -154,7 +159,7 @@ export function tableEdit({ cols, rows, onChange, newRow, filter, rowClass, addL
           drag ? h('td', { class: 'grip' }, h('span', { class: 'grab', title: 'つかんで上下に動かすと、並べ替え', 'aria-hidden': 'true', onpointerdown: e => dragRow(e, r) }, '⠿')) : null,
           cols.map(c => {
             if (c.calc) {
-              const td = h('td', { class: 'calc' });
+              const td = h('td', { class: `calc ${c.cls || ''}` });
               const show = () => { const v = c.calc(r); if (v && v.tag) clear(td).append(h('span', { class: `tag ${v.tag}` }, v.text)); else td.textContent = v && typeof v === 'object' ? v.text : v; td.classList.toggle('warn', !!(v && v.warn)); };
               show(); calcs.push(show); allCalcs.push(show);
               return td;

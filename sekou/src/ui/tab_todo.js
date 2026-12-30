@@ -1,7 +1,7 @@
 // TODO（課題管理表）：入力、絞り込み、取り込み、出力
 import { h, once, tableEdit, toast, preview, download } from './ui.js';
 import { importTable } from './importer.js';
-import { TODO_COLS, TODO_TARGETS, newTodo, isOverdue, matchTodo, filterTodos, todoStats, importTodos } from '../core/todo.js';
+import { TODO_COLS, TODO_TARGETS, newTodo, isOverdue, matchTodo, filterTodos, todoStats, importTodos, compareTodos } from '../core/todo.js';
 import { TODO_STATUS, TODO_BUNRUI, siteLabel } from '../core/model.js';
 import { todoHtml } from '../core/report.js';
 import { todoXl } from '../core/report_xlsx.js';
@@ -65,7 +65,7 @@ export function render(root, ctx) {
       h('input', { type: 'search', placeholder: '言葉で探す', 'aria-label': '言葉で探す', value: f.text, oninput: e => { f.text = e.target.value; table.redraw(); } }),
       stats,
       h('div', { class: 'spacer' }),
-      h('button', { 'data-act': 'todoImport', onclick: () => importTable({ title: 'TODO の取り込み', targets: TODO_TARGETS, countOf: recs => importTodos({ todos: [] }, recs, 'replace'), onDone: (recs, mode) => { const n = importTodos(site, recs, mode); f.status = ''; ctx.save(); ctx.render(); toast(`${n} 件の TODO を取り込みました。`); } }) }, '取り込み（Excel・CSV）'),
+      h('button', { 'data-act': 'todoImport', onclick: () => importTable({ title: 'TODO の取り込み', targets: TODO_TARGETS, countOf: recs => importTodos({ todos: [] }, recs, 'replace'), have: site.todos.length, compare: recs => compareTodos(site, recs), onDone: (recs, mode) => { const n = importTodos(site, recs, mode); f.status = ''; ctx.save(); ctx.render(); toast(n || mode !== 'new' ? `${n} 件の TODO を取り込みました。` : 'いまの一覧に無い TODO は、ありませんでした（足していません）。'); } }) }, '取り込み（Excel・CSV）'),
       h('button', { 'data-act': 'todoCsv', onclick: () => download(name('csv'), toCSV([TODO_COLS.map(c => c.label), ...shown().map(t => TODO_COLS.map(c => t[c.k] ?? ''))]), 'text/csv') }, 'CSV'),
       h('button', { 'data-act': 'todoXlsx', onclick: once(async () => ctx.xlsx(name('xlsx'), await reportWorkbook(todoXl(site, shown())))) }, 'Excel'),
       h('button', { class: 'primary', 'data-act': 'todoPrint', onclick: () => preview('課題管理表（TODO）', todoHtml(site, shown()), { landscape: true }) }, '印刷・PDF')),

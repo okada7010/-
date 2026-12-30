@@ -1,4 +1,5 @@
 // TODO（課題管理）：番号、期限切れ、絞り込み、取り込み
+import { splitRows, todoSame } from './same.js';
 import { uid, today, num } from './util.js';
 import { TODO_STATUS, TODO_BUNRUI } from './model.js';
 import { parseDateNear } from './table.js';
@@ -74,7 +75,9 @@ const plainStatus = s => !s || TODO_STATUS.includes(s) || /^(未|未対応|未�
 
 // 取り込み。mode は 'add'（追加）か 'replace'（置き換え）。No. は、空・重複なら振り直す
 // 年のない日付は、起票日は今日に、期限・完了日は起票日（無ければ今日）にいちばん近い年にする
+// 　'new'（照合して、同じ内容・場所のものが無いものだけを足す）
 export function importTodos(site, records, mode, todayIso = today()) {
+  if (mode === 'new') { const fresh = new Set(compareRows(site, records).fresh); records = records.filter(r => fresh.has(r)); }
   const base = mode === 'replace' ? [] : site.todos;
   const used = new Set(base.map(t => num(t.no)));
   const added = [];
@@ -98,4 +101,10 @@ export function importTodos(site, records, mode, todayIso = today()) {
   }
   site.todos = [...base, ...added];
   return added.length;
+}
+const compareRows = (site, records) => splitRows(site.todos, records.filter(r => String(r.content ?? '').trim()), todoSame);
+// 照合の結果（画面に出す文）
+export function compareTodos(site, records) {
+  const r = compareRows(site, records), text = x => [x.content, x.place].map(v => String(v ?? '').trim()).filter(Boolean).join('　');
+  return { fresh: r.fresh.map(text), diff: [], same: r.pairs.length };
 }

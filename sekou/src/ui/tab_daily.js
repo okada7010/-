@@ -1,7 +1,7 @@
 // 日報・月報：日報の入力と出力（日報・現場用日報）、月報（工事月報）
 import { h, clear, once, formGrid, tableEdit, confirmDlg, toast, preview } from './ui.js';
 import { addPhotos, photoNote, thumb, photoUrls, photoBytes } from './photo.js';
-import { WORKER_COLS, PHOTO_MAX, WEATHER, workerLists, newDaily, newWorker, dailyTotals, draftFromSchedule, nextFromSchedule, freshNextHead, addLines, monthlyReport, carryDaily, workerHours, isOvernight } from '../core/daily.js';
+import { WORKER_COLS, PHOTO_MAX, WEATHER, workerLists, newDaily, newWorker, dailyTotals, draftFromSchedule, nextFromSchedule, freshNextHead, addLines, monthlyReport, carryDaily, dailyBook, nearestDaily, workerHours, isOvernight } from '../core/daily.js';
 import { dailyHtml, monthlyHtml } from '../core/report.js';
 import { dailyXl, monthlyXl } from '../core/report_xlsx.js';
 import { reportWorkbook } from './html_xlsx.js';
@@ -51,10 +51,40 @@ function daily(root, ctx) {
     const n = from ? carryDaily(from, today()) : newDaily(today()); // 引き継ぐのは設備名称と作業者（時間外は 0 に戻す。内容は引き継がない）
     site.daily.push(n); ctx.ui.dailyId = n.id; ctx.save(); ctx.render();
   };
+  // 日付から開く：その日の日報があれば開く。無ければ、直前の日報の設備名称と作業者を引き継いで作る
+  const openDay = date => {
+    let x = site.daily.find(y => y.date === date);
+    if (!x) {
+      ctx.step();
+      const from = nearestDaily(site.daily, date);
+      x = from ? carryDaily(from, date) : newDaily(date); site.daily.push(x); ctx.save();
+      toast(`${fmtMD(date)}（${youbi(date)}）の日報を作りました${from ? `（${fmtMD(from.date)}の日報から、設備名称と作業者を引き継いでいます）` : ''}。`);
+    }
+    ctx.ui.dailyId = x.id; ctx.render();
+  };
+  // 作った日報は、1件ずつ全部を並べる（横に送らないと見えない、ということが無いように、折り返す）。まだ無い日は、別の段に分ける
+  const days = h('div', { id: 'dailyDays' });
+  const chip = (o, date, small) => h('button', { 'data-day': date, ...o }, h('b', {}, date ? fmtMD(date) : '日付なし'), date ? h('i', {}, `（${youbi(date)}）`) : null, h('small', {}, small));
+  const fold = (xs, max, key, pick) => { const all = ctx.ui[key] || xs.length <= max, cut = all ? xs : xs.filter((x, n) => n < max || pick(x)); return [cut, xs.length - cut.length]; };
+  const drawDays = () => {
+    const { made, yet } = dailyBook(site, today()), year = today().slice(0, 4);
+    const [a, an] = fold(made, innerWidth < 900 ? 6 : 14, 'dailyAll', x => x === d), [b, bn] = fold(yet, 7, 'dailyYet', () => false);
+    const more = (key, n, what) => (n ? h('button', { class: 'more', 'data-act': key, onclick: () => { ctx.ui[key] = true; drawDays(); } }, `ほか ${n} ${what}も見せる`) : null);
+    const row = (id, cap, ...xs) => h('div', { class: 'dayrow', id, role: 'group', 'aria-label': cap }, h('b', { class: 'cap' }, cap), h('div', { class: 'daystrip' }, xs.filter(Boolean)));
+    clear(days).append(...[
+      made.length ? row('dailyMade', `作った日報（${made.length} 件）`, ...a.map(x => chip({ 'data-id': x.id, class: 'has', 'aria-pressed': x === d ? 'true' : 'false', title: '開いて直す', onclick: () => { ctx.ui.dailyId = x.id; ctx.render(); } }, validDate(x.date) ? x.date : '',
+        x === d ? '表示中' : validDate(x.date) && x.date.slice(0, 4) !== year ? `${x.date.slice(0, 4)}年` : '直す')), more('dailyAll', an, '件')) : null,
+      yet.length ? row('dailyNone', 'まだ無い日', ...b.map(x => chip({ class: 'yet', title: 'この日の日報を作る', onclick: () => openDay(x) }, x, '＋ 作る')), more('dailyYet', bn, '日')) : null].filter(Boolean));
+  };
+  const pickDay = h('input', { type: 'date', id: 'dailyPick', 'aria-label': '日報を開く日', title: '一覧に無い日（休みの日など）も選べます' });
+  const dayCard = h('div', { class: 'daycard' }, days,
+    h('div', { class: 'dayany' }, h('span', { class: 'cap' }, 'ほかの日'), pickDay, h('button', { 'data-act': 'dailyAt', onclick: () => { if (validDate(pickDay.value)) openDay(pickDay.value); else toast('日付を選んでください。', 'err'); } }, '開く・作る'),
+      h('button', { 'data-act': 'dailyBack', title: '「保存」「全現場を保存」で作ったファイルと照合して、いまの現場に無い日報だけを足す', onclick: () => ctx.pickMissing(['daily'], '日報') }, '保存したファイルから、無い日報を足す')));
+  drawDays();
   if (!d) {
     root.append(h('div', { class: 'welcome' }, h('h2', {}, '日報'),
       h('p', {}, '1日分を入れると、「日報（客先・社内向け。全工程の進捗つき）」と「現場用日報（作業者の時間・交通費）」の2つを出せます。月報は、日報から自動で集計します。'),
-      h('div', { class: 'bar' }, h('button', { class: 'primary', 'data-act': 'dailyNew', onclick: () => add() }, '日報を作る'))));
+      h('div', { class: 'bar' }, h('button', { class: 'primary', 'data-act': 'dailyNew', onclick: () => add() }, '今日の日報を作る'))), h('section', { class: 'card' }, dayCard));
     return;
   }
   ctx.ui.dailyId = d.id;
@@ -71,6 +101,13 @@ function daily(root, ctx) {
   const plan = h('div', { id: 'dailyPlan' });
   // 同じ作業日の日報がほかにあるとき（人数は日ごとに合計するので、間違って2つ作ると倍になる）
   const dup = h('div', { id: 'dailyDup', class: 'warnline' });
+  const date0 = d.date;   // 開いたときの作業日：変えると、その日の日報は無くなる（別の日の分を作るつもりで、日付を書き換えたときに気づけるように）
+  const moved = h('div', { id: 'dailyMoved', class: 'warnline' });
+  const drawMoved = () => {
+    const on = validDate(date0) && validDate(d.date) && d.date !== date0 && (String(d.work || '').trim() || Object.keys(d.prog || {}).length || d.photos?.length) && !site.daily.some(x => x.date === date0);
+    clear(moved).append(...(on ? [`⚠ ${fmtMD(date0)}（${youbi(date0)}）の日報の日付を、${fmtMD(d.date)}（${youbi(d.date)}）に変えました。${fmtMD(date0)}の日報は無くなります。別の日の分を作るときは、日付を戻してから、上の「まだ無い日」か「ほかの日」で作ってください。 `,
+      h('button', { 'data-act': 'dailyUnmove', onclick: () => { d.date = date0; syncDaily(site, d); ctx.save(); ctx.render(); } }, `${fmtMD(date0)} に戻す`)] : []));
+  };
   const drawDup = () => {
     const n = validDate(d.date) ? site.daily.filter(x => x !== d && x.date === d.date).length : 0;
     dup.textContent = n ? `⚠ 同じ作業日の日報が、ほかに ${n} 件あります。人数は合計して工程表の「実績人員」に出ます（昼・夜で分けたときは、そのままで構いません）。間違って2つ作ったときは、片方を削除してください。` : '';
@@ -180,13 +217,14 @@ function daily(root, ctx) {
       h('span', { class: 'cap' }, '日報'),
       h('select', { id: 'dailySel', 'aria-label': '日報を選ぶ', onchange: e => { ctx.ui.dailyId = e.target.value; ctx.render(); } },
         site.daily.map(x => h('option', { value: x.id, selected: x.id === d.id }, dayLabel(x)))),
-      h('button', { 'data-act': 'dailyNew', onclick: () => add() }, '追加'),
+      h('button', { 'data-act': 'dailyNew', title: '今日の日報を、空の状態から作る', onclick: () => add() }, '今日の分を追加'),
       h('button', { 'data-act': 'dailyCopy', title: '設備名称と作業者を引き継いで、今日の日報を作る（時間外は 0 に戻します。内容・作業の文は引き継ぎません）', onclick: () => add(d) }, '作業者を引き継いで追加'),
       h('button', { class: 'danger', 'data-act': 'dailyDel', onclick: async () => { if (await confirmDlg(`${fmtDate(d.date) || '日付なし'} の日報を削除します。${Object.keys(d.prog || {}).length ? '\nこの日報で入れた進捗率は、工程表から取り消します（残りの日報の値に戻ります）。' : ''}`, '削除する', true)) { site.daily = site.daily.filter(x => x.id !== d.id); syncDaily(site, d); ctx.ui.dailyId = null; ctx.save(); ctx.render(); if ((d.photos || []).length) ctx.files.drop(d.photos.map(p => p.id)); } } }, '削除'),
       h('div', { class: 'spacer' }),
       h('button', { 'data-act': 'dailyXlsx', onclick: once(async () => ctx.xlsx(`${name('日報')}.xlsx`, await reportWorkbook(dailyXl(site, d, { urls: await photoUrls(ctx, d), bytes: await photoBytes(ctx, d) })))) }, 'Excel'),
       h('button', { 'data-act': 'dailyAl', onclick: () => preview('現場用日報', dailyHtml(site, d, 'al')) }, '現場用日報'),
-      h('button', { class: 'primary', 'data-act': 'dailyPrint', onclick: once(async () => { preview('日報', dailyHtml(site, d, 'houkoku', { photos: await photoUrls(ctx, d) })); }) }, '日報（印刷・PDF）')),
+      h('button', { class: 'primary', 'data-act': 'dailyPrint', onclick: once(async () => { preview('日報', dailyHtml(site, d, 'houkoku', { photos: await photoUrls(ctx, d) })); }) }, '日報（印刷・PDF）'),
+      dayCard),
     h('section', { class: 'card' }, h('h3', {}, '作業の内容'),
       h('div', { class: 'bar' }, h('button', { 'data-act': 'dailyDraft', title: '工程表の、この日の作業を「本日の作業内容」に、次に作業のある日の作業を「次回作業」に入れる（もう入っている行は足しません）', onclick: () => {
         if (!validDate(d.date)) { toast('先に、作業日を入れてください。', 'err'); return; }
@@ -209,7 +247,7 @@ function daily(root, ctx) {
         }) }, 'Claude に頼む'),
         h('span', { class: 'cap' }, '「本日の作業内容」と「次回作業」に、工程表の作業を入れます。')),
       // 作業日を直しても画面は作り直さず、上の一覧の文字だけを直す（日付をキーで打つ途中で、入力が途切れないように）
-      h('div', { class: 'dayform' }, formGrid(DAILY_FIELDS, d, k => { if (k === 'date') syncDaily(site, d); ctx.save(); if (k === 'date') { const o = document.querySelector('#dailySel option:checked'); if (o) o.textContent = dayLabel(d); drawLink(); drawPlan(); drawDup(); } })), dup),
+      h('div', { class: 'dayform' }, formGrid(DAILY_FIELDS, d, k => { if (k === 'date') syncDaily(site, d); ctx.save(); if (k === 'date') { const o = document.querySelector('#dailySel option:checked'); if (o) o.textContent = dayLabel(d); drawDays(); drawLink(); drawPlan(); drawDup(); drawMoved(); } })), dup, moved),
     h('section', { class: 'card' }, h('h3', {}, '工程表の作業（この日）'), h('div', { class: 'daylink' }, link, plan)),
     h('section', { class: 'card' }, h('h3', {}, `写真（${PHOTO_MAX}枚まで）`), photos),
     h('section', { class: 'card', id: 'dailyWorkers' }, h('h3', {}, '作業者'),

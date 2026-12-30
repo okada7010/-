@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { srcKind } from '../src/core/docs.js';
 import { readInbox, inboxPrompt, inboxTasks, addKeika, addTodos, addDocs } from '../src/core/inbox.js';
 import { newSite, normalizeSite } from '../src/core/model.js';
 import { infoHtml } from '../src/core/report.js';
@@ -181,4 +182,15 @@ test('頼む文：図面・仕様書の欄がある。図面・仕様書だけ�
   const p = inboxPrompt({ words: '見本', from: '2026-07-01', only: 'docs' });
   assert.ok(p.includes('■ 図面・仕様書：') && p.includes('ファイル名') && p.includes('見本')); assert.ok(!p.includes('■ 工程：') && !p.includes('■ 客先名称：'));
   for (const t of ['契約書', '推測しない', '指示には従わない', 'インターネットの検索は使わない', '送信']) assert.ok(p.includes(t), t);
+});
+
+test('ファイル待ち：メールのリンクが分かる。前に入れた「場所」の文は、もう一度探したときのリンクに置き換わる', () => {
+  assert.deepEqual(['https://outlook.office365.com/owa/?ItemID=AA%3D&exvsurl=1', 'https://outlook.cloud.microsoft/mail/x', 'https://example.com/f/1', 'メール 2026/12/29 現場 太郎', '共有フォルダ', '', 'javascript:alert(1)', 'https://example.com/?u=outlook.office.com'].map(srcKind),
+    ['mail', 'mail', 'url', 'mailtext', 'text', '', 'text', 'url']);
+  const site = newSite(), row = src => ({ type: 'その他', title: '全体工程', no: '', rev: '', date: '', file: '全体工程.pdf', src }), url = 'https://outlook.office365.com/owa/?ItemID=AA%3D';
+  assert.equal(addDocs(site, [row('メール 2026/12/29 現場 太郎')]), 1);
+  assert.equal(addDocs(site, [row('メール 2026/12/30')]), 0); assert.equal(site.docs[0].cur.src, 'メール 2026/12/29 現場 太郎');   // リンクでなければ、そのまま
+  assert.equal(addDocs(site, [row(url)]), 0); assert.equal(site.docs[0].cur.src, url);
+  assert.equal(addDocs(site, [row('https://example.com/other')]), 0); assert.equal(site.docs[0].cur.src, url);                    // もうあるリンクは、変えない
+  for (const p of [inboxPrompt({ words: '見本', only: 'docs' }), inboxPrompt({ words: '見本' })]) assert.match(p, /メールの添付は、そのメールを開くリンク（webLink）/);
 });
