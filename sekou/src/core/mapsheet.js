@@ -46,7 +46,7 @@ export function readOwn(sheets, own) {
       const path = S(key).split('.'), p = rc(addr), raw = p ? at(w.sheet, p[0] + w.dr, p[1] + w.dc) : '';
       if (path.some(x => x === '__proto__' || x === 'constructor' || x === 'prototype' || (/^\d+$/.test(x) && +x >= MAX_LIST))) continue;
       if (t === 'kokyaku') { const [a, b2] = S(raw).split(/[／/\n]+/).map(x => S(x)).filter(Boolean), cut = x => S(x).replace(/[\s　]*(御中|様|殿)$/, ''); out.kokyaku = /(様|殿)$/.test(a || '') && !b2 ? '' : cut(a); out.tanto = b2 ? cut(b2) : /(様|殿)$/.test(a || '') ? cut(a) : ''; continue; }
-      if (t === 'span') { const d = datesIn(raw instanceof Date ? '' : raw); out.date1 = d[0] || ''; if (d[1] || !d[0]) out.dateTo = d[1] || ''; continue; }
+      if (t === 'span') { const d = datesIn(raw instanceof Date ? '' : raw); out.date1 = d[0] || ''; out.dateTo = d[1] || ''; continue; }
       const add = t === 'line' || t === 'ari', v = t === 'fixed' ? S(o) : t === 'line' ? textOf(raw) : t === 'ari' ? (/[■☑✓✔●◎○◯レ(（]/.test(S(raw)) ? S(o) : '') : (READ[t] || READ.text)(raw, S(o));
       let q = out; const last = path.pop();
       for (const [n, x] of path.entries()) { if (!Object.hasOwn(q, x)) q[x] = /^\d+$/.test(path[n + 1] ?? last) ? [] : {}; q = q[x]; if (!q || typeof q !== 'object') break; }

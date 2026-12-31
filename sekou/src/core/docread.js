@@ -4,7 +4,7 @@
 import { guessMapping } from './table.js';
 import { TEMPLATES } from './templates.js';
 import { HK_FORMS, HK_SHIME, hkForm } from './houkoku.js';
-import { isTaisei } from './taisei.js';
+import { ageOf, isTaisei } from './taisei.js';
 import { unfence } from './ask.js';
 import { partsFromRows } from './quote.js';
 import { S, canon, Grid, datesIn, dateOf, blank, pick, textOf } from './docread_cells.js';
@@ -48,6 +48,9 @@ const COL_ALIAS = {
 const base = l => S(l).replace(/^[■◆●\s]+/, '').replace(/^(添付：|\d+\s*[.．]\s*)/, '').replace(/[（(].*$/s, '');
 const heads = (tpl, f) => [...new Set([base(f.label), ...(ALIAS[tpl]?.[f.k] || [])].map(x => canon(x)).filter(Boolean))];
 const KIND = f => f.type || 'text';
+const optsOf = f => (f.type === 'select' ? f.opts.map(o => (Array.isArray(o) ? o[0] : o)).filter(Boolean) : []);
+// 選択肢の印（○・×・－）：似た字（◯・〇、いろいろな横棒）は、選択肢の字にそろえる。選択肢に無ければ ''
+const asOpt = (v, opts) => { const t = S(v).replace(/^[◯〇]$/, '○').replace(/^[-‐‑−–—―ー－]$/, '－'); return opts.includes(t) ? t : ''; };
 const BOXED = ['houkoku', 'meisai', 'shiji', 'ky'];                                // 見出しの右に値を書く様式。右が空なら、下の欄（ほかの項目）は読まない
 
 function readPlain(tpl, sheets) {
@@ -64,15 +67,15 @@ function readPlain(tpl, sheets) {
     const used = new Set();
     for (const f of tabs) {
       const rowsAt = colRow(f).filter(x => !used.has(x.r)); if (!rowsAt.length) continue;
-      const best = Math.max(...rowsAt.map(x => x.hit)), good = rowsAt.filter(x => x.hit === best), add = [];
+      const best = Math.max(...rowsAt.map(x => x.hit)), good = rowsAt.filter(x => x.hit === best), add = [], opt = Object.fromEntries(f.cols.map(c => [c.k, optsOf(c)]));
       for (const { r, m } of good) {
         used.add(r); let gap = 0;
         const x1 = Math.max(...Object.values(m));
         for (let q = r + 1; q < sheet.rows.length; q++) {
           const row = sheet.rows[q] || []; if (tpl === 'ky' && row.some(v => typeof v === 'string' && /^(2r|4r|チーム行動目標|ワンポイント)$/i.test(canon(v)))) break;
-          const all = Object.fromEntries(Object.entries(m).filter(([, i]) => i >= 0).map(([k, i]) => [k, blank(row[i]) ? '' : textOf(row[i])]));
+          const all = Object.fromEntries(Object.entries(m).filter(([, i]) => i >= 0).map(([k, i]) => [k, asOpt(row[i], opt[k]) || (blank(row[i]) ? '' : textOf(row[i]))]));   // 「○」「－」は、選ぶ欄では値。ほかの欄では、未記入の印刷
           if (good.some(g => g.r === q) || G.cells.some(c => c.r === q && isHead(c) && c.c <= Math.min(...Object.values(m).filter(i => i >= 0)) && !Object.values(all).filter(Boolean).slice(1).length)) break;
-          if (!Object.values(all).some(Boolean)) { if (++gap > 3) break; continue; }
+          if (!Object.values(all).some(v => v && v !== '－')) { if (++gap > 3) break; continue; }
           if (row.slice(0, x1 + 1).some(v => /^(合計|小計|総計)$/.test(strip(v)))) continue;
           used.add(q); add.push(Object.fromEntries(f.cols.map(c => [c.k, all[c.k] ?? ''])));
         }
@@ -112,11 +115,11 @@ function clean(fields, src, bad, name = '') {
       continue;
     }
     if (v == null || typeof v === 'object') continue;
-    const s = typeof v === 'number' || typeof v === 'boolean' ? String(v) : v.replace(/\r\n?/g, '\n').trim(), opts = f.type === 'select' ? f.opts.map(o => (Array.isArray(o) ? o[0] : o)) : null;
+    const s = typeof v === 'number' || typeof v === 'boolean' ? String(v) : v.replace(/\r\n?/g, '\n').trim(), opts = f.type === 'select' ? optsOf(f) : null;
     if (s === '') { out[f.k] = ''; continue; }
     if (f.type === 'date') { const d = dateOf(s); if (d) out[f.k] = d; else bad.push(`「${lb}」の「${s.slice(0, 20)}」は、日付として読めないため、入れません。`); }
     else if (f.type === 'time') { const m = /(?:^|T)(\d{1,2})\s*(?::\s*(\d{2})(?::\d{2})?|時\s*(?:(\d{1,2})\s*分)?)$/.exec(s.normalize('NFKC')), mm = m?.[2] || m?.[3] || '00'; if (m && +m[1] < 24 && +mm < 60) out[f.k] = `${m[1].padStart(2, '0')}:${mm.padStart(2, '0')}`; else bad.push(`「${lb}」の「${s.slice(0, 20)}」は、時刻として読めないため、入れません。`); }
-    else if (opts) { const t = s.replace(/^[◯〇]$/, '○'), o = opts.includes(t) ? t : pick(s, opts.filter(Boolean)); if (o) out[f.k] = o; else bad.push(`「${lb}」の「${s.slice(0, 20)}」は、選択肢（${opts.filter(Boolean).join('・')}）に無いため、入れません。`); }
+    else if (opts) { const o = asOpt(s, opts) || pick(s, opts); if (o) out[f.k] = o; else bad.push(`「${lb}」の「${s.slice(0, 20)}」は、選択肢（${opts.join('・')}）に無いため、入れません。`); }
     else out[f.k] = f.type === 'area' ? s : s.replace(/\n+/g, ' ');
   }
   return out;
@@ -208,11 +211,13 @@ export function shortLabels(tpl) {
 // 並び（下請負人・作業員）を、名前で突き合わせる。ファイルに無い欄は、いまの値を残す。own：このツールの Excel（空欄に直したものは、空欄にする。名前を直した行は、並びの順で合わせる）
 export function mergeRead(tpl, cur, values, own = false) {
   const out = { ...values }, nm = r => canon(r?.name);
+  // 作業員名簿の年齢：空欄（計算で出す）の人の、計算どおりの年齢は、入れた年齢にしない（作成日や生年月日を直すと、変わるもののため）
+  const auto = (r, q) => tpl === 'meibo' && S(r.age) && !S(q.age) && [r.birth, q.birth].some(birth => [values.sakusei, cur?.sakusei].some(on => ageOf({ birth }, on) === S(r.age)));
   for (const f of TEMPLATES[tpl].fields.filter(x => x.type === 'list' && Array.isArray(values[x.k]))) {
     const old = Array.isArray(cur?.[f.k]) ? cur[f.k] : [], left = new Set(old.keys()), hit = values[f.k].map(r => { const n = nm(r) ? [...left].find(i => nm(old[i]) === nm(r)) : undefined; if (n != null) left.delete(n); return n; });
     out[f.k] = values[f.k].map((r, i) => {
       let n = hit[i]; if (n == null && own && left.has(i)) { n = i; left.delete(i); }
-      return n == null ? r : { ...old[n], ...Object.fromEntries(Object.entries(r).filter(([, v]) => own || S(v))) };
+      return n == null ? r : { ...old[n], ...Object.fromEntries(Object.entries(r).filter(([, v]) => own || S(v))), ...(own && auto(r, old[n]) ? { age: '' } : {}) };
     });
   }
   return out;
@@ -224,14 +229,16 @@ function listDiff(f, cur, next) {
   const gone = old.filter(q => Object.values(q || {}).some(x => S(x))).map(q => nm(q) || '（名前なし）'), few = l => `${l.slice(0, 6).join('、')}${l.length > 6 ? ` ほか ${l.length - 6} 件` : ''}`;
   return [out.length && `変わる：${few(out)}`, add.length && `増える：${few(add)}`, gone.length && `無くなる：${few(gone)}`].filter(Boolean).join('\n');
 }
-// 比べる形：全角・半角、空白・改行の違いは、違いとしない（帳票に出すときに、そろえているため）
-const plain = v => S(v).normalize('NFKC').replace(/[\s　]+/g, '').replace(/[~〜～]/g, '~').replace(/[‐−–—―ｰ]/g, '-').replace(/^・|(?<=\n)・/g, '');
+// 比べる形：全角・半角、空白・改行、行の頭の「・」の違いは、違いとしない（帳票に出すときに、そろえているため）
+const plain = v => S(v).normalize('NFKC').replace(/^[^\S\n]*・/gm, '').replace(/\s+/g, '').replace(/[~〜～]/g, '~').replace(/[‐−–—―ｰ]/g, '-');
 const rowsPlain = (f, l) => { let kubun = ''; return JSON.stringify((Array.isArray(l) ? l : []).filter(r => r && (f.k === 'shikakusha' ? S(r.name) : Object.values(r).some(x => S(x)))).map(r => { const o = Object.fromEntries((f.fields || f.cols).map(c => [c.k, plain(r[c.k])]).filter(([, v]) => v)); if (f.k === 'buhin') { kubun = o.kubun || kubun; if (kubun) o.kubun = kubun; } return o; })); };
 export function docReadRows(tpl, cur, values, all = false) {
   const names = shortLabels(tpl); if (tpl === 'houkoku') cur = { ...cur, yoshiki: hkForm(cur) };
   return fieldsOf(tpl).filter(f => Object.hasOwn(values, f.k)).map(f => {
     const a = show(f, cur?.[f.k]), b = show(f, values[f.k]), multi = f.type === 'list' || f.type === 'table', same = multi ? rowsPlain(f, cur?.[f.k]) === rowsPlain(f, values[f.k]) : all ? plain(a) === plain(b) : a === b;
+    // 部品使用明細の作業日は、1つの欄。1日だけなら、終了日は「無し」でも「開始日と同じ」でも、同じこと
+    const day1 = tpl === 'meisai' && f.k === 'dateTo' && !b && S(values.date1); if (day1 && S(cur?.dateTo) === S(cur?.date1) && day1 === S(cur?.date1)) return { same: true };
     const d = f.type === 'list' && a ? listDiff(f, cur[f.k], values[f.k]) : '';
-    return { k: f.k, label: names[f.k], type: f.type || 'text', cur: a, next: d ? `${b}\n${d}` : b, same, on: (all && !!b) || !a };
+    return { k: f.k, label: names[f.k], type: f.type || 'text', cur: a, next: d ? `${b}\n${d}` : b, same, on: (all && !!(b || day1)) || !a };
   }).filter(r => !r.same);
 }

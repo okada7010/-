@@ -116,10 +116,10 @@ export function hkTime(hm) {
   return Number.isNaN(t) ? '' : `${Math.floor(t / 60)}時${String(t % 60).padStart(2, '0')}分`;
 }
 
-const names = v => S(v).split(/[\r\n、,，]+/).map(x => x.trim()).filter(Boolean);
+export const hkNames = v => S(v).split(/[\r\n、,，]+/).map(x => x.trim()).filter(Boolean);
 // 作業者：欄の数（工事 10・1回ver 6・2回ver 8）を超えたら、最後を「他○名」にする
 export function hkWorkers(b, ver = 1) {
-  const cap = LAY[ver].workers.length, w = names(b?.sagyosha);
+  const cap = LAY[ver].workers.length, w = hkNames(b?.sagyosha);
   return w.length > cap ? [...w.slice(0, cap - 1), `他${w.length - (cap - 1)}名`] : w;
 }
 
@@ -303,7 +303,7 @@ export function hkChecks(b, by = '') {
   const no = hkKanriNo(b?.kanriNo);
   if (!no) add('info', '管理No が空欄です（分からないときは、空欄のまま出します）。');
   else if (!/^[A-Z]\d{2}-\d+$/.test(no)) add('warn', `管理No「${no}」は、「E26-001」の形になっているか確かめてください。`);
-  const w = names(b?.sagyosha), cap = LAY[key].workers.length;
+  const w = hkNames(b?.sagyosha), cap = LAY[key].workers.length;
   if (w.length > cap) add('info', `作業者が ${w.length} 名です。欄は ${cap} 名までなので、${cap} つめを「他${w.length - (cap - 1)}名」にして出します。`);
   for (const n of hkWorkers(b, key)) if (zenWidth(n) > fitMax(4)) add('warn', `作業者「${n}」は、字を小さくしても欄からはみ出します（全角${fitMax(4)}文字まで）。`);
   for (const [label, v, max] of [['顧客/担当者', k.text, 60], ...(S(b?.basho).trim() ? [['設備名称（上の段）', b.basho, 30], ['設備名称（下の段）', b?.setsubi, 30]] : [['設備名称', b?.setsubi, 60]]), ['内容', b?.naiyo, 60], ...(ver === 2 ? [['内容（2日目）', b?.naiyo2, 60]] : [])]) if (zenWidth(S(v)) > max) add('warn', `${label}が長く、欄からはみ出すおそれがあります（全角${max}文字まで）。`);
@@ -440,7 +440,7 @@ function firstSheet(b, by, L) {
   h(hd + 2, 1, 34, 'W');
   const photos = detail(K, L, 0, hd + 3);
   const rowPx = r => (!two && r >= 3 && r <= 10 ? 26.8 : ROW_PX);               // 原紙の行の高さ：18pt（1回ver の 3〜10 行目は 20.1pt）
-  const meta = [['yoshiki', kouji ? 'kouji' : 'jikan'], ['shiunten', S(b.shiunten)], ['_shime', b.shiunten === 'した' && !S(b.kekka).includes(HK_SHIME) ? '1' : ''], ['_more', names(b.sagyosha).length > LAY[layKey(b)].workers.length ? '1' : '']];
+  const meta = [['yoshiki', kouji ? 'kouji' : 'jikan'], ['shiunten', S(b.shiunten)], ['_shime', b.shiunten === 'した' && !S(b.kekka).includes(HK_SHIME) ? '1' : ''], ['_more', hkNames(b.sagyosha).length > LAY[layKey(b)].workers.length ? '1' : '']];
   return sheetOf(K, L, 0, { name: kouji ? '工事' : `${ver}回ver`, cls: `hk${ver}`, photos, rowPx, meta });
 }
 

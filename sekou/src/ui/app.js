@@ -1,6 +1,6 @@
 // 施工管理資料ツール：画面の土台（現場の切り替え、タブ、保存と読み込み）
 import { enter, slidePill, still } from './motion.js';
-import { installMicro, markDone, morphMenu } from './micro.js';
+import { installMicro, markDone, morphMenu, pressed } from './micro.js';
 import { h, clear, dialog, confirmDlg, toast, download, pickFiles, installPrintCss, progBar } from './ui.js';
 import * as db from './db.js';
 import { newStore, newSite, normalizeSite, siteLabel } from '../core/model.js';
@@ -95,7 +95,7 @@ const ctx = {
   openSite(id, k, ui) { saveNow(); resetBase(); store.cur = id; tab = k; ctx.ui = { ...ui }; ctx.saveApp(); renderAll(); view().scrollTop = 0; },
   addSite(s) { pushSite(s); },
   pickMissing: (kinds, what) => pickMissing(kinds, what),
-  copy: async t => { const ok = await copyText(t); if (ok) markDone(); return ok; },
+  copy: async t => { const b = pressed(), ok = await copyText(t); if (ok) markDone(b); return ok; },
   report() { reportDlg(); },
   out() { outDlg(ctx, saveLock); },
   refreshTop() { renderTop(); },

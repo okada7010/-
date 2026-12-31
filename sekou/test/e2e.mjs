@@ -2203,7 +2203,7 @@ if (part(2)) {
   const c = await browser.newContext({ viewport: { width: 1366, height: 860 }, colorScheme: 'light', reducedMotion: 'no-preference', acceptDownloads: true, locale: 'ja-JP', timezoneId: 'Asia/Tokyo' });
   const g = await c.newPage(); g.setDefaultTimeout(6000); g.on('pageerror', e => errors.push('pageerror: ' + e.message));
   const root = () => g.evaluate(() => { const d = document.documentElement; return { ...d.dataset }; });
-  const pick = async (k, v) => { await g.locator(`#view input[name="${k}"][value="${v}"]`).check({ force: true }); if (k === 'theme') { await g.waitForFunction(v => document.documentElement.dataset.theme === v, v); await g.waitForTimeout(560); } };   // 明るさは、丸く広がって替わる
+  const pick = async (k, v) => { await g.locator(`#view input[name="${k}"][value="${v}"]`).check({ force: true }); if (k === 'theme') { await g.waitForFunction(v => document.documentElement.dataset.theme === v, v); await g.waitForFunction(() => !document.documentElement.matches(':active-view-transition')); } };   // 明るさは、丸く広がって替わる（広がっている間は、ブラウザが押すのを受け取らない）
   const css = (q, p) => g.evaluate(([q, p]) => getComputedStyle(document.querySelector(q)).getPropertyValue(p), [q, p]);
   const goTab = k => g.click(`#tabs [data-tab="${k}"]`);
   await g.goto(url); await g.waitForFunction(() => window.__sekou);
@@ -2896,6 +2896,49 @@ if (part(4)) {
   // 実績の列も出したとき：見出しの組は、そのまま
   await g.click('[data-act="schedMore"]'); assert.equal(await g.locator('.gcard thead th.gh').count(), 2); assert.equal(await g.locator('td.actd').count(), 0); await g.click('[data-act="schedMore"]');
   await c.close(); ok('工程表の画面：予定と実績を見出しと段で分け、実績の日付が無い作業を知らせて、予定の日付で入れられる');
+}
+
+// ── Ver1.71：第三者の確認で挙がった所 ──
+if (part(2)) {
+  const boot = async o => {
+    const c = await browser.newContext({ reducedMotion: 'reduce', viewport: { width: 1366, height: 900 }, colorScheme: 'light', acceptDownloads: true, locale: 'ja-JP', timezoneId: 'Asia/Tokyo', permissions: ['clipboard-read', 'clipboard-write'], ...o }), g = await c.newPage(); g.setDefaultTimeout(8000);
+    g.on('pageerror', e => errors.push('v171: ' + e.message)); await g.goto(url); await g.waitForFunction(() => window.__sekou); await g.evaluate(() => document.querySelector('#side [data-act="sample"]').click()); await g.waitForFunction(() => window.__sekou.ctx.site?.schedules?.length); await g.evaluate(() => document.querySelector('#tabs [data-tab="sched"]').click()); await g.waitForTimeout(500);
+    return [c, g];
+  };
+  const shot = async (g, name) => { if (process.env.SHOT) await g.screenshot({ path: join(process.env.SHOT, `${name}.png`) }); };
+  const [c, g] = await boot({});
+  // 会社・担当：6文字の会社名が、切れずに見える
+  await g.waitForSelector('.gcard .grab'); await shot(g, 'sched');
+  const cut = await g.evaluate(() => { const i = [...document.querySelectorAll('.gcard tbody input[type=text]')].find(x => /会社・担当|協力会社/.test(x.getAttribute('aria-label') || '')); i.value = 'サンプル工業'; return [i.scrollWidth, i.clientWidth]; }); assert.ok(cut[0] <= cut[1], String(cut));
+  // 済んだ印：書き出しの途中で、別のボタンを押しても、書き出したボタンに付く。途中で押したコピーは、コピーのボタンに付く
+  const marks = await g.evaluate(async () => {
+    const { ctx } = window.__sekou, a = document.querySelector('[data-act="schedXlsx"]'), b = document.querySelector('[data-act="schedMore"]'), out = [];
+    const ob = new MutationObserver(l => l.forEach(m => m.addedNodes.forEach(x => { if (x.className === 'okmark') out.push(m.target.dataset.act || m.target.textContent); }))); ob.observe(document.body, { childList: true, subtree: true });
+    const other = document.createElement('button'); other.dataset.act = 'other'; other.textContent = '別'; document.querySelector('#view').append(other);
+    const cp = document.createElement('button'); cp.dataset.act = 'cp'; cp.onclick = () => ctx.copy('見本'); document.querySelector('#view').append(cp);
+    a.click(); await new Promise(r => setTimeout(r)); other.click(); cp.click(); for (let k = 0; k < 80 && out.length < 2; k++) await new Promise(r => setTimeout(r, 100));
+    ob.disconnect(); other.remove(); cp.remove(); return out.sort();
+  });
+  assert.deepEqual(marks, ['cp', 'schedXlsx']);
+  // 作業者：最後の枠で日本語を変換している途中でも、枠を作り直さない（変換が切れない）。打つと、後ろに枠が増える
+  const wd = () => g.locator('.modal').last(), body = () => g.evaluate(() => window.__sekou.ctx.site.docs.at(-1).cur.body.sagyosha), sg = '#hkSheet [aria-label^="作業者 "]';
+  await g.click('#tabs [data-tab="shiryo"]'); await g.click('#view [data-act="docTpl"]'); await wd().locator('select').first().selectOption('houkoku'); await wd().locator('.foot button', { hasText: '作る' }).click(); await g.waitForSelector('#hkSheet');
+  const n = await g.locator(sg).count(), last = g.locator(sg).nth(n - 1), ime = await c.newCDPSession(g); await last.focus(); await last.evaluate(x => { x.dataset.same = '1'; });
+  for (const t of ['み', 'みほ', '見本']) await ime.send('Input.imeSetComposition', { text: t, selectionStart: t.length, selectionEnd: t.length });
+  assert.deepEqual(await g.evaluate(() => [document.activeElement.dataset.same, document.activeElement.value]), ['1', '見本']); await ime.send('Input.insertText', { text: '見本・太郎' });
+  assert.equal(await last.inputValue(), '見本・太郎'); assert.equal(await g.locator(sg).count(), n + 2); assert.equal((await body()).split('\n').at(-1), '見本・太郎');   // 「・」で2名に分かれない
+  await c.close();
+  // スマホ：日報の表を横に送っても、作業内容の左に前の列がのぞかない。進捗を 100% にしても、吹き出しが画面の中にある
+  const [m, p] = await boot({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, reducedMotion: 'no-preference' });
+  await p.evaluate(() => document.querySelector('#tabs [data-tab="daily"]').click()); await p.waitForSelector('#dailyLink .prog-bar'); await p.locator('#dailyLink .prog-bar').first().scrollIntoViewIfNeeded();
+  const seen = await p.evaluate(async () => {
+    const bar = document.querySelector('#dailyLink .prog-bar'), sc = bar.closest('.scroll'); sc.scrollLeft = 1e5; await new Promise(r => setTimeout(r, 100));
+    const out = []; for (const v of [0, 100]) { bar.value = v; bar.dispatchEvent(new Event('input', { bubbles: true })); await new Promise(r => setTimeout(r, 260)); const b = document.querySelector('.bub').getBoundingClientRect(); out.push(b.left >= 0 && b.right <= innerWidth); }
+    const st = bar.closest('tr').querySelector('.stick').getBoundingClientRect(), box = sc.getBoundingClientRect(), u = bar.closest('td').querySelector('.prog-unit').getBoundingClientRect(); return { out, gap: st.left - box.left - sc.clientLeft, right: box.right - u.right };
+  });
+  await shot(p, 'phone_daily'); assert.deepEqual(seen.out, [true, true]); assert.ok(seen.gap <= -1 && seen.right >= 8, JSON.stringify(seen));
+  await m.close();
+  ok('第三者の確認で挙がった所：済んだ印の付く先・作業者の枠の日本語入力・会社名の幅・スマホの日報の表');
 }
 
 // ── Ver1.70：小さな動き ──

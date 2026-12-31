@@ -12,6 +12,7 @@ const J = x => JSON.stringify(x), S = v => String(v ?? '').trim();
 const daySay = d => (validDate(d) ? `${fmtDate(d)}（${youbi(d)}）` : '（日付なし）');
 const head = t => S(t).split('\n').map(x => x.trim()).filter(Boolean).slice(0, 2).join(' ').slice(0, 60);
 const root = p => p.src || p.id;
+const wrote = m => [m?.shoken, m?.yotei].some(S);                       // 月報に、書いたものがあるか（押印の名前は数えない）
 
 // ファイルの中の現場から、いまの現場にあたるものを選ぶ：同じ現場（id）→ 同じ名前 → 1つだけなら、それ。決められなければ null
 export function pickSite(site, list) {
@@ -67,7 +68,7 @@ export function mergePlan(site, from, kinds) {
     const keika = from.info.keika.filter(x => !site.info.keika.some(y => y.date === x.date && norm(y.text) === norm(x.text)));
     if (keika.length) add('keika', '現場情報', `これまでの経過（${keika.length} 件）`, keika);
   }
-  if (want('month')) for (const [ym, m] of Object.entries(from.monthly || {})) if (Object.values(m || {}).some(S) && !Object.values(site.monthly?.[ym] || {}).some(S)) add('month', '月報', `${ym.replace('-', '年')}月の所見・予定`, { ym, m });
+  if (want('month')) for (const [ym, m] of Object.entries(from.monthly || {})) if (wrote(m) && !wrote(site.monthly?.[ym])) add('month', '月報', `${ym.replace('-', '年')}月の所見・予定`, { ym, m });
   return { rows, kept };
 }
 
@@ -76,7 +77,7 @@ export function applyMerge(site, from, picks) {
   const of = k => picks.filter(r => r.kind === k).map(r => ({ to: r.to, item: clone(r.item) })), part = { docs: [], daily: [], album: { items: [] } };
   for (const { item } of of('info')) site.info[item.k] = item.v;
   for (const { item } of of('keika')) { site.info.keika.push(...item); site.info.keika.sort((a, b) => S(a.date).localeCompare(S(b.date))); }
-  for (const { item } of of('month')) (site.monthly ||= {})[item.ym] = item.m;
+  for (const { item } of of('month')) { const st = { ...item.m.stamps, ...Object.fromEntries(Object.entries(site.monthly?.[item.ym]?.stamps || {}).filter(([, v]) => S(v))) }; (site.monthly ||= {})[item.ym] = { ...item.m, ...(Object.keys(st).length ? { stamps: st } : {}) }; }   // いまの押印は残す
   // 作業の対応は、足す前に決める（いまの作業と、名前で合うもの）
   const maps = from.schedules.map(sc => [sc, mateOf(site, from)(sc)]).filter(([, cur]) => cur).map(([sc, cur]) => ({ sc, cur, map: taskMates(cur, sc).map })), map = new Map(maps.flatMap(x => [...x.map]));
   for (const { item } of of('sched')) site.schedules.push(item);
