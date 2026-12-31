@@ -1,5 +1,5 @@
 // 工程表：作業の表とガント、備考、入場人数、取り込み、出力
-import { h, clear, tableEdit, confirmDlg, dialog, toast, preview } from './ui.js';
+import { h, clear, tableEdit, confirmDlg, once, dialog, toast, preview } from './ui.js';
 import { importTable } from './importer.js';
 import { newSchedule, newTask, taskStatus, actualRange, noActual, actualFromPlan, fillActual, dayKind, dayName, isMilestone, validDate, scheduleDays, scheduleWarnings, scheduleFileName, importTasks, compareTasks, TASK_TARGETS, readGanttExtras, applyGanttExtras, baseDate, pickedBase, setBase, sortTasks, dragDates } from '../core/schedule.js';
 import { ganttTable, scheduleHtml, kpiHtml, ganttLegend } from '../core/report.js';
@@ -29,7 +29,7 @@ const actText = t => (validDate(t.asd) ? `${fmtMD(t.asd)}${!validDate(t.aed) ? '
 const GANTT_COLS = [
   { k: 'kubun', label: '区分', w: 80, ph: '準備工・据付工・検査・立会 など' },
   { k: 'name', label: '作業内容', w: 150, stick: true },
-  { k: 'tanto', label: '協力会社・担当', head: '会社・担当', w: 86 },
+  { k: 'tanto', label: '協力会社・担当', head: '会社・担当', w: 106 },
   { k: 'nin', label: '人員(人/日)', type: 'number', w: 78, more: true },
   { k: 'sd', label: '開始日', type: 'date', w: 114, ...PLAN },
   { k: 'ed', label: '終了日', type: 'date', w: 114, ...PLAN },
@@ -76,7 +76,7 @@ function barTail(s, moved) {
     bar.addEventListener('pointermove', move, on); bar.addEventListener('pointerup', () => end(true), on); bar.addEventListener('pointercancel', () => end(false), on);
     document.addEventListener('keydown', k => { if (k.key === 'Escape') { k.preventDefault(); k.stopPropagation(); end(false); } }, { ...on, capture: true });
   };
-  const wrap = (cls, kids) => h('div', { class: cls, style: { minWidth: `${days.length * 24}px` } }, kids);
+  const wrap = (cls, kids) => h('div', { class: cls, style: { minWidth: `${days.length * 22}px` } }, kids);
   const lane = (box, names) => h('div', { class: 'lane' }, h('div', { class: 'lnm', 'aria-hidden': 'true' }, names.map(x => h('i', {}, x))), box);   // 棒の左に、段の名前（予・実）
   return {
     head() {
@@ -268,7 +268,7 @@ export function render(root, ctx) {
       s.unit === 'hour' ? h('span', { class: 'grp' }, h('span', { class: 'cap' }, '時間帯'), hourOpt(s.hourFrom, '表示を始める時刻', 0, 23), '〜', hourOpt(s.hourTo, '表示を終える時刻', s.hourFrom + 1, 24)) : null,
       h('div', { class: 'grp', style: { marginLeft: 'auto' } },
       h('button', { 'data-act': 'schedImport', onclick: doImport }, '取り込み（Excel・CSV）'),
-      h('button', { 'data-act': 'schedXlsx', onclick: toXlsx }, 'Excel'),
+      h('button', { 'data-act': 'schedXlsx', onclick: once(toXlsx) }, 'Excel'),
       h('button', { class: 'primary', 'data-act': 'schedPrint', onclick: () => preview('工程表', scheduleHtml(site, s), { landscape: true, papers: day ? ['A3', 'A4'] : undefined, fit: day, buttons: [{ label: 'Excel', onClick: toXlsx }] }) }, '印刷・PDF'))),
     stampPart(ctx, { labels: STAMP_LABELS.schedule, holder: s, author: String(s.author || '').trim() || site.info.tanto || '', onChange: touch }),
     day ? kpi : null,

@@ -2,7 +2,7 @@
 //   「済んだ」の印（チェック）と「途中」の印（3つの点）は、知らせなので、動かさない設定でも出す（動きだけを止める）
 //   重ねて描くもの（波紋・火花・吹き出し）は、body のじかに置く。ボタンの中身・並び・大きさは変えない
 import { still } from './motion.js';
-import { bubbleAt } from '../core/micro.js';
+import { bubbleAt, doneTarget } from '../core/micro.js';
 
 const EASE = 'cubic-bezier(.2, .8, .2, 1)', SPRING = 'cubic-bezier(.3, 1.6, .5, 1)';
 const el = (cls, style) => { const x = document.createElement('span'); x.className = cls; x.setAttribute('aria-hidden', 'true'); Object.assign(x.style, style); return x; };
@@ -20,10 +20,14 @@ function ripple(e) {
   dot.animate([{ transform: 'scale(.08)', opacity: .26 }, { transform: 'scale(1)', opacity: 0 }], { duration: 460, easing: 'ease-out' }).finished.finally(() => box.remove());
 }
 
-// 済んだ印：最後に押したボタンに、チェックを1.4秒重ねる（コピー・書き出し・保存）
-let last = null;
-export function markDone() {
-  let b = last; last = null;
+// 済んだ印：ボタンに、チェックを1.4秒重ねる（コピー・書き出し・保存）。付ける先は、押してすぐ済んだものは押したボタン、時間のかかったものは処理の途中のボタン
+let last = null, fresh = false;
+const running = new Set();
+export function pressed() {
+  if (fresh) return last;
+  return doneTarget([...running].filter(b => b.isConnected || b.dataset.act), last, !!last?.closest?.('.dlg'));
+}
+export function markDone(b = pressed()) {
   if (b && !b.isConnected && b.dataset.act) b = document.querySelector(`[data-act="${CSS.escape(b.dataset.act)}"]`);   // 画面を描き直した
   if (!b?.isConnected) return;
   b.querySelector('.okmark')?.remove();
@@ -34,8 +38,9 @@ export function markDone() {
 // 途中の印：時間のかかるボタンに、点を3つ重ねる（すぐ終わるときは、出ない）
 export function markBusy(b) {
   if (b?.tagName !== 'BUTTON') return () => {};
+  running.add(b);
   const t = setTimeout(() => { const m = el('dots3'); m.innerHTML = '<i></i><i></i><i></i>'; b.append(m); b.setAttribute('aria-busy', 'true'); }, 180);
-  return () => { clearTimeout(t); b.removeAttribute('aria-busy'); b.querySelector('.dots3')?.remove(); };
+  return () => { running.delete(b); clearTimeout(t); b.removeAttribute('aria-busy'); b.querySelector('.dots3')?.remove(); };
 }
 
 // 完了したとき：その場所から、短い線が散る（1回だけ）
@@ -80,7 +85,8 @@ function bubble(i) {
   const r = i.getBoundingClientRect();
   if (!bub) { bub = el('bub'); document.body.append(bub); bub.animate([{ opacity: 0, scale: '.6' }, { opacity: 1, scale: '1' }], { duration: 180, easing: SPRING }); }
   bub.textContent = `${i.value}%`;
-  Object.assign(bub.style, { left: px(bubbleAt(r, +i.min, +i.max, +i.value, 18 * (i.currentCSSZoom || 1))), top: px(r.top - 6) });
+  const thumb = matchMedia('(pointer: coarse)').matches ? 22 : 18;                 // つまみの幅（style.css と同じ）
+  Object.assign(bub.style, { left: px(bubbleAt(r, +i.min, +i.max, +i.value, thumb * (i.currentCSSZoom || 1), document.documentElement.clientWidth, bub.offsetWidth / 2 + 4)), top: px(r.top - 6) });
   clearTimeout(bubT); bubT = setTimeout(() => { bub?.remove(); bub = null; }, 900);
 }
 
@@ -104,7 +110,7 @@ export function morphMenu(b) {
 
 export function installMicro() {
   addEventListener('pointerdown', ripple, { capture: true, passive: true });
-  addEventListener('click', e => { const b = e.target.closest?.('button'); if (b) { last = b; if (b.parentElement?.classList.contains('chips')) pop(b); } }, true);
+  addEventListener('click', e => { const b = e.target.closest?.('button'); if (b) { last = b; fresh = true; setTimeout(() => { fresh = false; }); if (b.parentElement?.classList.contains('chips')) pop(b); } }, true);
   addEventListener('change', e => { if (e.target.matches?.('.opt input')) pop(e.target.nextElementSibling); }, true);
   addEventListener('input', e => { if (e.target.type === 'range') bubble(e.target); }, true);
 }

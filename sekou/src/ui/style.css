@@ -223,7 +223,8 @@ table.edit tr.overdue td { background: color-mix(in srgb, var(--danger) 9%, tran
 .gcard table.edit input { padding: 4px 5px; } .gcard table.edit input[type=date] { width: 110px; font-size: 12.5px; padding-right: 2px; }
 .gcard table.edit td.ops button { padding: 1px 5px; margin: 0; }
 .gcard table.edit input[type=number] { text-align: right; appearance: textfield; } .gcard input[type=number]::-webkit-inner-spin-button { display: none; }
-table.edit .stick { position: sticky; left: 0; z-index: 2; box-shadow: 1px 0 0 var(--line); } table.edit td.stick { background: var(--panel); }
+/* 横に送っても残る列。左へ少し出して、送ったときに前の列がのぞかないようにする。右の線は、中に描く（罫線は、列と一緒に流れていくため） */
+table.edit .stick { position: sticky; left: -1.5px; z-index: 2; box-shadow: -1px 0 0 var(--line); } table.edit .stick::after { content: ""; position: absolute; inset: 0 0 0 auto; width: 1px; background: var(--line); } table.edit td.stick { background: var(--panel); }
 table.edit th.tail, table.edit td.tail { padding: 0; width: 60%; } table.edit th.tail { vertical-align: bottom; }
 .tail-none { display: block; padding: 6px 8px; font-weight: 400; color: var(--sub); }
 .gdays { position: relative; display: flex; height: 54px; padding-top: 17px; } .gdays em { position: absolute; top: 0; height: 17px; padding-left: 5px; font-style: normal; font-size: 11px; line-height: 17px; border-left: 1px solid var(--line); border-bottom: 1px solid var(--line); overflow: hidden; } .gdays em:first-child { border-left: none; } .gdays span { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; line-height: 1.25; border-left: 1px solid var(--line); font-size: 11.5px; }
@@ -281,7 +282,7 @@ table.edit td.calc.warn { color: var(--warn); font-weight: 700; }
 
 /* 日報の「工程表の作業」：完了した作業は緑の字。進捗率はバーと数値の両方で入れられる */
 table.edit.view tr.done td { color: var(--done); }
-#dailyLink td.prog-cell { min-width: 230px; }
+#dailyLink td.prog-cell { min-width: 236px; padding-right: 12px; }
 #dailyLink .stick { min-width: 118px; max-width: 200px; } #dailyLink th.stick { background: var(--head); }
 table.edit td.co { min-width: 8.5em; overflow-wrap: anywhere; }
 .prog-ctrl { display: flex; align-items: center; gap: 8px; }

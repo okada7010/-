@@ -1,6 +1,6 @@
 // 作業報告書の入力欄：印刷される紙と同じ並びの枠に、そのまま書き込む（上の表 → 詳細 → 作業内容・作業結果・備考 → 写真 → 部品使用明細）
 import { h, clear, control, tableEdit } from './ui.js';
-import { hkForm, HK_FORMS, HK_PHOTO_MAX } from '../core/houkoku.js';
+import { hkForm, hkNames, HK_FORMS, HK_PHOTO_MAX } from '../core/houkoku.js';
 import { sealSvg } from '../core/seal.js';
 
 const MARU = { kouji: '作業者（姓だけ。10名）', jikan: '作業者（6名。2日なら8名）' };
@@ -64,16 +64,20 @@ export function hkSheetForm({ fields, b, save, act, quote, by, photos, setForm }
 function nameBoxes(b, cap, onInput) {
   const el = h('div', { class: 'hkf-names' });
   let list = [];
-  const split = v => String(v || '').split(/[\n、,，・]+/).map(x => x.trim());
   const out = () => onInput(list.map(x => x.trim()).filter(Boolean).join('\n'));
+  const box = (v, n) => h('input', { type: 'text', value: v, class: n >= cap ? 'hkf-over' : '', 'aria-label': `作業者 ${n + 1}`,
+    oninput: e => { list[n] = e.target.value; more(); out(); },
+    onpaste: e => { const p = hkNames(e.clipboardData?.getData('text')).map(x => x.replace(/^[・･]\s*/, '')).filter(Boolean); if (p.length < 2) return; e.preventDefault(); list.splice(n, p.length, ...p); draw(Math.min(n + p.length, list.length - 1)); out(); } });
+  // 足りない枠を、後ろに足す。いま打っている枠は作り直さない（作り直すと、日本語の変換が途中で切れる）
+  const more = () => {
+    while (list.length < cap || list.at(-1) || list.length % 2) list.push('');
+    for (let n = el.children.length; n < list.length; n++) el.append(box(list[n], n));
+  };
   const draw = focus => {
-    while (list.length < cap || list.at(-1)) list.push(''); if (list.length % 2) list.push('');
-    clear(el).append(...list.map((v, n) => h('input', { type: 'text', value: v, class: n >= cap ? 'hkf-over' : '', 'aria-label': `作業者 ${n + 1}`,
-      oninput: e => { list[n] = e.target.value; if (n === list.length - 1 && e.target.value) draw(n); out(); },
-      onpaste: e => { const p = split(e.clipboardData?.getData('text')).filter(Boolean); if (p.length < 2) return; e.preventDefault(); list.splice(n, p.length, ...p); draw(Math.min(n + p.length, list.length - 1)); out(); } })));
+    clear(el); more();
     if (focus != null) { const i = el.children[focus]; i?.focus(); i?.setSelectionRange(i.value.length, i.value.length); }
   };
-  const fill = v => { list = split(v).filter(Boolean); draw(); };
+  const fill = v => { list = hkNames(v); draw(); };
   fill(b.sagyosha);
   return { el, fill };
 }
