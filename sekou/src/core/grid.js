@@ -89,10 +89,11 @@ export function lattice(sh) {
 }
 
 // ── 印刷・PDF ──
+// 文字の指定は、様式の文字だけに当てる（印の絵の字は、印の側の朱色・明朝のまま）
 export const GRID_CSS = `
 .rp .grs { display: block; margin: 0 auto; background: #fff; }
-.rp .grs text { font-family: "ＭＳ ゴシック", "MS Gothic", "IPAGothic", "Osaka-Mono", "Noto Sans Mono CJK JP", monospace; fill: #000; white-space: pre; }
-.rp .grs text.b { font-weight: 700; }
+.rp .grs > g > text { font-family: "ＭＳ ゴシック", "MS Gothic", "IPAGothic", "Osaka-Mono", "Noto Sans Mono CJK JP", monospace; fill: #000; white-space: pre; }
+.rp .grs > g > text.b { font-weight: 700; }
 `;
 const f2 = n => +n.toFixed(2);
 function textSvg(b) {

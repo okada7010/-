@@ -2898,6 +2898,25 @@ if (part(4)) {
   await c.close(); ok('工程表の画面：予定と実績を見出しと段で分け、実績の日付が無い作業を知らせて、予定の日付で入れられる');
 }
 
+// ── Ver1.72：印の色と字 ──
+if (part(2)) {
+  const c = await browser.newContext({ reducedMotion: 'reduce', viewport: { width: 1500, height: 950 }, locale: 'ja-JP', timezoneId: 'Asia/Tokyo', deviceScaleFactor: 2 }), g = await c.newPage(); g.setDefaultTimeout(8000);
+  g.on('pageerror', e => errors.push('v172: ' + e.message)); await g.goto(url); await g.waitForFunction(() => window.__sekou); await g.evaluate(() => document.querySelector('#side [data-act="sample"]').click()); await g.waitForFunction(() => window.__sekou.ctx.site?.schedules?.length);
+  await g.click('#tabs [data-tab="shiryo"]'); const dlg = () => g.locator('.modal .dlg').last(), seen = {};
+  // 押印欄のある資料は、どれも、印の字が輪と同じ朱色・明朝で、輪の中に収まる（帳票の「文字は黒」「ゴシック」が、印の字にかからない）
+  await g.click('[data-act="docTpl"]'); const tpls = await dlg().locator('select').first().locator('option').evaluateAll(o => o.map(x => x.value).filter(Boolean)); await dlg().locator('.x').click();
+  for (const t of tpls) {
+    await g.click('#view [data-act="docTpl"]'); await dlg().locator('select').first().selectOption(t); await dlg().locator('.foot button.primary').click(); await g.waitForFunction(t => window.__sekou.ctx.site.docs.at(-1).tpl === t && document.querySelector('.docedit, #hkSheet'), t);
+    for (const i of await g.locator('.modal [data-stamp]').all()) await i.fill('検査 三郎');
+    await dlg().locator('.foot').getByRole('button', { name: '印刷・PDF' }).click(); await g.waitForSelector('.paper .rp');
+    seen[t] = await g.locator('.paper').last().evaluate(p => [...p.querySelectorAll('svg.seal')].map(v => { const o = v.querySelector('circle').getBoundingClientRect(); return [...v.querySelectorAll('text')].every(x => { const s = getComputedStyle(x), r = x.getBoundingClientRect(); return s.fill === 'rgb(210, 48, 44)' && /Mincho/.test(s.fontFamily) && s.fontWeight === '700' && r.left >= o.left && r.right <= o.right; }); }));
+    if (t === 'meibo' && process.env.SHOT) await g.locator('.paper').last().screenshot({ path: join(process.env.SHOT, 'meibo.png') });
+    while (await g.locator('.modal').count()) await dlg().locator('.x').click();
+  }
+  assert.equal(seen.meibo.length, 1); assert.ok(Object.values(seen).flat().length >= 12, JSON.stringify(seen)); assert.deepEqual(Object.entries(seen).filter(([, v]) => v.includes(false)).map(([k]) => k), []);
+  await c.close(); ok('印の色と字：どの資料でも、輪と同じ朱色・明朝');
+}
+
 // ── Ver1.71：第三者の確認で挙がった所 ──
 if (part(2)) {
   const boot = async o => {
