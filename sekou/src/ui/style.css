@@ -637,6 +637,14 @@ button[aria-busy=true] { color: transparent; } .dots3 { gap: 5px; color: var(--i
 .burst { position: fixed; z-index: 90; pointer-events: none; } .burst span { position: absolute; left: 0; top: -1.5px; width: 11px; height: 3px; border-radius: 2px; background: var(--done); transform-origin: 0 50%; } .burst .alt { background: var(--signal); }
 .bub { position: fixed; z-index: 90; pointer-events: none; transform: translate(-50%, -100%); padding: 2px 9px; border-radius: 9px; background: var(--navy); color: #fff; font-weight: 700; font-size: 13px; font-variant-numeric: tabular-nums; box-shadow: 0 4px 12px rgba(8, 22, 32, .3); }
 .bub::after { content: ""; position: absolute; left: 50%; top: 100%; margin-left: -5px; border: 5px solid transparent; border-top-color: var(--navy); border-bottom: none; }
+.numcol, .numdelta, .numflip { position: fixed; z-index: 30; pointer-events: none; white-space: nowrap; }   /* 数の動き（num.js）。ダイアログ・知らせより、下に置く */
+.numcol { overflow: hidden; text-align: center; -webkit-mask-image: linear-gradient(transparent, #000 14%, #000 86%, transparent); mask-image: linear-gradient(transparent, #000 14%, #000 86%, transparent); } .numcol i { display: block; font-style: normal; } .numcol b { display: block; font-weight: inherit; }
+::highlight(numroll) { color: transparent; }
+.numdelta { padding: 1px 8px; border-radius: 99px; background: var(--navy); color: #fff; font-size: 12px; line-height: 1.6; font-weight: 700; font-variant-numeric: tabular-nums; box-shadow: 0 0 0 1.5px rgba(255, 255, 255, .85), 0 4px 10px rgba(8, 22, 32, .3); } .numdelta.num-good { background: #1f7a43; } .numdelta.num-bad { background: #b3201f; }
+.numflip { transform-origin: 50% 100%; backface-visibility: hidden; } [data-flip] { transform-origin: 50% 0; }
+.ride { position: relative; padding-top: 24px; margin: 4px 0 10px; } .ride b { position: absolute; top: 0; font-size: 13px; line-height: 1.7; font-variant-numeric: tabular-nums; } .ride .meter { margin: 0; }
+.toast > .left { position: relative; flex: none; width: 24px; height: 24px; margin: 0 -4px 0 2px; font-size: 11px; line-height: 24px; text-align: center; font-variant-numeric: tabular-nums; } .toast > .left::after { content: attr(data-n); }
+.toast > .left svg { position: absolute; inset: 0; rotate: -90deg; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; } .toast > .left circle { opacity: .25; } .toast > .left .go { opacity: 1; stroke-dasharray: 1; }
 .held { position: fixed; left: 0; top: 0; z-index: 90; pointer-events: none; max-width: 320px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 7px 14px; border-radius: 10px; background: var(--panel); color: var(--ink); font-weight: 700; box-shadow: var(--shadow); }
 /* ごみ箱：触れると、ふたが開く */
 .lid { transform-box: view-box; transform-origin: 4.8px 7.3px; } button:hover:not(:disabled) .lid, button:focus-visible .lid { transform: rotate(-20deg) translateY(-.6px); }
@@ -664,6 +672,7 @@ summary::before { content: ""; display: inline-block; width: 7px; height: 7px; m
   input[type=checkbox]:active:not(:disabled) { scale: .9; }
   .lid, summary::before { transition: transform .2s cubic-bezier(.3, 1.5, .5, 1), rotate .2s; } input[type=search] { transition: width .24s cubic-bezier(.2, .8, .2, 1); } .meter.steps span { transition: width .3s; }
   .okmark { animation: ok-in .22s cubic-bezier(.2, .8, .2, 1), ok-out .2s 1.2s forwards; } .okmark .draw { animation: draw .3s .06s backwards; } .toast .draw { animation: draw .34s .24s backwards; }
+  .toast > .left .go { animation: left 8s linear forwards; } @keyframes left { to { stroke-dashoffset: 1; } } .ride b { transition: left .3s, translate .3s; }
   .dots3 i { animation: dot .9s infinite; } .dots3 i:nth-child(2) { animation-delay: .13s; } .dots3 i:nth-child(3) { animation-delay: .26s; }
   .ring svg { animation: ring .8s .5s; transform-origin: 50% 12%; }
   details { interpolate-size: allow-keywords; } details::details-content { height: 0; overflow: clip; transition: height .26s cubic-bezier(.2, .8, .2, 1), content-visibility .26s allow-discrete; } details[open]::details-content { height: auto; }

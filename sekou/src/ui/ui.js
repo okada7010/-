@@ -89,12 +89,12 @@ export function formGrid(defs, obj, onChange) {
   return h('div', { class: 'form' }, defs.map(d => { const el = field(d, obj, onChange); if (d.cls) el.classList.add(d.cls); return el; }));
 }
 
-// 進みの帯。set(0〜1)
+// 進みの帯。帯の先に、% が付いていく。set(0〜1)
 export function progBar() {
-  const fill = h('span', {}), el = h('div', { class: 'meter steps', role: 'progressbar', 'aria-valuemin': 0, 'aria-valuemax': 100, 'aria-label': '進み' }, fill);
-  const set = k => { const v = Math.round(Math.min(1, Math.max(0, +k || 0)) * 100); fill.style.width = `${v}%`; el.setAttribute('aria-valuenow', v); };
+  const fill = h('span', {}), tip = h('b', { 'aria-hidden': 'true' }), bar = h('div', { class: 'meter steps', role: 'progressbar', 'aria-valuemin': 0, 'aria-valuemax': 100, 'aria-label': '進み' }, fill);
+  const set = k => { const v = Math.round(Math.min(1, Math.max(0, +k || 0)) * 100); fill.style.width = `${v}%`; tip.textContent = `${v}%`; tip.style.left = `${v}%`; tip.style.translate = `${-v}%`; bar.setAttribute('aria-valuenow', v); };
   set(0);
-  return { el, set };
+  return { el: h('div', { class: 'ride' }, tip, bar), set };
 }
 
 // 縦に送られる、いちばん近い入れ物（無ければ、画面全体）
@@ -267,10 +267,14 @@ export function toast(msg, kind, action) {
   if (!box) { box = h('div', { id: 'toasts', 'aria-live': 'polite' }); document.body.append(box); }
   const k = toastMark(msg, kind), mark = icon(k === 'err' ? 'alert' : 'note', `tm-${k}`);
   if (k === 'ok') mark.innerHTML = checkSvg;
-  const t = h('div', { class: 'toast' + (kind === 'err' ? ' err' : '') }, mark, h('span', {}, msg), action ? h('button', { onclick: () => { t.remove(); action.onClick(); } }, action.label) : null);
+  const ms = kind === 'err' || action ? 8000 : 3500;
+  // 「元に戻す」などが付いた知らせ：消えるまでの秒を、輪で見せる
+  const left = action ? h('span', { class: 'left', 'aria-hidden': 'true', 'data-n': ms / 1000 }) : null;
+  if (left) { left.innerHTML = '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><circle class="go" cx="12" cy="12" r="10" pathLength="1"/></svg>'; const tick = setInterval(() => { if (!left.isConnected || --left.dataset.n <= 1) clearInterval(tick); }, 1000); }
+  const t = h('div', { class: 'toast' + (kind === 'err' ? ' err' : '') }, mark, h('span', {}, msg), action ? h('button', { onclick: () => { t.remove(); action.onClick(); } }, action.label) : null, left);
   box.append(t);
   while (box.children.length > 3) box.firstChild.remove();
-  setTimeout(() => leave(t), kind === 'err' || action ? 8000 : 3500);
+  setTimeout(() => leave(t), ms);
 }
 
 export function download(name, data, mime = 'application/octet-stream') {

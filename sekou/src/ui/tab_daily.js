@@ -13,6 +13,7 @@ import { today, fmtDate, fmtMD, fmtYM, youbi, safeName } from '../core/util.js';
 import { linkedTasks, setDailyProgress, syncDaily, plannedOnDate, planTitle, planCrew, adoptDailyMarks } from '../core/link.js';
 import { dailyPrompt, readDaily } from '../core/ask.js';
 import { askDlg, draftDlg } from './ask.js';
+import { setNum } from './num.js';
 import { taskStatus, validDate } from '../core/schedule.js';
 
 // cls：PC での並べ方（style.css の .dayform）
@@ -100,7 +101,7 @@ function daily(root, ctx) {
   const sum = h('div', { class: 'cap' });
   const drawSum = () => {
     const t = dailyTotals(d);
-    sum.textContent = `人員 ${t.people}人（${Object.entries(t.byCompany).map(([c, n]) => `${c} ${n}`).join('、') || '—'}）　作業時間 ${t.hours}h　時間外 ${t.overtime}h　交通費 ${t.fare}円`;
+    setNum(sum, `人員 ${t.people}人（${Object.entries(t.byCompany).map(([c, n]) => `${c} ${n}`).join('、') || '—'}）　作業時間 ${t.hours}h　時間外 ${t.overtime}h　交通費 ${t.fare}円`);
   };
   const name = kind => `${kind}_${safeName(siteLabel(site))}_${(d.date || '').replace(/-/g, '')}`;
   // 工程表の作業（この日）：ここで入れた進捗率が、工程表の進捗率・実績の開始と終了に入る
@@ -289,8 +290,8 @@ function monthly(root, ctx) {
     h('div', { class: 'bar' }, pick, h('div', { class: 'spacer' }),
       h('button', { 'data-act': 'monthlyXlsx', onclick: once(async () => ctx.xlsx(`工事月報_${safeName(siteLabel(site))}_${ym.replace('-', '')}.xlsx`, await reportWorkbook(monthlyXl(site, ym)))) }, 'Excel'),
       h('button', { class: 'primary', 'data-act': 'monthlyPrint', onclick: () => preview('工事月報', monthlyHtml(site, ym)) }, '印刷・PDF')),
-    h('section', { class: 'card' }, h('h3', {}, `${fmtYM(ym)} の集計（日報から自動）`),
-      h('div', { class: 'stats' },
+    h('section', { class: 'card' }, h('h3', { 'data-flip': 'ym' }, `${fmtYM(ym)} の集計（日報から自動）`),
+      h('div', { class: 'stats', 'data-scope': ym },
         stat('稼働日数', `${r.workDays}日`), stat('延べ人数', `${r.manDays}人日`), stat('作業時間', `${r.hours}h`), stat('時間外', `${r.overtime}h`)),
       r.rows.length ? null : h('div', { class: 'empty' }, 'この月の日報はありません。「日報」で入れると、ここに集計されます。'),
       r.byPerson.length ? h('div', { class: 'scroll' }, h('table', { class: 'edit view' },

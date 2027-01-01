@@ -1,6 +1,7 @@
 // TODO（課題管理表）：入力、絞り込み、取り込み、出力
 import { h, once, tableEdit, toast, preview, download } from './ui.js';
 import { burst } from './micro.js';
+import { setNum } from './num.js';
 import { importTable } from './importer.js';
 import { TODO_COLS, TODO_TARGETS, newTodo, isOverdue, matchTodo, filterTodos, todoStats, importTodos, compareTodos } from '../core/todo.js';
 import { TODO_STATUS, TODO_BUNRUI, siteLabel } from '../core/model.js';
@@ -20,8 +21,8 @@ const COLS = TODO_COLS.map(c => ({
 export function render(root, ctx) {
   const site = ctx.site;
   const f = ctx.ui.todoFilter = ctx.ui.todoFilter || { status: 'open', tanto: '', text: '' };
-  const stats = h('span', { class: 'cap' });
-  const drawStats = () => { const s = todoStats(site.todos, today()); stats.textContent = `全 ${s.total} 件　未完了 ${s.open} 件　期限切れ ${s.overdue} 件　完了 ${s.done} 件`; };
+  const stats = h('span', { class: 'cap', id: 'todoStats' });
+  const drawStats = () => { const s = todoStats(site.todos, today()); setNum(stats, `全 ${s.total} 件　未完了 ${s.open} 件　期限切れ ${s.overdue} 件　完了 ${s.done} 件`); };
   const shown = () => filterTodos(site.todos, f);
   const name = ext => `課題管理表_${safeName(siteLabel(site))}_${today().replace(/-/g, '')}.${ext}`;
   const tantoList = () => [...new Set(site.todos.map(t => t.tanto).filter(Boolean))];

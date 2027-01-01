@@ -113,7 +113,7 @@ export function render(root, ctx) {
 
   // 期限の近い TODO
   const KIND = { overdue: '期限切れ', today: '今日まで', soon: `${HOME_SOON_DAYS}日以内` };
-  const todos = h('section', { class: 'card', id: 'homeTodo' }, h('h3', {}, `TODO　未完了 ${s.todo.open} 件`),
+  const todos = h('section', { class: 'card', id: 'homeTodo' }, h('h3', { 'data-num': 'TODO' }, `TODO　未完了 ${s.todo.open} 件`),
     s.todo.list.length
       ? h('ul', { class: 'rows plain' }, s.todo.list.map(t => h('li', {}, h('span', { class: `tag k-${t.kind}` }, KIND[t.kind]), h('span', { class: 'tx' }, t.content || '（内容なし）'), h('span', { class: 'cap' }, [fmtMD(t.due), t.tanto].filter(Boolean).join(' ')))))
       : h('p', { class: 'msg' }, s.todo.open ? `期限が近いもの（${HOME_SOON_DAYS}日以内）・期限を過ぎたものは、ありません。` : '未完了の TODO は、ありません。'),

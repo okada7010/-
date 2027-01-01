@@ -1,5 +1,6 @@
 // 施工管理資料ツール：画面の土台（現場の切り替え、タブ、保存と読み込み）
 import { enter, slidePill, still } from './motion.js';
+import { rollNums, setNum } from './num.js';
 import { installMicro, markDone, morphMenu, pressed } from './micro.js';
 import { h, clear, dialog, confirmDlg, toast, download, pickFiles, installPrintCss, progBar } from './ui.js';
 import * as db from './db.js';
@@ -213,7 +214,7 @@ function drawMarks() {
   try { marks = navMarks(ctx.site); } catch (e) { console.warn(e); }   // 印が出せなくても、画面は使える
   for (const b of document.querySelectorAll('#tabs [data-tab]')) {
     const el = b.querySelector('.mark'), m = marks[b.dataset.tab];
-    el.hidden = !m; el.textContent = m ? m.text : ''; el.className = `mark${m && m.level ? ` m-${m.level}` : ''}`; el.title = m ? m.title : '';
+    el.hidden = !m; if (!el.textContent && was.site === site) el.textContent = was[b.dataset.tab] || ''; setNum(el, m ? m.text : ''); el.className = `mark${m && m.level ? ` m-${m.level}` : ''}`; el.title = m ? m.title : '';
     const t = markWas[b.dataset.tab] = m ? m.text : '';
     if (t && was.site === site && was[b.dataset.tab] !== t && !still()) el.animate([{ scale: '.5' }, { scale: '1' }], { duration: 340, easing: 'cubic-bezier(.3, 1.8, .5, 1)' });   // 数が変わったときだけ、はねる
   }
@@ -224,7 +225,8 @@ function setFold(v) {
   renderTop();
 }
 
-function renderTab() {
+function renderTab() { drawTab(); rollNums(view(), [store.cur, tab].join()); }
+function drawTab() {
   const root = clear(view());
   const t = TABS.find(x => x[0] === tab);
   if (!ctx.site && tab !== 'help' && tab !== 'set') {
@@ -238,7 +240,8 @@ function renderTab() {
   try { t[2](root, ctx); }
   catch (e) { console.error(e); root.append(h('div', { class: 'empty' }, `画面を表示できませんでした：${e.message}`)); }
 }
-function renderAll() { if (tab === 'all' && store.sites.length < 2) tab = 'home'; if (ctx.site) undo.open(ctx.site); renderTop(); renderTab(); enter(view()); }
+let shownAt = '';   // いま見せている現場と画面
+function renderAll() { if (tab === 'all' && store.sites.length < 2) tab = 'home'; if (ctx.site) undo.open(ctx.site); renderTop(); drawTab(); const at = [store.cur, tab].join(), fresh = at !== shownAt; shownAt = at; rollNums(view(), at, { fresh, delay: enter(view()) }); }
 
 // 現場を1つ足して、開く
 function pushSite(s, to = 'info') {
@@ -640,6 +643,6 @@ async function boot() {
     if (!dir || e.target.closest?.('textarea, [contenteditable], input:not([type=checkbox], [type=radio], [type=file], [type=range], [type=color])') || document.querySelector('.modal')) return;
     e.preventDefault(); step(dir);
   });
-  window.__sekou = { ctx, flush, addSite: pushSite, setPrefs }; // 画面の確認（test/e2e.mjs）用
+  window.__sekou = { ctx, flush, addSite: pushSite, setPrefs, progBar }; // 画面の確認（test/e2e.mjs）用
 }
 boot();

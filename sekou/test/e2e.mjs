@@ -2180,7 +2180,7 @@ if (part(3)) {
   await g.waitForTimeout(1900);
   const kpi = () => g.locator('#homeKpi b').allTextContents();
   const last = await kpi();
-  assert.notDeepEqual(a.kpi, last, '数字は、数え上がる');
+  assert.deepEqual(a.kpi, last, '数の字は、はじめから正しい（桁は、上に重ねて回す。Ver1.73 の確認を見る）');
   assert.equal(await g.evaluate(() => document.getAnimations().length), 0, '終わったら、何も動いていない');
   assert.equal(await g.evaluate(() => { window.__sekou.ctx.render(); return document.getAnimations().length; }), 0, '描き直しでは、動かない');
   assert.deepEqual(await kpi(), last, '数え終わりの数字は、もとの数字と同じ');
@@ -2898,6 +2898,59 @@ if (part(4)) {
   await c.close(); ok('工程表の画面：予定と実績を見出しと段で分け、実績の日付が無い作業を知らせて、予定の日付で入れられる');
 }
 
+// ── Ver1.73：数の動き ──
+if (part(4)) {
+  const boot = async (reducedMotion, viewport = { width: 1366, height: 900 }) => {
+    const c = await browser.newContext({ reducedMotion, viewport, colorScheme: 'light', acceptDownloads: true, locale: 'ja-JP', timezoneId: 'Asia/Tokyo' }), g = await c.newPage();
+    g.on('pageerror', e => errors.push(`v173 ${reducedMotion}: ` + e.message)); g.setDefaultTimeout(8000); await g.goto(url); await g.waitForFunction(() => window.__sekou); await g.evaluate(s => { window.__sekou.addSite(s, 'todo'); }, FIX); await g.waitForTimeout(300);
+    return [c, g];
+  };
+  const shot = async (g, name) => { if (process.env.SHOT) await g.screenshot({ path: join(process.env.SHOT, `${name}.png`) }); };
+  const cols = g => g.evaluate(() => [...document.querySelectorAll('.numcol')].map(x => { const r = x.getBoundingClientRect(); return { x: r.x, y: r.y, w: r.width, h: r.height }; }));
+  const calm = g => g.waitForFunction(() => !document.querySelector('.numcol, .numdelta') && !(CSS.highlights?.get('numroll')?.size));
+  const [c, g] = await boot('no-preference');
+  // ホーム：開いたときに、数の桁が回る。字は、はじめから正しい。桁は、字のある所に重なる
+  await g.click('#tabs [data-tab="home"]'); await g.waitForSelector('.numcol'); const kpi = await g.locator('#homeKpi b').allTextContents(); await shot(g, 'home_roll');
+  const at = await cols(g), k0 = await g.locator('#homeKpi').boundingBox(); assert.ok(at.length >= 3 && at.every(r => r.w > 5 && r.h > 15 && r.x > k0.x && r.x + r.w < k0.x + k0.width && r.y > k0.y && r.y + r.h < k0.y + k0.height), JSON.stringify([at, k0]));
+  // 回り終わった所は、下の字と、同じ絵になる（ずれていると、終わりに字が動いて見える）
+  const clip = await g.locator('#homeKpi b').nth(1).boundingBox(), ink = async () => { const b = (await g.screenshot({ clip })).toString('base64'); return g.evaluate(async b => { const i = new Image(); i.src = `data:image/png;base64,${b}`; await i.decode(); const c = document.createElement('canvas'); c.width = i.width; c.height = i.height; const x = c.getContext('2d'); x.drawImage(i, 0, 0); return [...x.getImageData(0, 0, c.width, c.height).data].filter((_, n) => n % 4 === 0); }, b); };
+  await g.evaluate(() => document.querySelectorAll('.numcol i').forEach(i => { const a = i.getAnimations()[0]; a.pause(); a.currentTime = a.effect.getComputedTiming().endTime; })); const over = await ink(); await g.evaluate(() => document.querySelectorAll('.numcol i').forEach(i => i.getAnimations()[0].finish()));
+  await calm(g); assert.deepEqual(await g.locator('#homeKpi b').allTextContents(), kpi);
+  const real = await ink(), far = real.filter((v, n) => Math.abs(v - over[n]) > 60).length; assert.ok(over.length === real.length && far < real.length * .01, `${far} / ${real.length}`); assert.equal(await g.locator('body > span').count(), 0); await shot(g, 'home');
+  // 同じ画面を描き直しても、数が同じなら回らない
+  await g.evaluate(() => window.__sekou.ctx.render()); await g.waitForTimeout(450); assert.equal((await cols(g)).length, 0);
+  // 進捗を変えて戻ると、前に見た数から回って、増えた分の札が出る
+  const done = await g.evaluate(() => { const ctx = window.__sekou.ctx, s = ctx.site.schedules.filter(s => s.unit === 'day').sort((a, b) => b.tasks.length - a.tasks.length)[0], t = s.tasks.find(t => t.sd && !(+t.prog > 0)); ctx.go('sched', { schedId: s.id }); return t.id; });
+  await g.waitForSelector('.grab'); await calm(g);
+  const cell = g.locator('#schedKpi b').nth(5), p0 = await cell.textContent(); await g.evaluate(id => { const ctx = window.__sekou.ctx; ctx.site.schedules.flatMap(s => s.tasks).find(t => t.id === id).prog = 100; ctx.save(); ctx.render(); }, done);
+  await g.waitForSelector('.numdelta'); const p1 = await cell.textContent(); assert.notEqual(p1, p0); assert.ok((await g.locator('.numdelta').allTextContents()).includes(`▲${parseInt(p1) - parseInt(p0)}`)); await g.waitForTimeout(250); await shot(g, 'sched_delta'); await calm(g);
+  await g.click('#tabs [data-tab="home"]'); await g.waitForSelector('.numdelta.num-good'); await g.waitForTimeout(200); await shot(g, 'home_delta'); await calm(g);
+  // TODO：完了にすると、上の件数と、メニューの数が変わる
+  await g.click('#tabs [data-tab="todo"]'); await calm(g); const cap = g.locator('#todoStats'), t0 = await cap.textContent(); assert.match(t0, /未完了 \d+ 件/);
+  await g.locator('#view table.edit tbody tr select[aria-label="状態"]').first().selectOption('完了'); await g.waitForSelector('.numcol'); assert.notEqual(await cap.textContent(), t0);
+  // 送ると、重ねた桁は、すぐ消える（字から離れて残らない）
+  await g.evaluate(() => dispatchEvent(new Event('scroll'))); assert.equal((await cols(g)).length, 0); await calm(g);
+  // 「元に戻す」の付いた知らせ：残りの秒が、輪で減る
+  await g.evaluate(() => document.getElementById('undoBtn').click()); const left = g.locator('.toast .left'); assert.equal(await left.getAttribute('data-n'), '8'); assert.doesNotMatch(await g.locator('.toast').last().textContent(), /8/); await g.waitForFunction(() => +document.querySelector('.toast .left')?.dataset.n <= 6); await shot(g, 'toast');
+  // 月報：月を替えると、見出しがめくれる
+  await g.evaluate(() => window.__sekou.ctx.go('daily', { dailyMode: 'monthly' })); await g.waitForSelector('[data-flip]'); await g.waitForTimeout(900);
+  const turned = await g.evaluate(() => { const i = document.getElementById('ymSel'); i.value = i.value === '2026-03' ? '2026-04' : '2026-03'; i.dispatchEvent(new Event('change', { bubbles: true })); return document.querySelector('[data-flip]').getAnimations().length; }); assert.equal(turned, 1); await g.waitForFunction(() => !document.querySelector('.numflip'));
+  // まとめて作る：帯の先に、% が付いていく
+  await g.click('#tabs [data-tab="home"]'); await calm(g);
+  const ride = await g.evaluate(async () => { const { el, set } = window.__sekou.progBar(); document.querySelector('#view').prepend(el); const at = () => { const b = el.querySelector('b').getBoundingClientRect(), m = el.querySelector('.meter').getBoundingClientRect(); return [(b.x + b.width / 2 - m.x) / m.width, b.x - m.x, m.right - b.right]; }; const o = []; for (const k of [0, .5, 1]) { set(k); await new Promise(r => setTimeout(r, 450)); o.push([el.querySelector('b').textContent, ...at()]); } const v = el.querySelector('[role=progressbar]').getAttribute('aria-valuenow'); el.remove(); return [o, v]; });
+  assert.deepEqual(ride[0].map(r => r[0]), ['0%', '50%', '100%']); assert.ok(Math.abs(ride[0][1][1] - .5) < .02 && ride[0].every(r => r[2] >= -1 && r[3] >= -1), JSON.stringify(ride)); assert.equal(ride[1], '100');
+  // 「画面の動き：なし」：回らない・めくれない。数はそのまま出る
+  await g.click('#tabs [data-tab="set"]'); await g.locator('input[name="motion"][value="off"]').check({ force: true }); await g.click('#tabs [data-tab="home"]'); await g.waitForTimeout(450); assert.equal(await g.locator('.numcol, .numdelta').count(), 0); assert.match(await g.locator('#homeKpi b').nth(1).textContent(), /^\d+%$/);
+  await c.close();
+  // OS の「視覚効果を減らす」でも、同じ
+  const [c2, g2] = await boot('reduce'); await g2.click('#tabs [data-tab="home"]'); await g2.waitForTimeout(450); assert.equal(await g2.locator('.numcol, .numdelta').count(), 0); await c2.close();
+  // スマホの幅・文字を大きくした設定でも、桁が字に重なる
+  const [c3, g3] = await boot('no-preference', { width: 390, height: 1200 }); await g3.evaluate(() => { document.documentElement.style.setProperty('--z', '1.25'); window.__sekou.ctx.go('home'); }); await g3.waitForSelector('.numcol'); await g3.waitForTimeout(120); await shot(g3, 'phone');
+  const fit = await g3.evaluate(() => { const r = document.createRange(), out = []; for (const b of document.querySelectorAll('#homeKpi b')) for (let i = 0; i < b.firstChild.length; i++) { r.setStart(b.firstChild, i); r.setEnd(b.firstChild, i + 1); out.push(r.getBoundingClientRect()); } return [...document.querySelectorAll('.numcol')].every(x => { const q = x.getBoundingClientRect(); return out.some(o => Math.abs(o.x - q.x) < 1.5 && Math.abs(o.y - q.y) < 1.5 && Math.abs(o.height - q.height) < 1.5); }); }); assert.ok(fit);
+  assert.ok(await g3.evaluate(() => document.documentElement.scrollWidth - innerWidth) <= 1); await c3.close();
+  ok('数の動き：桁が回る・増減の札・件数・残り秒の輪・月のめくり・帯に付く％。字は変えない。動かさない設定では、動かない');
+}
+
 // ── Ver1.72：印の色と字 ──
 if (part(2)) {
   const c = await browser.newContext({ reducedMotion: 'reduce', viewport: { width: 1500, height: 950 }, locale: 'ja-JP', timezoneId: 'Asia/Tokyo', deviceScaleFactor: 2 }), g = await c.newPage(); g.setDefaultTimeout(8000);
@@ -2991,7 +3044,7 @@ if (part(3)) {
   assert.equal(await g.locator(`${rows} button[aria-label="この行を削除"] .lid`).count(), await n(g, rows));
   // 完了にすると、そこから線が散って、すぐ消える。もう一度、完了のまま直しても、散らない
   const st = g.locator(`${rows} select[aria-label="状態"]`).first(); if (await st.inputValue() === '完了') await st.selectOption('未着手'); await st.focus(); await st.selectOption('完了');
-  assert.equal(await n(g, '.burst'), 1); await g.waitForFunction(() => !document.querySelector('.burst')); assert.equal(await n(g, 'body > span'), 0);
+  assert.equal(await n(g, '.burst'), 1); await g.waitForFunction(() => !document.querySelector('.burst, body > span'));
   // 探す欄：入れるときに広がる
   const w0 = (await g.locator('input[type=search]').boundingBox()).width; await g.locator('input[type=search]').focus(); await g.waitForFunction(w => document.querySelector('input[type=search]').getBoundingClientRect().width > w + 50, w0);
   // 知らせ：済んだことは、チェック。できなかったことには付けない

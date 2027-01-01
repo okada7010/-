@@ -2,6 +2,7 @@
 import { h, clear, tableEdit, confirmDlg, once, dialog, toast, preview } from './ui.js';
 import { importTable } from './importer.js';
 import { newSchedule, newTask, taskStatus, actualRange, noActual, actualFromPlan, fillActual, dayKind, dayName, isMilestone, validDate, scheduleDays, scheduleWarnings, scheduleFileName, importTasks, compareTasks, TASK_TARGETS, readGanttExtras, applyGanttExtras, baseDate, pickedBase, setBase, sortTasks, dragDates } from '../core/schedule.js';
+import { rollNums } from './num.js';
 import { ganttTable, scheduleHtml, kpiHtml, ganttLegend } from '../core/report.js';
 import { scheduleWorkbook } from '../core/xlsx.js';
 import { scheduleXl } from '../core/report_xlsx.js';
@@ -206,7 +207,7 @@ export function render(root, ctx) {
     }
   });
   const gantt = h('div', { class: 'paper land rp', id: 'gantt' });
-  const kpi = h('div', { class: 'rp', id: 'schedKpi' });
+  const kpi = h('div', { class: 'rp', id: 'schedKpi', 'data-scope': s.id });
   const warn = h('div', { class: 'warns' });
   const slide = h('button', { 'data-act': 'schedSlide', title: '雨天順延・着工のずれなど、まだ終わっていない作業の日付を、まとめて前後に動かす', disabled: !s.tasks.length, onclick: () => slideDlg(site, s, () => { touch(); ctx.render(); }) }, '日程をまとめてずらす');
   const sort = h('button', { 'data-act': 'schedSort', title: '開始日の早い順に、作業の行を並べ替える', onclick: () => {
@@ -227,7 +228,7 @@ export function render(root, ctx) {
     gantt.innerHTML = ganttTable(s, { site }) + (day ? ganttLegend() : '');
     // 画面では、1日の幅を見やすい大きさにして、横にスクロールする（印刷は紙の幅に合わせる）
     gantt.style.minWidth = day ? `${640 + scheduleDays(s).length * 20}px` : '';
-    if (day) kpi.innerHTML = kpiHtml(site, s);
+    if (day) { kpi.innerHTML = kpiHtml(site, s); if (kpi.isConnected) rollNums(kpi, [site.id, 'sched'].join()); }
     const w = scheduleWarnings(s);
     clear(warn).append(...w.map(x => h('div', { class: 'warnline' }, '⚠ ' + x)));
   };
