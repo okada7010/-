@@ -17,7 +17,7 @@
 import { esc, fmtDate, toMin } from './util.js';
 import { sealSvg } from './seal.js';
 import { authorOf } from './stamps.js';
-import { keepWhole } from './nobreak.js';
+import { keepWhole, termSpans } from './nobreak.js';
 
 export const HK_COLS = 34, COL_PX = 27, ROW_PX = 24;
 export const HK_PHOTO_MAX = 8;
@@ -78,6 +78,9 @@ export function wrapZen(text, max = 45) {
       while (cut > 1 && NO_HEAD.includes(rest[cut])) cut--;                    // 次の行の頭が「、」「。」などにならないように、1字連れていく
       while (cut > 1 && NO_TAIL.includes(rest[cut - 1])) cut--;
     }
+    // 日付・期間・時刻の途中では切らない（まとまりごと次の行へ）
+    const day = termSpans(rest.join(''), t => zenWidth(t) <= max).find(([a, b]) => a < cut && cut < b);
+    if (day?.[0] > 0) { cut = day[0]; while (cut > 1 && NO_TAIL.includes(rest[cut - 1])) cut--; }
     out.push(rest.slice(0, cut).join('').replace(/[ 　]+$/, ''));
     rest = [...rest.slice(cut).join('').replace(/^[ 　]+/, '')];
   }

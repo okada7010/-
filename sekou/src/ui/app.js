@@ -4,6 +4,7 @@ import { rollNums, setNum } from './num.js';
 import { installMicro, markDone, morphMenu, pressed } from './micro.js';
 import { h, clear, dialog, confirmDlg, toast, download, pickFiles, installPrintCss, progBar, narrow, moreMenu } from './ui.js';
 import * as db from './db.js';
+import { fitTables } from '../core/report.js';
 import { newStore, newSite, normalizeSite, siteLabel } from '../core/model.js';
 import { uid, today, safeName, clone } from '../core/util.js';
 import { fileIdsOf, fileRefs } from '../core/docs.js';
@@ -666,6 +667,6 @@ async function boot() {
     if (!dir || e.target.closest?.('textarea, [contenteditable], input:not([type=checkbox], [type=radio], [type=file], [type=range], [type=color])') || document.querySelector('.modal')) return;
     e.preventDefault(); step(dir);
   });
-  window.__sekou = { ctx, flush, addSite: pushSite, setPrefs, progBar }; // 画面の確認（test/e2e.mjs）用
+  window.__sekou = { ctx, fitTables, flush, addSite: pushSite, setPrefs, progBar }; // 画面の確認（test/e2e.mjs）用
 }
 boot();

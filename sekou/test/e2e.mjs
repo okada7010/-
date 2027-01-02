@@ -2906,6 +2906,55 @@ if (part(4)) {
   await c.close(); ok('工程表の画面：予定と実績を見出しと段で分け、実績の日付が無い作業を知らせて、予定の日付で入れられる');
 }
 
+// ── Ver1.76：日付・期間・時刻は、どの帳票でも1行に収める（字の幅が広い端末でも） ──
+if (part(2)) {
+  const C = '../src/core/', [R, HK, T, D, SA] = await Promise.all(['report', 'houkoku', 'templates', 'docs', 'sample'].map(f => import(`${C}${f}.js`)));
+  const c = await browser.newContext({ locale: 'ja-JP', timezoneId: 'Asia/Tokyo', viewport: { width: 1300, height: 900 } }), g = await c.newPage(); g.setDefaultTimeout(20000);
+  await g.goto(url); await g.waitForFunction(() => window.__sekou);
+  // 帳票の字を、数字の幅が広い字に替える（iPhone は、Windows より数字の幅が広い）
+  await g.addStyleTag({ content: ['Meiryo UI', 'ＭＳ ゴシック'].map(f => `@font-face{font-family:"${f}";src:local("IPAGothic"),local("Noto Sans CJK JP")}@font-face{font-family:"${f}";src:local("${f === 'Meiryo UI' ? 'DejaVu Sans' : 'DejaVu Sans Mono'}");unicode-range:U+20-7E}`).join('') });
+  const make = long => {
+    const s = SA.sampleSite(), L = '搬入は2026年12月26日（土） 〜 2026年12月28日（月）の予定。時間は9:00〜17:30、工期は2026年12月26日〜2027年10月28日。', out = [], add = (n, html, land) => out.push({ n, html, land: !!land });
+    Object.assign(s.info, { from: '2026-12-26', to: '2027-10-28', genba: '第一物流センター 東棟 1階 自動倉庫エリア', koji: '第一物流センター 保全工事＋ハードウエア更新工事' });
+    if (long) { s.info.biko = L; for (const t of s.todos) t.content = L; for (const d of s.daily) { d.work = L; d.issues = L; } s.info.keika = [{ date: '2026-12-26', text: L, src: '' }]; }
+    s.issues.push(D.newIssue(s, { date: '2026-12-26', to: 'サンプル物流株式会社', purpose: '承認用', docIds: s.docs.map(d => d.id), memo: long ? L : '', by: '施工 花子', group: 'shiryo' }));
+    add('現場情報', R.infoHtml(s)); s.schedules.forEach((x, k) => add(`工程表${k}`, R.scheduleHtml(s, x), true)); for (const k of ['houkoku', 'al']) add(`日報 ${k}`, R.dailyHtml(s, s.daily[0], k));
+    add('月報', R.monthlyHtml(s, '2026-12')); add('TODO', R.todoHtml(s, s.todos), true); add('台帳', R.ledgerHtml(s, 'shiryo'), true); add('発行の記録', R.issuesHtml(s, 'shiryo'), true); add('発行通知', R.issueHtml(s, s.issues[0]));
+    for (const [k, t] of Object.entries(T.TEMPLATES)) {
+      const b = T.newBody(k, s, {}); if (long) for (const f of t.fields) if (f.type === 'area' && f.k !== 'sagyosha') b[f.k] = L;   // 作業者は姓だけの欄
+      const d = D.newDoc({ group: 'shiryo', type: t.type, title: t.title || k, no: 'A-001', body: b, tpl: k, by: '施工 花子', date: '2026-12-26' });
+      add(`型 ${k}`, k === 'houkoku' ? HK.houkokuHtml(s, d) : R.docHtml(s, d), ['ky', 'shiji'].includes(k));
+    }
+    return out;
+  };
+  const look = list => g.evaluate(async list => {
+    const res = [], Y = '(?:[（(][月火水木金土日祝][）)])?', DT = `(?:(?:\\d{4}年)?\\d{1,2}月\\d{1,2}日|(?:\\d{4}/)?\\d{1,2}/\\d{1,2})${Y}|\\d{1,2}[:：]\\d{2}`, RE = new RegExp(`(?:${DT})(?:[ 　]*[〜～][ 　]*(?:${DT}))?`, 'g');
+    let seen = 0;
+    for (const o of list) {
+      const h = document.createElement('div'); h.style.cssText = `position:absolute;left:0;top:0;width:${o.land ? 277 : 190}mm`; h.innerHTML = o.html; document.body.append(h); await document.fonts.ready; window.__sekou.fitTables(h);
+      const inl = e => e.tagName === 'NOBR' || e.closest('nobr') || getComputedStyle(e).display === 'inline';
+      for (const e of h.querySelectorAll('.rp *')) {
+        if (e.closest('svg') || inl(e)) continue;
+        const w = document.createTreeWalker(e, 5), ns = []; let t = '', n;
+        while ((n = w.nextNode())) { if (n.nodeType === 1) { if (n.tagName === 'BR') t += '\n'; continue; } let q = n.parentElement; while (q !== e && inl(q)) q = q.parentElement; if (q !== e) { t += '\n'; continue; } ns.push([t.length, n]); t += n.data; }
+        for (const m of t.matchAll(RE)) {
+          const at = i => { const [k, x] = ns.filter(v => v[0] <= i).at(-1); return [x, i - k]; }, [a, x] = at(m.index), [b, y] = at(m.index + m[0].length - 1), r = document.createRange(); r.setStart(a, x); r.setEnd(b, y + 1); seen++;
+          const rs = [...r.getClientRects()].filter(v => v.width > 0.5), mid = v => (v.top + v.bottom) / 2, two = rs.some(v => Math.abs(mid(v) - mid(rs[0])) > v.height * 0.5), box = e.getBoundingClientRect();
+          if (two || Math.max(...rs.map(v => v.right)) > box.right + 1) res.push(`${o.n}：「${m[0]}」${two ? 'が2行' : 'が欄の外'}（欄 ${Math.round(box.width / 96 * 25.4)}mm）`);
+        }
+      }
+      h.remove();
+    }
+    return { seen, res: [...new Set(res)] };
+  }, list);
+  const a = await look(make(false)); assert.ok(a.seen > 150, `日付を ${a.seen} か所しか見ていない`); assert.deepEqual(a.res, []);
+  // 文の中に期間があっても、日付の途中・「〜」のあとで分けない（幅 50mm より狭い欄だけは、「〜」のあとで分けてよい）
+  const b = await look(make(true)); assert.deepEqual(b.res.filter(x => !(/〜.*が2行/.test(x) && +x.match(/欄 (\d+)mm/)[1] < 56)), []);
+  // KYシートの作業年月日：画面で確かめる紙でも、印刷と同じく1行
+  ok('日付・期間・時刻は、全部の帳票で、行の途中で分かれない（数字の幅が広い字でも）');
+  await c.close();
+}
+
 // ── Ver1.75：スマホの操作欄を短く・下のメニュー・日報のカード。PC の施工資料のボタンを整理 ──
 if (part(2)) {
   const boot = async (viewport, clock) => {

@@ -5,6 +5,7 @@
 import { esc, fmtDate } from './util.js';
 import { zenWidth, wrapZen } from './houkoku.js';
 import { sealSvg } from './seal.js';
+import { termSpans } from './nobreak.js';
 
 const S = v => String(v ?? '');
 export const r1 = n => Math.round(n * 10) / 10;
@@ -19,7 +20,10 @@ export const pickText = (opts, v, sep = '　') => opts.map(o => (o === v ? '■'
 // 長い文の折り返し：行の端まで入れる。行の頭に置けない字（）。、など）と、数字・英字の途中では切らない
 const NOHEAD = /^[）」』】〕〉》、。，．・：；？！ー々ぁぃぅぇぉっゃゅょァィゥェォッャュョ)\],.:;?!%％]/, NOTAIL = /[（「『【〔〈《(\[]$/;
 function flow(t, max) {
-  const out = [], unit = t.match(/[A-Za-z0-9_.,:/\-]+|[０-９]+|[\s\S]/gu) || [];
+  const out = [], unit = [], parts = x => unit.push(...(x.match(/[A-Za-z0-9_.,:/\-]+|[０-９]+|[\s\S]/gu) || []));
+  let at = 0;
+  for (const [a, b] of termSpans(t, x => zenWidth(x) <= max)) { parts(t.slice(at, a)); unit.push(t.slice(a, b)); at = b; }   // 日付・期間・時刻は、ひとまとまり
+  parts(t.slice(at));
   let cur = [];
   for (const u of unit) {
     if (cur.length && zenWidth(cur.join('') + u) > max) {
@@ -34,12 +38,14 @@ function flow(t, max) {
   return out;
 }
 const wrap = (t, max) => { const w = wrapZen(t, max); return w.length <= 2 && !w.some(l => NOHEAD.test(l)) ? w : flow(t, max); };
+// 日付・時刻が、行の途中で分かれていないか（分かれるなら、字を小さくする）
+const whole = (text, lines) => termSpans(S(text), () => false).every(([a, b]) => { const t = S(text).slice(a, b).trim(); return lines.some(l => l.includes(t)); });
 // 欄に入る字の大きさと、行の分け方。入りきらなければ over
 export function fitText(text, w, h, pt) {
   const paras = S(text).split('\n'), room = w - PAD * 2;
   for (let p = pt; ; p = Math.max(MIN, p - 0.25)) {
     const max = Math.floor(room / (p * PT) * 2) / 2, lines = max < 1 ? paras : paras.flatMap(t => (t.trim() ? (zenWidth(t) <= max ? [t] : wrap(t, max)) : ['']));
-    if (max >= 1 && lines.length * p * PT * LINE <= h + 0.2 && lines.every(t => zenWidth(t) <= max + 0.51)) return { pt: p, lines, over: false };
+    if (max >= 1 && lines.length * p * PT * LINE <= h + 0.2 && lines.every(t => zenWidth(t) <= max + 0.51) && (p <= MIN || whole(text, lines))) return { pt: p, lines, over: false };
     if (p <= MIN) return { pt: MIN, lines, over: true };
   }
 }
