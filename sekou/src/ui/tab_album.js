@@ -1,5 +1,5 @@
 // 工事写真：日報・作業報告書の写真から選んで、工事写真台帳を作る
-import { h, clear, once, dialog, toast, preview } from './ui.js';
+import { h, clear, once, dialog, toast, preview, foldBar } from './ui.js';
 import { addPhotos, thumb, rotatePhoto, albumUrls } from './photo.js';
 import { reportWorkbook } from './html_xlsx.js';
 import { photoPool, addToAlbum, albumHtml, albumPageCount } from '../core/album.js';
@@ -50,12 +50,12 @@ export function render(root, ctx) {
   const need = f => once(async () => { if (!a.items.length) { toast('先に、台帳に写真を入れてください。', 'err'); return; } await f(await albumUrls(ctx, site)); });
   const toXlsx = need(async urls => ctx.xlsx(`工事写真台帳_${safeName(siteLabel(site))}.xlsx`, await reportWorkbook(albumXl(site, { urls }))));
   root.append(
-    h('div', { class: 'bar' }, pick,
+    foldBar(h('div', { class: 'bar' }, pick,
       h('button', { 'data-act': 'albumPick', onclick: () => pickDlg(ctx, redraw) }, '日報・報告書の写真から選ぶ'),
       h('button', { 'data-act': 'albumAdd', onclick: () => pick.click() }, '写真を追加'), n,
       h('div', { class: 'spacer' }),
       h('button', { 'data-act': 'albumXlsx', onclick: toXlsx }, 'Excel'),
-      h('button', { class: 'primary', 'data-act': 'albumPrint', onclick: need(async urls => { preview('工事写真台帳', albumHtml(site, { urls })); }) }, '印刷・PDF')),
+      h('button', { class: 'primary', 'data-act': 'albumPrint', onclick: need(async urls => { preview('工事写真台帳', albumHtml(site, { urls })); }) }, '印刷・PDF')), { '[data-act=albumAdd]': '', '[data-act=albumPick]': '日報から選ぶ', '[data-act=albumPrint]': '印刷' }, { name: '工事写真の操作' }),
     h('section', { class: 'card' }, h('h3', {}, '台帳の形'),
       h('div', { class: 'bar' }, h('span', { class: 'grp' }, h('span', { class: 'cap' }, '紙1枚に'),
         h('select', { 'aria-label': '紙1枚に並べる写真の数', onchange: e => { a.per = +e.target.value; ctx.save(); redraw(); } }, [[3, '3枚（右に説明）'], [2, '2枚（大きめ。下に説明）']].map(([v, t]) => h('option', { value: v, selected: a.per === v }, t)))),

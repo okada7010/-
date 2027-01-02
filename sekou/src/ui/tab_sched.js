@@ -1,5 +1,5 @@
 // 工程表：作業の表とガント、備考、入場人数、取り込み、出力
-import { h, clear, tableEdit, confirmDlg, once, dialog, toast, preview, cardsOn, cardSwitch } from './ui.js';
+import { h, clear, tableEdit, confirmDlg, once, dialog, toast, preview, narrow, foldBar, cardsOn, cardSwitch } from './ui.js';
 import { importTable } from './importer.js';
 import { newSchedule, newTask, taskStatus, actualRange, noActual, actualFromPlan, fillActual, dayKind, dayName, isMilestone, validDate, scheduleDays, scheduleWarnings, scheduleFileName, importTasks, compareTasks, TASK_TARGETS, readGanttExtras, applyGanttExtras, baseDate, pickedBase, setBase, sortTasks, dragDates } from '../core/schedule.js';
 import { rollNums } from './num.js';
@@ -40,7 +40,7 @@ const GANTT_COLS = [
   { k: 'prog', label: '進捗率(%)', head: '進捗%', type: 'number', w: 54, ...ACT },
   { k: 'memo', label: '備考（安全対策など）', w: 180, more: true }
 ];
-const ST_TAG = { 完了: 'g-done', 進行中: 'g-run', 遅延: 'g-late', 未着手: 'g-yet' };
+export const ST_TAG = { 完了: 'g-done', 進行中: 'g-run', 遅延: 'g-late', 未着手: 'g-yet' };
 // スマホのカード：作業・日程・担当・状態・進捗
 function face(s, t) {
   const day = s.unit === 'day', md = (d, x) => (validDate(d) ? `${fmtMD(d)}（${youbi(d)}）${!day && x ? ` ${x}` : ''}` : ''), st = day && taskStatus(t, baseDate(s));
@@ -248,12 +248,13 @@ export function render(root, ctx) {
   // 基準日は、いつも今日。別の日を選んだときは、下の数がその日の時点になる（左メニューの「遅れ」は今日の時点）ので、気づけるように出す
   const baseHint = h('span', { class: 'cap', id: 'schedBaseHint' });
   const drawHint = () => {
-    clear(baseHint).append(...(!pickedBase(s) ? ['（今日）'] : [`${day ? '下の数は、この日の時点（メニューの「遅れ」は今日）。' : ''}今日は ${fmtMD(today())} `, h('button', { 'data-act': 'schedBaseToday', title: '今日の時点に戻す', onclick: () => { setBase(s, ''); ctx.render(); } }, '今日にする')]));
+    clear(baseHint).append(...(!pickedBase(s) ? (narrow.matches ? [] : ['（今日）']) : [`${narrow.matches ? `基準日 ${fmtMD(baseDate(s))}。` : ''}${day ? '下の数は、この日の時点（メニューの「遅れ」は今日）。' : ''}今日は ${fmtMD(today())} `, h('button', { 'data-act': 'schedBaseToday', title: '今日の時点に戻す', onclick: () => { setBase(s, ''); ctx.render(); } }, '今日にする')]));
   };
   drawHint();
+  const stamps = stampPart(ctx, { labels: STAMP_LABELS.schedule, holder: s, author: String(s.author || '').trim() || site.info.tanto || '', onChange: touch });
   // 1日刻みだけの部品は、時間刻みのとき null になる。append は null を「null」という文字にしてしまうので、除いてから足す
   root.append(...[
-    h('div', { class: 'bar' },
+    foldBar(h('div', { class: 'bar' },
       h('span', { class: 'cap' }, '工程表'),
       h('select', { id: 'schedSel', 'aria-label': '工程表を選ぶ', onchange: e => { ctx.ui.schedId = e.target.value; ctx.render(); } }, site.schedules.map(x => h('option', { value: x.id, selected: x.id === s.id }, x.name))),
       h('input', { type: 'text', value: s.name, 'aria-label': '工程表の名前', style: { width: '160px' }, oninput: e => { s.name = e.target.value; touch(); const o = document.querySelector('#schedSel option:checked'); if (o) o.textContent = s.name; } }),
@@ -277,8 +278,8 @@ export function render(root, ctx) {
       h('div', { class: 'grp', style: { marginLeft: 'auto' } },
       h('button', { 'data-act': 'schedImport', onclick: doImport }, '取り込み（Excel・CSV）'),
       h('button', { 'data-act': 'schedXlsx', onclick: once(toXlsx) }, 'Excel'),
-      h('button', { class: 'primary', 'data-act': 'schedPrint', onclick: () => preview('工程表', scheduleHtml(site, s), { landscape: true, papers: day ? ['A3', 'A4'] : undefined, fit: day, buttons: [{ label: 'Excel', onClick: toXlsx }] }) }, '印刷・PDF'))),
-    stampPart(ctx, { labels: STAMP_LABELS.schedule, holder: s, author: String(s.author || '').trim() || site.info.tanto || '', onChange: touch }),
+      h('button', { class: 'primary', 'data-act': 'schedPrint', onclick: () => preview('工程表', scheduleHtml(site, s), { landscape: true, papers: day ? ['A3', 'A4'] : undefined, fit: day, buttons: [{ label: 'Excel', onClick: toXlsx }] }) }, '印刷・PDF'))), { '#schedSel': '', '#schedBaseHint': '', '[data-act=schedPrint]': '印刷' }, { name: '工程表の操作', extra: [stamps] }),
+    narrow.matches ? null : stamps,
     day ? kpi : null,
     h('section', { class: `card ${day ? 'gcard' : 'hcard'}` }, h('h3', {}, '作業'), day ? h('div', { class: 'h3sub' }, cardsOn() ? null : [h('span', { class: 'lg bp' }), '予定', h('span', { class: 'lg ba' }), '実績'],
       cardSwitch(ctx.render), sort, slide, cardsOn() ? null : h('button', { 'data-act': 'schedMore', 'aria-pressed': more ? 'true' : 'false', onclick: () => { try { localStorage.setItem(MORE_KEY, more ? '' : '1'); } catch { /* 覚えられなくても切り替える */ } ctx.ui.schedMore = !more; ctx.render(); } }, more ? '人員・実績・備考の列を隠す' : '人員・実績・備考の列も出す')) : h('div', { class: 'h3sub' }, cardSwitch(ctx.render), sort, slide),

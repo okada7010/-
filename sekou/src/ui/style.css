@@ -47,7 +47,7 @@ body {
 }
 :where([data-bg=plain]) body { background-image: linear-gradient(var(--veil), var(--veil)), linear-gradient(var(--tint), var(--tint)), none; }
 /* 文字の大きさ（設定）：画面の枠ごと大きくする。帳票を組む所（body のじか）には、掛けない */
-#side, #top, #view, .modal > .dlg, #toasts { zoom: var(--z); }
+#side, #top, #view, #navFoot, .modal > .dlg, #toasts { zoom: var(--z); }
 button, input, select, textarea { font: inherit; color: inherit; }
 button {
   background: var(--btn); border: 1px solid var(--line); border-radius: var(--r-s); padding: 4px 12px; min-height: 34px;
@@ -268,8 +268,8 @@ table.docs b.wait { color: var(--warn); } .srcops { display: flex; flex-wrap: wr
 #schedKpi .kpi > div { min-width: 96px; }
 #schedKpi .kpi > div.wide { min-width: 200px; }
 /* 一覧の短い列（番号・種別・版・日付）は折り返さない。表は横にスクロールする */
-/* 操作のボタンは2段に折り返す（幅 1280 の画面で、改訂・履歴・× まで横スクロールなしで見える） */
-table.docs td.ops { white-space: normal; min-width: 206px; } table.docs td.src { min-width: 7.5em; }
+/* 操作は、書く・印刷と「…」だけ。1段に収める */
+table.docs td.ops { white-space: nowrap; } table.docs td.src { min-width: 7.5em; }
 table.edit td.nw { white-space: nowrap; } table.edit:not(.docs) td.src { min-width: 9em; }
 /* 表の中の、計算して見せるだけの欄（作業者の時間など） */
 table.edit td.calc { padding: 5px 8px; white-space: nowrap; color: var(--sub); text-align: right; }
@@ -702,3 +702,45 @@ summary::before { content: ""; display: inline-block; width: 7px; height: 7px; m
 .rowface > .rowops { grid-column: 1 / -1; margin-top: 6px; } .rowops { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; } .rowops details[open] { flex: 1 1 100%; } .rowops summary { padding: 8px 4px; cursor: pointer; font-size: 13px; color: var(--sub); } .rowops details .rowops { padding: 4px 0 2px; }
 div.dlg:focus { outline: none; }
 .rowadd { margin-top: 12px; } .rowadd button { width: 100%; min-height: 44px; font-weight: 700; } .card > .h3sub:has(> .cardsw:only-child) { display: flex; justify-content: flex-end; margin: 0 0 4px; }
+
+/* 「…」：たまに使う操作。PC はボタンのすぐ下、スマホは画面の下から出る */
+span.more { display: contents; } .morebtn { white-space: nowrap; }
+.morepop { inset: auto; margin: 0; min-width: 190px; max-width: 320px; max-height: calc(100vh - 16px); overflow: auto; padding: 6px; border: 1px solid var(--line); border-radius: 14px; background: var(--panel); color: var(--ink); box-shadow: var(--shadow); font-size: 13.5px; font-weight: 400; text-align: left; white-space: normal; }
+.morepop:popover-open { display: grid; } .morepop:focus { outline: none; } .morepop::backdrop { background: none; }
+.morepop > .cap { margin: 4px 0 2px; padding: 8px 10px 4px; border-top: 1px solid var(--line); line-height: 1.55; }
+#view :is(.morepop, .rowops, #setSite) button.danger > .ic { margin-right: 5px; }
+@media (min-width: 761px) {
+  .morepop:popover-open:not(.placed) { visibility: hidden; }
+  #view .morepop > button { display: block; width: 100%; min-height: 34px; margin: 0; padding: 5px 12px; border: 0; border-radius: 9px; background: none; box-shadow: none; text-align: left; font-size: 13.5px; white-space: nowrap; } #view .morepop > button:hover:not(:disabled), #view .morepop > button:focus-visible { background: var(--accent-soft); color: var(--accent-soft-ink, inherit); }
+  #view .morepop > button.danger { margin-top: 5px; } .morepop > button.danger:not(:first-child) { box-shadow: 0 -6px 0 -5px var(--line); }
+}
+#navFoot { display: none; }
+@media (max-width: 760px) {
+  html, body { height: 100dvh; }
+  body { grid-template: "top" auto "side" auto "view" minmax(0, 1fr) "nav" auto / minmax(0, 1fr); }
+  #tabs { display: none; } #view { padding-bottom: 20px; } #toasts { bottom: calc(74px + env(safe-area-inset-bottom)); }
+  /* 下のメニュー */
+  #navFoot { grid-area: nav; display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 2px; padding: 5px 8px calc(5px + env(safe-area-inset-bottom)); background: var(--smoke); box-shadow: 0 -6px 18px rgba(8, 22, 32, .22); }
+  .navb { position: relative; display: grid; justify-items: center; align-content: center; gap: 1px; min-height: 50px; padding: 4px 2px; border: 0; border-radius: 14px; background: none; box-shadow: none; color: #e2ebf0; font-size: 11.5px; font-weight: 600; white-space: nowrap; } .navb > .ic { font-size: 21px; line-height: 1; }
+  .navb:hover:not(:disabled) { background: rgba(255, 255, 255, .1); } #navFoot .navb.on, #navFoot .navb.on:hover:not(:disabled) { background: #f3f7f9; color: #14313f; filter: none; } .navb:focus-visible { outline-color: #fff; outline-offset: -3px; }
+  .navb .mark { position: absolute; top: 2px; left: calc(50% + 7px); min-width: 18px; padding: 0 5px; border-radius: 9px; background: #b3261e; color: #fff; font-size: 11px; line-height: 18px; text-align: center; } .navb .mark.m-now { background: #ffc629; color: #2b1d00; } .navb .mark[hidden] { display: none; }
+  /* 下から出る「…」 */
+  .morepop { inset: auto 0 0; width: auto; max-width: none; max-height: 82dvh; padding: 6px 14px calc(16px + env(safe-area-inset-bottom)); border: 0; border-radius: 20px 20px 0 0; font-size: 14px; } .morepop::backdrop { background: rgba(10, 20, 28, .45); }
+  .morepop:popover-open { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 9px; align-content: start; } .morepop > * { grid-column: 1 / -1; margin: 0; } .morepop > button { grid-column: auto; }
+  .morehead { position: sticky; top: -6px; z-index: 1; display: flex; align-items: center; justify-content: space-between; padding: 8px 0 7px; background: var(--panel); border-bottom: 1px solid var(--line); } .morehead b { font-size: 15px; }
+  .morepop button { min-height: 44px; } .morepop > input, .morepop .grp > :is(input, select) { width: auto; min-width: 0; flex: 1; min-height: 44px; } .morepop > input { width: 100% !important; }
+  .morepop > span:empty { display: none; } .morepop .grp { display: flex; align-items: center; gap: 8px; } .morepop .grp > .cap { flex: 0 0 4.2em; } .morepop > .grp:not(:has(> .cap)) { display: contents; }
+  .morepop > button.danger { order: 9; grid-column: 1 / -1; } .morepop > .cap { padding: 0; border: 0; } .morepop > p.cap { order: 8; }
+  .morepop .stampbar { padding: 10px 12px; } .morepop .stampbar > b { flex: 1 0 100%; } .morepop .stampbar label { flex: 1 1 100%; display: flex; align-items: center; gap: 8px; } .morepop .stampbar input { flex: 1; min-width: 0; min-height: 44px; }
+  .navpop .navrow { display: flex; align-items: center; gap: 10px; min-height: 50px; padding: 0 14px; text-align: left; } .navpop .navrow > .ic { font-size: 20px; } .navpop .navrow .tl { flex: 1; } .navpop .navrow .mark { font-size: 12px; color: var(--sub); } #navFoot .navrow.on .mark { color: inherit; }
+  /* 短くした操作の行 */
+  .bar.short { gap: 8px; flex-wrap: wrap; } .bar.short > select { flex: 1 1 0; min-width: 0; width: 0; } .bar.short > .grp { flex: 1; } .bar.short .grp > input { flex: 1; min-width: 0; } #view .bar.short > button, #view .bar.short > .more > .morebtn { flex: none; min-height: 42px; white-space: nowrap; } .bar.short > .more > .morebtn { min-width: 44px; }
+  .bar.short > .spacer { flex: 1; } .bar.short > button + .primary { margin-left: auto; } .bar.short > select { padding: 0 2px 0 8px; font-size: 13.5px; letter-spacing: -.02em; } .bar.short > #todoStatus + select { flex-grow: 1.25; } .bar.short > .primary { order: 1; } .docbar.short > .primary { order: 0; } .bar.short > .more > .morebtn { order: 2; }
+  #view > .bar.short, #view > div > .bar.short:first-child { padding: 9px 12px; } #schedBaseHint { order: 3; } .bar.short > #schedBaseHint:not(:empty) { flex: 1 0 100%; } .bar.short > #schedBaseHint:empty { display: none; }
+  .bar.short > .dayline { order: 3; flex: 1 0 100%; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 10px; } #dailyOther { order: -1; } #dailyOther[open] { flex: 1 0 100%; } #dailyOther > summary { padding: 9px 0; font-size: 13px; color: var(--sub); cursor: pointer; } #view .bar.short > :is([data-act=dayPrev], [data-act=dayNext]) { padding: 0 14px; font-size: 18px; }
+  #view > .bar.find { padding: 8px 12px; flex-wrap: nowrap; } .bar.find > input { flex: 1 1 42%; min-width: 0; } .bar.find > #todoStats { flex: 1 1 58%; font-size: 12px; line-height: 1.35; }
+  /* 数の枠：残り・予定・実績・遅延の4つ */
+  #schedKpi .kpi { flex-wrap: nowrap; } #schedKpi .kpi > div { min-width: 0; flex: 1; } #schedKpi .kpi > :is(:nth-child(-n + 3), :nth-child(7)) { display: none; }
+  .rowface .facts > :empty { display: none; } .rowface .facts { display: flex; flex-wrap: wrap; gap: 0 14px; } #dailyLink .prog-ctrl { grid-column: 1 / -1; margin-top: 6px; } #dailyLink .rowcard .tag { white-space: nowrap; } .prog-ctrl input[type=number].prog-num { min-height: 42px; }
+}
+.facepg .meter { background: color-mix(in srgb, var(--ink) 20%, transparent); }   /* 0% でも、帯の溝が見える */

@@ -103,6 +103,56 @@ function scrollBox(el) {
   return document.scrollingElement;
 }
 
+export const narrow = matchMedia('(max-width: 760px)');   // スマホの幅
+
+// 「…」：たまに使う操作を入れておく所。押すと、すぐ下に（スマホでは、画面の下から）出る。外を押すか Esc で閉じる
+let moreNo = 0;
+export function moreMenu(items, { label = '…', name = 'ほかの操作', cls = '' } = {}) {
+  const pop = h('div', { id: `more${++moreNo}`, class: `morepop ${cls}`, popover: 'auto', tabindex: -1, role: 'group', 'aria-label': name });
+  const hide = () => pop.hidePopover?.();
+  if (narrow.matches) pop.append(h('div', { class: 'morehead' }, h('b', {}, name), h('button', { 'aria-label': `${name}を閉じる`, onclick: hide }, '閉じる')));
+  pop.append(...[items].flat(Infinity).filter(Boolean));
+  const btn = h('button', { class: 'morebtn', 'aria-label': label === '…' ? name : null, title: label === '…' ? name : null, 'aria-expanded': 'false', popovertarget: pop.id }, label);
+  pop.owner = btn;   // 「済んだ」「途中」の印は、閉じたあとも見える、こちらのボタンに出す（micro.js）
+  const place = () => {
+    const z = pop.currentCSSZoom || 1, b = btn.getBoundingClientRect(), w = pop.offsetWidth * z, t = pop.offsetHeight * z, down = b.bottom + 6;
+    pop.style.left = `${Math.max(8, Math.min(b.right, innerWidth - 8) - w) / z}px`;
+    pop.style.top = `${(down + t <= innerHeight - 8 ? down : Math.max(8, b.top - 6 - t)) / z}px`;
+  };
+  const scrolled = e => { if (!pop.contains(e.target)) hide(); };
+  pop.addEventListener('beforetoggle', e => { if (e.newState === 'open') pop.classList.remove('placed'); });
+  pop.addEventListener('toggle', e => {
+    const open = e.newState === 'open';
+    btn.setAttribute('aria-expanded', open ? 'true' : 'false');
+    document[open ? 'addEventListener' : 'removeEventListener']('scroll', scrolled, true);
+    if (!open) { if (document.activeElement === document.body) btn.focus({ preventScroll: true }); return; }
+    if (narrow.matches) pop.focus({ preventScroll: true }); else { place(); pop.classList.add('placed'); pop.querySelector('button:not(:disabled)')?.focus({ preventScroll: true }); }
+  });
+  // 中のボタンを押したら、先に閉じてから、その操作をする（開いた画面を閉じたとき、「…」に戻れるように）
+  pop.addEventListener('click', e => { if (e.target.closest('button')) hide(); }, true);
+  pop.addEventListener('keydown', e => {
+    const d = { ArrowDown: 1, ArrowUp: -1 }[e.key], bs = [...pop.querySelectorAll('button:not(:disabled)')];
+    if (!d || e.target.matches('input, select, textarea')) return;
+    e.preventDefault(); bs[(bs.indexOf(document.activeElement) + d + bs.length) % bs.length]?.focus();
+  });
+  return h('span', { class: 'more' }, btn, pop);
+}
+
+// せまい画面（スマホ）で、操作の行を短くする。keep：出したままにする物（探し方 → 短い名前）。ほかは「…」の中。extra：いっしょに入れる物
+export function foldBar(bar, keep, { name, extra = [], drop = '' } = {}) {
+  if (!narrow.matches) return bar;
+  const stay = Object.entries(keep).map(([q, short]) => {
+    const el = bar.querySelector(q);
+    if (el && short) { el.setAttribute('aria-label', el.textContent); el.textContent = short; }
+    return el;
+  }).filter(Boolean);
+  for (const el of stay) el.remove();
+  for (const el of bar.querySelectorAll(`.spacer${drop && `, ${drop}`}`)) el.remove();
+  bar.classList.add('short');
+  bar.replaceChildren(...stay, moreMenu([...bar.childNodes, extra], { name }));
+  return bar;
+}
+
 // 編集できる表。cols: [{k,label,type,w,opts}]　rows は配列そのものを書き換える。
 // 列に calc: 行 => 文字 か {text, warn} を付けると、入力欄の代わりに、その行から計算した値を見せる（同じ行を直すたびに計算し直す）
 // tail：{ head(), cell(行) }。操作のボタンの右に、その行から描く欄（ガントチャートの棒など）を足す。root.redrawTail() で描き直す
@@ -111,7 +161,6 @@ function scrollBox(el) {
 // drag：行の左端の印をつかんで、行を並べ替えられるようにする。並べ替える直前に呼ぶ関数を渡す
 // せまい画面（スマホ）では、表の代わりに、1件ずつのカードで見せる。表に戻したら、覚えておく
 const CARD_KEY = 'sekou.asTable';
-export const narrow = matchMedia('(max-width: 760px)');
 let asTable = false;
 try { asTable = localStorage.getItem(CARD_KEY) === '1'; } catch { /* 使えない設定のブラウザ */ }
 export const cardsOn = () => narrow.matches && !asTable;
