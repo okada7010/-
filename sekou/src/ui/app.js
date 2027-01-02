@@ -1,8 +1,10 @@
 // 施工管理資料ツール：画面の土台（現場の切り替え、タブ、保存と読み込み）
 import { enter, slidePill, still } from './motion.js';
+import { rollNums, setNum } from './num.js';
 import { installMicro, markDone, morphMenu, pressed } from './micro.js';
-import { h, clear, dialog, confirmDlg, toast, download, pickFiles, installPrintCss, progBar } from './ui.js';
+import { h, clear, dialog, confirmDlg, toast, download, pickFiles, installPrintCss, progBar, narrow, moreMenu } from './ui.js';
 import * as db from './db.js';
+import { fitTables } from '../core/report.js';
 import { newStore, newSite, normalizeSite, siteLabel } from '../core/model.js';
 import { uid, today, safeName, clone } from '../core/util.js';
 import { fileIdsOf, fileRefs } from '../core/docs.js';
@@ -54,6 +56,9 @@ const TABS = [
   ['set', '設定', (r, c) => tabSet.render(r, c)]
 ];
 
+// スマホの下のメニュー：よく使う4つ。残りは「ほか」の中
+const NAV = [['home', 'ホーム'], ['sched', '工程表'], ['daily', '日報'], ['todo', 'TODO']];
+
 const XLSX_MIME = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
 let store = newStore();
 let tab = 'home';
@@ -94,6 +99,8 @@ const ctx = {
   // 別の現場を開いて、その画面を出す
   openSite(id, k, ui) { saveNow(); resetBase(); store.cur = id; tab = k; ctx.ui = { ...ui }; ctx.saveApp(); renderAll(); view().scrollTop = 0; },
   addSite(s) { pushSite(s); },
+  addSample() { addSample(); },
+  removeSite() { return removeSite(); },
   pickMissing: (kinds, what) => pickMissing(kinds, what),
   copy: async t => { const b = pressed(), ok = await copyText(t); if (ok) markDone(b); return ok; },
   report() { reportDlg(); },
@@ -170,16 +177,15 @@ function renderTop() {
             store.sites.length ? store.sites.map(s => h('option', { value: s.id, selected: s.id === store.cur }, siteLabel(s))) : h('option', { value: '' }, '（現場がありません）'))),
         h('button', { 'data-act': 'newSite', title: '新しい現場を作る', onclick: addSite }, '新しい現場'))));
   const tabs = clear(document.getElementById('tabs'));
-  tabs.append(...TABS.filter(([k]) => k !== 'all' || store.sites.length > 1).map(([k, label]) => h('button', { role: 'tab', 'aria-selected': k === tab ? 'true' : 'false', class: k === tab ? 'on' : '', 'data-tab': k, title: folded ? label : null, onclick: () => { const from = document.querySelector('#tabs .on')?.getBoundingClientRect(); saveNow(); resetBase(); tab = k; renderAll(); view().scrollTop = 0; slidePill(from, document.querySelector('#tabs .on')); } },
+  tabs.append(...TABS.filter(([k]) => k !== 'all' || store.sites.length > 1).map(([k, label]) => h('button', { role: 'tab', 'aria-selected': k === tab ? 'true' : 'false', class: k === tab ? 'on' : '', 'data-tab': k, title: folded ? label : null, onclick: () => { const from = document.querySelector('#tabs .on')?.getBoundingClientRect(); ctx.go(k); slidePill(from, document.querySelector('#tabs .on')); } },
     icon(k), h('span', { class: 'tl' }, label), h('span', { class: 'mark', hidden: true }))));
   drawMarks();
   tabs.querySelector('.on')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   clear(document.getElementById('sideFoot')).append(
     h('span', { class: 'cap' }, '現場ファイル'),
     h('button', { 'data-act': 'open', title: '保存した現場ファイル（zip）を読み込む', onclick: openSite }, '開く'),
-    h('button', { 'data-act': 'saveAll', disabled: !store.sites.length, title: 'このブラウザにある全部の現場を、取り込んだファイル・資料の Excel と PDF・設定ごと、1つの zip に書き出す（バックアップ用）。「開く」で元に戻せます', onclick: saveAll }, '全現場を保存'),
-    h('button', { 'data-act': 'sample', onclick: addSample }, 'サンプル'),
-    h('button', { 'data-act': 'delSite', class: 'danger', disabled: !site, onclick: removeSite }, icon('trash'), '現場を削除'));
+    h('button', { 'data-act': 'saveAll', disabled: !store.sites.length, title: 'このブラウザにある全部の現場を、取り込んだファイル・資料の Excel と PDF・設定ごと、1つの zip に書き出す（バックアップ用）。「開く」で元に戻せます', onclick: saveAll }, '全現場を保存'));
+  drawNav();
   clear(document.getElementById('top')).append(
     h('h1', { id: 'pageName' }, TABS.find(x => x[0] === tab)[1]),
     h('button', { id: 'bkBadge', hidden: true, onclick: () => (store.sites.length > 1 ? saveAll() : saveSite()) }),
@@ -190,6 +196,15 @@ function renderTop() {
     // 狭い画面だけ：現場の切り替え・現場ファイルのボタンを出し入れする
     h('button', { id: 'menuBtn', 'aria-expanded': menuOpen ? 'true' : 'false', 'aria-controls': 'side', onclick: () => { menuOpen = !menuOpen; renderTop(); const b = document.getElementById('menuBtn'); b.focus(); morphMenu(b); } }, icon('menu'), h('span', {}, 'メニュー')));
   drawMarks();
+}
+// スマホの下のメニュー（親指の届く所に、いつも出しておく）
+function drawNav() {
+  const item = (k, label, cls) => h('button', { class: `${cls}${k === tab ? ' on' : ''}`, 'data-nav': k, 'data-name': label, 'aria-current': k === tab ? 'page' : null, onclick: () => ctx.go(k) }, icon(k), h('span', { class: 'tl' }, label), h('span', { class: 'mark', hidden: true }));
+  const rest = TABS.filter(([k]) => !NAV.some(x => x[0] === k) && (k !== 'all' || store.sites.length > 1)), here = rest.some(([k]) => k === tab);
+  const more = moreMenu(rest.map(([k, label]) => item(k, label, 'navrow')), { name: 'ほかの画面', cls: 'navpop' }), b = more.firstChild;
+  b.replaceChildren(icon('menu'), h('span', { class: 'tl' }, 'ほか')); b.dataset.nav = 'more'; b.className = `navb${here ? ' on' : ''}`;
+  if (here) b.setAttribute('aria-current', 'page');
+  clear(document.getElementById('navFoot')).append(...NAV.map(([k, label]) => item(k, label, 'navb')), ...more.childNodes);
 }
 // 右上の知らせ：ファイルに保存していない変更が、設定の日数を過ぎている現場があるとき。押すと、保存する
 let bellRung = false;
@@ -213,9 +228,16 @@ function drawMarks() {
   try { marks = navMarks(ctx.site); } catch (e) { console.warn(e); }   // 印が出せなくても、画面は使える
   for (const b of document.querySelectorAll('#tabs [data-tab]')) {
     const el = b.querySelector('.mark'), m = marks[b.dataset.tab];
-    el.hidden = !m; el.textContent = m ? m.text : ''; el.className = `mark${m && m.level ? ` m-${m.level}` : ''}`; el.title = m ? m.title : '';
+    el.hidden = !m; if (!el.textContent && was.site === site) el.textContent = was[b.dataset.tab] || ''; setNum(el, m ? m.text : ''); el.className = `mark${m && m.level ? ` m-${m.level}` : ''}`; el.title = m ? m.title : '';
     const t = markWas[b.dataset.tab] = m ? m.text : '';
     if (t && was.site === site && was[b.dataset.tab] !== t && !still()) el.animate([{ scale: '.5' }, { scale: '1' }], { duration: 340, easing: 'cubic-bezier(.3, 1.8, .5, 1)' });   // 数が変わったときだけ、はねる
+  }
+  // 下のメニュー：急ぐもの（遅れ・今日・期限切れ）だけを、数で出す。「ほか」の中は、件数も
+  for (const b of document.querySelectorAll('#navFoot [data-nav]')) {
+    const el = b.querySelector('.mark'), m = marks[b.dataset.nav], on = m && (m.level || b.classList.contains('navrow'));
+    if (!el) continue;
+    el.hidden = !on; el.textContent = on ? /\d+/.exec(m.text)?.[0] || '1' : ''; el.className = `mark${on && m.level ? ` m-${m.level}` : ''}`;
+    b.setAttribute('aria-label', on ? `${b.dataset.name}（${m.title}）` : b.dataset.name);
   }
 }
 function setFold(v) {
@@ -224,7 +246,8 @@ function setFold(v) {
   renderTop();
 }
 
-function renderTab() {
+function renderTab() { drawTab(); rollNums(view(), [store.cur, tab].join()); }
+function drawTab() {
   const root = clear(view());
   const t = TABS.find(x => x[0] === tab);
   if (!ctx.site && tab !== 'help' && tab !== 'set') {
@@ -238,7 +261,8 @@ function renderTab() {
   try { t[2](root, ctx); }
   catch (e) { console.error(e); root.append(h('div', { class: 'empty' }, `画面を表示できませんでした：${e.message}`)); }
 }
-function renderAll() { if (tab === 'all' && store.sites.length < 2) tab = 'home'; if (ctx.site) undo.open(ctx.site); renderTop(); renderTab(); enter(view()); }
+let shownAt = '';   // いま見せている現場と画面
+function renderAll() { if (tab === 'all' && store.sites.length < 2) tab = 'home'; if (ctx.site) undo.open(ctx.site); renderTop(); drawTab(); const at = [store.cur, tab].join(), fresh = at !== shownAt; shownAt = at; rollNums(view(), at, { fresh, delay: enter(view()) }); }
 
 // 現場を1つ足して、開く
 function pushSite(s, to = 'info') {
@@ -391,8 +415,8 @@ async function removeSite() {
   const drop = fileIdsOf(s);
   undo.forget(s.id);
   store.sites = store.sites.filter(x => x.id !== s.id);
-  store.cur = store.sites[0]?.id || null; ctx.ui = {};
-  renderAll();
+  store.cur = store.sites[0]?.id || null; ctx.ui = {}; tab = 'home';   // 「設定」から消すので、次の現場（無ければ、はじめの画面）を見せる
+  renderAll(); view().scrollTop = 0;
   if (!await saveThenDrop(drop)) toast(`現場を一覧から外しましたが、${NOT_SAVED}`, 'err');
 }
 
@@ -608,6 +632,9 @@ async function boot() {
   installPrintCss(); installMicro();
   tab = prefs().start;
   watchPrefs(() => { if (tab === 'set') renderTab(); });
+  // 画面の幅が変わって、表とカードが入れ替わるとき（書いている途中なら、閉じるのを待つ）
+  const swap = () => { if (document.querySelector('.modal')) setTimeout(swap, 300); else renderTab(); };
+  narrow.addEventListener('change', () => { renderTop(); if (!['home', 'all', 'help', 'set'].includes(tab)) swap(); });
   try {
     const s = await db.loadStore();
     db.keep(); // ブラウザに「このページのデータは勝手に消さない」ように頼む（断られても、そのまま使える）
@@ -640,6 +667,6 @@ async function boot() {
     if (!dir || e.target.closest?.('textarea, [contenteditable], input:not([type=checkbox], [type=radio], [type=file], [type=range], [type=color])') || document.querySelector('.modal')) return;
     e.preventDefault(); step(dir);
   });
-  window.__sekou = { ctx, flush, addSite: pushSite, setPrefs }; // 画面の確認（test/e2e.mjs）用
+  window.__sekou = { ctx, fitTables, flush, addSite: pushSite, setPrefs, progBar }; // 画面の確認（test/e2e.mjs）用
 }
 boot();

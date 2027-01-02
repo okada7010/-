@@ -1,6 +1,6 @@
 // 現場情報：入力、取り込み（Excel・CSV・JSON）、出力
 import { splitRows, taskSame } from '../core/same.js';
-import { h, once, formGrid, tableEdit, dialog, toast, pickFiles, preview } from './ui.js';
+import { h, once, formGrid, tableEdit, dialog, toast, pickFiles, preview, narrow, foldBar } from './ui.js';
 import { readTableFile } from './importer.js';
 import { INFO_FIELDS, EQUIP_COLS, KEIKA_COLS, siteLabel, newSite, infoValue, equipFromRows, equipFromJson } from '../core/model.js';
 import { readInbox, inboxPrompt, inboxTasks, addKeika, addTodos, addDocs } from '../core/inbox.js';
@@ -18,15 +18,16 @@ export function render(root, ctx) {
   const site = ctx.site, info = site.info;
   const onChange = k => { ctx.save(); if (k === 'kyaku' || k === 'koji' || k === 'genba') ctx.refreshTop(); if (k === 'jobNo') zac.redraw(); };
   const zac = zacCard(ctx, inboxPickDlg);
-  root.append(
-    h('div', { class: 'bar' },
+  const note = h('p', { class: 'cap' }, 'ここに入れた客先名・工事名・工期・担当は、工程表・日報・月報・施工資料の見出しに入ります。');
+  root.append(...[
+    foldBar(h('div', { class: 'bar' },
       h('button', { 'data-act': 'infoImport', onclick: () => importInfo(ctx) }, '取り込み（Excel・CSV・JSON）'),
       h('button', { 'data-act': 'infoInbox', title: 'メール・Teams・Box などにある工事の情報と経過を集めて、この現場に入れる', onclick: () => inboxDlg(ctx) }, 'メール・Box などから集める'),
       h('button', { 'data-act': 'infoCopy', title: '工程の型・施工資料・自社の担当を引き継いで、新しい現場を作る', onclick: () => copyDlg(ctx) }, 'この現場をひな型にする'),
       h('div', { class: 'spacer' }),
       h('button', { 'data-act': 'infoXlsx', onclick: once(async () => ctx.xlsx(`現場情報_${safeName(siteLabel(site))}.xlsx`, await reportWorkbook(infoXl(site)))) }, 'Excel'),
-      h('button', { 'data-act': 'infoPrint', class: 'primary', onclick: () => preview('現場情報', infoHtml(site)) }, '印刷・PDF')),
-    h('p', { class: 'cap' }, 'ここに入れた客先名・工事名・工期・担当は、工程表・日報・月報・施工資料の見出しに入ります。'));
+      h('button', { 'data-act': 'infoPrint', class: 'primary', onclick: () => preview('現場情報', infoHtml(site)) }, '印刷・PDF')), { '[data-act=infoImport]': '取り込み', '[data-act=infoInbox]': '集めて入れる', '[data-act=infoPrint]': '印刷' }, { name: '現場情報の操作', extra: [note] }),
+    narrow.matches ? null : note].filter(Boolean));
   // 作ったばかりの現場：手で入れる前に、集めて入れられることを知らせる
   if (!info.kyaku && !info.genba && !info.koji) root.append(h('section', { class: 'card', id: 'infoStart' }, h('h3', {}, '情報を集めて入れる'),
     h('p', { class: 'msg' }, 'メール・Teams・Box などに、この工事のやりとりや資料があれば、Claude に探してもらって、現場情報・工程・これまでの経過・やることを、まとめて入れられます。'),

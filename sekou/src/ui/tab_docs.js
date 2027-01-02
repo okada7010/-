@@ -1,6 +1,6 @@
 // 図面・仕様書／施工資料：取り込み、型から作成、修正、改訂（版）、発行、台帳、取り出し
 import { icon } from './icons.js';
-import { h, clear, once, control, formGrid, tableEdit, dialog, confirmDlg, toast, download, pickFiles, preview } from './ui.js';
+import { h, clear, once, control, formGrid, tableEdit, dialog, confirmDlg, toast, download, pickFiles, preview, narrow, moreMenu, cardsOn, cardSwitch } from './ui.js';
 import * as db from './db.js';
 import { DOC_GROUPS, DOC_TYPES, DOC_STATUS, ISSUE_PURPOSE, siteLabel } from '../core/model.js';
 import { newDoc, autoDocNo, revUp, allRevs, revLabel, revFiles, newIssue, issueGroup, docFolder, exportName, waitingDoc, haveFile, srcKind } from '../core/docs.js';
@@ -37,40 +37,58 @@ export function renderDocs(root, ctx, group) {
   const label = DOC_GROUPS[group];
   const issues = site.issues.filter(x => issueGroup(site, x) === group); // 文書を削除しても、発行の記録は残して見せる
 
-  root.append(
-    h('div', { class: 'bar' },
-      h('button', { class: 'primary', 'data-act': 'docImport', onclick: () => importFiles(ctx, group) }, 'ファイルを取り込む'),
-      group === 'zumen' ? h('button', { 'data-act': 'docInbox', title: 'メール・Teams・Box などにある図面と仕様書を Claude に探してもらい、台帳に入れる', onclick: () => inboxDlg(ctx, 'docs') }, 'メール・Box などから探す') : null,
-      group === 'shiryo' ? h('button', { 'data-act': 'docTpl', onclick: () => createFromTemplate(ctx) }, '型から作る（計画書・報告書・体制台帳など）') : null,
-      group === 'shiryo' ? h('button', { 'data-act': 'docRead', title: '会社の様式（Excel など）の中身を読み取って、このツールの資料にする', onclick: () => readNewDlg(ctx, (tpl, body) => addDoc(ctx, tpl, body), d => editBody(ctx, d)) }, '様式を読み込む') : null,
-      h('button', { 'data-act': 'docIssue', title: 'チェックを付けた文書を発行する（発行の記録と、図書発行通知書を作る）', onclick: () => issue(ctx, group, sel) }, '発行'),
-      group === 'shiryo' ? h('button', { 'data-act': 'outSet', title: '着工前の提出・完了の提出など、出す資料を選んで、1つの PDF か zip にする', onclick: () => ctx.out() }, 'まとめて出す') : null,
+  const mainOps = d => [
+    !d.tpl && !d.cur.file ? h('button', { 'data-act': 'docPut', class: 'primary', title: 'この文書のファイルを選んで入れる', onclick: () => putFile(ctx, d) }, 'ファイルを入れる') : d.tpl ? h('button', { 'data-act': 'docEdit', onclick: () => editBody(ctx, d) }, '書く・直す') : h('button', { 'data-act': 'docGet', disabled: !d.cur.file, onclick: () => getFile(d, d.cur) }, '取り出す'),
+    d.tpl ? h('button', { 'data-act': 'docPrint', onclick: once(() => showDoc(ctx, d)) }, '印刷') : null];
+  const moreOps = d => [
+    d.tpl ? h('button', { 'data-act': 'docXlsx', title: 'この資料を Excel にする', onclick: once(() => docXlsx(ctx, d)) }, 'Excel') : null,
+    h('button', { 'data-act': 'docMeta', onclick: () => editMeta(ctx, d) }, '項目'),
+    h('button', { 'data-act': 'docRev', onclick: () => revise(ctx, d) }, '改訂'),
+    h('button', { 'data-act': 'docHist', onclick: () => history(ctx, d) }, '履歴'),
+    h('button', { class: 'danger', 'aria-label': '削除', title: '削除', onclick: () => remove(ctx, d) }, icon('trash'), '削除')];
+  const pick = d => h('input', { type: 'checkbox', 'aria-label': `${d.title || d.no} を選ぶ`, checked: sel.has(d.id), onchange: e => { e.target.checked ? sel.add(d.id) : sel.delete(d.id); } });
+  const origin = d => (d.tpl ? 'このツールで作成' : d.cur.file ? [`${d.cur.file.name}（${kb(d.cur.file.size)}）`, srcLink(d.cur.src)] : waitInfo(ctx, d));
+  const tagOf = d => h('span', { class: 'tag s' + DOC_STATUS.indexOf(d.status) }, d.status);
+  // スマホのカード：1件ずつ。よく使うボタンは出したまま、ほかは「ほかの操作」の中
+  const cards = () => h('div', { class: 'rowcards' }, docs.map(d => h('div', { class: `rowcard${d.status === '廃止' ? ' done' : ''}` }, pick(d), h('div', { class: 'rowface' },
+    h('b', { class: 'nm' }, d.title || '（名称なし）'), h('small', {}, [d.no, d.type, revLabel(d.cur.rev), fmtDate(d.cur.date)].filter(Boolean).join('　')),
+    d.tpl ? null : h('div', { class: 'cap src' }, origin(d)), d.cur.issued ? h('small', {}, `発行 ${fmtDate(d.cur.issued)}`) : null, tagOf(d),
+    h('div', { class: 'rowops' }, mainOps(d), h('details', {}, h('summary', {}, 'ほかの操作'), h('div', { class: 'rowops' }, moreOps(d))))))));
+
+  // 上の操作：よく使うものだけを出して、ほかは「出力」と「…」の中
+  const zu = group === 'zumen', slim = narrow.matches, note = h('p', { class: 'cap' }, zu
+    ? '図面・仕様書のファイル（PDF・Excel・CAD など）を取り込み、番号と版を付けて管理します。直したファイルは「改訂」で入れ替えます（前の版も残ります）。図面そのものの編集は、CAD などで行ってください。'
+    : '施工資料は、型から作って画面で書くか、作ってあるファイルを取り込みます。直すときは「改訂」で版を上げます（前の版も残ります）。');
+  const inbox = zu ? h('button', { 'data-act': 'docInbox', title: 'メール・Teams・Box などにある図面と仕様書を Claude に探してもらい、台帳に入れる', onclick: () => inboxDlg(ctx, 'docs') }, 'メール・Box などから探す') : null;
+  const put = h('button', { 'data-act': 'docIssue', title: 'チェックを付けた文書を発行する（発行の記録と、図書発行通知書を作る）', onclick: () => issue(ctx, group, sel) }, '発行');
+  const more = [zu ? (slim ? inbox : null) : h('button', { 'data-act': 'docRead', title: '会社の様式（Excel など）の中身を読み取って、このツールの資料にする', onclick: () => readNewDlg(ctx, (tpl, body) => addDoc(ctx, tpl, body), d => editBody(ctx, d)) }, '様式を読み込む'), slim ? put : null].filter(Boolean);
+  root.append(...[
+    h('div', { class: `bar docbar${slim ? ' short' : ''}` },
+      zu ? null : h('button', { class: 'primary', 'data-act': 'docTpl', title: '計画書・要領書・報告書・体制台帳などの型から作る', onclick: () => createFromTemplate(ctx) }, '＋ 型から作る'),
+      h('button', { class: zu ? 'primary' : '', 'data-act': 'docImport', onclick: () => importFiles(ctx, group) }, slim ? '取り込む' : 'ファイルを取り込む'),
+      slim ? null : inbox,
       h('div', { class: 'spacer' }),
-      h('button', { 'data-act': 'docZip', title: 'チェックを付けた文書（なければ全部）のファイルを、種別ごとのフォルダに分けて取り出す', onclick: () => exportZip(ctx, group, sel) }, 'ファイルをまとめて取り出す'),
-      h('button', { 'data-act': 'docLedgerXlsx', onclick: once(async () => ctx.xlsx(`${safeName(label)}台帳_${safeName(siteLabel(site))}.xlsx`, await reportWorkbook(ledgerXl(site, group)))) }, '台帳 Excel'),
-      h('button', { 'data-act': 'docLedger', onclick: () => preview(`${label} 台帳`, ledgerHtml(site, group), { landscape: true }) }, '台帳 印刷・PDF')),
-    h('p', { class: 'cap' }, group === 'zumen'
-      ? '図面・仕様書のファイル（PDF・Excel・CAD など）を取り込み、番号と版を付けて管理します。直したファイルは「改訂」で入れ替えます（前の版も残ります）。図面そのものの編集は、CAD などで行ってください。'
-      : '施工資料は、型から作って画面で書くか、作ってあるファイルを取り込みます。直すときは「改訂」で版を上げます（前の版も残ります）。'),
+      slim ? null : put,
+      moreMenu([
+        zu ? null : h('button', { 'data-act': 'outSet', title: '着工前の提出・完了の提出など、出す資料を選んで、1つの PDF か zip にする', onclick: () => ctx.out() }, 'まとめて出す'),
+        h('button', { 'data-act': 'docZip', title: 'チェックを付けた文書（なければ全部）のファイルを、種別ごとのフォルダに分けて取り出す', onclick: () => exportZip(ctx, group, sel) }, 'ファイルをまとめて取り出す'),
+        h('button', { 'data-act': 'docLedger', onclick: () => preview(`${label} 台帳`, ledgerHtml(site, group), { landscape: true }) }, '台帳 印刷・PDF'),
+        h('button', { 'data-act': 'docLedgerXlsx', onclick: once(async () => ctx.xlsx(`${safeName(label)}台帳_${safeName(siteLabel(site))}.xlsx`, await reportWorkbook(ledgerXl(site, group)))) }, '台帳 Excel')], { label: '出力 ▾', name: '出力' }),
+      more.length ? moreMenu([...more, note], { name: `${label}の操作` }) : null),
+    more.length ? null : note,
     h('section', { class: 'card' },
-      docs.length ? h('div', { class: 'scroll' }, h('table', { class: 'edit view docs' },
+      docs.length && narrow.matches ? h('div', { class: 'h3sub' }, cardSwitch(ctx.render)) : null,
+      docs.length && cardsOn() ? cards() : docs.length ? h('div', { class: 'scroll' }, h('table', { class: 'edit view docs' },
         h('thead', {}, h('tr', {},
           h('th', {}, h('input', { type: 'checkbox', 'aria-label': '全部を選ぶ', checked: docs.length > 0 && docs.every(d => sel.has(d.id)), onchange: e => { docs.forEach(d => e.target.checked ? sel.add(d.id) : sel.delete(d.id)); ctx.render(); } })),
           ['番号', '種別', '名称', '版', '日付', '状態', '発行日', '中身', ''].map(x => h('th', {}, x)))),
         h('tbody', {}, docs.map(d => h('tr', { class: d.status === '廃止' ? 'done' : '' },
-          h('td', {}, h('input', { type: 'checkbox', 'aria-label': `${d.title || d.no} を選ぶ`, checked: sel.has(d.id), onchange: e => { e.target.checked ? sel.add(d.id) : sel.delete(d.id); } })),
+          h('td', {}, pick(d)),
           h('td', { class: 'nw' }, d.no), h('td', { class: 'nw' }, d.type), h('td', { class: 'ttl' }, d.title || '（名称なし）'),
           h('td', { class: 'nw' }, revLabel(d.cur.rev)), h('td', { class: 'nw' }, fmtDate(d.cur.date)),
-          h('td', {}, h('span', { class: 'tag s' + DOC_STATUS.indexOf(d.status) }, d.status)), h('td', {}, fmtDate(d.cur.issued)),
-          h('td', { class: 'cap src' }, d.tpl ? 'このツールで作成' : d.cur.file ? [`${d.cur.file.name}（${kb(d.cur.file.size)}）`, srcLink(d.cur.src)] : waitInfo(ctx, d)),
-          h('td', { class: 'ops' },
-            !d.tpl && !d.cur.file ? h('button', { 'data-act': 'docPut', class: 'primary', title: 'この文書のファイルを選んで入れる', onclick: () => putFile(ctx, d) }, 'ファイルを入れる') : d.tpl ? h('button', { 'data-act': 'docEdit', onclick: () => editBody(ctx, d) }, '書く・直す') : h('button', { 'data-act': 'docGet', disabled: !d.cur.file, onclick: () => getFile(d, d.cur) }, '取り出す'),
-            d.tpl ? h('button', { 'data-act': 'docPrint', onclick: once(() => showDoc(ctx, d)) }, '印刷') : null,
-            d.tpl ? h('button', { 'data-act': 'docXlsx', title: 'この資料を Excel にする', onclick: once(() => docXlsx(ctx, d)) }, 'Excel') : null,
-            h('button', { 'data-act': 'docMeta', onclick: () => editMeta(ctx, d) }, '項目'),
-            h('button', { 'data-act': 'docRev', onclick: () => revise(ctx, d) }, '改訂'),
-            h('button', { 'data-act': 'docHist', onclick: () => history(ctx, d) }, '履歴'),
-            h('button', { class: 'danger', 'aria-label': '削除', title: '削除', onclick: () => remove(ctx, d) }, icon('trash'))))))))
+          h('td', {}, tagOf(d)), h('td', {}, fmtDate(d.cur.issued)),
+          h('td', { class: 'cap src' }, origin(d)),
+          h('td', { class: 'ops' }, mainOps(d), moreMenu(moreOps(d), { name: `${d.title || d.no}：ほかの操作` })))))))
         : h('div', { class: 'empty' }, `${label}はまだありません。「ファイルを取り込む」${group === 'shiryo' ? 'か「型から作る」' : ''}で入れてください。`)),
     h('section', { class: 'card' }, h('h3', {}, '発行の記録'),
       issues.length ? h('div', { class: 'scroll' }, h('table', { class: 'edit view' },
@@ -81,7 +99,7 @@ export function renderDocs(root, ctx, group) {
           h('td', { class: 'ops' },
             h('button', { 'data-act': 'issuePrint', onclick: () => preview('図書発行通知書', issueHtml(site, x)) }, '通知書'),
             h('button', { class: 'danger', 'aria-label': 'この記録を削除', title: 'この記録を削除', onclick: async () => { if (await confirmDlg(`発行の記録 ${x.no} を削除します（文書は消えません）。`, '削除する', true)) { site.issues = site.issues.filter(y => y.id !== x.id); ctx.save(); ctx.render(); } } }, icon('trash'))))))))
-        : h('div', { class: 'empty' }, '発行の記録はまだありません。文書にチェックを付けて「発行」を押すと、記録と通知書ができます。')));
+        : h('div', { class: 'empty' }, '発行の記録はまだありません。文書にチェックを付けて「発行」を押すと、記録と通知書ができます。'))].filter(Boolean));
 }
 
 // ファイル待ち（台帳に名前だけ入っている）の文書：待っているファイルの名前と、置いてある所

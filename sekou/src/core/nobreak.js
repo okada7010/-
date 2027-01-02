@@ -1,5 +1,6 @@
 // 印刷物の折り返し：日付・時刻・数量などの「ひとまとまり」を、行の途中で切らない
 //   例：「12/21（月）」「2026年12月26日」「9:00〜17:30」「第2版」「5名」は、入りきらなければ、まとまりごと次の行へ送る
+//   期間（「2026年12月26日 〜 2027年01月04日」）も、ひとまとまり。欄より長い日付・期間は、字を小さくして1行に収める（report.js の fitTables）
 //   帳票の HTML の「文字の部分」だけを <nobr> で囲む（タグの中・文字参照・印の絵には手を入れない。文字そのものは変えない）
 
 const YOUBI = '(?:（[月火水木金土日祝]）|\\([月火水木金土日祝]\\))';
@@ -16,7 +17,6 @@ const OPEN = '[（「『【〔［〈《(\\[]*', CLOSE = '[）」』】〕］〉�
 const TOKEN = new RegExp(`(${OPEN})(?:(${WHEN})(?:( ?[〜～~－-] ?)(${WHEN}))?|\\d{4}年\\d{1,2}月|${CODE}|${NUM})(${CLOSE})`, 'g');
 const PART = /(<svg[\s\S]*?<\/svg>|<style[\s\S]*?<\/style>|<nobr>[\s\S]*?<\/nobr>|<[^>]+>|&[#\w]+;)/;                      // タグ・文字参照・印の絵、もう囲んである語（そのまま残す所）
 const LONG = /[!-~]{25,}/g;                                                                        // 長い英数字（URL・ファイル名など）
-const RANGE_MAX = 14;                                                                              // これより長い範囲は、「〜」のあとで分けてよい
 
 const CODE_MAX = 20;                                                                               // これより長い番号は、囲まない（欄をはみ出さないように）
 const wide = s => /[^\x00-\x7f]/.test(s) || (s.includes('-') && s.length <= CODE_MAX);   // 半角の英数字・記号だけなら、「-」のあと以外では、もともと折り返さない
@@ -25,11 +25,25 @@ const nb = s => (wide(s) ? `<nobr>${s}</nobr>` : s);
 function text(t) {
   return t
     .replace(LONG, m => m.replace(/(.{16})(?=.)/g, '$1<wbr>'))
-    .replace(TOKEN, (m, open, a, sep, b, close) => {
-      if (!sep || m.length <= RANGE_MAX) return nb(m);
-      const s1 = sep.replace(/ $/, '');                     // 長い範囲：「〜」は前の側に付けて、そのあとで分ける
-      return `<nobr>${open}${a}${s1}</nobr>${sep.slice(s1.length)}${nb(b + close)}`;
-    });
+    .replace(TOKEN, (m, _open, when) => (when ? `<nobr>${m}</nobr>` : nb(m)));   // 日付・時刻は、「12/20」だけでも囲む（狭い欄では「/」のあとで切れる）
+}
+
+// 日付・時刻と、その期間（「2026年12月26日 〜 2027年01月04日」）。どの欄でも、途中で行を分けない
+const TERM = new RegExp(`(${WHEN})(?:([ 　]*[〜～~－-][ 　]*)(${WHEN}))?`);
+// まとまり全体が日付・期間なら、分けてよい所の前と後ろ（期間でなければ1つだけ）。日付・期間でなければ null
+export function termParts(t) {
+  const m = String(t).match(TERM);
+  return !m ? null : m[2] ? [t.slice(0, m.index + m[1].length + m[2].trimEnd().length), t.slice(m.index + m[1].length + m[2].length)] : [t];
+}
+// 文の中の日付・期間の場所 [始まり, 終わり]（字の番号）。fits：その語が、1行に入るか。入らない期間は、前と後ろの日付に分ける
+export function termSpans(text, fits = () => true) {
+  const out = [], all = new RegExp(TERM, 'g');
+  for (const m of String(text).matchAll(all)) {
+    const b = m.index + m[0].length;
+    if (!m[2] || fits(m[0])) out.push([m.index, b]);
+    else out.push([m.index, m.index + m[1].length + m[2].length], [b - m[3].length, b]);
+  }
+  return out;
 }
 
 export function keepWhole(html) {

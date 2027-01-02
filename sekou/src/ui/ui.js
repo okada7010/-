@@ -89,12 +89,12 @@ export function formGrid(defs, obj, onChange) {
   return h('div', { class: 'form' }, defs.map(d => { const el = field(d, obj, onChange); if (d.cls) el.classList.add(d.cls); return el; }));
 }
 
-// 進みの帯。set(0〜1)
+// 進みの帯。帯の先に、% が付いていく。set(0〜1)
 export function progBar() {
-  const fill = h('span', {}), el = h('div', { class: 'meter steps', role: 'progressbar', 'aria-valuemin': 0, 'aria-valuemax': 100, 'aria-label': '進み' }, fill);
-  const set = k => { const v = Math.round(Math.min(1, Math.max(0, +k || 0)) * 100); fill.style.width = `${v}%`; el.setAttribute('aria-valuenow', v); };
+  const fill = h('span', {}), tip = h('b', { 'aria-hidden': 'true' }), bar = h('div', { class: 'meter steps', role: 'progressbar', 'aria-valuemin': 0, 'aria-valuemax': 100, 'aria-label': '進み' }, fill);
+  const set = k => { const v = Math.round(Math.min(1, Math.max(0, +k || 0)) * 100); fill.style.width = `${v}%`; tip.textContent = `${v}%`; tip.style.left = `${v}%`; tip.style.translate = `${-v}%`; bar.setAttribute('aria-valuenow', v); };
   set(0);
-  return { el, set };
+  return { el: h('div', { class: 'ride' }, tip, bar), set };
 }
 
 // 縦に送られる、いちばん近い入れ物（無ければ、画面全体）
@@ -103,22 +103,119 @@ function scrollBox(el) {
   return document.scrollingElement;
 }
 
+export const narrow = matchMedia('(max-width: 760px)');   // スマホの幅
+
+// 「…」：たまに使う操作を入れておく所。押すと、すぐ下に（スマホでは、画面の下から）出る。外を押すか Esc で閉じる
+let moreNo = 0;
+export function moreMenu(items, { label = '…', name = 'ほかの操作', cls = '' } = {}) {
+  const pop = h('div', { id: `more${++moreNo}`, class: `morepop ${cls}`, popover: 'auto', tabindex: -1, role: 'group', 'aria-label': name });
+  const hide = () => pop.hidePopover?.();
+  if (narrow.matches) pop.append(h('div', { class: 'morehead' }, h('b', {}, name), h('button', { 'aria-label': `${name}を閉じる`, onclick: hide }, '閉じる')));
+  pop.append(...[items].flat(Infinity).filter(Boolean));
+  const btn = h('button', { class: 'morebtn', 'aria-label': label === '…' ? name : null, title: label === '…' ? name : null, 'aria-expanded': 'false', popovertarget: pop.id }, label);
+  pop.owner = btn;   // 「済んだ」「途中」の印は、閉じたあとも見える、こちらのボタンに出す（micro.js）
+  const place = () => {
+    const z = pop.currentCSSZoom || 1, b = btn.getBoundingClientRect(), w = pop.offsetWidth * z, t = pop.offsetHeight * z, down = b.bottom + 6;
+    pop.style.left = `${Math.max(8, Math.min(b.right, innerWidth - 8) - w) / z}px`;
+    pop.style.top = `${(down + t <= innerHeight - 8 ? down : Math.max(8, b.top - 6 - t)) / z}px`;
+  };
+  const scrolled = e => { if (!pop.contains(e.target)) hide(); };
+  pop.addEventListener('beforetoggle', e => { if (e.newState === 'open') pop.classList.remove('placed'); });
+  pop.addEventListener('toggle', e => {
+    const open = e.newState === 'open';
+    btn.setAttribute('aria-expanded', open ? 'true' : 'false');
+    document[open ? 'addEventListener' : 'removeEventListener']('scroll', scrolled, true);
+    if (!open) { if (document.activeElement === document.body) btn.focus({ preventScroll: true }); return; }
+    if (narrow.matches) pop.focus({ preventScroll: true }); else { place(); pop.classList.add('placed'); pop.querySelector('button:not(:disabled)')?.focus({ preventScroll: true }); }
+  });
+  // 中のボタンを押したら、先に閉じてから、その操作をする（開いた画面を閉じたとき、「…」に戻れるように）
+  pop.addEventListener('click', e => { if (e.target.closest('button')) hide(); }, true);
+  pop.addEventListener('keydown', e => {
+    const d = { ArrowDown: 1, ArrowUp: -1 }[e.key], bs = [...pop.querySelectorAll('button:not(:disabled)')];
+    if (!d || e.target.matches('input, select, textarea')) return;
+    e.preventDefault(); bs[(bs.indexOf(document.activeElement) + d + bs.length) % bs.length]?.focus();
+  });
+  return h('span', { class: 'more' }, btn, pop);
+}
+
+// せまい画面（スマホ）で、操作の行を短くする。keep：出したままにする物（探し方 → 短い名前）。ほかは「…」の中。extra：いっしょに入れる物
+export function foldBar(bar, keep, { name, extra = [], drop = '' } = {}) {
+  if (!narrow.matches) return bar;
+  const stay = Object.entries(keep).map(([q, short]) => {
+    const el = bar.querySelector(q);
+    if (el && short) { el.setAttribute('aria-label', el.textContent); el.textContent = short; }
+    return el;
+  }).filter(Boolean);
+  for (const el of stay) el.remove();
+  for (const el of bar.querySelectorAll(`.spacer${drop && `, ${drop}`}`)) el.remove();
+  bar.classList.add('short');
+  bar.replaceChildren(...stay, moreMenu([...bar.childNodes, extra], { name }));
+  return bar;
+}
+
 // 編集できる表。cols: [{k,label,type,w,opts}]　rows は配列そのものを書き換える。
 // 列に calc: 行 => 文字 か {text, warn} を付けると、入力欄の代わりに、その行から計算した値を見せる（同じ行を直すたびに計算し直す）
 // tail：{ head(), cell(行) }。操作のボタンの右に、その行から描く欄（ガントチャートの棒など）を足す。root.redrawTail() で描き直す
 // 列に stick: true を付けると、横に送っても、その列は左に残る
 // onChange(kind)：kind は 'cell'（文字の変更）か 'rows'（行の追加・削除・並べ替え）
 // drag：行の左端の印をつかんで、行を並べ替えられるようにする。並べ替える直前に呼ぶ関数を渡す
-export function tableEdit({ cols, rows, onChange, newRow, filter, rowClass, addLabel = '行を追加', actions, empty = '行がありません。', tail, drag }) {
+// せまい画面（スマホ）では、表の代わりに、1件ずつのカードで見せる。表に戻したら、覚えておく
+const CARD_KEY = 'sekou.asTable';
+let asTable = false;
+try { asTable = localStorage.getItem(CARD_KEY) === '1'; } catch { /* 使えない設定のブラウザ */ }
+export const cardsOn = () => narrow.matches && !asTable;
+export const cardSwitch = redraw => (!narrow.matches ? null : h('button', { class: 'cardsw', 'data-act': 'cardSw', onclick: () => {
+  asTable = !asTable;
+  try { localStorage.setItem(CARD_KEY, asTable ? '1' : ''); } catch { /* 覚えられなくても切り替える */ }
+  redraw();
+} }, asTable ? 'カードで見る' : '表で見る'));
+
+// card：せまい画面での見せ方。{ face: 行 => カードの中身, title: 行 => 名前, lead: (行, 描き直す) => 左に置く物, cols: 書く欄 }
+export function tableEdit({ cols, rows, onChange, newRow, filter, rowClass, addLabel = '行を追加', actions, empty = '行がありません。', tail, drag, card }) {
   const root = h('div', { class: 'tedit' });
   let allCalcs = [];
   let tails = [];   // 右に足した欄：[td, 行]（見出しは、行が null）
   const fire = kind => onChange && onChange(kind);
   let trs = new Map();   // 行（データ）→ 画面の行
   const slide = (fn, focusRow) => { const was = topsOf(trs); fn(); draw(focusRow); glide(was, trs); };   // 行の場所が変わる操作：前の場所から滑らせる
+  let faces = [];   // カードの中身：[ボタン, 行]
+  const drawFaces = () => { for (const [b, r] of faces) { clear(b).append(...[card.face(r)].flat().filter(Boolean)); b.parentElement.className = `rowcard ${rowClass ? rowClass(r) : ''}`; } };
+  const visible = () => rows.filter(r => !filter || added.has(r) || filter(r));
+  function drawCards(focusRow) {
+    faces = []; trs = new Map();
+    root.append(h('div', { class: 'rowcards' }, visible().map(r => {
+      const b = h('button', { class: 'rowface', onclick: () => editRow(r) }), el = h('div', { class: 'rowcard' }, card.lead?.(r, () => slide(() => {})), b);
+      faces.push([b, r]); trs.set(r, el);
+      return el;
+    })));
+    drawFaces();
+    if (focusRow) trs.get(focusRow)?.querySelector('.rowface').focus();
+  }
+  // カードを押したとき：その行の欄を、全部出して書く
+  function editRow(r, title) {
+    const defs = card.cols || cols.filter(c => !c.calc), els = () => [...grid.children].map(f => f.querySelector('input, select, textarea'));
+    const grid = formGrid(defs, r, () => {
+      fire('cell');
+      els().forEach((e, n) => { const v = String(r[defs[n].k] ?? ''); if (e !== document.activeElement && e.value !== v) e.value = v; });   // ほかの欄が、つられて変わったとき（完了日など）
+    });
+    const move = d => { const list = visible(), o = list[list.indexOf(r) + d]; if (o) { const a = rows.indexOf(r), b = rows.indexOf(o); slide(() => { [rows[a], rows[b]] = [rows[b], rows[a]]; }); fire('rows'); } else toast(d < 0 ? 'いちばん上です。' : 'いちばん下です。'); return false; };
+    let gone = false;
+    dialog({
+      title: title || card.title(r) || '（名前なし）', body: grid, quiet: !title, onClose: () => draw(gone ? null : r),
+      buttons: [{ label: '削除', danger: true, onClick: () => { gone = true; slide(() => rows.splice(rows.indexOf(r), 1)); fire('rows'); toast('削除しました。上の「元に戻す」で戻せます。'); } },
+        { label: '上へ', onClick: () => move(-1) }, { label: '下へ', onClick: () => move(1) }, { label: '閉じる', primary: true }]
+    });
+  }
   const added = new WeakSet(); // この画面で足した行は、絞り込みに合わなくても見せる（足した行が隠れて、別の行に入力してしまうのを防ぐ）
   function draw(focusRow) {
-    clear(root);
+    clear(root); faces = [];
+    if (card && cardsOn()) {
+      tails = []; allCalcs = [];
+      drawCards(focusRow);
+      if (!visible().length) root.append(h('div', { class: 'empty' }, rows.length ? '条件に合うものがありません。' : empty));
+      if (newRow) root.append(h('div', { class: 'rowadd' }, h('button', { onclick: () => { const r = newRow(); slide(() => { added.add(r); rows.push(r); }); fire('rows'); editRow(r, addLabel); } }, '＋ ' + addLabel)));
+      return;
+    }
     const shown = rows.map((r, i) => [r, i]).filter(([r]) => !filter || added.has(r) || filter(r));
     const swap = (a, b) => { slide(() => { [rows[a], rows[b]] = [rows[b], rows[a]]; }); fire('rows'); };
     trs = new Map();
@@ -166,7 +263,7 @@ export function tableEdit({ cols, rows, onChange, newRow, filter, rowClass, addL
     };
     // 見出し。grp（組の名前）のある列は、上に組の見出しを付けて2段にする
     const two = cols.some(c => c.grp), span = two ? { rowspan: 2 } : {};
-    const th = (c, more) => h('th', { ...more, class: [c.stick && 'stick', c.gcls].filter(Boolean).join(' '), style: c.w ? { minWidth: c.w + 'px' } : null }, c.head || c.label);
+    const th = (c, more) => h('th', { ...more, class: [c.stick && 'stick', c.gcls, c.fold && 'fold'].filter(Boolean).join(' '), style: c.w ? { minWidth: c.w + 'px' } : null }, c.head || c.label);
     const heads = [drag ? h('th', { ...span, class: 'grip', 'aria-label': '並べ替え' }) : null, cols.map((c, n) => (!c.grp ? th(c, span) : cols[n - 1]?.grp === c.grp ? null : h('th', { class: `gh ${c.gcls || ''}`, colspan: cols.filter(x => x.grp === c.grp).length }, c.grp.split(/(?=（)/).map((x, i) => [i ? h('wbr') : null, x])))), h('th', { ...span, class: 'ops' }, ''), tailCell('th', null)];
     if (two && tail) tails[0][0].rowSpan = 2;
     const table = h('table', { class: 'edit' },
@@ -184,7 +281,7 @@ export function tableEdit({ cols, rows, onChange, newRow, filter, rowClass, addL
               show(); calcs.push(show); allCalcs.push(show);
               return td;
             }
-            return h('td', { class: c.stick ? 'stick' : '' }, control({ ...c, aria: c.label }, r[c.k], v => { r[c.k] = v; if (rowClass) tr.className = rowClass(r); for (const f of calcs) f(); fire('cell'); }));
+            return h('td', { class: c.stick ? 'stick' : c.fold ? 'fold' : '' }, control({ ...c, aria: c.label }, r[c.k], v => { r[c.k] = v; if (rowClass) tr.className = rowClass(r); for (const f of calcs) f(); fire('cell'); }));
           }),
           h('td', { class: 'ops' },
             actions ? actions(r, i) : null,
@@ -205,7 +302,7 @@ export function tableEdit({ cols, rows, onChange, newRow, filter, rowClass, addL
   function drawTail() { for (const [el, r] of tails) clear(el).append(...[r ? tail.cell(r) : tail.head()].filter(Boolean)); }
   draw();
   root.redraw = () => draw();
-  root.redrawTail = () => { for (const f of allCalcs) f(); drawTail(); };
+  root.redrawTail = () => { for (const f of allCalcs) f(); drawTail(); drawFaces(); };
   return root;
 }
 
@@ -217,13 +314,14 @@ function shield() {
   for (const el of document.body.children) el.inert = !!top && el !== top && el.id !== 'toasts';
 }
 // closable: false … 処理の途中の表示。×・Esc では閉じない（呼んだ側が close() で閉じる）
-export function dialog({ title, body, buttons = [{ label: '閉じる' }], wide, closable = true }) {
+export function dialog({ title, body, buttons = [{ label: '閉じる' }], wide, closable = true, onClose, quiet }) {
   const prev = document.activeElement;
   const close = () => {
     wrap.remove(); document.removeEventListener('keydown', onKey, true);
     const i = openDialogs.indexOf(wrap); if (i >= 0) openDialogs.splice(i, 1);
     shield();
     prev?.focus?.();
+    onClose?.();
   };
   const onKey = e => { if (e.key === 'Escape' && openDialogs[openDialogs.length - 1] === wrap) { e.stopPropagation(); if (closable) close(); } };
   let busy = false; // 処理の途中でもう一度押されても、二重に実行しない
@@ -245,7 +343,8 @@ export function dialog({ title, body, buttons = [{ label: '閉じる' }], wide, 
   document.body.append(wrap);
   openDialogs.push(wrap); shield();
   document.addEventListener('keydown', onKey, true);
-  (dlg.querySelector('.body input, .body textarea, .body select') || foot.querySelector('button.primary') || foot.querySelector('button'))?.focus();
+  // quiet：欄を選ばずに開く（スマホで、見るだけのときにキーボードが出て、画面が隠れないように）
+  if (quiet) { dlg.tabIndex = -1; dlg.focus(); } else (dlg.querySelector('.body input, .body textarea, .body select') || foot.querySelector('button.primary') || foot.querySelector('button'))?.focus();
   return { close, el: dlg };
 }
 
@@ -267,10 +366,14 @@ export function toast(msg, kind, action) {
   if (!box) { box = h('div', { id: 'toasts', 'aria-live': 'polite' }); document.body.append(box); }
   const k = toastMark(msg, kind), mark = icon(k === 'err' ? 'alert' : 'note', `tm-${k}`);
   if (k === 'ok') mark.innerHTML = checkSvg;
-  const t = h('div', { class: 'toast' + (kind === 'err' ? ' err' : '') }, mark, h('span', {}, msg), action ? h('button', { onclick: () => { t.remove(); action.onClick(); } }, action.label) : null);
+  const ms = kind === 'err' || action ? 8000 : 3500;
+  // 「元に戻す」などが付いた知らせ：消えるまでの秒を、輪で見せる
+  const left = action ? h('span', { class: 'left', 'aria-hidden': 'true', 'data-n': ms / 1000 }) : null;
+  if (left) { left.innerHTML = '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><circle class="go" cx="12" cy="12" r="10" pathLength="1"/></svg>'; const tick = setInterval(() => { if (!left.isConnected || --left.dataset.n <= 1) clearInterval(tick); }, 1000); }
+  const t = h('div', { class: 'toast' + (kind === 'err' ? ' err' : '') }, mark, h('span', {}, msg), action ? h('button', { onclick: () => { t.remove(); action.onClick(); } }, action.label) : null, left);
   box.append(t);
   while (box.children.length > 3) box.firstChild.remove();
-  setTimeout(() => leave(t), kind === 'err' || action ? 8000 : 3500);
+  setTimeout(() => leave(t), ms);
 }
 
 export function download(name, data, mime = 'application/octet-stream') {

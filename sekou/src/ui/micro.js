@@ -29,6 +29,7 @@ export function pressed() {
 }
 export function markDone(b = pressed()) {
   if (b && !b.isConnected && b.dataset.act) b = document.querySelector(`[data-act="${CSS.escape(b.dataset.act)}"]`);   // 画面を描き直した
+  b = b?.closest?.('.morepop')?.owner || b;   // 「…」の中のボタンは、もう閉じて見えない
   if (!b?.isConnected) return;
   b.querySelector('.okmark')?.remove();
   const m = el('okmark'); m.innerHTML = CHECK; b.append(m);
@@ -38,6 +39,7 @@ export function markDone(b = pressed()) {
 // 途中の印：時間のかかるボタンに、点を3つ重ねる（すぐ終わるときは、出ない）
 export function markBusy(b) {
   if (b?.tagName !== 'BUTTON') return () => {};
+  b = b.closest('.morepop')?.owner || b;
   running.add(b);
   const t = setTimeout(() => { const m = el('dots3'); m.innerHTML = '<i></i><i></i><i></i>'; b.append(m); b.setAttribute('aria-busy', 'true'); }, 180);
   return () => { running.delete(b); clearTimeout(t); b.removeAttribute('aria-busy'); b.querySelector('.dots3')?.remove(); };

@@ -5,22 +5,10 @@ export const still = () => !document.documentElement.animate || document.documen
 const shown = el => { const r = el.getBoundingClientRect(); return r.width > 0 && r.top < innerHeight && r.bottom > 0; };   // 画面の外の物は、動かさない
 const go = (el, frames, delay, duration) => el.animate(frames, { delay, duration, easing: EASE, fill: 'backwards' });
 
-// 「8日」「16%」「2／11件」の、はじめの数を 0 から数え上げる。終わりの文字は、もとの文字そのもの
-function countUp(el, delay, duration) {
-  const node = el.firstChild, end = node?.nodeType === 3 && el.childNodes.length === 1 ? node.data : '', m = /^(\d{1,4})((?:%|日|件|人|h|／\d+件).*)?$/.exec(end);
-  if (!m || +m[1] < 2) return;
-  const t0 = performance.now() + delay;
-  const step = now => {
-    if (!el.isConnected || el.firstChild !== node) return;                     // 描き直された
-    const t = Math.min(1, Math.max(0, (now - t0) / duration));
-    node.data = t < 1 ? Math.round(+m[1] * (1 - (1 - t) ** 3)) + (m[2] || '') : end;
-    if (t < 1) requestAnimationFrame(step);
-  };
-  requestAnimationFrame(step);
-}
-
+// 枠が出る時刻を返す（中の数は、そのあとに回す。ui/num.js）
 export function enter(root) {
-  if (still()) return;
+  const when = new Map();
+  if (still()) return () => 0;
   const blocks = [...root.querySelectorAll('.welcome, .hero, .card, #schedKpi, .seg, .bar')].filter(el => shown(el) && !el.parentElement.closest('.welcome, .hero, .card'));
   blocks.forEach((el, i) => {
     const at = Math.min(i, 7) * 65;
@@ -29,8 +17,9 @@ export function enter(root) {
       .forEach((r, k) => go(r, [{ opacity: 0 }, { opacity: 1 }], at + 120 + k * 18, 260));
     [...el.querySelectorAll('.pfill, .gbars .bp:not(.mile), .gbars .ba:not(.mile), .gc.past, .gc.now')].filter(shown)
       .forEach((b, k) => go(b, [{ scale: '0 1', transformOrigin: '0 50%' }, { scale: '1 1', transformOrigin: '0 50%' }], at + 200 + Math.min(k, 24) * 20, 460));
-    for (const b of el.querySelectorAll('.hstat > b, .kpi b, .stat b')) if (shown(b)) countUp(b, at + 120, 650);
+    when.set(el, at);
   });
+  return el => { for (let p = el; p; p = p.parentElement) if (when.has(p)) return when.get(p) + 300; return 0; };
 }
 
 // 左のメニュー：選んだ項目の白い札が、前の項目の所から動いてくる

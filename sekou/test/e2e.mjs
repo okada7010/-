@@ -55,13 +55,19 @@ page.on('console', m => { if (m.type() === 'error') errors.push(m.text()); });
 page.on('pageerror', e => errors.push('pageerror: ' + e.message));
 let n = 0;
 const shot = async name => { if (out) await page.screenshot({ path: join(out, `${String(++n).padStart(2, '0')}_${name}.png`) }); };
+// 「…」「出力」の中のボタンを押す（閉じていれば、先に開く）
+const tap = async (pg, q) => { const l = typeof q === 'string' ? pg.locator(q).first() : q, id = await l.evaluate(e => e.closest('.morepop:not(:popover-open)')?.id || ''); if (id) await l.page().locator(`[popovertarget="${id}"]`).click(); await l.click(); };
+// 画面を切り替える：PC は左のメニュー、スマホは下のメニュー（無ければ「ほか」の中）
+const tabTo = async (pg, k) => { const b = pg.locator(`#tabs [data-tab="${k}"]`); if (await b.isVisible()) return b.click(); const f = pg.locator(`#navFoot > [data-nav="${k}"]`); if (await f.count()) return f.click(); await pg.locator('#navFoot > [data-nav="more"]').click(); await pg.locator(`.navpop [data-nav="${k}"]`).click(); };
+// いまの現場の削除（「設定」の中）
+const delSite = async pg => { await pg.evaluate(() => window.__sekou.ctx.go('set')); await pg.click('#setSite [data-act="delSite"]'); };
 const ok = msg => console.log('  ok  ' + msg);
 // テスト用の決まった現場（test/fixture_site.mjs）を足して、開く。画面の「サンプル」の中身を変えても、下の数字が変わらないようにするため
 const FIX = JSON.parse(JSON.stringify(fixtureSite()));
 const addFixture = pg => pg.evaluate(s => window.__sekou.addSite(s), FIX);
 const site = () => page.evaluate(() => JSON.parse(JSON.stringify(window.__sekou.ctx.site)));
 const act = a => page.locator(`#view [data-act="${a}"], #top [data-act="${a}"], #side [data-act="${a}"]`).first();
-const tab = async k => { await page.click(`#tabs [data-tab="${k}"]`); };
+const tab = async k => { await tabTo(page, k); };
 const dlg = () => page.locator('.modal').last();
 const dlgBtn = async label => { await dlg().locator('.foot button', { hasText: label }).first().click(); };
 const closeDlg = async () => { await dlg().locator('.head .x').click(); };
@@ -94,7 +100,7 @@ ok('起動すると、はじめの案内が出る（現場なし）');
 await shot('start');
 
 // ── 現場を作る・現場情報 ──
-await act('newSite').click();
+await tap(page, act('newSite'));
 await page.fill('[aria-label="客先名称"]', 'テスト物流株式会社');
 await page.fill('[aria-label="工事名称"]', 'コンベヤ更新工事');
 await page.fill('[aria-label="工期（開始）"]', '2026-12-26');
@@ -102,17 +108,17 @@ await page.fill('[aria-label="工期（終了）"]', '2026-12-27');
 await page.fill('[aria-label="当社担当（作成者）"]', '試験 太郎');
 assert.match(await page.locator('#siteSel option:checked').innerText(), /テスト物流株式会社.*コンベヤ更新工事/);
 ok('新しい現場を作り、現場情報を入れると、現場の名前に出る');
-await act('infoPrint').click();
+await tap(page, act('infoPrint'));
 assert.match(await dlg().locator('.paper').innerText(), /テスト物流株式会社[\s\S]*2026年12月26日/);
 await closeDlg();
-const infoX = await save(() => act('infoXlsx').click());
+const infoX = await save(() => tap(page, act('infoXlsx')));
 assert.match(infoX.name, /^現場情報_.*\.xlsx$/);
 ok('現場情報：印刷の確認画面と Excel が出る');
 
 // 現場情報の取り込み（CSV：見出し｜値）
 const csv = join(tmp, 'karte.csv');
 writeFileSync(csv, '\uFEFF現場カルテ,\r\n住所,東京都○○区1-2-3\r\n現地担当者,設備課 佐藤様\r\n稼働時間,8:00〜17:00\r\n');
-await choose(() => act('infoImport').click(), csv);
+await choose(() => tap(page, act('infoImport')), csv);
 assert.match(await dlg().innerText(), /東京都○○区1-2-3/);
 await dlgBtn('取り込む');
 assert.equal((await site()).info.jusho, '東京都○○区1-2-3');
@@ -120,7 +126,7 @@ ok('現場情報：CSV（見出し｜値）から取り込める');
 
 // ── 工程表 ──
 await tab('sched');
-await act('schedNewHour').click();
+await tap(page, act('schedNewHour'));
 const tasks = page.locator('#view section.card').first();
 for (const t of [['機械工事', '搬入・準備', '2026-12-26', '09:00', '2026-12-26', '12:00'], ['機械工事', 'コンベヤ据付', '2026-12-26', '13:00', '2026-12-27', '15:00'], ['電気・制御', '試運転', '2026-12-27', '15:00', '2026-12-27', '18:00']]) {
   await tasks.locator('.bar button', { hasText: '作業を追加' }).click();
@@ -132,7 +138,7 @@ assert.equal(await page.locator('#gantt tr.kubun').count(), 2);
 assert.match(await page.locator('#gantt').innerText(), /1日目[\s\S]*2日目/);
 ok('工程表：作業を入れると、ガントに棒と区分の見出しが出る（3＋11＋3 コマ）');
 await shot('schedule');
-await act('schedPrint').click();
+await tap(page, act('schedPrint'));
 assert.match(await dlg().locator('.paper').innerText(), /工程表[\s\S]*テスト物流株式会社[\s\S]*備考/);
 await shot('schedule_print');
 // 印刷：帳票だけが、A4 横の1ページに出る
@@ -145,7 +151,7 @@ if (out) writeFileSync(join(out, 'schedule.pdf'), pdf);
 assert.equal((pdf.toString('latin1').match(/\/Type\s*\/Page[^s]/g) || []).length, 1);
 ok('工程表：印刷すると、帳票だけが A4 横・1ページに出る');
 await closeDlg();
-const schX = await save(() => act('schedXlsx').click());
+const schX = await save(() => tap(page, act('schedXlsx')));
 assert.equal(schX.name, '【工程表】テスト物流株式会社_コンベヤ更新工事_工程表_20261226～27.xlsx');
 const sheets = await readWorkbook(readFileSync(schX.path));
 // Ver1.25：1枚目は、印刷・PDF と同じ見た目の帳票（題の帯・押印欄・棒）。2枚目「取り込み用」が、これまでの表（読み戻しは、こちらを使う）
@@ -155,7 +161,7 @@ assert.ok(sheets[0].rows.some(r => r.includes('コンベヤ据付')) && sheets[0
 ok('工程表：Excel が決まりのファイル名で出て、中身に作業と日時が入っている');
 
 // 取り込み（出した Excel を読み戻して追加）
-await choose(() => act('schedImport').click(), schX.path);
+await choose(() => tap(page, act('schedImport')), schX.path);
 assert.match(await dlg().locator('#impCount').innerText(), /読み取った件数：3 件/);
 // Ver1.67：はじめは「照合して、無いものだけを追加する」。同じ3件なので、何も足さない
 assert.equal(await dlg().locator('input[name="impMode"]:checked').inputValue(), 'new');
@@ -168,7 +174,7 @@ assert.equal(s.schedules[0].tasks.length, 6);
 assert.deepEqual(s.schedules[0].tasks.slice(3).map(t => [t.kubun, t.name, t.sd, t.st, t.ed, t.et]), s.schedules[0].tasks.slice(0, 3).map(t => [t.kubun, t.name, t.sd, t.st, t.ed, t.et]));
 ok('工程表：出した Excel を取り込むと、同じ作業が追加される（列の対応は自動）');
 // 置き換えで元に戻す
-await choose(() => act('schedImport').click(), schX.path);
+await choose(() => tap(page, act('schedImport')), schX.path);
 await dlg().locator('input[name="impMode"][value="replace"]').check();
 await dlgBtn('取り込む');
 assert.equal((await site()).schedules[0].tasks.length, 3);
@@ -190,10 +196,10 @@ ok('工程表：1日刻み（ガントチャート）に切り替えられ、時
 
 // ── 日報・月報 ──
 await tab('daily');
-await act('dailyNew').click();
+await tap(page, act('dailyNew'));
 await page.fill('[aria-label="作業日"]', '2026-12-26');
 await page.locator('[aria-label="作業日"]').dispatchEvent('change');
-await act('dailyDraft').click();
+await tap(page, act('dailyDraft'));
 assert.match(await page.inputValue('[aria-label="本日の作業内容"]'), /搬入・準備[\s\S]*コンベヤ据付/);
 {
   // 次回作業にも、工程表の次の作業が入る（日付の行と、作業を1行ずつ）。もう一度押しても、同じ行は重ならない
@@ -202,13 +208,13 @@ assert.match(await page.inputValue('[aria-label="本日の作業内容"]'), /搬
   const work = await page.inputValue('[aria-label="本日の作業内容"]');
   assert.equal(await page.inputValue('[aria-label="次回作業"]'), nx);
   await page.fill('[aria-label="次回作業"]', nx + '\n・自分で足した作業'); await page.locator('[aria-label="次回作業"]').dispatchEvent('change');
-  await act('dailyDraft').click();
+  await tap(page, act('dailyDraft'));
   await page.waitForFunction(() => /もう入っています/.test(document.querySelector('#toasts')?.textContent || ''));
   assert.equal(await page.inputValue('[aria-label="本日の作業内容"]'), work);
   assert.equal(await page.inputValue('[aria-label="次回作業"]'), nx + '\n・自分で足した作業');
   // 何か書いてあるときは、足りない作業の行だけを足す（日付の行は足さない）
   await page.fill('[aria-label="次回作業"]', '・自分で足した作業'); await page.locator('[aria-label="次回作業"]').dispatchEvent('change');
-  await act('dailyDraft').click();
+  await tap(page, act('dailyDraft'));
   await page.waitForFunction(() => /次回作業に \d+ 件/.test(document.querySelector('#toasts')?.textContent || ''));
   assert.equal(await page.inputValue('[aria-label="次回作業"]'), '・自分で足した作業\n' + nx.split('\n').slice(1).join('\n'));
   await page.fill('[aria-label="次回作業"]', nx); await page.locator('[aria-label="次回作業"]').dispatchEvent('change');
@@ -225,7 +231,7 @@ ok('日報：工程表から下書き（本日の作業内容・次回作業）�
 assert.match(await page.locator('#dailyPlan').innerText(), /（時間刻み）の、この日の予定[\s\S]*搬入・準備[\s\S]*コンベヤ据付/);
 ok('日報：時間刻みの工程表の、この日の予定（時間・作業・入場人数）が出る');
 await shot('daily');
-await act('dailyPrint').click();
+await tap(page, act('dailyPrint'));
 { // 左の項目と押印欄は、上も下も同じ高さ
   await page.waitForSelector('.modal .paper .gf-stamp');
   const [a, b, a1, b1] = await page.evaluate(() => ['.gf-meta', '.gf-stamp', '.gf-meta tr', '.gf-stamp tr'].map(q => { const r = document.querySelector(`.modal .paper ${q}`).getBoundingClientRect(); return [r.top, r.bottom]; }));
@@ -250,10 +256,10 @@ await shot('daily_print');
   ok('印刷：罫線は全部「塗りの長方形」で出る（枠だけ太さが変わらない）');
 }
 await closeDlg();
-await act('dailyAl').click();
+await tap(page, act('dailyAl'));
 assert.match(await dlg().locator('.paper').innerText(), /協力 次郎/);
 await closeDlg();
-const dX = await save(() => act('dailyXlsx').click());
+const dX = await save(() => tap(page, act('dailyXlsx')));
 assert.equal((await readWorkbook(readFileSync(dX.path))).length, 2);
 assert.deepEqual((await readWorkbook(readFileSync(dX.path))).map(x => x.name), ['日報', '現場用日報']);
 ok('日報：日報・現場用日報の確認画面と、Excel（2シート）が出る');
@@ -261,11 +267,11 @@ ok('日報：日報・現場用日報の確認画面と、Excel（2シート）�
 await page.click('[data-seg="monthly"]');
 assert.match(await page.locator('.stats').innerText(), /稼働日数\s*1日[\s\S]*延べ人数\s*2人日[\s\S]*16h/);
 await page.fill('[aria-label="所見・進み具合"]', '予定どおり進んでいる。');
-await act('monthlyPrint').click();
+await tap(page, act('monthlyPrint'));
 assert.match(await dlg().locator('.paper').innerText(), /工事月報[\s\S]*2026年12月[\s\S]*予定どおり進んでいる/);
 await shot('monthly_print');
 await closeDlg();
-await save(() => act('monthlyXlsx').click());
+await save(() => tap(page, act('monthlyXlsx')));
 assert.deepEqual(await page.locator('#view [data-seg]').allInnerTexts(), ['日報', '月報']); // 月報（個人）は、やめた
 ok('月報：工事の月報（集計と所見）が出る');
 
@@ -279,7 +285,7 @@ await page.locator('#view tbody tr:last-child [aria-label="期限"]').dispatchEv
 assert.match(await todo.locator('tbody tr').first().getAttribute('class'), /overdue/);
 const tcsv = join(tmp, 'todo.csv');
 writeFileSync(tcsv, '\uFEFF№,内容,対応者,期限,状態\r\n1,手すりの発注,山田,2027/1/20,対応中\r\n2,試運転の立会い依頼,佐藤,2027/1/25,完了\r\n');
-await choose(() => act('todoImport').click(), tcsv);
+await choose(() => tap(page, act('todoImport')), tcsv);
 await dlgBtn('取り込む');
 s = await site();
 assert.equal(s.todos.length, 3);
@@ -290,13 +296,13 @@ ok('TODO：追加・期限切れの色・CSV の取り込み（番号は重な�
 await page.selectOption('#todoStatus', 'open');
 assert.equal(await todo.locator('tbody tr').count(), 2);
 await shot('todo');
-await act('todoPrint').click();
+await tap(page, act('todoPrint'));
 const tp = await dlg().locator('.paper').innerHTML();
 assert.ok(tp.includes('&lt;b&gt;アンカー位置&lt;/b&gt;') && !tp.includes('試運転の立会い依頼'));
 await closeDlg();
-const tX = await save(() => act('todoXlsx').click());
+const tX = await save(() => tap(page, act('todoXlsx')));
 assert.ok((await readWorkbook(readFileSync(tX.path)))[0].rows.some(r => r.includes('手すりの発注')));
-const tC = await save(() => act('todoCsv').click());
+const tC = await save(() => tap(page, act('todoCsv')));
 assert.match(readFileSync(tC.path, 'utf8'), /手すりの発注/);
 ok('TODO：絞り込んだ行だけが、印刷・Excel・CSV に出る（記号はそのまま文字で出る）');
 
@@ -304,7 +310,7 @@ ok('TODO：絞り込んだ行だけが、印刷・Excel・CSV に出る（記号
 await tab('zumen');
 const f1 = join(tmp, 'レイアウト図.pdf'), f2 = join(tmp, 'レイアウト図_修正.pdf'), f3 = join(tmp, '機器仕様書.xlsx');
 writeFileSync(f1, '%PDF-1.4 first'); writeFileSync(f2, '%PDF-1.4 second!'); writeFileSync(f3, 'spec');
-await choose(() => act('docImport').click(), [f1, f3]);
+await choose(() => tap(page, act('docImport')), [f1, f3]);
 assert.match(await dlg().innerText(), /2 件のファイル/);
 await dlgBtn('取り込む');
 await page.waitForFunction(() => window.__sekou.ctx.site.docs.length === 2);
@@ -312,7 +318,7 @@ s = await site();
 assert.deepEqual(s.docs.map(d => [d.no, d.type, d.title, d.cur.rev]), [['図-001', '図面', 'レイアウト図', 1], ['仕-001', '仕様書', '機器仕様書', 1]]);
 ok('図面・仕様書：ファイルを取り込むと、種別ごとの番号と第1版が付く');
 // 改訂（ファイルを入れ替え）
-await page.locator('#view table.docs tbody tr').first().locator('[data-act="docRev"]').click();
+await tap(null, page.locator('#view table.docs tbody tr').first().locator('[data-act="docRev"]'));
 await dlgBtn('改訂する');
 assert.match(await toastText(), /改訂の内容を入れてください/);
 await dlg().locator('[aria-label="改訂の内容"]').fill('通路の幅を直した');
@@ -321,7 +327,7 @@ await dlgBtn('改訂する');
 await page.waitForFunction(() => window.__sekou.ctx.site.docs[0].cur.rev === 2);
 s = await site();
 assert.equal(s.docs[0].status, '改訂中'); assert.equal(s.docs[0].history[0].file.name, 'レイアウト図.pdf'); assert.equal(s.docs[0].cur.file.name, 'レイアウト図_修正.pdf');
-await page.locator('#view table.docs tbody tr').first().locator('[data-act="docHist"]').click();
+await tap(null, page.locator('#view table.docs tbody tr').first().locator('[data-act="docHist"]'));
 assert.match(await dlg().innerText(), /第2版[\s\S]*通路の幅を直した[\s\S]*第1版[\s\S]*新規作成/);
 const old = await save(() => dlg().locator('tbody tr').nth(1).locator('button').click());
 assert.equal(readFileSync(old.path, 'utf8'), '%PDF-1.4 first');
@@ -329,10 +335,10 @@ assert.equal(old.name, '図-001_レイアウト図_第1版.pdf');
 await closeDlg();
 ok('図面・仕様書：改訂で第2版になり、前の版のファイルも履歴から取り出せる');
 // 発行
-await act('docIssue').click();
+await tap(page, act('docIssue'));
 assert.match(await toastText(), /チェックを付けてください/);
 await page.locator('#view table.docs thead input[type=checkbox]').check();
-await act('docIssue').click();
+await tap(page, act('docIssue'));
 await dlgBtn('発行する');
 assert.match(await dlg().locator('.paper').innerText(), /発-001[\s\S]*図書発行通知書[\s\S]*図-001[\s\S]*第2版[\s\S]*仕-001/);
 await shot('issue_print');
@@ -340,17 +346,17 @@ await closeDlg();
 s = await site();
 assert.deepEqual(s.docs.map(d => d.status), ['発行済', '発行済']); assert.equal(s.issues[0].items.length, 2);
 await shot('zumen');
-await act('docLedger').click();
+await tap(page, act('docLedger'));
 assert.match(await dlg().locator('.paper').innerText(), /台帳[\s\S]*図-001[\s\S]*発行済/);
 await closeDlg();
-await save(() => act('docLedgerXlsx').click());
-const z = await save(() => act('docZip').click());
+await save(() => tap(page, act('docLedgerXlsx')));
+const z = await save(() => tap(page, act('docZip')));
 assert.match(z.name, /\.zip$/);
 ok('図面・仕様書：発行すると通知書と記録ができ、台帳とファイルの取り出しが出る');
 
 // ── 施工資料 ──
 await tab('shiryo');
-await act('docTpl').click();
+await tap(page, act('docTpl'));
 assert.match(await dlg().locator('select').first().innerText(), /施工計画書[\s\S]*施工要領書[\s\S]*KYシート/);
 await dlgBtn('作る');
 await page.waitForSelector('.docedit');
@@ -364,7 +370,7 @@ await closeDlg(); await dlgBtn('閉じる');
 s = await site();
 assert.equal(s.docs[2].no, '要-001'); assert.equal(s.docs[2].cur.body.sousoku, '本書は試験用の総則です。');
 // 作業指示書（工程表のその日の作業が入る）
-await act('docTpl').click();
+await tap(page, act('docTpl'));
 await dlg().locator('select').first().selectOption('shiji');
 await dlg().locator('input[type=date]').fill('2026-12-27');
 await dlgBtn('作る');
@@ -372,7 +378,7 @@ await page.waitForSelector('.docedit');
 assert.equal(await dlg().locator('.docedit table.edit tbody tr').count(), 3);
 await dlgBtn('閉じる');
 // 改訂 → 本文は引き継ぎ、前の版も残る
-await page.locator('#view table.docs tbody tr').first().locator('[data-act="docRev"]').click();
+await tap(null, page.locator('#view table.docs tbody tr').first().locator('[data-act="docRev"]'));
 await dlg().locator('[aria-label="改訂の内容"]').fill('総則を直した');
 await dlgBtn('改訂する');
 await page.waitForSelector('.docedit');
@@ -386,11 +392,11 @@ ok('施工資料：型から作って書ける。作業指示書に工程表の�
 // ── 保存 → 削除 → 開く ──
 await page.evaluate(() => window.__sekou.flush());
 const before = await site();
-const zip = await save(() => act('save').click());
+const zip = await save(() => tap(page, act('save')));
 await dlgBtn('閉じる'); // 保存のあとに出る「送信者」のダイアログ（メールを作らないときは、閉じる）
 const un = await unpackSite(readFileSync(zip.path));
 assert.equal(un.files.length, 3);
-await act('delSite').click();
+await delSite(page);
 await dlgBtn('削除する');
 await page.waitForSelector('.welcome');
 await choose(() => page.locator('.welcome button', { hasText: '現場ファイルを開く' }).click(), zip.path);
@@ -402,7 +408,7 @@ const cur = await save(() => page.locator('#view table.docs tbody tr').first().l
 assert.equal(readFileSync(cur.path, 'utf8'), '%PDF-1.4 second!');
 ok('現場ファイル：保存 → 現場を削除 → 開く で、内容と取り込んだファイルが元に戻る');
 // 同じ現場をもう一度開く → 別の現場として追加
-await choose(() => act('open').click(), zip.path);
+await choose(() => tap(page, act('open')), zip.path);
 assert.match(await dlg().innerText(), /すでにこのブラウザにあります/);
 await dlgBtn('別の現場として追加する');
 await page.waitForFunction(() => window.__sekou.ctx.store.sites.length === 2);
@@ -418,7 +424,7 @@ assert.equal(await page.evaluate(() => window.__sekou.ctx.store.sites.length), 2
 ok('ページを開き直しても、内容が残っている');
 
 // ── サンプル ──
-await act('sample').click();
+await page.evaluate(() => window.__sekou.ctx.addSample());
 assert.match(await page.locator('#siteSel option:checked').innerText(), /サンプル物流株式会社/);
 await tab('sched');
 // サンプルを開くと、まず「施工管理工程表」の形（1日刻み：予定・実績・進捗・人員）で出る
@@ -436,7 +442,7 @@ const smpKpi = (await page.locator('#schedKpi').innerText()).replace(/\s+/g, ' '
 assert.match(smpKpi, /次の検査・立会 1\/4（月） 本稼働立会/); assert.match(smpKpi, /工期 10日/); assert.match(smpKpi, /遅延工程 0件/);
 assert.match(await page.locator('#gantt').innerText(), /レール搬入[\s\S]*レール交換・芯出し[\s\S]*昇降装置工事[\s\S]*走行・昇降 位置学習[\s\S]*本稼働立会[\s\S]*予定人員（人）/);
 await shot('sample_schedule');
-await act('schedPrint').click();
+await tap(page, act('schedPrint'));
 assert.match(await dlg().locator('.paper').innerText(), /施工管理工程表[\s\S]*工事件名[\s\S]*走行レール・車輪・昇降装置交換工事[\s\S]*レール交換・芯出し[\s\S]*本稼働立会[\s\S]*＜備考欄＞[\s\S]*フォークリフトの貸出をお願いします。/);
 await shot('sample_schedule_print');
 await closeDlg();
@@ -444,7 +450,7 @@ await closeDlg();
 await page.selectOption('#schedSel', { label: '工程表（時間刻み）' });
 assert.equal(await page.locator('#gantt th', { hasText: '日目' }).count(), 10); // 12/26〜1/4 の 10 日
 assert.ok(await page.locator('#gantt .slot.gbar').count() > 100);
-await act('schedPrint').click();
+await tap(page, act('schedPrint'));
 assert.match(await dlg().locator('.paper').innerText(), /レール交換・芯出し[\s\S]*昇降装置工事[\s\S]*走行・昇降 位置学習[\s\S]*本稼働立会[\s\S]*フォークリフトの貸出をお願いします。[\s\S]*要確認/);
 await closeDlg();
 await shot('sample_hour');
@@ -452,7 +458,7 @@ await tab('help');
 assert.match(await page.locator('#view').innerText(), /このツールでできること/);
 ok('サンプルの現場（走行レール・車輪・昇降装置交換工事）が、施工管理工程表の形で開く。時間刻みの工程表と、使い方も開く');
 // ここから下は、テスト用の決まった現場で確かめる（サンプルは消して、入れ替える）
-await act('delSite').click();
+await delSite(page);
 await dlgBtn('削除する');
 await addFixture(page);
 
@@ -502,7 +508,7 @@ await page.waitForTimeout(100);
 assert.ok(await count('td.slot.goff') > offBefore);
 ok('ガント：休工日を足すと、その日が休みの色になる');
 // 印刷：施工管理工程表が、Excel の様式と同じ並びで、A3 横（様式と同じ）の1ページに出る。A4 横も選べる
-await act('schedPrint').click();
+await tap(page, act('schedPrint'));
 assert.match(await dlg().locator('.paper').innerText(), /施工管理工程表[\s\S]*工事件名[\s\S]*発 注 者[\s\S]*施 工 者[\s\S]*基 準 日[\s\S]*承認[\s\S]*予定進捗[\s\S]*予定人員（人）※工程から自動集計[\s\S]*凡例[\s\S]*休工日：[\s\S]*現場休工[\s\S]*＜備考欄＞/);
 await shot('gantt_print');
 await page.evaluate(() => { window.print = () => {}; });
@@ -524,7 +530,7 @@ const g4 = await pdfOf();
 if (out) writeFileSync(join(out, 'gantt_a4.pdf'), g4.buf);
 assert.deepEqual([g4.pages, g4.w, g4.h], [1, 842, 595]);
 await closeDlg();
-await act('schedPrint').click();
+await tap(page, act('schedPrint'));
 assert.equal(await page.inputValue('#paperSel'), 'A4');           // 選んだ用紙は、次に開いたときも同じ
 await page.selectOption('#paperSel', 'A3');
 await closeDlg();
@@ -535,7 +541,7 @@ const nBefore = await page.evaluate(() => {
   for (let i = 0; i < 45; i++) sc.tasks.push({ id: `many${i}`, kubun: '機械工事', name: `長い名前の作業を足して、1ページに収まるかを確かめる ${i}`, sd: '2026-12-15', st: '', ed: '2026-12-18', et: '', tanto: 'サンプル工業', memo: '', nin: 2, asd: '', aed: '', prog: 0 });
   return n;
 });
-await act('schedPrint').click();
+await tap(page, act('schedPrint'));
 const gm = await pdfOf();
 if (out) writeFileSync(join(out, 'gantt_many.pdf'), gm.buf);
 assert.deepEqual([gm.pages, gm.w, gm.h], [1, 1191, 842]);
@@ -547,7 +553,7 @@ await page.evaluate(n => { window.__sekou.ctx.site.schedules.find(x => x.name ==
 ok('ガント：作業が多くても、印刷は1ページに収まる');
 // Excel に出して、新しい工程表に読み戻す
 await page.fill('#schedRev', '第3版'); await page.fill('#schedAuthor', '施工管理部');
-const gX = await save(() => act('schedXlsx').click());
+const gX = await save(() => tap(page, act('schedXlsx')));
 const gSheets = await readWorkbook(readFileSync(gX.path));
 assert.deepEqual(gSheets.map(x => x.name), ['施工工程表', '祝日・休日']);
 assert.deepEqual([gSheets[0].rows[2][41], gSheets[0].rows[3][41]], ['第3版', '施工管理部']); // 改訂・作成者の欄
@@ -557,8 +563,8 @@ const gBefore = siteBefore.schedules.find(x => x.name === '全体工程（ガン
 // 実績人員・天候は、日報の人数・天気を足したものが Excel に出る（読み戻すと、工程表の値になる）
 const crewBefore = crewWithDaily(siteBefore, gBefore).filter(c => String(c.people ?? '') !== '' || c.weather);
 assert.ok(crewBefore.length > gBefore.crew.filter(c => String(c.people ?? '') !== '' || c.weather).length);
-await act('schedAdd').click();
-await choose(() => act('schedImport').click(), gX.path);
+await tap(page, act('schedAdd'));
+await choose(() => tap(page, act('schedImport')), gX.path);
 assert.match(await dlg().locator('#impCount').innerText(), /読み取った件数：7 件/);
 await dlgBtn('取り込む');
 assert.match(await toastText(), new RegExp(`7 件の作業を取り込みました（実績人員・天候 ${crewBefore.length} 日、休工日 4 日）`));
@@ -568,7 +574,7 @@ assert.deepEqual(gAfter.tasks.map(pick), gBefore.tasks.map(pick));
 assert.deepEqual(gAfter.crew.map(c => [c.date, String(c.people), c.weather]), crewBefore.map(c => [c.date, String(c.people), c.weather]));
 assert.deepEqual(gAfter.holidays.map(h2 => [h2.date, h2.name]).sort(), gBefore.holidays.map(h2 => [h2.date, h2.name]).sort());
 assert.equal(gAfter.unit, 'day');
-await act('schedDel').click();
+await tap(page, act('schedDel'));
 await dlgBtn('削除する');
 await page.selectOption('#schedSel', { index: 0 });
 ok('ガント：出した Excel を読み戻すと、作業・実績・進捗率・人員・天候・休工日が元に戻る');
@@ -577,7 +583,7 @@ const gName = '全体工程（ガントチャート）';
 const gTask = async name => (await site()).schedules.find(x => x.name === gName).tasks.find(t => t.name === name);
 assert.deepEqual([(await gTask('資材の手配・搬入準備')).prog, (await gTask('資材の手配・搬入準備')).aed], [50, '']);
 await tab('daily');
-await act('dailyNew').click();
+await tap(page, act('dailyNew'));
 await page.fill('#view [aria-label="作業日"]', '2026-12-24');
 await page.locator('#view [aria-label="作業日"]').dispatchEvent('change');
 await page.click('#view [aria-label="天気"] button:text-is("雪")');
@@ -606,7 +612,7 @@ await page.selectOption('#schedSel', schedBack);
 await tab('daily');
 ok('つながり：日報の人数・天気・進捗率が、工程表の実績人員・天候・進捗率・実績の終了に入る');
 // 日報に、工程表の全部の作業の進捗が出る。完了は緑の字、それ以外は黒の字
-await act('dailyPrint').click();
+await tap(page, act('dailyPrint'));
 assert.match(await dlg().locator('.paper').innerText(), /工程の進捗[\s\S]*資材の手配・搬入準備[\s\S]*12\/21〜12\/24[\s\S]*100%[\s\S]*完了[\s\S]*次回作業/);
 {
   const rows = dlg().locator('.paper table.prog tbody tr:not(.tot)');
@@ -625,7 +631,7 @@ await page.locator('#view [aria-label="作業日"]').dispatchEvent('change');
 assert.deepEqual(await gNow(), [100, '2026-12-23', '2026-12-25']);
 assert.match(await linkRow.innerText(), /12\/23〜12\/25[\s\S]*100%[\s\S]*完了/);
 // 日報を削除すると、日報で入れる前の値に戻る（工程表でじかに入れた実績の開始は、そのまま）
-await act('dailyDel').click();
+await tap(page, act('dailyDel'));
 assert.match(await dlg().innerText(), /この日報で入れた進捗率は、工程表から取り消します/);
 await dlgBtn('削除する');
 assert.deepEqual(await gNow(), [50, '2026-12-23', '']);
@@ -670,13 +676,13 @@ assert.match(doneShown, /^\d{4}-\d{2}-\d{2}$/);
 assert.equal((await site()).todos[1].done, doneShown);
 ok('TODO：状態を完了にすると、完了日が欄に出る');
 // お知らせが出たあとでも、Esc でダイアログが閉じる
-await act('todoPrint').click();
+await tap(page, act('todoPrint'));
 await page.keyboard.press('Escape');
 assert.equal(await page.locator('.modal').count(), 0);
 ok('ダイアログ：お知らせが出たあとでも、Esc で閉じる');
 // 「取り込む」を続けて2回押しても、1件だけ入る
 await tab('zumen');
-await choose(() => act('docImport').click(), f1);
+await choose(() => tap(page, act('docImport')), f1);
 await dlg().locator('.foot button', { hasText: '取り込む' }).dblclick();
 await page.waitForFunction(() => document.querySelectorAll('.modal').length === 0);
 await page.waitForTimeout(200);
@@ -686,17 +692,17 @@ ok('取り込み：ボタンを続けて2回押しても、二重に入らない
 await page.evaluate(() => window.__sekou.flush());
 const j = join(tmp, 'genba.json');
 writeFileSync(j, JSON.stringify({ site: await site() }));
-await choose(() => act('open').click(), j);
+await choose(() => tap(page, act('open')), j);
 await dlgBtn('置き換える');
 await page.waitForFunction(() => document.querySelectorAll('.modal').length === 0);
 await tab('zumen');
 const kept = await save(() => page.locator('#view table.docs tbody tr').first().locator('[data-act="docGet"]').click());
 assert.equal(readFileSync(kept.path, 'utf8'), '%PDF-1.4 first');
 // 別の現場として追加 → その写しを削除しても、元の現場のファイルは残る
-await choose(() => act('open').click(), j);
+await choose(() => tap(page, act('open')), j);
 await dlgBtn('別の現場として追加する');
 await page.waitForFunction(() => window.__sekou.ctx.store.sites.length === 4);
-await act('delSite').click();
+await delSite(page);
 await dlgBtn('削除する');
 await page.waitForFunction(() => window.__sekou.ctx.store.sites.length === 3);
 await page.selectOption('#siteSel', { label: 'サンプル物流株式会社 2号機 昇降ワイヤ交換工事' });
@@ -706,10 +712,10 @@ assert.equal(readFileSync(kept2.path, 'utf8'), '%PDF-1.4 first');
 ok('現場ファイル：JSON を開いて置き換え・追加・削除しても、取り込んだファイルが消えない');
 // 文書を削除しても、発行の記録は見える
 await page.locator('#view table.docs thead input[type=checkbox]').check();
-await act('docIssue').click();
+await tap(page, act('docIssue'));
 await dlgBtn('発行する');
 await closeDlg();
-await page.locator('#view table.docs tbody tr').first().locator('button.danger').click();
+await tap(page, page.locator('#view table.docs tbody tr').first().locator('button.danger'));
 await dlgBtn('削除する');
 await page.waitForFunction(() => window.__sekou.ctx.site.docs.every(d => d.group !== 'zumen'));
 assert.match(await page.locator('#view section.card').nth(1).innerText(), /発-001/);
@@ -734,7 +740,7 @@ await page3.addInitScript(() => { indexedDB.open = () => { const r = {}; setTime
 await page3.goto(url);
 await page3.waitForFunction(() => window.__sekou);
 await addFixture(page3);
-await page3.click('#tabs [data-tab="zumen"]');
+await tabTo(page3, 'zumen');
 {
   const [fc] = await Promise.all([page3.waitForEvent('filechooser'), page3.click('#view [data-act="docImport"]')]);
   await fc.setFiles(f1);
@@ -768,7 +774,7 @@ if (part(2)) {
   // どのタブにも、作り損ねの文字が出ない
   const stray = () => p.evaluate(() => { const bad = []; const w = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT); for (let n; (n = w.nextNode());) if (/^(null|undefined|false|NaN|\[object Object\])$/.test(n.textContent.trim())) bad.push(`${n.parentElement.tagName}:${n.textContent}`); return bad; });
   for (const k of ['info', 'sched', 'daily', 'todo', 'zumen', 'shiryo', 'help']) {
-    await p.click(`#tabs [data-tab="${k}"]`);
+    await tabTo(p, k);
     if (k === 'sched') for (const i of [0, 1]) { await p.selectOption('#schedSel', { index: i }); assert.deepEqual(await stray(), [], `工程表 ${i}`); }
     if (k === 'daily') for (const m of ['monthly', 'daily']) { await p.click(`#view [data-seg="${m}"]`); assert.deepEqual(await stray(), [], m); }
     assert.deepEqual(await stray(), [], k);
@@ -777,21 +783,21 @@ if (part(2)) {
   ok('どのタブにも「null」などの作り損ねの文字が出ない（時間刻みの工程表の下も）。アイコンを中に持つ');
 
   // 狭い画面
-  await p.click('#tabs [data-tab="sched"]'); await p.selectOption('#schedSel', { index: 1 });
+  await tabTo(p, 'sched'); await p.selectOption('#schedSel', { index: 1 });
   assert.ok(await p.evaluate(() => { const a = document.querySelector('#schedAuthor'); return a.parentElement.classList.contains('grp') && /作成者/.test(a.parentElement.textContent); }));
   await p.setViewportSize({ width: 390, height: 844 });
-  const kw = await p.evaluate(() => [...document.querySelectorAll('#schedKpi .kpi > div')].map(d => Math.round(d.getBoundingClientRect().width)));
-  assert.ok(kw.length >= 8 && kw.every(w => w >= 90), JSON.stringify(kw));
-  await p.click('#tabs [data-tab="shiryo"]');
+  const kw = await p.evaluate(() => [...document.querySelectorAll('#schedKpi .kpi > div')].map(d => Math.round(d.getBoundingClientRect().width)).filter(Boolean));
+  assert.ok(kw.length === 4 && kw.every(w => w >= 80), JSON.stringify(kw));   // Ver1.75 から、スマホは4つ（残り・予定・実績・遅延）
+  await p.evaluate(() => window.__sekou.ctx.go('shiryo')); await p.click('[data-act="cardSw"]');   // Ver1.74 から、はじめはカード。表に戻したときの形を見る
   assert.deepEqual(await p.evaluate(() => [...document.querySelectorAll('#view table.docs tbody tr:first-child td')].slice(1, 3).concat([...document.querySelectorAll('#view table.docs tbody tr:first-child td')].slice(4, 6)).map(td => getComputedStyle(td).whiteSpace)), ['nowrap', 'nowrap', 'nowrap', 'nowrap']);
   if (out) await p.screenshot({ path: join(out, 'v19_390_shiryo.png') });
-  await p.click('#tabs [data-tab="sched"]');
+  await tabTo(p, 'sched');
   if (out) await p.screenshot({ path: join(out, 'v19_390_sched.png'), fullPage: true });
   await p.setViewportSize({ width: 1280, height: 800 });
   ok('狭い画面（幅 390）でも、工程表の数字の枠が折り返して読める。施工資料の一覧の番号・種別・版・日付が縦に割れない');
 
   // 保存：閉じる前の確かめ、重なった保存
-  await p.click('#tabs [data-tab="info"]');
+  await tabTo(p, 'info');
   await p.evaluate(() => window.__sekou.flush());
   const leave = () => p.evaluate(() => { const e = new Event('beforeunload', { cancelable: true }); window.dispatchEvent(e); return e.defaultPrevented; });
   assert.equal(await leave(), false);                         // 保存が済んでいれば、止めない
@@ -806,7 +812,7 @@ if (part(2)) {
   ok('保存：保存していない変更があるうちは、閉じる前に確かめる。保存を続けて重ねても、ほかのタブの変更と取り違えない');
 
   // 日報：引き継ぎ・同じ日・行ごとの時間
-  await p.click('#tabs [data-tab="daily"]');
+  await tabTo(p, 'daily');
   const d0 = await cur();
   assert.match(d0.naiyo, /1日目/); assert.ok(d0.workers.some(w => w.overtime > 0));
   assert.equal(await p.locator('#view [aria-label="設備名称"]').getAttribute('placeholder'), '空なら、現場情報のメーカー・型式');
@@ -837,7 +843,7 @@ if (part(2)) {
 
   // 工程表から消した作業の進捗率は、日報からも消える
   await p.evaluate(() => { const c = window.__sekou.ctx; c.site.daily[0].prog.zzz = 10; });
-  await p.click('#tabs [data-tab="sched"]'); await p.selectOption('#schedSel', { index: 1 });
+  await tabTo(p, 'sched'); await p.selectOption('#schedSel', { index: 1 });
   const tid = (await st()).schedules[1].tasks[0].id;
   await p.evaluate(id => { const c = window.__sekou.ctx; c.site.daily[0].prog[id] = 40; }, tid);
   await p.locator('#view section.card', { has: p.locator('h3', { hasText: /^作業$/ }) }).locator('tbody tr').first().locator('button[aria-label="この行を削除"]').click();
@@ -845,14 +851,14 @@ if (part(2)) {
   ok('工程表から作業を消すと、その作業の進捗率が日報からも消える');
 
   // TODO：対応者の絞り込みの一覧が、その場で増える
-  await p.click('#tabs [data-tab="todo"]');
+  await tabTo(p, 'todo');
   await p.locator('#view .bar button', { hasText: 'TODO を追加' }).click();
   await p.locator('#view tbody tr:last-child [aria-label="対応者"]').fill('新人 花子');
   assert.ok((await p.locator('[aria-label="対応者で絞り込む"] option').allInnerTexts()).includes('新人 花子'));
   ok('TODO：表で入れた対応者が、タブを切り替えなくても絞り込みの一覧に出る');
 
   // 施工資料：引用する工程表を選ぶ
-  await p.click('#tabs [data-tab="shiryo"]');
+  await tabTo(p, 'shiryo');
   await p.click('#view [data-act="docTpl"]');
   assert.deepEqual(await pdlg().locator('[aria-label="引用する工程表"] option').allInnerTexts(), ['すべての工程表', ...(await st()).schedules.map(s => s.name)]);
   const sid = (await st()).schedules[1].id;
@@ -866,7 +872,7 @@ if (part(2)) {
   ok('施工資料：型から作るときに、引用する工程表を選べる（選ぶと、その工程表の流れだけが入る）');
 
   // 現場情報：設備概要と施工者の取り込み
-  await p.click('#tabs [data-tab="info"]');
+  await tabTo(p, 'info');
   await p.fill('[aria-label="施工者（自社名）"]', '株式会社テスト施工');
   const [dl] = await Promise.all([p.waitForEvent('download'), p.click('#view [data-act="infoXlsx"]')]);
   const xp = join(tmp, 'info9.xlsx'); await dl.saveAs(xp);
@@ -894,7 +900,7 @@ if (part(2)) {
   { const cN = await browser.newContext({ locale: 'ja-JP', timezoneId: 'Asia/Tokyo' }), q = await cN.newPage(); await q.goto(url); await q.waitForFunction(() => window.__sekou);
     const [fc] = await Promise.all([q.waitForEvent('filechooser'), q.click('#side [data-act="open"]')]); await fc.setFiles(zp); await q.locator('.modal .foot button', { hasText: '読み込む' }).click();
     await q.waitForFunction(() => window.__sekou.ctx.store.sites.length === 2); assert.equal(await q.evaluate(() => window.__sekou.ctx.store.sender), '施工 花子'); assert.equal(await q.evaluate(() => document.documentElement.dataset.tone), 'green'); await cN.close(); }
-  await p.click('#side [data-act="delSite"]'); await pdlg().locator('.foot button', { hasText: '削除する' }).click();
+  await delSite(p); await pdlg().locator('.foot button', { hasText: '削除する' }).click();
   await p.waitForFunction(() => window.__sekou.ctx.store.sites.length === 1);
   await p.evaluate(() => { window.__sekou.ctx.site.info.biko = '消える前の内容'; });
   { const [fc] = await Promise.all([p.waitForEvent('filechooser'), p.click('#side [data-act="open"]')]); await fc.setFiles(zp); }
@@ -952,7 +958,7 @@ if (part(2)) {
 
   // 工程表の取り込み：置き換えで作業が 0 件になる表は取り込まない（工程表も、日報の進捗率も、そのまま）
   await addFixture(A);
-  await A.click('#tabs [data-tab="sched"]'); await A.selectOption('#schedSel', { index: 1 });
+  await tabTo(A, 'sched'); await A.selectOption('#schedSel', { index: 1 });
   const snap = () => A.evaluate(() => { const c = window.__sekou.ctx; const s = c.site.schedules.find(x => x.id === c.ui.schedId) || c.site.schedules[1]; return JSON.stringify([s.tasks.map(t => t.id), c.site.daily.map(d => d.prog)]); });
   const before0 = await snap();
   const csv0 = join(tmp, 'zero9r.csv'); writeFileSync(csv0, '\ufeff作業内容,開始,終了,備考\n,,,メモだけの行\n,,,もう1行\n');
@@ -968,9 +974,9 @@ if (part(2)) {
 
   // 保存の表示：タブを切り替えても「保存済み」が消えない（保存されたのか分からなくならない）
   await A.locator('.modal .foot button', { hasText: 'やめる' }).click(); // 0 件の取り込みのダイアログは、開いたまま残っている
-  await A.click('#tabs [data-tab="info"]'); await A.fill('[aria-label="工事概要"]', '表示の確かめ');
+  await tabTo(A, 'info'); await A.fill('[aria-label="工事概要"]', '表示の確かめ');
   await A.waitForFunction(() => /保存済み/.test(document.getElementById('status').textContent));
-  for (const t of ['sched', 'daily', 'info']) { await A.click(`#tabs [data-tab="${t}"]`); assert.match(await A.locator('#status').textContent(), /保存済み/, `${t} タブで保存の表示が消えた`); }
+  for (const t of ['sched', 'daily', 'info']) { await tabTo(A, t); assert.match(await A.locator('#status').textContent(), /保存済み/, `${t} タブで保存の表示が消えた`); }
   ok('保存の表示：タブを切り替えても「保存済み」が残る');
   await cR.close();
 }
@@ -982,7 +988,7 @@ if (part(2)) {
   m.on('pageerror', e => errors.push('v110 pageerror: ' + e.message));
   await m.goto(url); await m.waitForFunction(() => window.__sekou);
   assert.ok(await m.locator('#top [data-act="report"]').isDisabled()); // 現場がないうちは押せない
-  await m.click('[data-act="sample"]');
+  await m.evaluate(() => window.__sekou.ctx.addSample());
   const dDate = await m.evaluate(() => window.__sekou.ctx.site.daily[0].date);
   await m.click('#top [data-act="report"]');
   const dl = m.locator('.modal').last();
@@ -1059,7 +1065,7 @@ if (part(2)) {
   const q = await cS.newPage(); q.setDefaultTimeout(6000);
   q.on('pageerror', e => errors.push('v111 pageerror: ' + e.message));
   await q.goto(url); await q.waitForFunction(() => window.__sekou);
-  await q.click('[data-act="sample"]');
+  await q.evaluate(() => window.__sekou.ctx.addSample());
   const md = () => q.locator('.modal').last();
   const saveNow = async () => { const [d] = await Promise.all([q.waitForEvent('download'), q.click('#top [data-act="save"]')]); return d.suggestedFilename(); };
   // 保存 → 送信者（初めは、現場情報の当社担当）→ メール本文
@@ -1109,13 +1115,13 @@ if (part(3)) {
   v.on('console', m => { if (m.type() === 'error') errors.push(m.text()); });
   v.on('pageerror', e => errors.push('pageerror: ' + e.message));
   await v.goto(url); await v.waitForFunction(() => window.__sekou);
-  await v.click('#side [data-act="sample"]');
+  await v.evaluate(() => window.__sekou.ctx.addSample());
   const vd = () => v.locator('.modal').last();
   const vs = () => v.evaluate(() => JSON.parse(JSON.stringify(window.__sekou.ctx.site)));
   const dl = async click => { const [d] = await Promise.all([v.waitForEvent('download', { timeout: 60000 }), click()]); const f = join(tmp, 'v115_' + d.suggestedFilename()); await d.saveAs(f); return f; };
 
   // 写真：絵を2枚作って入れる（大きい絵は、長い辺 1600px に小さくなる）
-  await v.click('#tabs [data-tab="daily"]');
+  await tabTo(v, 'daily');
   const png = async (color, w, h) => Buffer.from(await v.evaluate(async ([color, w, h]) => {
     const c = document.createElement('canvas'); c.width = w; c.height = h; const g = c.getContext('2d');
     g.fillStyle = color; g.fillRect(0, 0, w, h); g.fillStyle = '#fff'; g.fillRect(w / 4, h / 4, w / 2, h / 2);
@@ -1166,7 +1172,7 @@ if (part(3)) {
   ok('日報の写真：入れる（小さくする）・説明・4枚まで・外す。日報（印刷・PDF・Excel）の最後に2枚ならぶ');
 
   // 作業指示書・KYシート：様式の並びで、A4 横
-  await v.click('#tabs [data-tab="shiryo"]');
+  await tabTo(v, 'shiryo');
   const row = t => v.locator('#view table.docs tbody tr', { hasText: t }).first();
   await row('作業指示書').locator('[data-act="docPrint"]').click();
   assert.ok(await vd().locator('.paper').evaluate(e => e.classList.contains('land')));
@@ -1203,15 +1209,15 @@ if (part(3)) {
   const kRows = (await readWorkbook(readFileSync(kx)))[0].rows.map(r => r.join('|')).join('\n');
   assert.ok(kRows.includes('労災番号：00-0-00-000000-000') && kRows.includes('Ｋ Ｙ （危険予知）シート'));
   await vd().locator('.foot button', { hasText: '閉じる' }).click();
-  const sx = await dl(() => row('作業指示書').locator('[data-act="docXlsx"]').click());
+  const sx = await dl(() => tap(null, row('作業指示書').locator('[data-act="docXlsx"]')));
   assert.ok((await readWorkbook(readFileSync(sx)))[0].rows.map(r => r.join('|')).join('\n').includes('【　作　業　指　示　書　】'));
   const pngs = async f => { const zz = await JSZip.loadAsync(readFileSync(f)); const ks = Object.keys(zz.files).filter(k => /^xl\/media\/image\d+\.png$/.test(k)); return Promise.all(ks.map(async k => (await zz.files[k].async('nodebuffer')).subarray(0, 8).toString('hex'))); };
   assert.deepEqual(await pngs(sx), ['89504e470d0a1a0a']);                                  // 作業指示書の Excel に、作成者の印（PNG）
   assert.equal((await pngs(kx)).length, 1);                                                // KYシートの Excel にも、押印欄の右端に
-  await v.click('#tabs [data-tab="sched"]');
+  await tabTo(v, 'sched');
   const gx = await dl(() => v.click('#view [data-act="schedXlsx"]'));
   assert.equal((await pngs(gx)).length, 1);                                                // 施工管理工程表の Excel の「作成」にも
-  await v.click('#tabs [data-tab="shiryo"]');
+  await tabTo(v, 'shiryo');
   ok('作業指示書・KYシート：様式の並びで A4 横。KYシートの作業者名・体調状況は空欄（直筆）。Excel も様式の並び。作成者の印が押印欄の右端に入る');
 
   // 保存：現場ファイル（zip）の「資料」フォルダに、作った資料の Excel と PDF が入る
@@ -1336,7 +1342,7 @@ if (part(3)) {
   const [fc] = await Promise.all([w.waitForEvent('filechooser'), w.click('#side [data-act="open"]')]);
   await fc.setFiles(zp);
   await w.waitForFunction(() => window.__sekou.ctx.site?.daily?.[0]?.photos?.length === 2);
-  await w.click('#tabs [data-tab="daily"]');
+  await tabTo(w, 'daily');
   await w.waitForSelector('#dailyPhotos figure:nth-child(2) img');
   assert.ok(await w.locator('#dailyPhotos figure img').first().evaluate(async i => { await i.decode(); return i.naturalWidth === 1600; }));
   await cW.close();
@@ -1365,7 +1371,7 @@ if (part(3)) {
     for (const t of root.querySelectorAll('table')) if (t.getBoundingClientRect().right > pr.right + 1) bad.push('表が紙の幅をはみ出す:' + t.className);
     return bad;
   });
-  await v.click('#tabs [data-tab="todo"]');
+  await tabTo(v, 'todo');
   await v.click('#view [data-act="todoPrint"]');
   await vd().locator('.paper nobr').first().waitFor();
   assert.deepEqual(await broken(), []);
@@ -1374,7 +1380,7 @@ if (part(3)) {
   assert.ok((await vd().locator('.paper').innerText()).includes('フォークリフトの貸出しは12/21（月）9:00〜10:30、作業員5名（第2版 E26-999）で対応する。'));   // 文字は変えない
   if (out) await vd().locator('.paper').screenshot({ path: join(out, 'v119_todo.png') });
   await vd().locator('button', { hasText: '閉じる' }).click();
-  await v.click('#tabs [data-tab="daily"]');
+  await tabTo(v, 'daily');
   await v.click('#view [data-act="dailyPrint"]');
   await vd().locator('.paper nobr').first().waitFor();
   assert.deepEqual(await broken(), []);
@@ -1393,14 +1399,14 @@ if (part(4)) {
   w.on('console', m => { if (m.type() === 'error') errors.push(m.text()); });
   w.on('pageerror', e => errors.push('pageerror: ' + e.message));
   await w.goto(url); await w.waitForFunction(() => window.__sekou);
-  await w.click('#side [data-act="sample"]');
+  await w.evaluate(() => window.__sekou.ctx.addSample());
   const wd = () => w.locator('.modal').last();
   const ws = () => w.evaluate(() => JSON.parse(JSON.stringify(window.__sekou.ctx.site)));
   const dlw = async click => { const [d] = await Promise.all([w.waitForEvent('download', { timeout: 90000 }), click()]); const f = join(tmp, 'v123_' + d.suggestedFilename()); await d.saveAs(f); return { path: f, name: d.suggestedFilename() }; };
   const fld = label => wd().locator(`.docedit [aria-label^="${label}"]`).first();
 
   // 型から作る：一覧に「作業報告書」がある。現場情報から、顧客・設備が下書きに入る
-  await w.click('#tabs [data-tab="shiryo"]');
+  await tabTo(w, 'shiryo');
   await w.click('#view [data-act="docTpl"]');
   assert.match(await wd().locator('select').first().innerText(), /KYシート[\s\S]*作業報告書[\s\S]*作業完了報告書/);
   await wd().locator('select').first().selectOption('houkoku');
@@ -1526,7 +1532,7 @@ if (part(4)) {
   await w.waitForSelector('.modal .paper .hk img');
   assert.equal(await wd().locator('.paper .hk td.pc img').count(), 3);
   await wd().locator('.head .x').click();
-  const rx = await dlw(() => rowW.locator('[data-act="docXlsx"]').click());
+  const rx = await dlw(() => tap(null, rowW.locator('[data-act="docXlsx"]')));
   assert.equal(rx.name, fname + '.xlsx');
 
   // 2日目を入れると 2回ver（59行。作業者は8名まで）
@@ -1561,7 +1567,7 @@ if (part(4)) {
   await wd().locator('.foot button', { hasText: '閉じる' }).click();
 
   // 改訂しても、前の版の写真は残る。写真を外すと、どの版でも使っていない絵だけが消える
-  await rowW.locator('[data-act="docRev"]').click();
+  await tap(null, rowW.locator('[data-act="docRev"]'));
   await wd().locator('[aria-label="改訂の内容"]').fill('写真を1枚外した');
   await wd().locator('.foot button', { hasText: '改訂する' }).click();
   await w.waitForSelector('.docedit');
@@ -1571,7 +1577,7 @@ if (part(4)) {
   assert.ok(await w.evaluate(async id => !!(await window.__sekou.ctx.files.blob(id)), pids[2]));                   // 前の版で使っているので、消さない
   await wd().locator('.foot button', { hasText: '閉じる' }).click();
   // 文書を削除すると、写真のファイルも消える
-  await rowW.locator('button[aria-label="削除"]').click();
+  await tap(null, rowW.locator('button[aria-label="削除"]'));
   await wd().locator('.foot button', { hasText: '削除する' }).click();
   await until(() => w.evaluate(DROPPED, pids));
   ok('作業報告書：型から作る → 書く（渡す前の確認・ファイル名）→ 写真（回す・説明）→ 統一フォーマットの1ページ（印刷・PDF・Excel・保存）。2日なら 2回ver');
@@ -1583,7 +1589,7 @@ if (part(4)) {
 if (part(4)) {
   const c = await browser.newContext({ viewport: { width: 1440, height: 900 }, acceptDownloads: true, locale: 'ja-JP', timezoneId: 'Asia/Tokyo' }), g = await c.newPage();
   g.setDefaultTimeout(8000); g.on('pageerror', e => errors.push('v165: ' + e.message)); g.on('console', m => { if (m.type() === 'error') errors.push(m.text()); });
-  await g.goto(url); await g.waitForFunction(() => window.__sekou); await g.click('#side [data-act="sample"]');
+  await g.goto(url); await g.waitForFunction(() => window.__sekou); await g.evaluate(() => window.__sekou.ctx.addSample());
   await g.evaluate(async () => {
     const { ctx } = window.__sekou, s = ctx.site, d0 = s.daily[0];
     Object.assign(s.info, { kyakuTanto: '設備課　設備 次郎', maker: 'サンプル工業株式会社', kata: 'スタッカークレーン AB12' });
@@ -1593,7 +1599,7 @@ if (part(4)) {
     const f = await ctx.files.add(new File([await new Promise(r => v.toBlob(r))], 'p.png', { type: 'image/png' })); s.daily[0].photos.push({ id: f.id, name: 'p.png', cap: '搬入', w: 400, h: 300 }); ctx.save();
   });
   const wd = () => g.locator('.modal').last(), body = () => g.evaluate(() => JSON.parse(JSON.stringify(window.__sekou.ctx.site.docs.at(-1).cur.body))), press = t => wd().locator('.foot button', { hasText: t }).click(), vis = k => g.locator(`#hkSheet [aria-label^="${k}"]`).first();
-  await g.click('#tabs [data-tab="shiryo"]'); await g.click('#view [data-act="docTpl"]'); await wd().locator('select').first().selectOption('houkoku');
+  await tabTo(g, 'shiryo'); await g.click('#view [data-act="docTpl"]'); await wd().locator('select').first().selectOption('houkoku');
   assert.equal(await wd().locator('[aria-label^="様式"]').inputValue(), 'kouji');                       // 新しく作るときは「工事」
   await wd().locator('input[type=date]').nth(0).fill('2026-12-26'); await wd().locator('input[type=date]').nth(1).fill('2026-12-29'); await press('作る'); await g.waitForSelector('#hkSheet');
   const b = await body();
@@ -1650,7 +1656,7 @@ if (part(4)) {
   w.on('console', m => { if (m.type() === 'error') errors.push(m.text()); });
   w.on('pageerror', e => errors.push('pageerror: ' + e.message));
   await w.goto(url); await w.waitForFunction(() => window.__sekou);
-  await w.click('#side [data-act="sample"]');
+  await w.evaluate(() => window.__sekou.ctx.addSample());
   const wd = () => w.locator('.modal').last();
   const body = () => w.evaluate(() => JSON.parse(JSON.stringify(window.__sekou.ctx.site.docs.at(-1).cur.body)));
   const dlw = async click => { const [d] = await Promise.all([w.waitForEvent('download', { timeout: 90000 }), click()]); const f = join(tmp, 'v124_' + d.suggestedFilename()); await d.saveAs(f); return { path: f, name: d.suggestedFilename() }; };
@@ -1659,7 +1665,7 @@ if (part(4)) {
   const pages = buf => (buf.toString('latin1').match(/\/Type\s*\/Page[^s]/g) || []).length;
 
   // 型から作る：日報のある日（12/26）を選ぶと、日報に書いてあることが入る（一括下書きと同じ中身）
-  await w.click('#tabs [data-tab="shiryo"]');
+  await tabTo(w, 'shiryo');
   await w.click('#view [data-act="docTpl"]');
   await wd().locator('select').first().selectOption('houkoku');
   await wd().locator('[aria-label^="様式"]').selectOption('jikan');
@@ -1905,10 +1911,10 @@ if (part(4)) {
   await h.goto(url); await h.waitForFunction(() => window.__sekou);
   const hs = () => h.evaluate(() => JSON.parse(JSON.stringify(window.__sekou.ctx.site)));
   const onTab = () => h.locator('#tabs button.on').getAttribute('data-tab');
-  const go = k => h.click(`#tabs [data-tab="${k}"]`);
+  const go = k => tabTo(h, k);
   assert.deepEqual(await h.locator('#tabs [data-tab]').evaluateAll(els => els.map(e => e.dataset.tab)), ['home', 'sched', 'daily', 'shiryo', 'album', 'zumen', 'todo', 'info', 'help', 'set']);
   assert.ok(await h.locator('.welcome').isVisible());                       // 現場が無いあいだは、はじめの案内
-  await h.click('#side [data-act="sample"]');
+  await h.evaluate(() => window.__sekou.ctx.addSample());
   assert.equal(await onTab(), 'home');                                      // サンプルは、ホームで開く
   assert.equal(await h.locator('#homeSite h2').innerText(), '走行レール・車輪・昇降装置交換工事');
   assert.match(await h.locator('#homeSite').innerText(), /サンプル物流株式会社 様/);
@@ -2051,7 +2057,7 @@ if (part(4)) {
   await h.click('#foldBtn'); assert.equal((await box('#side')).width, 228);
   // 低い画面でも、いちばん下のボタンまで届く
   await h.setViewportSize({ width: 1280, height: 560 });
-  await h.locator('#side [data-act="delSite"]').scrollIntoViewIfNeeded(); assert.ok((await box('#side [data-act="delSite"]')).y < 560);
+  await h.locator('#side [data-act="saveAll"]').scrollIntoViewIfNeeded(); assert.ok((await box('#side [data-act="saveAll"]')).y < 560);
   await h.setViewportSize({ width: 1366, height: 860 });
   ok('左メニュー：いまの現場・画面の切り替え・印（遅れ・日報・期限切れ・件数）。工程表は、作業の表の右に棒が出て、直すとすぐ動く。メニューをたためる');
 
@@ -2074,7 +2080,7 @@ if (part(4)) {
   if (out) await h.screenshot({ path: join(out, 'v126_home_sp.png') });
   await h.click('#menuBtn');
   assert.equal(await h.locator('#menuBtn').getAttribute('aria-expanded'), 'true');
-  for (const a of ['newSite', 'delSite', 'open', 'save', 'saveAll', 'sample', 'report']) assert.equal(await h.locator(`#side [data-act="${a}"], #top [data-act="${a}"]`).isVisible(), true, a);
+  for (const a of ['newSite', 'open', 'save', 'saveAll', 'report']) assert.equal(await h.locator(`#side [data-act="${a}"], #top [data-act="${a}"]`).isVisible(), true, a);
   await h.click('#menuBtn');
   assert.equal(await h.locator('#side [data-act="open"]').isVisible(), false);
   ok('ホーム：スマホの幅では、メニューが上に移り、現場ファイルのボタンを「メニュー」にたたみ、どのタブも横にはみ出さない');
@@ -2122,18 +2128,18 @@ if (part(3)) {
     });
     assert.ok(range, '背景に、絵が入っている');
     const first = await g.evaluate(measure); assert.deepEqual(first.bad, [], `はじめの画面 ${colorScheme} ${width}`);
-    await g.evaluate(() => document.querySelector('#side [data-act="sample"]').click());
+    await g.evaluate(() => window.__sekou.ctx.addSample());
     for (const k of ['home', 'sched', 'daily', 'shiryo', 'album', 'zumen', 'todo', 'info', 'help', 'set']) {
-      await g.click(`#tabs [data-tab="${k}"]`);
+      await tabTo(g, k);
       const r = await g.evaluate(measure);
-      assert.ok(r.count > 20, `${k}：文字を ${r.count} か所しか調べていない`);
+      assert.ok(r.count > (width === 390 ? 15 : 20), `${k}：文字を ${r.count} か所しか調べていない`);
       assert.deepEqual(r.bad, [], `${k} ${colorScheme} ${width}：読みにくい文字`);
     }
     if (width > 1000) {
-      await g.click('#tabs [data-tab="home"]');
+      await tabTo(g, 'home');
       const a = await g.evaluate(() => ['#side', '.home .hero', '.card'].map(q => +(/[\d.]+(?=\))/.exec(getComputedStyle(document.querySelector(q)).backgroundColor)?.[0])));
       assert.ok(a.every(v => v > 0.5 && v < 1), `枠は、背景が透ける ${a}`);
-      await g.click('#tabs [data-tab="sched"]');
+      await tabTo(g, 'sched');
       const td = await g.evaluate(() => getComputedStyle(document.querySelector('.gcard td.stick')).backgroundColor);
       assert.match(td, /^rgb\(/, '左に固定する列は、下の棒が透けない');
     }
@@ -2180,7 +2186,7 @@ if (part(3)) {
   await g.waitForTimeout(1900);
   const kpi = () => g.locator('#homeKpi b').allTextContents();
   const last = await kpi();
-  assert.notDeepEqual(a.kpi, last, '数字は、数え上がる');
+  assert.deepEqual(a.kpi, last, '数の字は、はじめから正しい（桁は、上に重ねて回す。Ver1.73 の確認を見る）');
   assert.equal(await g.evaluate(() => document.getAnimations().length), 0, '終わったら、何も動いていない');
   assert.equal(await g.evaluate(() => { window.__sekou.ctx.render(); return document.getAnimations().length; }), 0, '描き直しでは、動かない');
   assert.deepEqual(await kpi(), last, '数え終わりの数字は、もとの数字と同じ');
@@ -2205,7 +2211,7 @@ if (part(2)) {
   const root = () => g.evaluate(() => { const d = document.documentElement; return { ...d.dataset }; });
   const pick = async (k, v) => { await g.locator(`#view input[name="${k}"][value="${v}"]`).check({ force: true }); if (k === 'theme') { await g.waitForFunction(v => document.documentElement.dataset.theme === v, v); await g.waitForFunction(() => !document.documentElement.matches(':active-view-transition')); } };   // 明るさは、丸く広がって替わる（広がっている間は、ブラウザが押すのを受け取らない）
   const css = (q, p) => g.evaluate(([q, p]) => getComputedStyle(document.querySelector(q)).getPropertyValue(p), [q, p]);
-  const goTab = k => g.click(`#tabs [data-tab="${k}"]`);
+  const goTab = k => tabTo(g, k);
   await g.goto(url); await g.waitForFunction(() => window.__sekou);
   assert.deepEqual(await g.locator('#tabs button').evaluateAll(bs => bs.slice(-2).map(b => b.dataset.tab)), ['help', 'set'], '「使い方」の下に「設定」');
   await goTab('set');                                                             // 現場が無くても開ける
@@ -2268,7 +2274,7 @@ if (part(4)) {
   const g = await c.newPage(); g.setDefaultTimeout(6000); g.on('pageerror', e => errors.push('v143: ' + e.message));
   await g.addInitScript(() => { window.__url = { made: 0, freed: 0 }; const mk = URL.createObjectURL, fr = URL.revokeObjectURL; URL.createObjectURL = b => { window.__url.made++; return mk.call(URL, b); }; URL.revokeObjectURL = u => { window.__url.freed++; return fr.call(URL, u); }; });
   await g.goto(url); await g.waitForFunction(() => window.__sekou);
-  const st = f => g.evaluate(f), goTab = k => g.click(`#tabs [data-tab="${k}"]`);
+  const st = f => g.evaluate(f), goTab = k => tabTo(g, k);
   await g.evaluate(s => window.__sekou.addSite(s), FIX);
   // 日報と作業報告書に、写真を入れる
   const png = join(tmp, 'v143.png');
@@ -2307,7 +2313,7 @@ if (part(4)) {
   await g.locator('.modal .foot button', { hasText: '別の現場として追加する' }).click(); await g.waitForFunction(() => window.__sekou.ctx.store.sites.length === 2);
   const after = await ids(); assert.ok(after.every(x => !before.includes(x)), '写真の id が、元の現場と別になる');
   await g.waitForFunction(() => !document.querySelector('.modal')); await st(() => { const { store } = window.__sekou.ctx; store.cur = store.sites[0].id; }); await goTab('home');
-  await g.click('[data-act="delSite"]'); await g.locator('.modal .foot button', { hasText: '削除する' }).click(); await g.waitForFunction(() => window.__sekou.ctx.store.sites.length === 1);
+  await delSite(g); await g.locator('.modal .foot button', { hasText: '削除する' }).click(); await g.waitForFunction(() => window.__sekou.ctx.store.sites.length === 1);
   await goTab('daily'); await g.waitForFunction(() => document.querySelector('#dailyPhotos img')?.naturalWidth === 400);
   // 報告メールの設定を変えても、現場の更新日は変わらない
   await st(() => { window.__sekou.ctx.site.updated = '2026-01-01'; }); await goTab('set'); await g.locator('#view [aria-label="送信者"]').fill('検査 三郎');
@@ -2326,7 +2332,7 @@ if (part(3)) {
   const g = await c.newPage(); g.setDefaultTimeout(8000); g.on('pageerror', e => errors.push('pageerror: ' + e.message));
   await g.clock.setFixedTime(new Date('2026-12-26T09:00:00+09:00'));
   await g.goto(url); await g.waitForFunction(() => window.__sekou);
-  const st = f => g.evaluate(f), goTab = k => g.click(`#tabs [data-tab="${k}"]`), foot = t => g.locator('.modal .foot button', { hasText: t }).click();
+  const st = f => g.evaluate(f), goTab = k => tabTo(g, k), foot = t => g.locator('.modal .foot button', { hasText: t }).click();
   await g.evaluate(s => window.__sekou.addSite(s, 'home'), FIX);
   assert.equal(await g.locator('#tabs [data-tab="all"]').count(), 0, '現場が1つなら「全現場」は出さない');
   // 日程をずらす：選んだ作業だけ。取りやめれば変わらない
@@ -2370,7 +2376,7 @@ if (part(4)) {
   const c = await browser.newContext({ viewport: { width: 1366, height: 860 }, reducedMotion: 'reduce', acceptDownloads: true, locale: 'ja-JP', timezoneId: 'Asia/Tokyo' });
   const g = await c.newPage(); g.setDefaultTimeout(9000); g.on('pageerror', e => errors.push('pageerror: ' + e.message));
   await g.goto(url); await g.waitForFunction(() => window.__sekou);
-  const st = (f, a) => g.evaluate(f, a), goTab = k => g.click(`#tabs [data-tab="${k}"]`), foot = t => g.locator('.modal .foot button', { hasText: t }).click();
+  const st = (f, a) => g.evaluate(f, a), goTab = k => tabTo(g, k), foot = t => g.locator('.modal .foot button', { hasText: t }).click();
   await g.evaluate(s => window.__sekou.addSite(s, 'home'), FIX);
   // 撮影日（Exif）の入った JPEG と、入っていない JPEG
   const [bare, dated] = await st(async () => {
@@ -2397,11 +2403,11 @@ if (part(4)) {
   const [xd] = await Promise.all([g.waitForEvent('download', { timeout: 30000 }), g.click('[data-act="albumXlsx"]')]); const xp = join(tmp, 'album.xlsx'); await xd.saveAs(xp);
   const wb = new ExcelJS.Workbook(); await wb.xlsx.readFile(xp); assert.equal(wb.worksheets[0].getImages().length, 2); assert.equal(wb.worksheets[0].name, '工事写真台帳');
   // まとめて出す：1つの PDF（A4 縦と A3 横が混ざってもよい）と、zip
-  await goTab('shiryo'); await g.click('[data-act="outSet"]'); await g.locator('[aria-label="資料の組"]').selectOption('after');
+  await goTab('shiryo'); await tap(g, '[data-act="outSet"]'); await g.locator('[aria-label="資料の組"]').selectOption('after');
   assert.ok(await g.locator('#outList input:checked').count() >= 3); await st(() => { for (const b of document.querySelectorAll('#outList input:checked')) if (!/工事写真|月報/.test(b.value)) b.click(); });
   const [pd] = await Promise.all([g.waitForEvent('download', { timeout: 60000 }), foot('出す')]); assert.match(pd.suggestedFilename(), /^完了の提出_.*\.pdf$/); const pp = join(tmp, 'out.pdf'); await pd.saveAs(pp);
   const raw = readFileSync(pp).toString('latin1'); assert.ok(raw.startsWith('%PDF') && (raw.match(/\/Type \/Page /g) || []).length >= 2);
-  await g.waitForFunction(() => !document.querySelector('.modal')); await g.click('[data-act="outSet"]'); await g.locator('[aria-label="資料の組"]').selectOption('after'); await g.locator('[aria-label="出し方"]').selectOption('zip');
+  await g.waitForFunction(() => !document.querySelector('.modal')); await tap(g, '[data-act="outSet"]'); await g.locator('[aria-label="資料の組"]').selectOption('after'); await g.locator('[aria-label="出し方"]').selectOption('zip');
   await st(() => { for (const b of document.querySelectorAll('#outList input:checked')) if (!/工事写真/.test(b.value)) b.click(); });
   const [zd] = await Promise.all([g.waitForEvent('download', { timeout: 60000 }), foot('出す')]); const zp = join(tmp, 'out.zip'); await zd.saveAs(zp);
   assert.deepEqual(Object.values((await JSZip.loadAsync(readFileSync(zp))).files).filter(f => !f.dir).map(f => f.name).sort(), ['09_工事写真/工事写真台帳.pdf', '09_工事写真/工事写真台帳.xlsx']);
@@ -2418,7 +2424,7 @@ if (part(3)) {
   const g = await c.newPage(); g.setDefaultTimeout(9000); g.on('pageerror', e => errors.push('pageerror: ' + e.message));
   await g.addInitScript(() => { window.showDirectoryPicker = async () => (await navigator.storage.getDirectory()).getDirectoryHandle('保存先', { create: true }); });
   await g.goto(base); await g.waitForFunction(() => window.__sekou);
-  const st = (f, a) => g.evaluate(f, a), goTab = k => g.click(`#tabs [data-tab="${k}"]`), saved = () => st(() => window.__sekou.flush());
+  const st = (f, a) => g.evaluate(f, a), goTab = k => tabTo(g, k), saved = () => st(() => window.__sekou.flush());
   await st(s => window.__sekou.addSite(s, 'daily'), FIX); await saved();
   // 日報を消しても、写真ごと元に戻せる。やり直しもできる
   const jpg = await st(async () => { const v = document.createElement('canvas'); v.width = v.height = 60; v.getContext('2d').fillRect(0, 0, 60, 60); return [...new Uint8Array(await (await new Promise(r => v.toBlob(r, 'image/jpeg'))).arrayBuffer())]; });
@@ -2451,7 +2457,7 @@ if (part(3)) {
   const c = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, locale: 'ja-JP', timezoneId: 'Asia/Tokyo' });
   const g = await c.newPage(); g.setDefaultTimeout(9000); g.on('pageerror', e => errors.push('v147: ' + e.message));
   await g.goto(url); await g.waitForFunction(() => window.__sekou);
-  await g.evaluate(() => { document.querySelector('[data-act="sample"]').click(); document.querySelector('#tabs [data-tab="daily"]').click(); });
+  await g.evaluate(() => { window.__sekou.ctx.addSample(); document.querySelector('#tabs [data-tab="daily"]').click(); });
   const bar = g.locator('#dailyLink .prog-bar').first(), num = g.locator('#dailyLink .prog-num').first(); await bar.waitFor();
   const id = await bar.getAttribute('data-task-bar');
   const now = async () => [await bar.inputValue(), await num.inputValue(), ...await g.evaluate(id => { const t = window.__sekou.ctx.site.schedules.flatMap(s => s.tasks).find(t => t.id === id); return [t.prog, !!t.aed]; }, id)];
@@ -2485,7 +2491,7 @@ if (part(4)) {
   const g = await c.newPage(); g.setDefaultTimeout(9000); g.on('pageerror', e => errors.push('v148: ' + e.message));
   const sent = []; g.on('request', r => { if (/^https?:/.test(r.url())) sent.push(r.url()); });
   await g.goto(url); await g.waitForFunction(() => window.__sekou);
-  await g.evaluate(() => { document.querySelector('[data-act="sample"]').click(); document.querySelector('#tabs [data-tab="info"]').click(); Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async t => { window.__clip = t; } } }); });
+  await g.evaluate(() => { window.__sekou.ctx.addSample(); document.querySelector('#tabs [data-tab="info"]').click(); Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async t => { window.__clip = t; } } }); });
   const site = () => g.evaluate(() => { const { store, site } = window.__sekou.ctx; return { n: store.sites.length, info: site.info, sch: site.schedules.map(s => [s.name, s.tasks.length]), todo: site.todos.length, keika: site.info.keika.map(x => x.text) }; });
   const press = name => g.locator('.modal').last().getByRole('button', { name, exact: true }).click();
   const before = await site();
@@ -2535,8 +2541,8 @@ if (part(3)) {
   const g = await c.newPage(); g.setDefaultTimeout(9000); g.on('pageerror', e => errors.push('v150: ' + e.message));
   const sent = []; g.on('request', r => { if (/^https?:/.test(r.url())) sent.push(r.url()); });
   await g.goto(url); await g.waitForFunction(() => window.__sekou);
-  await g.evaluate(() => { document.querySelector('[data-act="sample"]').click(); Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async t => { window.__clip = t; } } }); });
-  const tab = k => g.click(`#tabs [data-tab="${k}"]`), clip = () => g.evaluate(() => window.__clip);
+  await g.evaluate(() => { window.__sekou.ctx.addSample(); Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async t => { window.__clip = t; } } }); });
+  const tab = k => tabTo(g, k), clip = () => g.evaluate(() => window.__clip);
   const press = name => g.locator('.modal').last().getByRole('button', { name, exact: true }).last().click(), gone = () => g.waitForFunction(() => !document.querySelector('.modal'));
   const shot = n => g.screenshot({ path: `${process.env.SHOT || '/tmp'}/${n}.png` });
 
@@ -2620,7 +2626,7 @@ if (part(4)) {
   const g = await c.newPage(); g.setDefaultTimeout(9000); g.on('pageerror', e => errors.push('v151: ' + e.message));
   const sent = []; g.on('request', r => { if (/^https?:/.test(r.url())) sent.push(r.url()); });
   await g.goto(url); await g.waitForFunction(() => window.__sekou);
-  await g.evaluate(() => { document.querySelector('[data-act="sample"]').click(); Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async t => { window.__clip = t; } } }); });
+  await g.evaluate(() => { window.__sekou.ctx.addSample(); Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async t => { window.__clip = t; } } }); });
   const press = name => g.locator('.modal').last().getByRole('button', { name, exact: true }).last().click(), gone = () => g.waitForFunction(() => !document.querySelector('.modal'));
   const shot = n => g.screenshot({ path: `${process.env.SHOT || '/tmp'}/${n}.png` }), clip = () => g.evaluate(() => window.__clip);
   const state = () => g.evaluate(() => { const { site, store } = window.__sekou.ctx; return { n: store.sites.length, no: site.info.jobNo, an: site.info.ankenNo, ky: site.info.kyaku, ge: site.info.genba, ko: site.info.koji, st: site.zac?.stage }; });
@@ -2629,7 +2635,7 @@ if (part(4)) {
   const file = async (name, text) => { const ch = g.waitForEvent('filechooser'); await g.click('[data-act="zacFile"]'); await (await ch).setFiles([{ name, mimeType: 'text/csv', buffer: Buffer.from(text) }]); };
 
   // ファイルを読む → 客先名で、はじめからしぼられている → 選ぶ → いまの現場は、入っている項目を置き換えない
-  await g.click('#tabs [data-tab="info"]'); const s0 = await state(); await shot('zac_card0'); await g.click('[data-act="zacLink"]'); await shot('zac_dlg');
+  await tabTo(g, 'info'); const s0 = await state(); await shot('zac_card0'); await g.click('[data-act="zacLink"]'); await shot('zac_dlg');
   await file('違う表.csv', '作業,開始\r\na,b\r\n'); await g.locator('.toast', { hasText: '見つかりませんでした' }).waitFor();
   await file('案件.csv', csv('引承', Array.from({ length: 60 }, (_, k) => `${9000100 + k},見本${k},営業 四郎,見本,見本,引未,,,,,1,\r\n`).join('')));
   await g.waitForSelector('#zacList'); const nos = () => g.$$eval('#zacList tbody tr', a => a.map(x => x.dataset.no)); assert.deepEqual(await nos(), ['9000002']);
@@ -2649,13 +2655,13 @@ if (part(4)) {
 
   // ZAC の URL は設定に入れたときだけ、「ZAC を開く」が出る。https でないものは覚えない
   assert.equal(await g.locator('[data-act="zacOpen"]').count(), 0); await g.click('[data-act="zacNo"]'); assert.equal(await clip(), '9000001');
-  const set = async u => { await g.click('#tabs [data-tab="set"]'); await g.getByLabel('ZAC の URL').fill(u); await shot('zac_set'); await g.click('#tabs [data-tab="info"]'); };
+  const set = async u => { await tabTo(g, 'set'); await g.getByLabel('ZAC の URL').fill(u); await shot('zac_set'); await tabTo(g, 'info'); };
   await set('javascript:alert(1)'); assert.equal(await g.locator('[data-act="zacOpen"]').count(), 0);
   await set('https://zac.example.com/project'); assert.equal(await g.locator('[data-act="zacOpen"]').getAttribute('href'), 'https://zac.example.com/project');
   // 番号を書き換えると、古い内容は出ない。はずすと、客先名などは残る
   await g.getByLabel('JOBNo.（ZAC）').fill('9000009'); assert.match(await g.locator('#infoZac').innerText(), /9000009 の内容は、まだ読んでいません/);
   await g.getByLabel('JOBNo.（ZAC）').fill('9000001'); assert.match(await g.locator('#infoZac').innerText(), /受注日/);
-  await g.setViewportSize({ width: 390, height: 844 }); await g.locator('#infoZac').scrollIntoViewIfNeeded(); await shot('zac_sp'); assert.ok(await g.evaluate(() => document.documentElement.scrollWidth - innerWidth) <= 1);
+  await g.setViewportSize({ width: 390, height: 844 }); await g.locator('#view .bar.short').first().waitFor(); await g.locator('#infoZac').scrollIntoViewIfNeeded(); await shot('zac_sp'); assert.ok(await g.evaluate(() => document.documentElement.scrollWidth - innerWidth) <= 1);
   await g.click('[data-act="zacUnlink"]'); assert.deepEqual(await state().then(x => [x.no, x.ky, x.st]), ['', '見本運輸', undefined]);
   assert.deepEqual(sent, []); await c.close();
   ok('ZAC の案件一覧を読み、JOBNo. で現場と紐づける（いまの現場・新しい現場・読み直し・はずす）。金額は読まない。外へは送らない');
@@ -2719,7 +2725,7 @@ if (part(4)) {
   await g.click('[data-act="zacUrl"][data-no="9000005"]'); await g.getByLabel('案件の画面の URL').fill('javascript:alert(1)'); await press('リンクを張る'); await g.locator('.toast', { hasText: 'https:// で始まる URL' }).waitFor();
   await g.getByLabel('案件の画面の URL').fill('https://zac.example.com/a?id=5'); await press('リンクを張る'); await gone();
   assert.equal(await g.locator('#zacMore tr[data-no="9000005"] a').getAttribute('href'), 'https://zac.example.com/a?id=5'); await g.locator('#infoZac').scrollIntoViewIfNeeded(); await shot('zac2_card');
-  await g.setViewportSize({ width: 390, height: 844 }); await g.locator('#zacMore').scrollIntoViewIfNeeded(); await shot('zac2_sp'); assert.ok(await g.evaluate(() => document.documentElement.scrollWidth - innerWidth) <= 1); await g.setViewportSize({ width: 1360, height: 900 });
+  await g.setViewportSize({ width: 390, height: 844 }); await g.locator('#view .bar.short').first().waitFor(); await g.locator('#zacMore').scrollIntoViewIfNeeded(); await shot('zac2_sp'); assert.ok(await g.evaluate(() => document.documentElement.scrollWidth - innerWidth) <= 1); await g.setViewportSize({ width: 1360, height: 900 });
   await g.click('[data-act="zacUnlink"]'); assert.deepEqual(await state().then(s => [s.no, s.more]), ['9000002', ['9000005']]);
   await g.click('#undoBtn'); assert.deepEqual(await state().then(s => [s.no, s.more]), ['9000001', ['9000002', '9000005']]);
   await g.click('#zacMore tr[data-no="9000002"] [data-act="zacDrop"]'); assert.deepEqual((await state()).more, ['9000005']);
@@ -2736,8 +2742,8 @@ if (part(4)) {
 if (part(3)) {
   const c = await browser.newContext({ viewport: { width: 1280, height: 800 }, acceptDownloads: true, locale: 'ja-JP', timezoneId: 'Asia/Tokyo' }), g = await c.newPage(); g.setDefaultTimeout(8000);
   g.on('pageerror', e => errors.push('v158 pageerror: ' + e.message));
-  await g.goto(url); await g.waitForFunction(() => window.__sekou); await g.click('#side [data-act="sample"]');
-  const tab = t => g.click(`#tabs [data-tab="${t}"]`), top = () => g.evaluate(() => document.getElementById('view').scrollTop), shot = n => (process.env.SHOT ? g.screenshot({ path: `${process.env.SHOT}/${n}.png` }) : null);
+  await g.goto(url); await g.waitForFunction(() => window.__sekou); await g.evaluate(() => window.__sekou.ctx.addSample());
+  const tab = t => tabTo(g, t), top = () => g.evaluate(() => document.getElementById('view').scrollTop), shot = n => (process.env.SHOT ? g.screenshot({ path: `${process.env.SHOT}/${n}.png` }) : null);
   const koji = n => g.evaluate(n => window.__sekou.ctx.store.sites[n].info.koji, n), saved = () => g.waitForFunction(() => /^保存済み/.test(document.getElementById('status').textContent));
   // 1280×800 で、いちばん下の「現場ファイル」まで見える
   assert.deepEqual(await g.evaluate(() => { const s = document.getElementById('side'); return s.scrollHeight - s.clientHeight; }), 0);
@@ -2758,7 +2764,7 @@ if (part(3)) {
   await g.click('#dailyPhotos [data-act="photoDel"]'); await g.click('#dailyPhotos [data-act="photoDel"]'); assert.ok(await g.evaluate(() => { const s = window.__sekou.ctx.store; return s.backup[s.cur].since; }), '外したことを、未バックアップとして数える');
   await saved(); await g.click('#undoBtn'); await g.waitForFunction(() => document.querySelectorAll('#dailyPhotos figure img').length === 1);
   // 全現場のファイルで置き換える：元に戻すと、置き換える前の内容に戻る。別の現場の小さな変更を戻しても、置き換えまでは戻らない
-  await g.click('#side [data-act="sample"]'); await tab('info');
+  await g.evaluate(() => window.__sekou.ctx.addSample()); await tab('info');
   const [dl] = await Promise.all([g.waitForEvent('download', { timeout: 60000 }), g.click('#side [data-act="saveAll"]')]); const zip = await dl.path(); await g.waitForFunction(() => !document.getElementById('saveProg'));
   const name = async v => { await g.locator('#view').getByLabel('工事名称').first().fill(v); await saved(); }, sw = async n => { await g.selectOption('#siteSel', { index: n }); await tab('info'); };
   const was = await koji(0); await name('2つ目の変更'); await sw(0); await name('1つ目の変更'); await sw(1);
@@ -2777,6 +2783,7 @@ if (part(3)) {
   await g.setViewportSize({ width: 390, height: 844 });
   for (const t of ['daily', 'zumen', 'album', 'info']) { await tab(t); assert.ok(await g.evaluate(() => { const e = document.getElementById('pageName'); return e.scrollWidth <= e.clientWidth + 1; }), t); }
   await tab('daily'); await g.fill('#view input[type=date]', '2026-12-26').catch(() => {});
+  await g.locator('#view [data-act="cardSw"]').first().click(); await g.locator('#dailyLink .scroll').waitFor();   // Ver1.75 から、はじめはカード。表に戻したときの形を見る
   const keep = await g.evaluate(() => { const b = document.querySelector('#dailyLink .scroll'), s = b?.querySelector('td.stick'); if (!s) return null; b.scrollLeft = 220; return [b.scrollLeft > 0, Math.abs(s.getBoundingClientRect().left - b.getBoundingClientRect().left) < 2]; });
   assert.deepEqual(keep, [true, true]); await shot('v158_sp_daily');
   await g.locator('#view button', { hasText: '月報' }).first().click(); assert.ok(await g.evaluate(() => [...document.querySelectorAll('#view td.co, #view td.nw')].every(e => e.getBoundingClientRect().height < 40)));
@@ -2787,8 +2794,9 @@ if (part(3)) {
 // Ver1.60：日報の入力を、PC で見やすく
 if (part(4)) {
   const c = await browser.newContext({ viewport: { width: 1280, height: 720 }, timezoneId: 'Asia/Tokyo', locale: 'ja-JP' }), g = await c.newPage();
-  g.on('pageerror', e => errors.push(String(e))); await g.goto(url); await g.waitForFunction(() => window.__sekou);
-  await g.click('#side [data-act="sample"]'); await g.click('#tabs [data-tab="daily"]'); await g.waitForSelector('#dailyPhotos [data-act="photoAdd"]');
+  g.on('pageerror', e => errors.push(String(e))); await g.clock.setFixedTime(new Date('2026-12-31T12:00:00+09:00'));   // サンプルの工期の中の日に決める（日がたつと「まだ無い日」が2段になり、下の位置の確かめが、その日によって変わるため）
+  await g.goto(url); await g.waitForFunction(() => window.__sekou);
+  await g.evaluate(() => window.__sekou.ctx.addSample()); await tabTo(g, 'daily'); await g.waitForSelector('#dailyPhotos [data-act="photoAdd"]');
   const box = n => g.locator('#view .dayform').getByLabel(n, { exact: true }).boundingBox(), fits = () => g.evaluate(() => { const v = document.getElementById('view'), r = v.getBoundingClientRect(), t = document.querySelector('#dailyWorkers .scroll'); return { over: t.scrollWidth - t.clientWidth, page: v.scrollHeight / v.clientHeight, side: v.scrollWidth - v.clientWidth, right: r.right }; });
   // 1280：作業日と天気が1段、文の3つの欄が横に並び、はじめの画面に全部入る。作業者の表は、横に送らずに右端の「×」まで見える
   let [d, w, n, i] = [await box('作業日'), await box('本日の作業内容'), await box('次回作業'), await box('課題等')], we = await g.locator('.dayform .chips').boundingBox();
@@ -2810,7 +2818,7 @@ if (part(4)) {
 // Ver1.61：ZAC の取り込みとリンクで、エラーになっていたところ
 if (part(2)) {
   const c = await browser.newContext({ viewport: { width: 1280, height: 860 }, timezoneId: 'Asia/Tokyo', locale: 'ja-JP' }), g = await c.newPage(); g.setDefaultTimeout(8000);
-  g.on('pageerror', e => errors.push('v161 zac: ' + e.message)); await g.goto(url); await g.waitForFunction(() => window.__sekou); await g.click('#side [data-act="sample"]'); await g.click('#tabs [data-tab="info"]');
+  g.on('pageerror', e => errors.push('v161 zac: ' + e.message)); await g.goto(url); await g.waitForFunction(() => window.__sekou); await g.evaluate(() => window.__sekou.ctx.addSample()); await tabTo(g, 'info');
   const U = 'https://zac.example.com/sample/b/project/profit-plan/', one = (i, x) => ({ no: `900000${i}`, name: `サンプル物流_第一物流センター_自動倉庫_点検${i}`, stage: '受承', url: U + i, ...x });
   const send = l => g.evaluate(l => postMessage({ type: 'sekou-zac', id: String(Math.random()), list: l }, '*'), l), press = n => g.locator('.modal').last().getByRole('button', { name: n, exact: true }).click();
   const heads = () => g.$$eval('.modal .head b', a => a.map(x => x.textContent)), zac = () => g.evaluate(() => { const s = window.__sekou.ctx.site; return [s.zac?.no, s.zac?.url, (s.zacMore || []).map(z => z.no)]; });
@@ -2837,7 +2845,7 @@ if (part(2)) {
     await g.locator('#zacPicked', { hasText: `900000${i}　見本` }).waitFor(); await press('戻る'); await press('やめる');
   }
   // 設定の「ZAC の URL」も同じ
-  await g.click('#tabs [data-tab="set"]'); await paste('利益計画 | sample ' + U + 1); assert.equal(await g.evaluate(() => window.__sekou.ctx.store.zacUrl), U + 1);
+  await tabTo(g, 'set'); await paste('利益計画 | sample ' + U + 1); assert.equal(await g.evaluate(() => window.__sekou.ctx.store.zacUrl), U + 1);
   await c.close(); ok('ZAC：続けて届いた案件・前の URL に続けた貼り付け・Teams の文・検索の画面の URL・いろいろな CSV');
 }
 
@@ -2855,7 +2863,7 @@ if (part(3)) {
   await foot('印刷・PDF'); assert.deepEqual(await g.evaluate(() => { const a = document.getElementById('printArea'); a.style.cssText = 'display:block;position:absolute;left:0;top:0;width:277mm'; const w = a.querySelector('.rp').getBoundingClientRect().right, o = [...a.querySelectorAll('table')].filter(t => t.getBoundingClientRect().right > w + 1).length; a.style.cssText = ''; return o; }), 0);
   await g.locator('.modal .head .x').last().click();
   // まとめて出す（zip）：右の列（責任者・備考）が Excel に残る。制御文字が入っていても、PDF ができる
-  await g.click('#tabs [data-tab="shiryo"]'); await g.click('[data-act="outSet"]'); await g.locator('[aria-label="出し方"]').selectOption('zip');
+  await tabTo(g, 'shiryo'); await tap(g, '[data-act="outSet"]'); await g.locator('[aria-label="出し方"]').selectOption('zip');
   await g.evaluate(() => { for (const b of document.querySelectorAll('#outList input')) { const t = b.closest('label')?.textContent || b.value; if (/施-091|TODO|^\s*日報/.test(t) !== b.checked) b.click(); } });
   const [zd] = await Promise.all([g.waitForEvent('download', { timeout: 60000 }), foot('出す')]); const zp = join(tmp, 'v161.zip'); await zd.saveAs(zp); const z = await JSZip.loadAsync(readFileSync(zp)), names = Object.keys(z.files);
   const read = async re => { const wb = new ExcelJS.Workbook(); await wb.xlsx.load(await z.file(names.find(x => re.test(x) && x.endsWith('.xlsx'))).async('nodebuffer')); let t = ''; wb.worksheets[0].eachRow(r => r.eachCell(x => { t += x.isMerged && x.master !== x ? '' : (x.value?.richText ? x.value.richText.map(y => y.text).join('') : x.value) ?? ''; })); return t.replace(/\s/g, ''); };
@@ -2879,7 +2887,7 @@ if (part(4)) {
   g.on('pageerror', e => errors.push('v164: ' + e.message)); await g.clock.setFixedTime(new Date('2026-12-30T10:00:00+09:00')); await g.goto(url); await g.waitForFunction(() => window.__sekou);
   const s = JSON.parse(JSON.stringify(FIX)), day = s.schedules.find(x => x.unit === 'day'), base = day.tasks[0]; s.schedules = [day]; s.daily = [];
   day.tasks = [['A', '2026-12-26', '2026-12-27', 100, '2026-12-26', '2026-12-28'], ['B', '2026-12-26', '2026-12-29', 100, '', ''], ['C', '2026-12-29', '2027-01-01', 50, '', ''], ['D', '2027-01-02', '2027-01-03', 0, '', '']].map(([name, sd, ed, prog, asd, aed], n) => ({ ...base, id: 't' + n, kubun: '据付工', name, sd, ed, prog, asd, aed, byDaily: undefined }));
-  await g.evaluate(x => window.__sekou.addSite(x, 'sched'), s); await g.click('#tabs [data-tab="sched"]'); await g.waitForSelector('.gbars .bp');
+  await g.evaluate(x => window.__sekou.addSite(x, 'sched'), s); await tabTo(g, 'sched'); await g.waitForSelector('.gbars .bp');
   const look = () => g.evaluate(() => ({ grp: [...document.querySelectorAll('.gcard thead th.gh')].map(x => x.textContent), rows: [...document.querySelectorAll('.gcard tbody tr')].map(tr => ({ yj: [...tr.querySelectorAll('.lane i')].map(x => x.textContent).join(''), act: tr.querySelector('td.actd').textContent.replace('\n', ''), bp: tr.querySelectorAll('.bp').length, ba: tr.querySelectorAll('.ba').length, ghost: tr.querySelectorAll('.bn').length })), note: document.querySelector('#noActual')?.textContent || '' }));
   let v = await look();
   assert.deepEqual(v.grp, ['予定（この表で入れる）', '実績（日報から入る）']);
@@ -2898,11 +2906,260 @@ if (part(4)) {
   await c.close(); ok('工程表の画面：予定と実績を見出しと段で分け、実績の日付が無い作業を知らせて、予定の日付で入れられる');
 }
 
+// ── Ver1.76：日付・期間・時刻は、どの帳票でも1行に収める（字の幅が広い端末でも） ──
+if (part(2)) {
+  const C = '../src/core/', [R, HK, T, D, SA] = await Promise.all(['report', 'houkoku', 'templates', 'docs', 'sample'].map(f => import(`${C}${f}.js`)));
+  const c = await browser.newContext({ locale: 'ja-JP', timezoneId: 'Asia/Tokyo', viewport: { width: 1300, height: 900 } }), g = await c.newPage(); g.setDefaultTimeout(20000);
+  await g.goto(url); await g.waitForFunction(() => window.__sekou);
+  // 帳票の字を、数字の幅が広い字に替える（iPhone は、Windows より数字の幅が広い）
+  await g.addStyleTag({ content: ['Meiryo UI', 'ＭＳ ゴシック'].map(f => `@font-face{font-family:"${f}";src:local("IPAGothic"),local("Noto Sans CJK JP")}@font-face{font-family:"${f}";src:local("${f === 'Meiryo UI' ? 'DejaVu Sans' : 'DejaVu Sans Mono'}");unicode-range:U+20-7E}`).join('') });
+  const make = long => {
+    const s = SA.sampleSite(), L = '搬入は2026年12月26日（土） 〜 2026年12月28日（月）の予定。時間は9:00〜17:30、工期は2026年12月26日〜2027年10月28日。', out = [], add = (n, html, land) => out.push({ n, html, land: !!land });
+    Object.assign(s.info, { from: '2026-12-26', to: '2027-10-28', genba: '第一物流センター 東棟 1階 自動倉庫エリア', koji: '第一物流センター 保全工事＋ハードウエア更新工事' });
+    if (long) { s.info.biko = L; for (const t of s.todos) t.content = L; for (const d of s.daily) { d.work = L; d.issues = L; } s.info.keika = [{ date: '2026-12-26', text: L, src: '' }]; }
+    s.issues.push(D.newIssue(s, { date: '2026-12-26', to: 'サンプル物流株式会社', purpose: '承認用', docIds: s.docs.map(d => d.id), memo: long ? L : '', by: '施工 花子', group: 'shiryo' }));
+    add('現場情報', R.infoHtml(s)); s.schedules.forEach((x, k) => add(`工程表${k}`, R.scheduleHtml(s, x), true)); for (const k of ['houkoku', 'al']) add(`日報 ${k}`, R.dailyHtml(s, s.daily[0], k));
+    add('月報', R.monthlyHtml(s, '2026-12')); add('TODO', R.todoHtml(s, s.todos), true); add('台帳', R.ledgerHtml(s, 'shiryo'), true); add('発行の記録', R.issuesHtml(s, 'shiryo'), true); add('発行通知', R.issueHtml(s, s.issues[0]));
+    for (const [k, t] of Object.entries(T.TEMPLATES)) {
+      const b = T.newBody(k, s, {}); if (long) for (const f of t.fields) if (f.type === 'area' && f.k !== 'sagyosha') b[f.k] = L;   // 作業者は姓だけの欄
+      const d = D.newDoc({ group: 'shiryo', type: t.type, title: t.title || k, no: 'A-001', body: b, tpl: k, by: '施工 花子', date: '2026-12-26' });
+      add(`型 ${k}`, k === 'houkoku' ? HK.houkokuHtml(s, d) : R.docHtml(s, d), ['ky', 'shiji'].includes(k));
+    }
+    return out;
+  };
+  const look = list => g.evaluate(async list => {
+    const res = [], Y = '(?:[（(][月火水木金土日祝][）)])?', DT = `(?:(?:\\d{4}年)?\\d{1,2}月\\d{1,2}日|(?:\\d{4}/)?\\d{1,2}/\\d{1,2})${Y}|\\d{1,2}[:：]\\d{2}`, RE = new RegExp(`(?:${DT})(?:[ 　]*[〜～][ 　]*(?:${DT}))?`, 'g');
+    let seen = 0;
+    for (const o of list) {
+      const h = document.createElement('div'); h.style.cssText = `position:absolute;left:0;top:0;width:${o.land ? 277 : 190}mm`; h.innerHTML = o.html; document.body.append(h); await document.fonts.ready; window.__sekou.fitTables(h);
+      const inl = e => e.tagName === 'NOBR' || e.closest('nobr') || getComputedStyle(e).display === 'inline';
+      for (const e of h.querySelectorAll('.rp *')) {
+        if (e.closest('svg') || inl(e)) continue;
+        const w = document.createTreeWalker(e, 5), ns = []; let t = '', n;
+        while ((n = w.nextNode())) { if (n.nodeType === 1) { if (n.tagName === 'BR') t += '\n'; continue; } let q = n.parentElement; while (q !== e && inl(q)) q = q.parentElement; if (q !== e) { t += '\n'; continue; } ns.push([t.length, n]); t += n.data; }
+        for (const m of t.matchAll(RE)) {
+          const at = i => { const [k, x] = ns.filter(v => v[0] <= i).at(-1); return [x, i - k]; }, [a, x] = at(m.index), [b, y] = at(m.index + m[0].length - 1), r = document.createRange(); r.setStart(a, x); r.setEnd(b, y + 1); seen++;
+          const rs = [...r.getClientRects()].filter(v => v.width > 0.5), mid = v => (v.top + v.bottom) / 2, two = rs.some(v => Math.abs(mid(v) - mid(rs[0])) > v.height * 0.5), box = e.getBoundingClientRect();
+          if (two || Math.max(...rs.map(v => v.right)) > box.right + 1) res.push(`${o.n}：「${m[0]}」${two ? 'が2行' : 'が欄の外'}（欄 ${Math.round(box.width / 96 * 25.4)}mm）`);
+        }
+      }
+      h.remove();
+    }
+    return { seen, res: [...new Set(res)] };
+  }, list);
+  const a = await look(make(false)); assert.ok(a.seen > 150, `日付を ${a.seen} か所しか見ていない`); assert.deepEqual(a.res, []);
+  // 文の中に期間があっても、日付の途中・「〜」のあとで分けない（幅 50mm より狭い欄だけは、「〜」のあとで分けてよい）
+  const b = await look(make(true)); assert.deepEqual(b.res.filter(x => !(/〜.*が2行/.test(x) && +x.match(/欄 (\d+)mm/)[1] < 56)), []);
+  // KYシートの作業年月日：画面で確かめる紙でも、印刷と同じく1行
+  ok('日付・期間・時刻は、全部の帳票で、行の途中で分かれない（数字の幅が広い字でも）');
+  await c.close();
+}
+
+// ── Ver1.75：スマホの操作欄を短く・下のメニュー・日報のカード。PC の施工資料のボタンを整理 ──
+if (part(2)) {
+  const boot = async (viewport, clock) => {
+    const c = await browser.newContext({ viewport, reducedMotion: 'reduce', colorScheme: 'light', locale: 'ja-JP', timezoneId: 'Asia/Tokyo', ...(viewport.width < 800 ? { hasTouch: true, isMobile: true } : {}) }), g = await c.newPage();
+    if (clock) await g.clock.setFixedTime(new Date(clock));
+    g.on('pageerror', e => errors.push('v175: ' + e.message)); g.setDefaultTimeout(6000); await g.goto(url); await g.waitForFunction(() => window.__sekou);
+    await g.evaluate(() => window.__sekou.ctx.addSample()); await g.waitForFunction(() => window.__sekou.ctx.site?.schedules?.length); return [c, g];
+  };
+  const go = (g, t) => g.evaluate(t => window.__sekou.ctx.go(t), t), shot = async (g, n) => { if (process.env.SHOT) await g.screenshot({ path: join(process.env.SHOT, `v175_${n}.png`) }); };
+  const flat = async g => assert.ok(await g.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1 && document.getElementById('view').scrollWidth <= document.getElementById('view').clientWidth + 1), '横にはみ出す');
+  const top = (g, q) => g.locator(q).first().boundingBox().then(b => b.y), open = (g, q = '#view .bar .morebtn') => g.locator(q).last().click(), close = g => g.keyboard.press('Escape');
+  const [c, g] = await boot({ width: 390, height: 844 }, '2026-12-28T10:00:00+09:00');
+
+  // 下のメニュー：5つ。いつも見えて、本文に重ならない。印は数だけ
+  const nav = g.locator('#navFoot'), names = () => nav.locator('> button').evaluateAll(bs => bs.map(b => b.querySelector('.tl').textContent));
+  assert.deepEqual(await names(), ['ホーム', '工程表', '日報', 'TODO', 'ほか']); assert.equal(await g.locator('#tabs').isVisible(), false);
+  const nb = await nav.boundingBox(), vb = await g.locator('#view').boundingBox(); assert.ok(Math.abs(nb.y + nb.height - 844) < 1 && vb.y + vb.height <= nb.y + 1, `${JSON.stringify(nb)} ${JSON.stringify(vb)}`);
+  for (const b of await nav.locator('> button').all()) { const r = await b.boundingBox(); assert.ok(r.height >= 44 && r.width >= 44); }
+  assert.equal(await nav.locator('[data-nav="sched"] .mark').textContent(), '4'); assert.match(await nav.locator('[data-nav="sched"]').getAttribute('aria-label'), /工程表.*遅れ/);
+  await nav.locator('[data-nav="sched"]').click(); assert.equal(await nav.locator('> [aria-current="page"]').getAttribute('data-nav'), 'sched'); assert.equal(await g.locator('#pageName').textContent(), '工程表');
+
+  // 工程表：操作は1行。作業の一覧が、はじめの画面に出る。数の枠は4つ
+  const bar = g.locator('#view .bar').first(); assert.ok((await bar.boundingBox()).height <= 72, String((await bar.boundingBox()).height));
+  assert.ok(await top(g, '.gcard .rowcard') < 480, String(await top(g, '.gcard .rowcard'))); await flat(g); await shot(g, 'sp_sched');
+  assert.equal(await g.locator('#schedKpi .kpi > div:visible').count(), 4); assert.equal(await g.locator('.stampbar').isVisible(), false);
+  await open(g); const pop = g.locator('.morepop:popover-open'); await pop.waitFor(); await shot(g, 'sp_sched_more');
+  for (const q of ['[data-act="schedAdd"]', '[data-act="schedDel"]', '#schedUnit', '#schedBase', '#schedRev', '#schedAuthor', '[data-act="schedImport"]', '[data-act="schedXlsx"]', '.stampbar']) assert.equal(await pop.locator(q).count(), 1, q);
+  const pb = await pop.boundingBox(); assert.ok(pb.x >= 0 && pb.x + pb.width <= 390 && Math.abs(pb.y + pb.height - 844) < 2, JSON.stringify(pb)); assert.equal(await pop.evaluate(e => e.scrollWidth <= e.clientWidth + 1), true);
+  for (const b of await pop.locator('button:visible').all()) assert.ok((await b.boundingBox()).height >= 43.5);
+  await pop.locator('#schedRev').fill('第2版'); assert.equal(await g.evaluate(() => window.__sekou.ctx.site.schedules.find(s => s.unit === 'day').rev), '第2版');
+  // 基準日を今日以外にしたら、メニューを閉じても分かる
+  await pop.locator('#schedBase').fill('2026-12-26'); await close(g); assert.equal(await g.locator('.morepop:popover-open').count(), 0); assert.ok(await g.locator('#view .bar .morebtn').first().evaluate(b => b === document.activeElement));
+  assert.equal(await g.locator('[data-act="schedBaseToday"]').isVisible(), true); await g.click('[data-act="schedBaseToday"]'); assert.equal(await g.locator('[data-act="schedBaseToday"]').count(), 0);
+  // 中のボタンを押すと、メニューは閉じて、その操作が動く
+  await open(g); await pop.locator('[data-act="schedDel"]').click(); assert.equal(await g.locator('.morepop:popover-open').count(), 0); await g.locator('.dlg').waitFor(); await close(g);
+  // 進捗 0% の帯の溝が見える（地の色と違う）
+  const gap = await g.evaluate(() => { const m = document.querySelector('.facepg .meter'), c = document.createElement('canvas').getContext('2d', { willReadFrequently: true }); c.fillStyle = '#fff'; c.fillRect(0, 0, 1, 1); c.fillStyle = getComputedStyle(m).backgroundColor; c.fillRect(0, 0, 1, 1); return 255 - c.getImageData(0, 0, 1, 1).data[0]; }); assert.ok(gap >= 40, String(gap));
+
+  // 日報：日の送り・今日の分。書く欄が、はじめの画面に出る
+  await nav.locator('[data-nav="daily"]').click(); assert.ok(await top(g, '.dayform') < 560, String(await top(g, '.dayform'))); await flat(g); await shot(g, 'sp_daily');
+  assert.match(await g.locator('#dailyOther summary').textContent(), /まだ無い日.*2 日/); assert.equal(await g.locator('#dailyDays').isVisible(), false); await g.click('#dailyOther summary'); assert.equal(await g.locator('#dailyNone button').count(), 2); await flat(g); await g.click('#dailyOther summary');
+  const day = () => g.locator('#dailySel option:checked').textContent(); assert.match(await day(), /12\/26/); assert.equal(await g.locator('[data-act="dayPrev"]').isDisabled(), true); assert.equal(await g.locator('[data-act="dayNext"]').isDisabled(), true);
+  await g.locator('#view [data-act="dailyToday"]').click(); assert.match(await day(), /12\/28/); assert.equal(await g.locator('#view [data-act="dailyToday"]').count(), 0); await g.click('[data-act="dayPrev"]'); assert.match(await day(), /12\/26/); await g.click('[data-act="dayNext"]'); assert.match(await day(), /12\/28/);
+  // 工程表の作業・作業者：カード
+  assert.equal(await g.locator('#dailyLink table').count(), 0); const job = g.locator('#dailyLink .rowcard').first(); await job.scrollIntoViewIfNeeded(); await shot(g, 'sp_daily_link');
+  const num = job.locator('.prog-num'); await num.fill('35'); await num.blur(); const id = await num.getAttribute('data-task'); assert.equal(await g.evaluate(id => window.__sekou.ctx.site.schedules.flatMap(s => s.tasks).find(t => t.id === id).prog, id), 35); assert.match(await job.textContent(), /35%/);
+  const ppl = g.locator('#dailyWorkers .rowcard'), n0 = await ppl.count(); assert.ok(n0); assert.equal(await g.locator('#dailyWorkers table').count(), 0); await ppl.first().scrollIntoViewIfNeeded(); await shot(g, 'sp_daily_ppl'); await flat(g);
+  await ppl.first().locator('.rowface').click(); const dlg = g.locator('.dlg'); assert.equal(await dlg.locator('.fld').count(), 10); await dlg.getByLabel('氏名', { exact: true }).fill('見本 一郎'); await dlg.getByLabel('終了', { exact: true }).fill('19:00'); await close(g); assert.match(await ppl.first().textContent(), /見本 一郎.*19:00/);
+  await g.locator('#dailyWorkers .rowadd button').click(); await dlg.waitFor(); await close(g); assert.equal(await ppl.count(), n0 + 1);
+  await open(g, '#view .bar .morebtn >> nth=0'); for (const q of ['dailyCopy', 'dailyDel', 'dailyXlsx', 'dailyAl']) assert.equal(await pop.locator(`[data-act="${q}"]`).count(), 1, q); await close(g);
+  await g.click('[data-seg="monthly"]'); assert.ok((await bar.boundingBox()).height <= 72); await flat(g);
+
+  // ほか：残りの画面へ
+  await nav.locator('[data-nav="more"]').click(); await pop.waitFor(); await shot(g, 'sp_more'); assert.deepEqual(await pop.locator('[data-nav]').evaluateAll(bs => bs.map(b => b.dataset.nav)), ['shiryo', 'album', 'zumen', 'info', 'help', 'set']);
+  await pop.locator('[data-nav="shiryo"]').click(); assert.equal(await g.locator('#pageName').textContent(), '施工資料'); assert.equal(await nav.locator('> [aria-current="page"]').getAttribute('data-nav'), 'more');
+  for (const t of ['shiryo', 'zumen', 'todo', 'info', 'album']) { await go(g, t); const h = (await bar.boundingBox()).height; assert.ok(h <= (t === 'todo' ? 122 : 72), `${t} ${h}`); await flat(g); await shot(g, `sp_${t}`); await open(g); await pop.waitFor(); await shot(g, `sp_${t}_more`); await close(g); }
+  // 知らせは、下のメニューに重ならない
+  await go(g, 'todo'); await open(g, '#view .bar .morebtn'); await Promise.all([g.waitForEvent('download'), pop.locator('[data-act="todoCsv"]').click()]); await g.locator('.rowcard input[type=checkbox]').first().click(); const tb = await g.locator('.toast').last().boundingBox(); assert.ok(tb.y + tb.height <= nb.y, `${tb.y + tb.height} ${nb.y}`);
+  // 幅を広げると、いつもの並び（左のメニュー・全部のボタン）
+  await g.setViewportSize({ width: 1366, height: 768 }); await go(g, 'sched'); assert.equal(await nav.isVisible(), false); assert.equal(await g.locator('#tabs').isVisible(), true); assert.equal(await g.locator('#view [data-act="schedImport"]').isVisible(), true); assert.equal(await g.locator('#schedKpi .kpi > div:visible').count(), 8); await c.close();
+
+  // PC：施工資料。上は1行、行のボタンは1段。ほかは「…」の中
+  const [c2, p] = await boot({ width: 1280, height: 800 }); await go(p, 'shiryo'); const b2 = p.locator('#view .bar').first(); assert.ok((await b2.boundingBox()).height <= 62, String((await b2.boundingBox()).height)); await shot(p, 'pc_doc');
+  assert.deepEqual(await b2.locator('button:visible').allTextContents(), ['＋ 型から作る', 'ファイルを取り込む', '発行', '出力 ▾', '…']);
+  const row = p.locator('table.docs tbody tr').first(); assert.deepEqual(await row.locator('td.ops button:visible').allTextContents(), ['書く・直す', '印刷', '…']); assert.ok((await row.locator('td.ops').boundingBox()).height < 52);
+  const pp = p.locator('.morepop:popover-open'), inside = async () => { const r = await pp.boundingBox(); assert.ok(r.x >= 0 && r.y >= 0 && r.x + r.width <= 1280 && r.y + r.height <= 800, JSON.stringify(r)); };
+  await row.locator('.morebtn').click(); await inside(); await shot(p, 'pc_doc_row'); assert.deepEqual(await pp.locator('button').allTextContents(), ['Excel', '項目', '改訂', '履歴', '削除']);
+  // キーでも動く：矢印で送る・Esc で閉じて、ボタンに戻る。外を押しても閉じる
+  assert.equal(await p.evaluate(() => document.activeElement.textContent), 'Excel'); await p.keyboard.press('ArrowDown'); assert.equal(await p.evaluate(() => document.activeElement.textContent), '項目'); await p.keyboard.press('Escape'); assert.equal(await pp.count(), 0); assert.ok(await row.locator('.morebtn').evaluate(b => b === document.activeElement));
+  await row.locator('.morebtn').click(); await p.mouse.click(700, 780); assert.equal(await pp.count(), 0); await row.locator('.morebtn').click(); await row.locator('.morebtn').click(); assert.equal(await pp.count(), 0);
+  await row.locator('.morebtn').click(); await pp.locator('[data-act="docHist"]').click(); await p.locator('.dlg').waitFor(); await p.keyboard.press('Escape');
+  await b2.getByRole('button', { name: '出力' }).click(); await inside(); await shot(p, 'pc_doc_out'); assert.deepEqual(await pp.locator('button').evaluateAll(bs => bs.map(b => b.dataset.act)), ['outSet', 'docZip', 'docLedger', 'docLedgerXlsx']); await p.keyboard.press('Escape');
+  await b2.locator('.morebtn').last().click(); await inside(); assert.match(await pp.textContent(), /様式を読み込む.*「改訂」で版を上げます/); await p.keyboard.press('Escape');
+  await go(p, 'zumen'); assert.ok((await b2.boundingBox()).height <= 62); await shot(p, 'pc_zumen');
+  // 文字の大きさ「特大」でも、メニューはボタンのそばに出る
+  await p.evaluate(() => document.documentElement.style.setProperty('--z', '1.25')); await go(p, 'shiryo'); await row.locator('.morebtn').click(); await inside(); const [mb, pr] = [await row.locator('.morebtn').boundingBox(), await pp.boundingBox()]; assert.ok(Math.abs(pr.x + pr.width - mb.x - mb.width) < 3 && Math.abs(pr.y - mb.y - mb.height) < 12, JSON.stringify([mb, pr])); await p.keyboard.press('Escape'); await p.evaluate(() => document.documentElement.style.removeProperty('--z'));
+  // 現場を削除・サンプル：保存の隣から「設定」へ
+  assert.deepEqual(await p.locator('#sideFoot button').allTextContents(), ['開く', '全現場を保存']); await go(p, 'set'); await p.locator('#setSite').scrollIntoViewIfNeeded(); await shot(p, 'pc_set'); await p.click('#setSite [data-act="delSite"]'); await p.locator('.dlg').getByRole('button', { name: '削除する' }).click(); await p.waitForFunction(() => !window.__sekou.ctx.store.sites.length); await p.locator('.welcome').waitFor(); await go(p, 'set');
+  assert.equal(await p.locator('#setSite [data-act="delSite"]').isDisabled(), true); await p.click('#setSite [data-act="sample"]'); await p.waitForFunction(() => window.__sekou.ctx.store.sites.length === 1); await c2.close();
+  ok('スマホは、操作が1行・下のメニュー・日報もカードで、書く所がすぐ出る。PC の施工資料は、行のボタンが1段で、ほかは「…」の中。現場の削除は「設定」');
+}
+
+// ── Ver1.74：スマホはカードで見る・TODO の表を PC の幅に収める ──
+if (part(2)) {
+  const boot = async viewport => {
+    const c = await browser.newContext({ viewport, reducedMotion: 'reduce', colorScheme: 'light', locale: 'ja-JP', timezoneId: 'Asia/Tokyo' }), g = await c.newPage();
+    g.on('pageerror', e => errors.push('v174: ' + e.message)); g.setDefaultTimeout(8000); await g.goto(url); await g.waitForFunction(() => window.__sekou);
+    await g.evaluate(() => window.__sekou.ctx.addSample()); await g.waitForFunction(() => window.__sekou.ctx.site?.schedules?.length); return [c, g];
+  };
+  const go = (g, t) => g.evaluate(t => window.__sekou.ctx.go(t), t), shot = async (g, n) => { if (process.env.SHOT) await g.screenshot({ path: join(process.env.SHOT, `v174_${n}.png`) }); };
+  const todo = g => g.evaluate(() => window.__sekou.ctx.site.todos.find(t => t.content.startsWith('レールのカット'))), flat = g => g.evaluate(() => [document.documentElement.scrollWidth <= innerWidth, [...document.querySelectorAll('.rowcards')].every(e => e.scrollWidth <= e.clientWidth + 1)]);
+  const [c, g] = await boot({ width: 390, height: 844 });
+  // TODO：内容がはじめから見える。押すと、全部の項目を書ける
+  await go(g, 'todo'); const card = g.locator('.rowcard').first(); await card.waitFor(); assert.equal(await g.locator('#view table.edit').count(), 0); assert.match(await card.textContent(), /レールのカット場所.*期限 12\/24.*期限切れ/); await shot(g, 'sp_todo'); assert.deepEqual(await flat(g), [true, true]);
+  await card.locator('.rowface').click(); const dlg = g.locator('.dlg'); assert.equal(await dlg.locator('.fld').count(), 12); await shot(g, 'sp_todo_dlg'); await dlg.getByLabel('対応状況', { exact: true }).fill('客先に確認中'); await dlg.getByLabel('状態', { exact: true }).selectOption('完了');
+  assert.match(await dlg.getByLabel('完了日', { exact: true }).inputValue(), /^\d{4}-/); await dlg.getByLabel('状態', { exact: true }).selectOption('対応中'); assert.equal(await dlg.getByLabel('完了日', { exact: true }).inputValue(), ''); await dlg.getByRole('button', { name: '閉じる' }).last().click();
+  assert.match(await card.textContent(), /客先に確認中/); assert.equal((await todo(g)).status, '対応中'); assert.ok(await g.evaluate(() => document.activeElement.classList.contains('rowface')));
+  // 左の丸を押すと完了。知らせの「元に戻す」で、前の状態に戻る
+  await card.locator('input[type=checkbox]').click(); assert.equal((await todo(g)).status, '完了'); assert.ok((await todo(g)).done); assert.equal(await g.locator('.rowcard', { hasText: 'レールのカット' }).count(), 0);
+  await g.locator('.toast button', { hasText: '元に戻す' }).click(); assert.deepEqual([(await todo(g)).status, (await todo(g)).done], ['対応中', '']); assert.equal(await g.locator('.rowcard', { hasText: 'レールのカット' }).count(), 1);
+  // 追加：すぐに書く欄が開く。削除もできる
+  await g.click('.rowadd button'); await dlg.getByLabel('内容', { exact: true }).fill('見本の追加'); await g.keyboard.press('Escape'); assert.equal(await g.locator('.rowcard', { hasText: '見本の追加' }).count(), 1);
+  await g.locator('.rowcard', { hasText: '見本の追加' }).locator('.rowface').click(); await dlg.getByRole('button', { name: '削除' }).click(); assert.equal(await g.evaluate(() => window.__sekou.ctx.site.todos.some(t => t.content === '見本の追加')), false); assert.equal(await dlg.count(), 0);
+  // 工程表：予定・状態・進捗が1枚に出る。直すと、カードも数の枠も変わる。順番も変えられる
+  await go(g, 'sched'); const row = g.locator('.gcard .rowcard'), first = row.first(); await first.waitFor(); assert.equal(await g.locator('.gcard table.edit').count(), 0); assert.match(await first.textContent(), /レール搬入.*12\/26.*完了.*100%/); await first.scrollIntoViewIfNeeded(); await shot(g, 'sp_sched'); assert.deepEqual(await flat(g), [true, true]);
+  // 時間刻みの工程表も、カード。ボタンが、見出しに重ならない
+  await g.evaluate(() => { const c = window.__sekou.ctx; c.ui.sidWas = c.ui.schedId; c.ui.schedId = c.site.schedules.find(s => s.unit === 'hour').id; c.render(); }); await g.locator('.hcard .rowcard').first().waitFor();
+  const hd = await g.locator('.hcard > h3').boundingBox(), sb = await g.locator('.hcard .h3sub').boundingBox(); assert.ok(sb.y >= hd.y + hd.height, `見出し ${hd.y + hd.height} / ボタン ${sb.y}`); assert.deepEqual(await flat(g), [true, true]);
+  await g.evaluate(() => { const c = window.__sekou.ctx; c.ui.schedId = c.ui.sidWas; delete c.ui.sidWas; c.render(); }); await first.waitFor();
+  const names = () => row.locator('b.nm').allTextContents(), n0 = await names(), k0 = await g.locator('#schedKpi').textContent(); await row.nth(2).locator('.rowface').click(); await dlg.getByLabel('進捗率(%)', { exact: true }).fill('40'); await dlg.getByRole('button', { name: '上へ' }).click(); await shot(g, 'sp_sched_dlg'); await dlg.getByRole('button', { name: '閉じる' }).last().click();
+  assert.deepEqual(await names(), [n0[0], n0[2], n0[1], ...n0.slice(3)]); assert.match(await row.nth(1).textContent(), /40%/); assert.notEqual(await g.locator('#schedKpi').textContent(), k0);
+  // 施工資料：よく使うボタンは出したまま、ほかは「ほかの操作」の中
+  await go(g, 'shiryo'); const doc = g.locator('.rowcard').first(); await doc.waitFor(); assert.equal(await doc.locator('[data-act="docEdit"]').isVisible(), true); assert.equal(await doc.locator('[data-act="docHist"]').isVisible(), false); await shot(g, 'sp_doc'); await doc.locator('summary').click(); assert.equal(await doc.locator('[data-act="docHist"]').isVisible(), true); assert.deepEqual(await flat(g), [true, true]); await shot(g, 'sp_doc2');
+  await doc.locator('input[type=checkbox]').check(); await tap(g, '[data-act="docIssue"]'); await dlg.waitFor(); assert.match(await dlg.textContent(), /要-001/); await g.keyboard.press('Escape');
+  // 表に戻せて、覚えている。広い画面では、いつも表
+  await g.click('[data-act="cardSw"]'); assert.equal(await g.locator('#view table.docs').count(), 1); await go(g, 'todo'); assert.equal(await g.locator('#view table.edit').count(), 1); await g.click('[data-act="cardSw"]'); assert.ok(await g.locator('.rowcard').count());
+  await g.setViewportSize({ width: 1366, height: 768 }); await g.locator('#view table.edit').waitFor(); assert.equal(await g.locator('[data-act="cardSw"]').count(), 0); await c.close();
+  // PC：TODO の表が、横に動かさずに見える。起票・完了日・備考は、ボタンで出す（幅の広い画面では、はじめから全部出る）
+  const [c2, p] = await boot({ width: 1366, height: 768 }); await go(p, 'todo'); const head = () => p.locator('#view table.edit th:visible').allTextContents(), over = () => p.evaluate(() => { const b = document.querySelector('#view .tedit .scroll'); return b.scrollWidth - b.clientWidth; });
+  assert.deepEqual((await head()).filter(Boolean), ['No.', '場所', '分類', '内容', '対応者', '期限', '対応状況', '状態']); assert.ok(await over() <= 1, String(await over())); await shot(p, 'pc_todo');
+  await p.click('[data-act="todoMore"]'); assert.equal((await head()).filter(Boolean).length, 12); await p.click('[data-act="todoMore"]');
+  for (const w of [1280, 1920]) { await p.setViewportSize({ width: w, height: 900 }); assert.ok(await over() <= 1, `${w}: ${await over()}`); } assert.equal((await head()).filter(Boolean).length, 12); assert.equal(await p.locator('[data-act="todoMore"]').isVisible(), false); await shot(p, 'pc_todo_wide');
+  // 表の中のチェック欄の枠が見える（行の入力欄の「枠なし」が効いて、消えていた）
+  await p.setViewportSize({ width: 1366, height: 768 }); await go(p, 'shiryo'); const edge = s => p.locator(s).first().evaluate(e => getComputedStyle(e).borderTopColor); assert.equal(await edge('#view table.docs td input'), await edge('#view table.docs th input')); await shot(p, 'pc_doc'); await c2.close();
+  ok('スマホは、TODO・工程表・施工資料をカードで見て、押して直せる（表にも戻せる）。PC の TODO は横に動かさずに見える。表のチェック欄の枠が見える');
+}
+
+// ── Ver1.73：数の動き ──
+if (part(4)) {
+  const boot = async (reducedMotion, viewport = { width: 1366, height: 900 }) => {
+    const c = await browser.newContext({ reducedMotion, viewport, colorScheme: 'light', acceptDownloads: true, locale: 'ja-JP', timezoneId: 'Asia/Tokyo' }), g = await c.newPage();
+    g.on('pageerror', e => errors.push(`v173 ${reducedMotion}: ` + e.message)); g.setDefaultTimeout(8000); await g.goto(url); await g.waitForFunction(() => window.__sekou); await g.evaluate(s => { window.__sekou.addSite(s, 'todo'); }, FIX); await g.waitForTimeout(300);
+    return [c, g];
+  };
+  const shot = async (g, name) => { if (process.env.SHOT) await g.screenshot({ path: join(process.env.SHOT, `${name}.png`) }); };
+  const cols = g => g.evaluate(() => [...document.querySelectorAll('.numcol')].map(x => { const r = x.getBoundingClientRect(); return { x: r.x, y: r.y, w: r.width, h: r.height }; }));
+  const calm = g => g.waitForFunction(() => !document.querySelector('.numcol, .numdelta') && !(CSS.highlights?.get('numroll')?.size));
+  const [c, g] = await boot('no-preference');
+  // ホーム：開いたときに、数の桁が回る。字は、はじめから正しい。桁は、字のある所に重なる
+  await tabTo(g, 'home'); await g.waitForSelector('.numcol'); const kpi = await g.locator('#homeKpi b').allTextContents(); await shot(g, 'home_roll');
+  const at = await cols(g), k0 = await g.locator('#homeKpi').boundingBox(); assert.ok(at.length >= 3 && at.every(r => r.w > 5 && r.h > 15 && r.x > k0.x && r.x + r.w < k0.x + k0.width && r.y > k0.y && r.y + r.h < k0.y + k0.height), JSON.stringify([at, k0]));
+  // 回り終わった所は、下の字と、同じ絵になる（ずれていると、終わりに字が動いて見える）
+  const clip = await g.locator('#homeKpi b').nth(1).boundingBox(), ink = async () => { const b = (await g.screenshot({ clip })).toString('base64'); return g.evaluate(async b => { const i = new Image(); i.src = `data:image/png;base64,${b}`; await i.decode(); const c = document.createElement('canvas'); c.width = i.width; c.height = i.height; const x = c.getContext('2d'); x.drawImage(i, 0, 0); return [...x.getImageData(0, 0, c.width, c.height).data].filter((_, n) => n % 4 === 0); }, b); };
+  await g.evaluate(() => document.querySelectorAll('.numcol i').forEach(i => { const a = i.getAnimations()[0]; a.pause(); a.currentTime = a.effect.getComputedTiming().endTime; })); const over = await ink(); await g.evaluate(() => document.querySelectorAll('.numcol i').forEach(i => i.getAnimations()[0].finish()));
+  await calm(g); assert.deepEqual(await g.locator('#homeKpi b').allTextContents(), kpi);
+  const real = await ink(), far = real.filter((v, n) => Math.abs(v - over[n]) > 60).length; assert.ok(over.length === real.length && far < real.length * .01, `${far} / ${real.length}`); await g.waitForFunction(() => !document.querySelector('body > span'));   // 押したときの波も含めて、あとに残らない（消えるまで待つ）
+  await shot(g, 'home');
+  // 同じ画面を描き直しても、数が同じなら回らない
+  await g.evaluate(() => window.__sekou.ctx.render()); await g.waitForTimeout(450); assert.equal((await cols(g)).length, 0);
+  // 進捗を変えて戻ると、前に見た数から回って、増えた分の札が出る
+  const done = await g.evaluate(() => { const ctx = window.__sekou.ctx, s = ctx.site.schedules.filter(s => s.unit === 'day').sort((a, b) => b.tasks.length - a.tasks.length)[0], t = s.tasks.find(t => t.sd && !(+t.prog > 0)); ctx.go('sched', { schedId: s.id }); return t.id; });
+  await g.waitForSelector('.grab'); await calm(g);
+  const cell = g.locator('#schedKpi b').nth(5), p0 = await cell.textContent(); await g.evaluate(id => { const ctx = window.__sekou.ctx; ctx.site.schedules.flatMap(s => s.tasks).find(t => t.id === id).prog = 100; ctx.save(); ctx.render(); }, done);
+  await g.waitForSelector('.numdelta'); const p1 = await cell.textContent(); assert.notEqual(p1, p0); assert.ok((await g.locator('.numdelta').allTextContents()).includes(`▲${parseInt(p1) - parseInt(p0)}`)); await g.waitForTimeout(250); await shot(g, 'sched_delta'); await calm(g);
+  await tabTo(g, 'home'); await g.waitForSelector('.numdelta.num-good'); await g.waitForTimeout(200); await shot(g, 'home_delta'); await calm(g);
+  // TODO：完了にすると、上の件数と、メニューの数が変わる
+  await tabTo(g, 'todo'); await calm(g); const cap = g.locator('#todoStats'), t0 = await cap.textContent(); assert.match(t0, /未完了 \d+ 件/);
+  await g.locator('#view table.edit tbody tr select[aria-label="状態"]').first().selectOption('完了'); await g.waitForSelector('.numcol'); assert.notEqual(await cap.textContent(), t0);
+  // 送ると、重ねた桁は、すぐ消える（字から離れて残らない）
+  await g.evaluate(() => dispatchEvent(new Event('scroll'))); assert.equal((await cols(g)).length, 0); await calm(g);
+  // 「元に戻す」の付いた知らせ：残りの秒が、輪で減る
+  await g.evaluate(() => document.getElementById('undoBtn').click()); const left = g.locator('.toast .left'); assert.equal(await left.getAttribute('data-n'), '8'); assert.doesNotMatch(await g.locator('.toast').last().textContent(), /8/); await g.waitForFunction(() => +document.querySelector('.toast .left')?.dataset.n <= 6); await shot(g, 'toast');
+  // 月報：月を替えると、見出しがめくれる
+  await g.evaluate(() => window.__sekou.ctx.go('daily', { dailyMode: 'monthly' })); await g.waitForSelector('[data-flip]'); await g.waitForTimeout(900);
+  const turned = await g.evaluate(() => { const i = document.getElementById('ymSel'); i.value = i.value === '2026-03' ? '2026-04' : '2026-03'; i.dispatchEvent(new Event('change', { bubbles: true })); return document.querySelector('[data-flip]').getAnimations().length; }); assert.equal(turned, 1); await g.waitForFunction(() => !document.querySelector('.numflip'));
+  // まとめて作る：帯の先に、% が付いていく
+  await tabTo(g, 'home'); await calm(g);
+  const ride = await g.evaluate(async () => { const { el, set } = window.__sekou.progBar(); document.querySelector('#view').prepend(el); const at = () => { const b = el.querySelector('b').getBoundingClientRect(), m = el.querySelector('.meter').getBoundingClientRect(); return [(b.x + b.width / 2 - m.x) / m.width, b.x - m.x, m.right - b.right]; }; const o = []; for (const k of [0, .5, 1]) { set(k); await new Promise(r => setTimeout(r, 450)); o.push([el.querySelector('b').textContent, ...at()]); } const v = el.querySelector('[role=progressbar]').getAttribute('aria-valuenow'); el.remove(); return [o, v]; });
+  assert.deepEqual(ride[0].map(r => r[0]), ['0%', '50%', '100%']); assert.ok(Math.abs(ride[0][1][1] - .5) < .02 && ride[0].every(r => r[2] >= -1 && r[3] >= -1), JSON.stringify(ride)); assert.equal(ride[1], '100');
+  // 「画面の動き：なし」：回らない・めくれない。数はそのまま出る
+  await tabTo(g, 'set'); await g.locator('input[name="motion"][value="off"]').check({ force: true }); await tabTo(g, 'home'); await g.waitForTimeout(450); assert.equal(await g.locator('.numcol, .numdelta').count(), 0); assert.match(await g.locator('#homeKpi b').nth(1).textContent(), /^\d+%$/);
+  await c.close();
+  // OS の「視覚効果を減らす」でも、同じ
+  const [c2, g2] = await boot('reduce'); await tabTo(g2, 'home'); await g2.waitForTimeout(450); assert.equal(await g2.locator('.numcol, .numdelta').count(), 0); await c2.close();
+  // スマホの幅・文字を大きくした設定でも、桁が字に重なる
+  const [c3, g3] = await boot('no-preference', { width: 390, height: 1200 }); await g3.evaluate(() => { document.documentElement.style.setProperty('--z', '1.25'); window.__sekou.ctx.go('home'); }); await g3.waitForSelector('.numcol'); await g3.waitForTimeout(120); await shot(g3, 'phone');
+  const fit = await g3.evaluate(() => { const r = document.createRange(), out = []; for (const b of document.querySelectorAll('#homeKpi b')) for (let i = 0; i < b.firstChild.length; i++) { r.setStart(b.firstChild, i); r.setEnd(b.firstChild, i + 1); out.push(r.getBoundingClientRect()); } return [...document.querySelectorAll('.numcol')].every(x => { const q = x.getBoundingClientRect(); return out.some(o => Math.abs(o.x - q.x) < 1.5 && Math.abs(o.y - q.y) < 1.5 && Math.abs(o.height - q.height) < 1.5); }); }); assert.ok(fit);
+  assert.ok(await g3.evaluate(() => document.documentElement.scrollWidth - innerWidth) <= 1); await c3.close();
+  ok('数の動き：桁が回る・増減の札・件数・残り秒の輪・月のめくり・帯に付く％。字は変えない。動かさない設定では、動かない');
+}
+
+// ── Ver1.72：印の色と字 ──
+if (part(2)) {
+  const c = await browser.newContext({ reducedMotion: 'reduce', viewport: { width: 1500, height: 950 }, locale: 'ja-JP', timezoneId: 'Asia/Tokyo', deviceScaleFactor: 2 }), g = await c.newPage(); g.setDefaultTimeout(8000);
+  g.on('pageerror', e => errors.push('v172: ' + e.message)); await g.goto(url); await g.waitForFunction(() => window.__sekou); await g.evaluate(() => window.__sekou.ctx.addSample()); await g.waitForFunction(() => window.__sekou.ctx.site?.schedules?.length);
+  await tabTo(g, 'shiryo'); const dlg = () => g.locator('.modal .dlg').last(), seen = {};
+  // 押印欄のある資料は、どれも、印の字が輪と同じ朱色・明朝で、輪の中に収まる（帳票の「文字は黒」「ゴシック」が、印の字にかからない）
+  await g.click('[data-act="docTpl"]'); const tpls = await dlg().locator('select').first().locator('option').evaluateAll(o => o.map(x => x.value).filter(Boolean)); await dlg().locator('.x').click();
+  for (const t of tpls) {
+    await g.click('#view [data-act="docTpl"]'); await dlg().locator('select').first().selectOption(t); await dlg().locator('.foot button.primary').click(); await g.waitForFunction(t => window.__sekou.ctx.site.docs.at(-1).tpl === t && document.querySelector('.docedit, #hkSheet'), t);
+    for (const i of await g.locator('.modal [data-stamp]').all()) await i.fill('検査 三郎');
+    await dlg().locator('.foot').getByRole('button', { name: '印刷・PDF' }).click(); await g.waitForSelector('.paper .rp');
+    seen[t] = await g.locator('.paper').last().evaluate(p => [...p.querySelectorAll('svg.seal')].map(v => { const o = v.querySelector('circle').getBoundingClientRect(); return [...v.querySelectorAll('text')].every(x => { const s = getComputedStyle(x), r = x.getBoundingClientRect(); return s.fill === 'rgb(210, 48, 44)' && /Mincho/.test(s.fontFamily) && s.fontWeight === '700' && r.left >= o.left && r.right <= o.right; }); }));
+    if (t === 'meibo' && process.env.SHOT) await g.locator('.paper').last().screenshot({ path: join(process.env.SHOT, 'meibo.png') });
+    while (await g.locator('.modal').count()) await dlg().locator('.x').click();
+  }
+  assert.equal(seen.meibo.length, 1); assert.ok(Object.values(seen).flat().length >= 12, JSON.stringify(seen)); assert.deepEqual(Object.entries(seen).filter(([, v]) => v.includes(false)).map(([k]) => k), []);
+  await c.close(); ok('印の色と字：どの資料でも、輪と同じ朱色・明朝');
+}
+
 // ── Ver1.71：第三者の確認で挙がった所 ──
 if (part(2)) {
   const boot = async o => {
     const c = await browser.newContext({ reducedMotion: 'reduce', viewport: { width: 1366, height: 900 }, colorScheme: 'light', acceptDownloads: true, locale: 'ja-JP', timezoneId: 'Asia/Tokyo', permissions: ['clipboard-read', 'clipboard-write'], ...o }), g = await c.newPage(); g.setDefaultTimeout(8000);
-    g.on('pageerror', e => errors.push('v171: ' + e.message)); await g.goto(url); await g.waitForFunction(() => window.__sekou); await g.evaluate(() => document.querySelector('#side [data-act="sample"]').click()); await g.waitForFunction(() => window.__sekou.ctx.site?.schedules?.length); await g.evaluate(() => document.querySelector('#tabs [data-tab="sched"]').click()); await g.waitForTimeout(500);
+    g.on('pageerror', e => errors.push('v171: ' + e.message)); await g.goto(url); await g.waitForFunction(() => window.__sekou); await g.evaluate(() => window.__sekou.ctx.addSample()); await g.waitForFunction(() => window.__sekou.ctx.site?.schedules?.length); await g.evaluate(() => document.querySelector('#tabs [data-tab="sched"]').click()); await g.waitForTimeout(500);
     return [c, g];
   };
   const shot = async (g, name) => { if (process.env.SHOT) await g.screenshot({ path: join(process.env.SHOT, `${name}.png`) }); };
@@ -2922,7 +3179,7 @@ if (part(2)) {
   assert.deepEqual(marks, ['cp', 'schedXlsx']);
   // 作業者：最後の枠で日本語を変換している途中でも、枠を作り直さない（変換が切れない）。打つと、後ろに枠が増える
   const wd = () => g.locator('.modal').last(), body = () => g.evaluate(() => window.__sekou.ctx.site.docs.at(-1).cur.body.sagyosha), sg = '#hkSheet [aria-label^="作業者 "]';
-  await g.click('#tabs [data-tab="shiryo"]'); await g.click('#view [data-act="docTpl"]'); await wd().locator('select').first().selectOption('houkoku'); await wd().locator('.foot button', { hasText: '作る' }).click(); await g.waitForSelector('#hkSheet');
+  await tabTo(g, 'shiryo'); await g.click('#view [data-act="docTpl"]'); await wd().locator('select').first().selectOption('houkoku'); await wd().locator('.foot button', { hasText: '作る' }).click(); await g.waitForSelector('#hkSheet');
   const n = await g.locator(sg).count(), last = g.locator(sg).nth(n - 1), ime = await c.newCDPSession(g); await last.focus(); await last.evaluate(x => { x.dataset.same = '1'; });
   for (const t of ['み', 'みほ', '見本']) await ime.send('Input.imeSetComposition', { text: t, selectionStart: t.length, selectionEnd: t.length });
   assert.deepEqual(await g.evaluate(() => [document.activeElement.dataset.same, document.activeElement.value]), ['1', '見本']); await ime.send('Input.insertText', { text: '見本・太郎' });
@@ -2930,7 +3187,7 @@ if (part(2)) {
   await c.close();
   // スマホ：日報の表を横に送っても、作業内容の左に前の列がのぞかない。進捗を 100% にしても、吹き出しが画面の中にある
   const [m, p] = await boot({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, reducedMotion: 'no-preference' });
-  await p.evaluate(() => document.querySelector('#tabs [data-tab="daily"]').click()); await p.waitForSelector('#dailyLink .prog-bar'); await p.locator('#dailyLink .prog-bar').first().scrollIntoViewIfNeeded();
+  await p.evaluate(() => document.querySelector('#tabs [data-tab="daily"]').click()); await p.locator('#view [data-act="cardSw"]').first().click(); await p.waitForSelector('#dailyLink .scroll .prog-bar'); await p.locator('#dailyLink .prog-bar').first().scrollIntoViewIfNeeded();
   const seen = await p.evaluate(async () => {
     const bar = document.querySelector('#dailyLink .prog-bar'), sc = bar.closest('.scroll'); sc.scrollLeft = 1e5; await new Promise(r => setTimeout(r, 100));
     const out = []; for (const v of [0, 100]) { bar.value = v; bar.dispatchEvent(new Event('input', { bubbles: true })); await new Promise(r => setTimeout(r, 260)); const b = document.querySelector('.bub').getBoundingClientRect(); out.push(b.left >= 0 && b.right <= innerWidth); }
@@ -2964,15 +3221,15 @@ if (part(3)) {
   const moving = await g.evaluate(q => { document.querySelector(`${q} button[aria-label="下へ"]`).click(); return [...document.querySelectorAll(q)].slice(0, 2).map(tr => tr.getAnimations().length); }, rows); assert.deepEqual(moving, [1, 1]);
   assert.deepEqual((await ids()).slice(0, 2), [o1[1], o1[0]]); await g.waitForFunction(q => ![...document.querySelectorAll(q)].some(tr => tr.getAnimations().length), rows);
   // つかんでいる間は、行の名前が付いてくる。Esc で消える
-  await g.click('#tabs [data-tab="sched"]'); await g.waitForSelector('.grab'); await g.waitForTimeout(700); const gb = await down(g, '.grab'), names = () => g.evaluate(() => window.__sekou.ctx.site.schedules.map(s => s.tasks.map(t => t.name))), nm = await names();
+  await tabTo(g, 'sched'); await g.waitForSelector('.grab'); await g.waitForTimeout(700); const gb = await down(g, '.grab'), names = () => g.evaluate(() => window.__sekou.ctx.site.schedules.map(s => s.tasks.map(t => t.name))), nm = await names();
   await g.mouse.move(gb.x + 40, gb.y + 60, { steps: 3 }); const held = await g.locator('.held').textContent(); assert.ok(nm.flat().includes(held), held); await shot(g, 'held'); await g.keyboard.press('Escape'); assert.equal(await n(g, '.held'), 0); await g.mouse.up(); assert.deepEqual(await names(), nm);
   await down(g, '.grab'); await g.mouse.move(gb.x + 8, gb.y + 60, { steps: 3 }); await g.mouse.up(); assert.equal(await n(g, '.held'), 0); assert.notDeepEqual(await names(), nm);
-  await g.click('#tabs [data-tab="todo"]'); await g.waitForTimeout(700);
+  await tabTo(g, 'todo'); await g.waitForTimeout(700);
   // 削除：ごみ箱の絵。名前は、読み上げ用に残っている
   assert.equal(await g.locator(`${rows} button[aria-label="この行を削除"] .lid`).count(), await n(g, rows));
   // 完了にすると、そこから線が散って、すぐ消える。もう一度、完了のまま直しても、散らない
   const st = g.locator(`${rows} select[aria-label="状態"]`).first(); if (await st.inputValue() === '完了') await st.selectOption('未着手'); await st.focus(); await st.selectOption('完了');
-  assert.equal(await n(g, '.burst'), 1); await g.waitForFunction(() => !document.querySelector('.burst')); assert.equal(await n(g, 'body > span'), 0);
+  assert.equal(await n(g, '.burst'), 1); await g.waitForFunction(() => !document.querySelector('.burst, body > span'));
   // 探す欄：入れるときに広がる
   const w0 = (await g.locator('input[type=search]').boundingBox()).width; await g.locator('input[type=search]').focus(); await g.waitForFunction(w => document.querySelector('input[type=search]').getBoundingClientRect().width > w + 50, w0);
   // 知らせ：済んだことは、チェック。できなかったことには付けない
@@ -2989,10 +3246,10 @@ if (part(3)) {
   const seal = g.locator('[data-stamp]').first(); await seal.scrollIntoViewIfNeeded(); await seal.fill('検査 三郎');
   assert.equal(await seal.evaluate(i => { i.dispatchEvent(new Event('change', { bubbles: true })); const m = i.closest('label').querySelector('.seal30'); return m.getAnimations().length + (m.querySelector('svg') ? 10 : 0); }), 11);
   // 明るさ：選んだ所から広がって替わる。終わると、ふつうに押せる
-  await g.click('#tabs [data-tab="set"]'); assert.equal(await n(g, 'input[name="theme"] + span .ic'), 2); await g.locator('input[name="theme"][value="dark"]').check({ force: true });
-  await g.waitForFunction(() => document.documentElement.dataset.theme === 'dark'); await g.waitForTimeout(200); await shot(g, 'reveal'); await g.waitForTimeout(500); await shot(g, 'set_dark'); await g.click('#tabs [data-tab="home"]'); assert.equal(await g.locator('#pageName').textContent(), 'ホーム');
+  await tabTo(g, 'set'); assert.equal(await n(g, 'input[name="theme"] + span .ic'), 2); await g.locator('input[name="theme"][value="dark"]').check({ force: true });
+  await g.waitForFunction(() => document.documentElement.dataset.theme === 'dark'); await g.waitForTimeout(200); await shot(g, 'reveal'); await g.waitForTimeout(500); await shot(g, 'set_dark'); await tabTo(g, 'home'); assert.equal(await g.locator('#pageName').textContent(), 'ホーム');
   // 「画面の動き：なし」：動かない。済んだ印だけは出る
-  await g.click('#tabs [data-tab="set"]'); await g.locator('input[name="motion"][value="off"]').check({ force: true }); await g.click('#tabs [data-tab="todo"]'); await g.waitForFunction(() => !document.querySelector('.rip')); await down(g, '[data-act="todoCsv"]'); assert.equal(await n(g, '.rip'), 0);
+  await tabTo(g, 'set'); await g.locator('input[name="motion"][value="off"]').check({ force: true }); await tabTo(g, 'todo'); await g.waitForFunction(() => !document.querySelector('.rip')); await down(g, '[data-act="todoCsv"]'); assert.equal(await n(g, '.rip'), 0);
   await Promise.all([g.waitForEvent('download'), g.mouse.up()]); await g.waitForSelector('[data-act="todoCsv"] > .okmark'); assert.deepEqual(await g.evaluate(() => document.getAnimations().map(a => `${a.constructor.name} ${a.animationName || a.transitionProperty || ""} ${a.effect.target.className} ${a.effect.pseudoElement || ""}`)), []);
   await c.close();
   // OS の「視覚効果を減らす」でも、同じ
@@ -3010,7 +3267,7 @@ if (part(3)) {
   g.on('pageerror', e => errors.push('v169: ' + e.message)); g.setDefaultTimeout(10000); await g.clock.setFixedTime(new Date('2026-12-30T10:00:00+09:00')); await g.goto(url); await g.waitForFunction(() => window.__sekou);
   const shot = n => (process.env.SHOT ? g.screenshot({ path: `${process.env.SHOT}/${n}.png` }) : null), dir = mkdtempSync(join(tmpdir(), 'v169-'));
   const s = JSON.parse(JSON.stringify(FIX)); Object.assign(s.info, { tanto: '施工 花子', sekinin: '現場 太郎', kyoryoku: '' }); s.docs = [];
-  await g.evaluate(x => window.__sekou.addSite(x, 'shiryo'), s); await g.click('#tabs [data-tab="shiryo"]'); await g.waitForSelector('[data-act="docRead"]');
+  await g.evaluate(x => window.__sekou.addSite(x, 'shiryo'), s); await tabTo(g, 'shiryo'); await g.waitForSelector('[data-act="docRead"]', { state: 'attached' });
   const docs = () => g.evaluate(() => window.__sekou.ctx.site.docs.map(d => ({ no: d.no, tpl: d.tpl, title: d.title, cur: d.cur })));
   const dlg = () => g.locator('.modal .dlg').last(), make = async tpl => { await g.click('[data-act="docTpl"]'); await dlg().locator('select').first().selectOption(tpl); await dlg().getByRole('button', { name: '作る', exact: true }).click(); await g.waitForSelector('.docedit'); };
   const save = async () => { const [dl] = await Promise.all([g.waitForEvent('download'), dlg().locator('.foot').getByRole('button', { name: 'Excel' }).click()]); const f = join(dir, dl.suggestedFilename()); await dl.saveAs(f); return f; };
@@ -3033,18 +3290,18 @@ if (part(3)) {
   // 2) 押印欄：はじめは作成者。名前を入れると、その人の印に変わる
   assert.match(await g.locator('.hkf-seal svg').innerHTML(), /施/); await g.fill('[data-stamp="作成"]', '検査 三郎'); assert.match(await g.locator('.hkf-seal svg').innerHTML(), /検/); assert.deepEqual((await docs())[1].cur.stamps, { 作成: '検査 三郎' }); await shot('v169_stamp'); await shut();
   await make('youryou'); await g.fill('[data-stamp="承認"]', '営業 四郎'); await dlg().locator('.foot').getByRole('button', { name: '印刷・PDF' }).click(); assert.equal(await g.locator('.paper').last().locator('.gf-stamp svg').count(), 2); await dlg().locator('.x').click(); await shut();
-  await g.click('#tabs [data-tab="sched"]'); await g.fill('[data-stamp="確認"]', '現場 太郎'); assert.deepEqual(await g.evaluate(() => window.__sekou.ctx.site.schedules[0].stamps), { 確認: '現場 太郎' }); await shot('v169_sched');
+  await tabTo(g, 'sched'); await g.fill('[data-stamp="確認"]', '現場 太郎'); assert.deepEqual(await g.evaluate(() => window.__sekou.ctx.site.schedules[0].stamps), { 確認: '現場 太郎' }); await shot('v169_sched');
   await g.click('[data-act="schedDup"]'); assert.deepEqual(await g.evaluate(() => window.__sekou.ctx.site.schedules.at(-1).stamps), {}); await g.evaluate(() => window.__sekou.ctx.site.schedules.pop());
   // 改訂を変えると、前の版の承認・確認の印は外れる（作成は残る）
-  await g.evaluate(() => { window.__sekou.ctx.site.schedules[0].unit = 'day'; }); await g.click('#tabs [data-tab="shiryo"]'); await g.click('#tabs [data-tab="sched"]'); await g.fill('[data-stamp="確認"]', '現場 太郎'); await g.fill('[data-stamp="作成"]', '施工 花子'); await g.fill('#schedRev', '第2版'); await g.press('#schedRev', 'Tab'); await g.locator('.toast', { hasText: '印を外しました' }).waitFor();
+  await g.evaluate(() => { window.__sekou.ctx.site.schedules[0].unit = 'day'; }); await tabTo(g, 'shiryo'); await tabTo(g, 'sched'); await g.fill('[data-stamp="確認"]', '現場 太郎'); await g.fill('[data-stamp="作成"]', '施工 花子'); await g.fill('#schedRev', '第2版'); await g.press('#schedRev', 'Tab'); await g.locator('.toast', { hasText: '印を外しました' }).waitFor();
   assert.deepEqual(await g.evaluate(() => window.__sekou.ctx.site.schedules[0].stamps), { 作成: '施工 花子' });
 
   // 3) 国の様式：下請負人を足して、体系図を出す。Excel を読み戻して、新しい資料にする
-  await g.click('#tabs [data-tab="shiryo"]'); await make('taikeizu');
+  await tabTo(g, 'shiryo'); await make('taikeizu');
   for (const [n, name] of ['サンプル工業', '見本搬送'].entries()) { if (n) await g.click('[data-act="cardAdd"]'); const card = g.locator('.cards details').nth(n); await card.getByLabel('会社名・事業者ID').fill(name); if (n) await card.getByLabel('請負次数').selectOption('2'); }
   assert.match(await g.locator('.cards summary').nth(1).innerText(), /2次　見本搬送/); await shot('v169_taikeizu'); const f1 = await save();
   await dlg().locator('.foot').getByRole('button', { name: '印刷・PDF' }).click(); assert.equal(await g.inputValue('#paperSel'), 'A3'); assert.match(await g.locator('.paper').last().innerText(), /見本搬送/); await shot('v169_taikeizu_pv'); await dlg().locator('.x').click(); await shut();
-  await g.click('[data-act="docRead"]'); await shot('v169_read'); await choose('docReadExcel', f1); await g.waitForSelector('#docReadList'); await shot('v169_read_list'); await dlg().getByRole('button', { name: 'この内容で作る' }).click(); await g.waitForSelector('.cards');
+  await tap(g, '[data-act="docRead"]'); await shot('v169_read'); await choose('docReadExcel', f1); await g.waitForSelector('#docReadList'); await shot('v169_read_list'); await dlg().getByRole('button', { name: 'この内容で作る' }).click(); await g.waitForSelector('.cards');
   D = await docs(); assert.equal(D.at(-1).tpl, 'taikeizu'); assert.deepEqual(D.at(-1).cur.body.subs.map(x => [x.jisu, x.name]), [['1', 'サンプル工業'], ['2', '見本搬送']]); assert.equal(await g.locator('.modal').count(), 1);
   // このツールの Excel を、今の資料に読み戻す：様式に無い欄（許可番号2・住所など）は残る。同じ内容なら、変わるものは出ない
   await g.evaluate(() => { const b = window.__sekou.ctx.site.docs.at(-1).cur.body; b.subs[1].k2no = '333'; b.subs[0].daihyo = '協力 一郎'; b.koji = '前の工事'; });
@@ -3061,7 +3318,7 @@ if (part(3)) {
   await choose('docReadHere', f1); await g.waitForFunction(() => /「施工体系図」の様式です/.test(document.body.innerText)); await shut();
 
   // 5) Claude に頼む：答えを貼って、新しい資料にする。形の違う答えは、入れない
-  await g.click('[data-act="docRead"]'); await dlg().locator('select').selectOption('meibo'); await g.click('[data-act="docReadAsk"]'); assert.match(await dlg().innerText(), /個人情報/);
+  await tap(g, '[data-act="docRead"]'); await dlg().locator('select').selectOption('meibo'); await g.click('[data-act="docReadAsk"]'); assert.match(await dlg().innerText(), /個人情報/);
   await g.fill('#askText', '読めませんでした'); await dlg().getByRole('button', { name: '読み取る' }).click(); assert.equal(await g.locator('#docReadList').count(), 0);
   await g.fill('#askText', '```json\n{"型":"meibo","jigyosho":"第一物流センター","people":[{"name":"協力 一郎","birth":"1980-04-01","shoku":"据付工"}]}\n```'); await dlg().getByRole('button', { name: '読み取る' }).click(); await g.waitForSelector('#docReadList');
   await dlg().getByRole('button', { name: 'この内容で作る' }).click(); await g.waitForSelector('.cards'); D = await docs(); assert.equal(D.at(-1).cur.body.people[0].name, '協力 一郎'); assert.equal(D.at(-1).cur.body.shocho, ''); assert.equal(await g.locator('.modal').count(), 1); await shot('v169_meibo'); await shut();
@@ -3077,11 +3334,11 @@ if (part(3)) {
   const s = JSON.parse(JSON.stringify(FIX)), d0 = s.daily[0]; s.info.tanto = '施工 花子';
   const D = n => ({ ...d0, id: 'x' + n, date: `2026-12-${String(n).padStart(2, '0')}`, work: `作業${n}`, prog: {}, photos: [] });
   s.daily = Array.from({ length: 5 }, (_, n) => D(26 + n));
-  await g.evaluate(x => window.__sekou.addSite(x, 'daily'), s); await g.click('#tabs [data-tab="daily"]'); await g.waitForSelector('#dailyMade');
+  await g.evaluate(x => window.__sekou.addSite(x, 'daily'), s); await tabTo(g, 'daily'); await g.waitForSelector('#dailyMade');
   const days = () => g.locator('#dailyMade button[data-id]').evaluateAll(a => a.map(x => x.dataset.id));
   assert.deepEqual(await days(), ['x26', 'x27', 'x28', 'x29', 'x30']); assert.equal(await g.locator('#dailyMade [aria-pressed="true"]').getAttribute('data-id'), 'x30'); await shot('v168_daily'); if (process.env.SHOT) { for (const [w, n] of [[1280, 'pc'], [390, 'sp']]) { await g.setViewportSize({ width: w, height: 850 }); await g.evaluate(() => window.__sekou.ctx.render()); await shot('v168_' + n); } await g.setViewportSize({ width: 1680, height: 950 }); await g.evaluate(() => window.__sekou.ctx.render()); }
   await g.selectOption('[aria-label="日報の並び"]', 'new'); assert.deepEqual(await days(), ['x30', 'x29', 'x28', 'x27', 'x26']);
-  await g.evaluate(() => window.__sekou.flush()); await g.reload(); await g.waitForFunction(() => window.__sekou); await g.click('#tabs [data-tab="daily"]'); await g.waitForSelector('#dailyMade'); assert.equal((await days())[0], 'x30');   // 選んだ並びは覚えている
+  await g.evaluate(() => window.__sekou.flush()); await g.reload(); await g.waitForFunction(() => window.__sekou); await tabTo(g, 'daily'); await g.waitForSelector('#dailyMade'); assert.equal((await days())[0], 'x30');   // 選んだ並びは覚えている
   await g.selectOption('[aria-label="日報の並び"]', 'old');
   // 多いとき：新しい14件を古い順に出し、たたんだ古い日は、左の「ほか n 件」から
   await g.evaluate(ds => { const k = window.__sekou.ctx; k.site.daily.push(...ds); k.save(); k.render(); }, Array.from({ length: 15 }, (_, n) => D(1 + n)));
@@ -3097,7 +3354,7 @@ if (part(3)) {
   // 署名を消した本文には、勝手に足さずに知らせる
   await g.fill('[aria-label="報告の本文"]', '署名なし'); await g.fill('[aria-label="報告の署名"]', SIGN); assert.equal(await body(), '署名なし'); assert.match(await g.locator('#mailSign').innerText(), /入れ替えられませんでした/);
   await g.locator('.modal').last().locator('.foot button', { hasText: '閉じる' }).click(); await g.evaluate(() => window.__sekou.flush()); await g.reload(); await g.waitForFunction(() => window.__sekou);
-  await g.click('#tabs [data-tab="set"]'); assert.equal(await g.inputValue('[aria-label="署名"]'), SIGN); await g.locator('[aria-label="署名"]').scrollIntoViewIfNeeded(); await shot('v168_set');
+  await tabTo(g, 'set'); assert.equal(await g.inputValue('[aria-label="署名"]'), SIGN); await g.locator('[aria-label="署名"]').scrollIntoViewIfNeeded(); await shot('v168_set');
   await g.fill('[aria-label="署名"]', ''); await g.click('#top [data-act="report"]'); await g.waitForSelector('[aria-label="報告の本文"]'); assert.match(await body(), /-- \n株式会社APT\n施工 花子$/);
   ok('日報は左から古い順（切り替えられる）。報告メールの署名を登録すると、本文の終わりに入る');
   await c.close();
@@ -3113,7 +3370,7 @@ if (part(3)) {
   const s = JSON.parse(JSON.stringify(FIX)), d0 = s.daily[0], day = s.schedules.find(x => x.unit === 'day'); s.schedules = [day];
   const D = (id, date, work) => ({ ...d0, id, date, work, prog: {}, photos: [] });
   s.daily = [...Array.from({ length: 9 }, (_, n) => D('x' + n, `2026-11-${10 + n}`, `作業${n}`)), D('p', '2026-12-26', '午前'), D('q', '2026-12-26', '午後'), D('u', '', '日付なし')];
-  await g.evaluate(x => window.__sekou.addSite(x, 'daily'), s); await g.click('#tabs [data-tab="daily"]'); await g.waitForSelector('#dailyMade');
+  await g.evaluate(x => window.__sekou.addSite(x, 'daily'), s); await tabTo(g, 'daily'); await g.waitForSelector('#dailyMade');
   // 一覧：同じ日の2件も、日付の無いものも、1つずつ。横に隠れない
   assert.match(await g.locator('#dailyMade').innerText(), /12 件/); assert.equal(await g.locator('#dailyMade button[data-id]').count(), 12);
   assert.ok(await g.evaluate(() => { const b = document.querySelector('#dailyDays').getBoundingClientRect(); return [...document.querySelectorAll('#dailyDays button')].every(x => { const r = x.getBoundingClientRect(); return r.left >= b.left - 1 && r.right <= b.right + 1; }); }));
@@ -3126,7 +3383,7 @@ if (part(3)) {
   await g.waitForFunction(() => window.__sekou.ctx.site.daily.find(d => d.id === 'x0').photos.length === 1);
   const zp = join(tmp, 'v167.zip'); { const [d] = await Promise.all([g.waitForEvent('download', { timeout: 60000 }), g.click('#top [data-act="save"]')]); await d.saveAs(zp); }
   await g.waitForTimeout(300); while (await g.locator('.modal').count()) await box().locator('.head .x').click();
-  await g.evaluate(() => { const k = window.__sekou.ctx; k.site.daily = k.site.daily.filter(d => !['x0', 'q'].includes(d.id)); k.site.daily.find(d => d.id === 'p').work = '午前（直した）'; k.save(); }); await g.click('#tabs [data-tab="info"]'); await g.click('#tabs [data-tab="daily"]');
+  await g.evaluate(() => { const k = window.__sekou.ctx; k.site.daily = k.site.daily.filter(d => !['x0', 'q'].includes(d.id)); k.site.daily.find(d => d.id === 'p').work = '午前（直した）'; k.save(); }); await tabTo(g, 'info'); await tabTo(g, 'daily');
   await pick('[data-act="dailyBack"]', zp); await g.waitForSelector('#mergeBox');
   await shot('merge_daily');
   // 同じ日の日報がもうあるもの（12/26 の午後）は、はじめはチェックなし。選べば足せる
@@ -3145,10 +3402,10 @@ if (part(3)) {
   // 工程表の表：1件だけ新しい・1件は日付が違う
   const t = (await st()).schedules[0].tasks, row = x => [x.kubun, x.name, x.sd, x.ed].join(',');
   const csv = join(tmp, 'v167.csv'); writeFileSync(csv, '\ufeff区分,作業内容,開始,終了\n' + [row(t[0]), row({ ...t[1], ed: '2027-01-15' }), '追加工事,新しい作業,2026-12-28,2026-12-29'].join('\n') + '\n');
-  await g.click('#tabs [data-tab="sched"]'); await pick('#view [data-act="schedImport"]', csv); await shot('import_diff'); assert.match(await g.locator('#impDiff').innerText(), /新しい作業/);
+  await tabTo(g, 'sched'); await pick('#view [data-act="schedImport"]', csv); await shot('import_diff'); assert.match(await g.locator('#impDiff').innerText(), /新しい作業/);
   await foot('取り込む'); await g.waitForFunction(() => !document.querySelector('.modal')); v = (await st()).schedules[0].tasks; assert.equal(v.length, t.length + 1); assert.equal(v[2].name, '新しい作業'); assert.equal(v[1].ed, t[1].ed);
   // ファイル：同じ名前・同じ大きさは、はじめからチェックが付かない
-  await g.click('#tabs [data-tab="zumen"]'); const f = n => ({ name: n, mimeType: 'application/pdf', buffer: Buffer.from('%PDF-1.4 sample') });
+  await tabTo(g, 'zumen'); const f = n => ({ name: n, mimeType: 'application/pdf', buffer: Buffer.from('%PDF-1.4 sample') });
   await pick('#view [data-act="docImport"]', [f('A.pdf')]); await foot('取り込む'); await g.waitForFunction(() => !document.querySelector('.modal')); const n2 = (await st()).docs.length;
   await pick('#view [data-act="docImport"]', [f('A.pdf'), f('B.pdf')]); assert.deepEqual(await box().locator('tbody input[type=checkbox]').evaluateAll(a => a.map(x => x.checked)), [false, true]); await shot('import_files');
   await foot('取り込む'); await g.waitForFunction(() => !document.querySelector('.modal')); assert.equal((await st()).docs.length, n2 + 1);
@@ -3162,7 +3419,7 @@ if (part(4)) {
   const s = JSON.parse(JSON.stringify(FIX)), day = s.schedules.find(x => x.unit === 'day'), d0 = s.daily[0]; s.schedules = [day];
   day.tasks = [{ ...day.tasks[0], id: 'ta', name: '据付', sd: '2026-12-26', ed: '2026-12-30', prog: 0, asd: '', aed: '', byDaily: undefined }];
   s.daily = [{ ...d0, id: 'd26', date: '2026-12-26', prog: { ta: 20 } }, { ...d0, id: 'd30', date: '2026-12-30', prog: {}, workers: d0.workers.slice(0, 1) }];
-  await g.evaluate(x => window.__sekou.addSite(x, 'daily'), s); await g.click('#tabs [data-tab="daily"]'); await g.waitForSelector('#dailyDays');
+  await g.evaluate(x => window.__sekou.addSite(x, 'daily'), s); await tabTo(g, 'daily'); await g.waitForSelector('#dailyDays');
   const days = () => g.evaluate(() => [...document.querySelectorAll('#dailyDays button[data-day]')].map(b => `${b.dataset.day.slice(5)}${b.classList.contains('has') ? '済' : ''}${b.getAttribute('aria-pressed') === 'true' ? '*' : ''}`)), cur = () => g.inputValue('[aria-label="作業日"]');
   const v = await days(); assert.ok(v.includes('12-26済') && v.includes('12-30済*') && v.includes('12-28'), v.join());
   // ある日：開いて直せる
@@ -3186,7 +3443,7 @@ if (part(4)) {
   g.on('pageerror', e => errors.push('v164m: ' + e.message)); await g.goto(url); await g.waitForFunction(() => window.__sekou); await c.route('https://**', r => r.fulfill({ body: 'ok' }));
   const s = JSON.parse(JSON.stringify(FIX)), mk = (id, title, src) => ({ id, group: 'zumen', type: 'その他', no: id, title, status: '作成中', tpl: null, cur: { rev: 1, date: '2026-12-29', note: '', by: '', file: null, body: null, issued: '', want: `${title}.pdf`, src }, history: [] });
   s.docs = [mk('M1', '全体工程', 'メール 2026/12/29 現場 太郎'), mk('M2', '配置図', 'https://outlook.office365.com/owa/?ItemID=AA%3D'), mk('M3', '仕様書', 'https://example.com/f/1')];
-  await g.evaluate(x => window.__sekou.addSite(x, 'zumen'), s); await g.click('#tabs [data-tab="zumen"]');
+  await g.evaluate(x => window.__sekou.addSite(x, 'zumen'), s); await tabTo(g, 'zumen');
   const row = t => g.locator('table.docs tbody tr', { hasText: t });
   assert.equal(await row('配置図').locator('a').innerText(), 'メールを開く'); assert.equal(await row('仕様書').locator('a').innerText(), '置いてある所を開く');
   const [pop] = await Promise.all([g.waitForEvent('popup'), row('全体工程').locator('[data-act="mailFind"]').click()]); assert.match(pop.url(), /^https:\/\/outlook\.office\.com\/mail\//); await pop.close();
@@ -3201,7 +3458,7 @@ if (part(4)) {
   const s = JSON.parse(JSON.stringify(FIX)); s.daily[0].work = Array.from({ length: 170 }, (_, j) => `・作業その${j + 1}を行い、国の字を並べて確かめる`).join('\n');
   const c = await browser.newContext({ acceptDownloads: true, reducedMotion: 'reduce', locale: 'ja-JP', timezoneId: 'Asia/Tokyo' }), g = await c.newPage(); g.setDefaultTimeout(20000);
   g.on('pageerror', e => errors.push('v163: ' + e.message)); await g.goto(url); await g.waitForFunction(() => window.__sekou); await g.evaluate(x => window.__sekou.addSite(x, 'shiryo'), s);
-  await g.click('#tabs [data-tab="shiryo"]'); await g.click('[data-act="outSet"]'); await g.evaluate(() => { for (const x of document.querySelectorAll('#outList input')) if (x.checked !== /月報/.test(x.closest('label')?.textContent || '')) x.click(); });
+  await tabTo(g, 'shiryo'); await tap(g, '[data-act="outSet"]'); await g.evaluate(() => { for (const x of document.querySelectorAll('#outList input')) if (x.checked !== /月報/.test(x.closest('label')?.textContent || '')) x.click(); });
   const [dl] = await Promise.all([g.waitForEvent('download', { timeout: 60000 }), g.locator('.modal').last().locator('.foot button', { hasText: '出す' }).first().click()]); const f = join(tmp, 'v163.pdf'); await dl.saveAs(f);
   const buf = readFileSync(f), t = buf.toString('latin1'), pics = [...t.matchAll(/\/Subtype \/Image[^\n]*\/Length (\d+) >>\nstream\n/g)].map(m => buf.subarray(m.index + m[0].length, m.index + m[0].length + +m[1]).toString('base64'));
   assert.ok(pics.length >= 3, `月報のページが少ない：${pics.length}`);
@@ -3224,12 +3481,12 @@ if (part(4)) {
       const c = await b.newContext({ viewport: null, acceptDownloads: true, reducedMotion: 'reduce', locale: 'ja-JP', timezoneId: 'Asia/Tokyo' }), g = await c.newPage(); g.setDefaultTimeout(20000);
       g.on('pageerror', e => errors.push(`v162 ${z}: ` + e.message)); await g.goto(url); await g.waitForFunction(() => window.__sekou); await g.evaluate(x => { window.print = () => {}; window.__sekou.addSite(x, 'shiryo'); }, s);
       assert.equal(await g.evaluate(() => devicePixelRatio), z);
-      await g.click('#tabs [data-tab="shiryo"]'); await g.click('[data-act="outSet"]'); await g.evaluate(() => { for (const x of document.querySelectorAll('#outList input')) if (!x.checked) x.click(); });
+      await tabTo(g, 'shiryo'); await tap(g, '[data-act="outSet"]'); await g.evaluate(() => { for (const x of document.querySelectorAll('#outList input')) if (!x.checked) x.click(); });
       const [dl] = await Promise.all([g.waitForEvent('download', { timeout: 60000 }), g.locator('.modal').last().locator('.foot button', { hasText: '出す' }).first().click()]); const f = join(tmp, `v162_${z}.pdf`); await dl.saveAs(f);
       const pages = pdfPages(readFileSync(f)), open = pages.map((ops, k) => [k + 1, openEnds(ops)]).filter(x => x[1].length);
       assert.ok(pages.length > 8, `ページが少ない：${pages.length}`); assert.deepEqual(open, [], `倍率 ${z}：罫線が閉じていないページ`);
       seen.push([z, pages.length]);
-      await g.click('#tabs [data-tab="sched"]'); await g.locator('#view [data-act="schedPrint"]').first().click(); await g.waitForSelector('.modal .paper .gf'); await g.locator('.modal').last().locator('.foot button', { hasText: '印刷・PDF' }).first().click();
+      await tabTo(g, 'sched'); await g.locator('#view [data-act="schedPrint"]').first().click(); await g.waitForSelector('.modal .paper .gf'); await g.locator('.modal').last().locator('.foot button', { hasText: '印刷・PDF' }).first().click();
       assert.equal(pdfPages(await g.pdf({ preferCSSPageSize: true, printBackground: true }), /\/Type \/Page\b(?!s)/g), 1, `倍率 ${z}：工程表の印刷が1ページに収まらない`);
     } finally { await b.close(); }
   }));

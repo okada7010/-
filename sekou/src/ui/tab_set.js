@@ -88,6 +88,9 @@ export function render(root, ctx) {
       h('h4', {}, '保存先のフォルダ'), dirCard(),
       h('h4', {}, 'ブラウザの保存場所'), storageCard()),
     card('アプリとして使う', appCard()),
+    h('div', { id: 'setSite' }, card('現場の追加・削除',
+      h('div', { class: 'bar' }, h('button', { 'data-act': 'sample', onclick: () => ctx.addSample() }, 'サンプルの現場を足す'), h('span', { class: 'cap' }, '架空の内容の現場で、ひととおり試せます。')),
+      h('div', { class: 'bar' }, h('button', { 'data-act': 'delSite', class: 'danger', disabled: !ctx.site, onclick: () => ctx.removeSite() }, icon('trash'), 'いまの現場を削除'), h('span', { class: 'cap' }, ctx.site ? `いまの現場：${siteLabel(ctx.site)}` : '現場がありません。')))),
     card('設定の保存', h('div', { class: 'bar' },
       h('button', { 'data-act': 'prefsReset', onclick: () => { change(Object.fromEntries(PREFS.map(d => [d.k, stdOf(d)]))); ctx.render(); toast('設定を標準に戻しました（報告メールの送信者・署名と「本文が長いとき」は、そのままです）。'); } }, '標準に戻す'),
       h('span', { class: 'cap' }, '設定は、このブラウザだけに覚えます。印刷・PDF・Excel の見た目は、変わりません。')))));
