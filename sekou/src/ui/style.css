@@ -179,6 +179,8 @@ table.edit.view td, table.edit.map td { padding: 5px 7px; vertical-align: middle
 table.edit.map td input, table.edit.map td select { border-color: var(--line); background: var(--field); }
 table.edit td.ttl { font-weight: 600; min-width: 180px; }
 table.edit tr.done td, table.edit tr.done td input, table.edit tr.done td select, table.edit tr.done td textarea { color: var(--sub); }
+/* 表の中のチェック欄：上の「枠なし」が効いて、枠が消えないように */
+table.edit td input[type=checkbox]:where(:not(:checked)) { border-color: var(--edge); background: var(--field); }
 table.edit tr.overdue td { background: color-mix(in srgb, var(--danger) 9%, transparent); }
 .tag { display: inline-block; padding: 0 9px; border-radius: 999px; font-size: 11.5px; line-height: 1.7; border: 1px solid var(--line); white-space: nowrap; }
 .tag.s1 { color: var(--ok); border-color: var(--ok); } .tag.s2 { color: var(--warn); border-color: var(--warn); } .tag.s3 { color: var(--sub); }
@@ -577,7 +579,7 @@ dl.zac dt { color: var(--sub); } dl.zac dd { margin: 0; overflow-wrap: anywhere;
 }
 @media (max-width: 760px) {
   #view { padding: 12px 10px 72px; border-radius: 0; }
-  .gcard .h3sub { position: static; margin: 0 0 10px; flex-wrap: wrap; } .gcard .h3sub button { margin-left: auto; }
+  :is(.gcard, .hcard) .h3sub { position: static; margin: 0 0 10px; flex-wrap: wrap; } .hcard .h3sub { display: flex; gap: 8px; } .gcard .h3sub button { margin-left: auto; }
   .gcard table.edit .stick { min-width: 132px !important; } table.edit.docs td.src { min-width: 10em; }
   .card { padding: 12px 13px; }
   #view .bar button { white-space: normal; }
@@ -685,3 +687,18 @@ summary::before { content: ""; display: inline-block; width: 7px; height: 7px; m
 }
 :root[data-motion=off] *, :root[data-motion=off] *::before, :root[data-motion=off] *::after, :root[data-motion=off] details::details-content { animation: none !important; transition: none !important; }   /* 設定の「画面の動き：なし」 */
 
+/* TODO の表：画面の幅に収める。足りないときは、たたむ列（起票・完了日・備考）を隠す */
+.tcard { container-type: inline-size; } .tcard .h3sub { display: flex; justify-content: flex-end; gap: 8px; margin: 0 0 8px; } .tcard .h3sub button, .card > .h3sub .cardsw { min-height: 30px; padding: 1px 12px; font-size: 12.5px; }
+.tcard table.edit :is(input, select, textarea) { padding: 4px 5px; font-size: 13px; } .tcard table.edit input[type=date] { padding-right: 2px; } .tcard table.edit td.ops button { padding: 1px 5px; margin: 0; } .tcard th.g1 { width: 45%; } .tcard th.g2 { width: 30%; }
+@container (max-width: 1399px) { .tcard:not(.all) .fold { display: none; } }
+@container (min-width: 1400px) { .tcard [data-act=todoMore] { display: none; } }
+
+/* スマホのカード：表の代わりに、1件ずつ */
+.rowcards { display: grid; } .rowcard { display: flex; gap: 10px; align-items: flex-start; padding: 2px 0; border-bottom: 1px solid var(--line); } .rowcard:last-child { border-bottom: 0; }
+.rowcard > input[type=checkbox] { width: 24px; height: 24px; margin: 12px 0 0 2px; } #view .rowcard.done .nm { color: var(--sub); }
+.rowface { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 10px; flex: 1; min-width: 0; padding: 11px 2px; text-align: left; font-weight: 400; white-space: normal; } button.rowface { border: 0; border-radius: 8px; background: none; box-shadow: none; }
+.rowface > * { grid-column: 1 / -1; } .rowface > .nm { grid-column: 1; } .rowface .nm { font-size: 15px; line-height: 1.45; overflow-wrap: anywhere; } .rowface small { font-size: 12.5px; line-height: 1.5; color: var(--sub); overflow-wrap: anywhere; } .rowface small.say { color: var(--ink); }
+.rowface > .tag { grid-column: 2; grid-row: 1; align-self: start; margin-top: 2px; } .rowface .facepg { grid-column: 1 / -1; display: flex; align-items: center; gap: 10px; } .facepg .meter { flex: 1; margin: 4px 0; } .facepg b { min-width: 3em; text-align: right; font-variant-numeric: tabular-nums; }
+.rowface > .rowops { grid-column: 1 / -1; margin-top: 6px; } .rowops { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; } .rowops details[open] { flex: 1 1 100%; } .rowops summary { padding: 8px 4px; cursor: pointer; font-size: 13px; color: var(--sub); } .rowops details .rowops { padding: 4px 0 2px; }
+div.dlg:focus { outline: none; }
+.rowadd { margin-top: 12px; } .rowadd button { width: 100%; min-height: 44px; font-weight: 700; } .card > .h3sub:has(> .cardsw:only-child) { display: flex; justify-content: flex-end; margin: 0 0 4px; }

@@ -782,7 +782,7 @@ if (part(2)) {
   await p.setViewportSize({ width: 390, height: 844 });
   const kw = await p.evaluate(() => [...document.querySelectorAll('#schedKpi .kpi > div')].map(d => Math.round(d.getBoundingClientRect().width)));
   assert.ok(kw.length >= 8 && kw.every(w => w >= 90), JSON.stringify(kw));
-  await p.click('#tabs [data-tab="shiryo"]');
+  await p.click('#tabs [data-tab="shiryo"]'); await p.click('[data-act="cardSw"]');   // Ver1.74 から、はじめはカード。表に戻したときの形を見る
   assert.deepEqual(await p.evaluate(() => [...document.querySelectorAll('#view table.docs tbody tr:first-child td')].slice(1, 3).concat([...document.querySelectorAll('#view table.docs tbody tr:first-child td')].slice(4, 6)).map(td => getComputedStyle(td).whiteSpace)), ['nowrap', 'nowrap', 'nowrap', 'nowrap']);
   if (out) await p.screenshot({ path: join(out, 'v19_390_shiryo.png') });
   await p.click('#tabs [data-tab="sched"]');
@@ -2787,7 +2787,8 @@ if (part(3)) {
 // Ver1.60：日報の入力を、PC で見やすく
 if (part(4)) {
   const c = await browser.newContext({ viewport: { width: 1280, height: 720 }, timezoneId: 'Asia/Tokyo', locale: 'ja-JP' }), g = await c.newPage();
-  g.on('pageerror', e => errors.push(String(e))); await g.goto(url); await g.waitForFunction(() => window.__sekou);
+  g.on('pageerror', e => errors.push(String(e))); await g.clock.setFixedTime(new Date('2026-12-31T12:00:00+09:00'));   // サンプルの工期の中の日に決める（日がたつと「まだ無い日」が2段になり、下の位置の確かめが、その日によって変わるため）
+  await g.goto(url); await g.waitForFunction(() => window.__sekou);
   await g.click('#side [data-act="sample"]'); await g.click('#tabs [data-tab="daily"]'); await g.waitForSelector('#dailyPhotos [data-act="photoAdd"]');
   const box = n => g.locator('#view .dayform').getByLabel(n, { exact: true }).boundingBox(), fits = () => g.evaluate(() => { const v = document.getElementById('view'), r = v.getBoundingClientRect(), t = document.querySelector('#dailyWorkers .scroll'); return { over: t.scrollWidth - t.clientWidth, page: v.scrollHeight / v.clientHeight, side: v.scrollWidth - v.clientWidth, right: r.right }; });
   // 1280：作業日と天気が1段、文の3つの欄が横に並び、はじめの画面に全部入る。作業者の表は、横に送らずに右端の「×」まで見える
@@ -2898,6 +2899,51 @@ if (part(4)) {
   await c.close(); ok('工程表の画面：予定と実績を見出しと段で分け、実績の日付が無い作業を知らせて、予定の日付で入れられる');
 }
 
+// ── Ver1.74：スマホはカードで見る・TODO の表を PC の幅に収める ──
+if (part(2)) {
+  const boot = async viewport => {
+    const c = await browser.newContext({ viewport, reducedMotion: 'reduce', colorScheme: 'light', locale: 'ja-JP', timezoneId: 'Asia/Tokyo' }), g = await c.newPage();
+    g.on('pageerror', e => errors.push('v174: ' + e.message)); g.setDefaultTimeout(8000); await g.goto(url); await g.waitForFunction(() => window.__sekou);
+    await g.evaluate(() => document.querySelector('[data-act="sample"]').click()); await g.waitForFunction(() => window.__sekou.ctx.site?.schedules?.length); return [c, g];
+  };
+  const go = (g, t) => g.evaluate(t => window.__sekou.ctx.go(t), t), shot = async (g, n) => { if (process.env.SHOT) await g.screenshot({ path: join(process.env.SHOT, `v174_${n}.png`) }); };
+  const todo = g => g.evaluate(() => window.__sekou.ctx.site.todos.find(t => t.content.startsWith('レールのカット'))), flat = g => g.evaluate(() => [document.documentElement.scrollWidth <= innerWidth, [...document.querySelectorAll('.rowcards')].every(e => e.scrollWidth <= e.clientWidth + 1)]);
+  const [c, g] = await boot({ width: 390, height: 844 });
+  // TODO：内容がはじめから見える。押すと、全部の項目を書ける
+  await go(g, 'todo'); const card = g.locator('.rowcard').first(); await card.waitFor(); assert.equal(await g.locator('#view table.edit').count(), 0); assert.match(await card.textContent(), /レールのカット場所.*期限 12\/24.*期限切れ/); await shot(g, 'sp_todo'); assert.deepEqual(await flat(g), [true, true]);
+  await card.locator('.rowface').click(); const dlg = g.locator('.dlg'); assert.equal(await dlg.locator('.fld').count(), 12); await shot(g, 'sp_todo_dlg'); await dlg.getByLabel('対応状況', { exact: true }).fill('客先に確認中'); await dlg.getByLabel('状態', { exact: true }).selectOption('完了');
+  assert.match(await dlg.getByLabel('完了日', { exact: true }).inputValue(), /^\d{4}-/); await dlg.getByLabel('状態', { exact: true }).selectOption('対応中'); assert.equal(await dlg.getByLabel('完了日', { exact: true }).inputValue(), ''); await dlg.getByRole('button', { name: '閉じる' }).last().click();
+  assert.match(await card.textContent(), /客先に確認中/); assert.equal((await todo(g)).status, '対応中'); assert.ok(await g.evaluate(() => document.activeElement.classList.contains('rowface')));
+  // 左の丸を押すと完了。知らせの「元に戻す」で、前の状態に戻る
+  await card.locator('input[type=checkbox]').click(); assert.equal((await todo(g)).status, '完了'); assert.ok((await todo(g)).done); assert.equal(await g.locator('.rowcard', { hasText: 'レールのカット' }).count(), 0);
+  await g.locator('.toast button', { hasText: '元に戻す' }).click(); assert.deepEqual([(await todo(g)).status, (await todo(g)).done], ['対応中', '']); assert.equal(await g.locator('.rowcard', { hasText: 'レールのカット' }).count(), 1);
+  // 追加：すぐに書く欄が開く。削除もできる
+  await g.click('.rowadd button'); await dlg.getByLabel('内容', { exact: true }).fill('見本の追加'); await g.keyboard.press('Escape'); assert.equal(await g.locator('.rowcard', { hasText: '見本の追加' }).count(), 1);
+  await g.locator('.rowcard', { hasText: '見本の追加' }).locator('.rowface').click(); await dlg.getByRole('button', { name: '削除' }).click(); assert.equal(await g.evaluate(() => window.__sekou.ctx.site.todos.some(t => t.content === '見本の追加')), false); assert.equal(await dlg.count(), 0);
+  // 工程表：予定・状態・進捗が1枚に出る。直すと、カードも数の枠も変わる。順番も変えられる
+  await go(g, 'sched'); const row = g.locator('.gcard .rowcard'), first = row.first(); await first.waitFor(); assert.equal(await g.locator('.gcard table.edit').count(), 0); assert.match(await first.textContent(), /レール搬入.*12\/26.*完了.*100%/); await first.scrollIntoViewIfNeeded(); await shot(g, 'sp_sched'); assert.deepEqual(await flat(g), [true, true]);
+  // 時間刻みの工程表も、カード。ボタンが、見出しに重ならない
+  await g.evaluate(() => { const c = window.__sekou.ctx; c.ui.sidWas = c.ui.schedId; c.ui.schedId = c.site.schedules.find(s => s.unit === 'hour').id; c.render(); }); await g.locator('.hcard .rowcard').first().waitFor();
+  const hd = await g.locator('.hcard > h3').boundingBox(), sb = await g.locator('.hcard .h3sub').boundingBox(); assert.ok(sb.y >= hd.y + hd.height, `見出し ${hd.y + hd.height} / ボタン ${sb.y}`); assert.deepEqual(await flat(g), [true, true]);
+  await g.evaluate(() => { const c = window.__sekou.ctx; c.ui.schedId = c.ui.sidWas; delete c.ui.sidWas; c.render(); }); await first.waitFor();
+  const names = () => row.locator('b.nm').allTextContents(), n0 = await names(), k0 = await g.locator('#schedKpi').textContent(); await row.nth(2).locator('.rowface').click(); await dlg.getByLabel('進捗率(%)', { exact: true }).fill('40'); await dlg.getByRole('button', { name: '上へ' }).click(); await shot(g, 'sp_sched_dlg'); await dlg.getByRole('button', { name: '閉じる' }).last().click();
+  assert.deepEqual(await names(), [n0[0], n0[2], n0[1], ...n0.slice(3)]); assert.match(await row.nth(1).textContent(), /40%/); assert.notEqual(await g.locator('#schedKpi').textContent(), k0);
+  // 施工資料：よく使うボタンは出したまま、ほかは「ほかの操作」の中
+  await go(g, 'shiryo'); const doc = g.locator('.rowcard').first(); await doc.waitFor(); assert.equal(await doc.locator('[data-act="docEdit"]').isVisible(), true); assert.equal(await doc.locator('[data-act="docHist"]').isVisible(), false); await shot(g, 'sp_doc'); await doc.locator('summary').click(); assert.equal(await doc.locator('[data-act="docHist"]').isVisible(), true); assert.deepEqual(await flat(g), [true, true]); await shot(g, 'sp_doc2');
+  await doc.locator('input[type=checkbox]').check(); await g.click('[data-act="docIssue"]'); await dlg.waitFor(); assert.match(await dlg.textContent(), /要-001/); await g.keyboard.press('Escape');
+  // 表に戻せて、覚えている。広い画面では、いつも表
+  await g.click('[data-act="cardSw"]'); assert.equal(await g.locator('#view table.docs').count(), 1); await go(g, 'todo'); assert.equal(await g.locator('#view table.edit').count(), 1); await g.click('[data-act="cardSw"]'); assert.ok(await g.locator('.rowcard').count());
+  await g.setViewportSize({ width: 1366, height: 768 }); await g.locator('#view table.edit').waitFor(); assert.equal(await g.locator('[data-act="cardSw"]').count(), 0); await c.close();
+  // PC：TODO の表が、横に動かさずに見える。起票・完了日・備考は、ボタンで出す（幅の広い画面では、はじめから全部出る）
+  const [c2, p] = await boot({ width: 1366, height: 768 }); await go(p, 'todo'); const head = () => p.locator('#view table.edit th:visible').allTextContents(), over = () => p.evaluate(() => { const b = document.querySelector('#view .tedit .scroll'); return b.scrollWidth - b.clientWidth; });
+  assert.deepEqual((await head()).filter(Boolean), ['No.', '場所', '分類', '内容', '対応者', '期限', '対応状況', '状態']); assert.ok(await over() <= 1, String(await over())); await shot(p, 'pc_todo');
+  await p.click('[data-act="todoMore"]'); assert.equal((await head()).filter(Boolean).length, 12); await p.click('[data-act="todoMore"]');
+  for (const w of [1280, 1920]) { await p.setViewportSize({ width: w, height: 900 }); assert.ok(await over() <= 1, `${w}: ${await over()}`); } assert.equal((await head()).filter(Boolean).length, 12); assert.equal(await p.locator('[data-act="todoMore"]').isVisible(), false); await shot(p, 'pc_todo_wide');
+  // 表の中のチェック欄の枠が見える（行の入力欄の「枠なし」が効いて、消えていた）
+  await p.setViewportSize({ width: 1366, height: 768 }); await go(p, 'shiryo'); const edge = s => p.locator(s).first().evaluate(e => getComputedStyle(e).borderTopColor); assert.equal(await edge('#view table.docs td input'), await edge('#view table.docs th input')); await shot(p, 'pc_doc'); await c2.close();
+  ok('スマホは、TODO・工程表・施工資料をカードで見て、押して直せる（表にも戻せる）。PC の TODO は横に動かさずに見える。表のチェック欄の枠が見える');
+}
+
 // ── Ver1.73：数の動き ──
 if (part(4)) {
   const boot = async (reducedMotion, viewport = { width: 1366, height: 900 }) => {
@@ -2916,7 +2962,8 @@ if (part(4)) {
   const clip = await g.locator('#homeKpi b').nth(1).boundingBox(), ink = async () => { const b = (await g.screenshot({ clip })).toString('base64'); return g.evaluate(async b => { const i = new Image(); i.src = `data:image/png;base64,${b}`; await i.decode(); const c = document.createElement('canvas'); c.width = i.width; c.height = i.height; const x = c.getContext('2d'); x.drawImage(i, 0, 0); return [...x.getImageData(0, 0, c.width, c.height).data].filter((_, n) => n % 4 === 0); }, b); };
   await g.evaluate(() => document.querySelectorAll('.numcol i').forEach(i => { const a = i.getAnimations()[0]; a.pause(); a.currentTime = a.effect.getComputedTiming().endTime; })); const over = await ink(); await g.evaluate(() => document.querySelectorAll('.numcol i').forEach(i => i.getAnimations()[0].finish()));
   await calm(g); assert.deepEqual(await g.locator('#homeKpi b').allTextContents(), kpi);
-  const real = await ink(), far = real.filter((v, n) => Math.abs(v - over[n]) > 60).length; assert.ok(over.length === real.length && far < real.length * .01, `${far} / ${real.length}`); assert.equal(await g.locator('body > span').count(), 0); await shot(g, 'home');
+  const real = await ink(), far = real.filter((v, n) => Math.abs(v - over[n]) > 60).length; assert.ok(over.length === real.length && far < real.length * .01, `${far} / ${real.length}`); await g.waitForFunction(() => !document.querySelector('body > span'));   // 押したときの波も含めて、あとに残らない（消えるまで待つ）
+  await shot(g, 'home');
   // 同じ画面を描き直しても、数が同じなら回らない
   await g.evaluate(() => window.__sekou.ctx.render()); await g.waitForTimeout(450); assert.equal((await cols(g)).length, 0);
   // 進捗を変えて戻ると、前に見た数から回って、増えた分の札が出る

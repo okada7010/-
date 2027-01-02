@@ -2,7 +2,7 @@
 import { enter, slidePill, still } from './motion.js';
 import { rollNums, setNum } from './num.js';
 import { installMicro, markDone, morphMenu, pressed } from './micro.js';
-import { h, clear, dialog, confirmDlg, toast, download, pickFiles, installPrintCss, progBar } from './ui.js';
+import { h, clear, dialog, confirmDlg, toast, download, pickFiles, installPrintCss, progBar, narrow } from './ui.js';
 import * as db from './db.js';
 import { newStore, newSite, normalizeSite, siteLabel } from '../core/model.js';
 import { uid, today, safeName, clone } from '../core/util.js';
@@ -611,6 +611,9 @@ async function boot() {
   installPrintCss(); installMicro();
   tab = prefs().start;
   watchPrefs(() => { if (tab === 'set') renderTab(); });
+  // 画面の幅が変わって、表とカードが入れ替わるとき（書いている途中なら、閉じるのを待つ）
+  const swap = () => { if (document.querySelector('.modal')) setTimeout(swap, 300); else renderTab(); };
+  narrow.addEventListener('change', () => { if (['sched', 'todo', 'shiryo', 'zumen'].includes(tab)) swap(); });
   try {
     const s = await db.loadStore();
     db.keep(); // ブラウザに「このページのデータは勝手に消さない」ように頼む（断られても、そのまま使える）

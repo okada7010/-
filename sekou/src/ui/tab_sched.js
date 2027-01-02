@@ -1,5 +1,5 @@
 // 工程表：作業の表とガント、備考、入場人数、取り込み、出力
-import { h, clear, tableEdit, confirmDlg, once, dialog, toast, preview } from './ui.js';
+import { h, clear, tableEdit, confirmDlg, once, dialog, toast, preview, cardsOn, cardSwitch } from './ui.js';
 import { importTable } from './importer.js';
 import { newSchedule, newTask, taskStatus, actualRange, noActual, actualFromPlan, fillActual, dayKind, dayName, isMilestone, validDate, scheduleDays, scheduleWarnings, scheduleFileName, importTasks, compareTasks, TASK_TARGETS, readGanttExtras, applyGanttExtras, baseDate, pickedBase, setBase, sortTasks, dragDates } from '../core/schedule.js';
 import { rollNums } from './num.js';
@@ -41,6 +41,13 @@ const GANTT_COLS = [
   { k: 'memo', label: '備考（安全対策など）', w: 180, more: true }
 ];
 const ST_TAG = { 完了: 'g-done', 進行中: 'g-run', 遅延: 'g-late', 未着手: 'g-yet' };
+// スマホのカード：作業・日程・担当・状態・進捗
+function face(s, t) {
+  const day = s.unit === 'day', md = (d, x) => (validDate(d) ? `${fmtMD(d)}（${youbi(d)}）${!day && x ? ` ${x}` : ''}` : ''), st = day && taskStatus(t, baseDate(s));
+  const from = md(t.sd, t.st), to = t.ed === t.sd && !(!day && t.et) ? '' : t.ed === t.sd ? t.et : md(t.ed, t.et), p = Math.min(100, Math.max(0, Math.round(+t.prog || 0)));
+  return [h('b', { class: 'nm' }, t.name || '（作業内容なし）'), h('small', {}, [t.kubun, t.tanto].filter(Boolean).join('　')), h('small', {}, from ? `${from}${to ? `〜${to}` : ''}` : '日程なし'),
+    st ? h('span', { class: `tag ${ST_TAG[st]}` }, st) : null, day ? h('span', { class: 'facepg' }, h('span', { class: 'meter' }, h('span', { style: { width: `${p}%` } })), h('b', {}, `${p}%`)) : null];
+}
 const MORE_KEY = 'sekou.schedMore';
 const moreOn = () => { try { return localStorage.getItem(MORE_KEY) === '1'; } catch { return false; } };
 
@@ -273,11 +280,12 @@ export function render(root, ctx) {
       h('button', { class: 'primary', 'data-act': 'schedPrint', onclick: () => preview('工程表', scheduleHtml(site, s), { landscape: true, papers: day ? ['A3', 'A4'] : undefined, fit: day, buttons: [{ label: 'Excel', onClick: toXlsx }] }) }, '印刷・PDF'))),
     stampPart(ctx, { labels: STAMP_LABELS.schedule, holder: s, author: String(s.author || '').trim() || site.info.tanto || '', onChange: touch }),
     day ? kpi : null,
-    h('section', { class: `card ${day ? 'gcard' : 'hcard'}` }, h('h3', {}, '作業'), day ? h('div', { class: 'h3sub' }, h('span', { class: 'lg bp' }), '予定', h('span', { class: 'lg ba' }), '実績',
-      sort, slide, h('button', { 'data-act': 'schedMore', 'aria-pressed': more ? 'true' : 'false', onclick: () => { try { localStorage.setItem(MORE_KEY, more ? '' : '1'); } catch { /* 覚えられなくても切り替える */ } ctx.ui.schedMore = !more; ctx.render(); } }, more ? '人員・実績・備考の列を隠す' : '人員・実績・備考の列も出す')) : h('div', { class: 'h3sub' }, sort, slide),
+    h('section', { class: `card ${day ? 'gcard' : 'hcard'}` }, h('h3', {}, '作業'), day ? h('div', { class: 'h3sub' }, cardsOn() ? null : [h('span', { class: 'lg bp' }), '予定', h('span', { class: 'lg ba' }), '実績'],
+      cardSwitch(ctx.render), sort, slide, cardsOn() ? null : h('button', { 'data-act': 'schedMore', 'aria-pressed': more ? 'true' : 'false', onclick: () => { try { localStorage.setItem(MORE_KEY, more ? '' : '1'); } catch { /* 覚えられなくても切り替える */ } ctx.ui.schedMore = !more; ctx.render(); } }, more ? '人員・実績・備考の列を隠す' : '人員・実績・備考の列も出す')) : h('div', { class: 'h3sub' }, cardSwitch(ctx.render), sort, slide),
       grid = tableEdit({
         cols: day ? [...GANTT_COLS.filter(c => (more ? !c.less : !c.more)), { k: 'state', label: '状態', w: 58, calc: t => { const st = taskStatus(t, baseDate(s)); return st ? { text: st, tag: ST_TAG[st] } : ''; } }] : TASK_COLS,
         tail: day ? barTail(s, (t, d) => { ctx.step(); Object.assign(t, d); touch(); grid.redraw(); drawGantt(); }) : null, rows: s.tasks, drag: () => ctx.step(),
+        card: { face: t => face(s, t), title: t => t.name, cols: day ? GANTT_COLS.filter(c => !c.calc) : TASK_COLS },
         onChange: kind => { if (kind === 'rows') pruneDailyProgress(site); touch(); drawGantt(); },
         newRow: () => { const last = s.tasks[s.tasks.length - 1]; return newTask({ kubun: last?.kubun || '', sd: last?.ed || last?.sd || site.info.from || '', st: last?.et || '', ed: last?.ed || last?.sd || site.info.from || '' }); },
         addLabel: '作業を追加', empty: '作業はまだありません。「作業を追加」か「取り込み」で入れてください。'
